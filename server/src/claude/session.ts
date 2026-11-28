@@ -28,6 +28,26 @@ export interface PendingQuestion { toolUseId: string; questions: Question[] }
 /** Estado interno da pendência: o request_id fica aqui (nunca sai da sessão) e o input volta inteiro no updatedInput. */
 interface PendingState { requestId: string; toolUseId: string; input: Record<string, unknown>; questions: Question[] }
 
+/** O que o operador decide num cartão de permissão. */
+export type PermissionDecision = 'once' | 'session' | 'always' | 'deny'
+/** Uma regra que a CLI sugeriu (`permission_suggestions` do tipo addRules), como `Bash(echo probe-ok *)`. */
+export interface PermissionRule { toolName: string; ruleContent?: string }
+/**
+ * Pedido de permissão (can_use_tool) esperando o operador numa sessão fora do
+ * bypass. Como a pergunta, é estado do PROCESSO vivo: a CLI bloqueia a
+ * ferramenta até o control_response, e com a CLI morta não há a quem responder.
+ */
+export interface PendingPermission {
+  requestId: string; toolUseId: string; toolName: string; mcpServer?: string
+  input: Record<string, unknown>; description?: string; decisionReason?: string; blockedPath?: string
+  /** Achatado de todas as sugestões addRules; [] = o cartão não oferece "nesta sessão" nem "sempre". */
+  rules: PermissionRule[]
+  /** Epoch ms. */
+  createdAt: number; expiresAt: number
+}
+/** Estado interno do cartão: as sugestões addRules voltam à CLI como vieram (só o destino muda). */
+interface PermissionState { info: PendingPermission; addRules: Record<string, unknown>[]; timer: ReturnType<typeof setTimeout> }
+
 /** Config do MCP hermes a injetar na sessão via `--mcp-config` (agente↔agente + mural). */
 export interface HermesOptions {
   /** Executável que roda o MCP hermes (dev: node/process.execPath; empacotado: o binário). */
@@ -53,7 +73,7 @@ export interface SessionOptions {
   extraArgs?: string[]
   /** Somente testes: substitui TODOS os args (para apontar para o fake-claude). */
   extraArgsOverride?: string[]
-  /** @deprecated Ignorado: o launch sempre usa --dangerously-skip-permissions. Mantido para não quebrar consumidores existentes. */
+  /** @deprecated Ignorado: quem decide a flag do launch é o permissionMode (bypass usa --dangerously-skip-permissions; os outros modos perguntam). Mantido para não quebrar consumidores existentes. */
   skipPermissions?: boolean
   /** Continuar a última conversa da pasta (--continue). Ignorado se resumeSessionId estiver definido. Default: false. */
   continueLatest?: boolean
@@ -67,6 +87,8 @@ export interface SessionOptions {
   permissionMode?: PermissionMode
   /** Timeout (ms) para o control_response. Default 10000. */
   controlTimeoutMs?: number
+  /** Prazo (ms) de um cartão de permissão antes de negar sozinho. Lido a cada pedido novo (o admin pode mudar no meio). Default 15 min. */
+  permissionTimeoutMs?: () => number
   /** Abre como cópia de outra conversa (`--resume <origem> --fork-session`). */
   forkFrom?: ForkFrom
   /** Marcador do terminal no ambiente da CLI (`CLAUDINEI_TERMINAL`); ausente = sem a chave. */
@@ -173,6 +195,10 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
   private pendingControls = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   /** Pergunta (AskUserQuestion) esperando o operador — ver PendingQuestion. `input` volta inteiro no updatedInput. */
   private pending?: PendingState
+  /** Cartões de permissão abertos, por request_id; o Map guarda a ordem de chegada. */
+  private permissions = new Map<string, PermissionState>()
+  /** Modo com que o processo subiu (capturado em start()). Ver spawnedInBypass. */
+  private launchMode?: PermissionMode
   /**
    * Instante (epoch ms) em que a CLI começou a compactar o contexto; ausente = não
    * está compactando. A CLI anuncia `system/status {status:'compacting'}` ao começar
@@ -186,6 +212,20 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
   get pendingQuestion(): PendingQuestion | undefined {
     return this.pending ? { toolUseId: this.pending.toolUseId, questions: this.pending.questions } : undefined
   }
+
+  /** Cartões abertos, do mais antigo para o mais novo. Cópia nova a cada leitura. */
+  get pendingPermissions(): PendingPermission[] {
+    return [...this.permissions.values()].map((p) => ({ ...p.info, rules: p.info.rules.map((r) => ({ ...r })) }))
+  }
+
+  /**
+   * O processo subiu sem pedir licença ao host (bypass, sem modo ou conversa
+   * lateral). Vale o modo de SUBIDA, não o atual: a troca em processo de bypass
+   * para um modo que pergunta não faz a CLI passar a perguntar (medido), então
+   * quem subiu em bypass segue no caminho de hoje. Vem do modo, não do argv,
+   * para as sessões de teste com o fake (extraArgsOverride) valerem como as reais.
+   */
+  get spawnedInBypass(): boolean { return !asksPermission(this.launchMode) }
 
   get lastStderr(): string { return this.stderrTail.join('').trim() }
 
@@ -214,13 +254,15 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
 
   start(): void {
     if (this.proc) throw new Error('sessão já iniciada')
+    // Conversa lateral (readOnly) não sobe com o modo da sessão: conta como bypass.
+    this.launchMode = this.opts.readOnly ? undefined : this.opts.permissionMode
     let args: string[]
     if (this.opts.extraArgsOverride) {
       args = this.opts.extraArgsOverride
     } else {
       args = buildClaudeArgs({
         // Conversa lateral (readOnly) já ganha o próprio --permission-mode plan.
-        permissionMode: this.opts.readOnly ? undefined : this.opts.permissionMode,
+        permissionMode: this.launchMode,
         continueLatest: this.opts.continueLatest,
         resumeSessionId: this.opts.resumeSessionId,
         hermes: this.opts.hermes,
@@ -263,9 +305,16 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     this.proc.stdin.on('error', (err) => this.emit('stderr', String(err)))
     this.proc.on('close', (code) => {
       this.pending = undefined // a CLI morreu com a pergunta: ninguém mais espera resposta
+      // Idem para os cartões; sem os temporizadores, nenhum deny tardio vai para um stdin fechado.
+      const hadPermissions = this.permissions.size > 0
+      for (const p of this.permissions.values()) clearTimeout(p.timer)
+      this.permissions.clear()
       for (const [, p] of this.pendingControls) { clearTimeout(p.timer); p.reject(new Error('sessão encerrou')) }
       this.pendingControls.clear()
+      const before = this.status
       this.setStatus(this.stopping ? 'stopped' : 'dead')
+      // Já estava dead (o 'error' do spawn chega antes): o setStatus não emite, e o manager precisa saber que os cartões sumiram.
+      if (hadPermissions && this.status === before) this.emit('status', this.status)
       this.emit('exit', code)
     })
     this.proc.on('error', (err: NodeJS.ErrnoException) => {
@@ -297,11 +346,14 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
       // Sentido CLI → host: a CLI pede algo e BLOQUEIA o turno até a resposta.
       if (raw?.type === 'control_request') { this.handleControlRequest(raw); return }
       // A CLI desistiu do pedido (interrupt com pergunta aberta — ela mesma manda
-      // o cancel antes de responder o interrupt; medido). Só descartar.
+      // o cancel antes de responder o interrupt; medido). Só descartar: responder
+      // a um pedido cancelado seria uma resposta que ninguém espera.
       if (raw?.type === 'control_cancel_request') {
         if (this.pending && raw.request_id === this.pending.requestId) {
           this.pending = undefined
           this.emit('status', this.status)
+        } else if (typeof raw.request_id === 'string') {
+          this.settlePermission(raw.request_id)
         }
         return
       }
@@ -319,6 +371,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     }
     if (evt.kind === 'system') this.trackBackgroundTasks(evt.raw)
     this.trackCompacting(evt)
+    this.trackPermissionMode(evt)
     this.detectAuthExpired(evt)
     // A engine pode retomar SOZINHA, sem ninguém mandar mensagem: quando uma task
     // despachada com run_in_background termina, o CLI fecha o turno (result) e
@@ -361,6 +414,9 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // Defensivo, sem gatilho medido: um `result` que fecha o turno com a
     // AskUserQuestion ainda pendente (aborto/erro não catalogado da CLI) não
     // pode deixar o painel preso esperando uma resposta que nunca vai chegar.
+    // Os cartões de permissão NÃO saem aqui: o pedido pode ser de um subagente em
+    // background que sobrevive ao turno, e apagá-lo sem responder travaria a CLI.
+    // Eles saem pela resposta, pelo prazo, pelo cancel da CLI ou pela morte dela.
     if (evt.kind === 'result' && this.pending) {
       this.pending = undefined
     }
@@ -421,11 +477,15 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
   }
 
   /**
-   * Pedido da CLI (can_use_tool). Só um tipo vira interação: a AskUserQuestion,
-   * que fica pendente até answerQuestion/dismissQuestion. Qualquer outro pedido
-   * que exija humano é negado com explicação — o modelo fica sabendo, em vez de
-   * esperar para sempre por uma UI que não existe. Pedidos sem interação são
-   * permitidos, espelhando o bypass (nas sondas, nunca chegaram).
+   * Pedido da CLI (can_use_tool). A AskUserQuestion fica pendente até
+   * answerQuestion/dismissQuestion, em qualquer modo.
+   *
+   * Fora do bypass, todo o resto vira cartão de permissão (ExitPlanMode
+   * incluído), com prazo, até answerPermission.
+   *
+   * Em bypass, como sempre foi: pedido que exija humano é negado com explicação
+   * (o modelo fica sabendo, em vez de esperar para sempre por uma UI que não
+   * existe), e pedido sem interação é permitido (nas sondas, nunca chegou).
    */
   private handleControlRequest(raw: { request_id?: unknown; request?: Record<string, unknown> }): void {
     const req = raw.request ?? {}
@@ -451,11 +511,102 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
       this.emit('status', this.status)
       return
     }
+    // Só pergunta quem subiu perguntando E ainda está num modo que pergunta.
+    if (asksPermission(this.opts.permissionMode) && !this.spawnedInBypass) {
+      this.addPermission(rid, req, input)
+      return
+    }
     if (req.requires_user_interaction) {
       this.respondControl(rid, { behavior: 'deny', message: `O Claudinei ainda não exibe este pedido (${String(req.tool_name ?? 'desconhecido')}).` })
       return
     }
     this.respondControl(rid, { behavior: 'allow', updatedInput: input })
+  }
+
+  private addPermission(rid: string, req: Record<string, unknown>, input: Record<string, unknown>): void {
+    // Repetido (nunca medido): o cartão aberto já é a resposta pendente dele.
+    if (this.permissions.has(rid)) return
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
+    // "Nesta sessão" e "sempre" só usam as addRules; setMode e addDirectories
+    // ficam de fora (ampliariam o alcance além do que o operador viu no cartão).
+    const addRules = (Array.isArray(req.permission_suggestions) ? req.permission_suggestions as Record<string, unknown>[] : [])
+      .filter((sug) => sug?.type === 'addRules' && Array.isArray(sug.rules))
+    const rules: PermissionRule[] = addRules
+      .flatMap((sug) => sug.rules as Record<string, unknown>[])
+      .filter((r) => typeof r?.toolName === 'string' && r.toolName)
+      .map((r) => ({ toolName: r.toolName as string, ...(typeof r.ruleContent === 'string' ? { ruleContent: r.ruleContent } : {}) }))
+    // Um prazo torto (0, NaN) venceria na hora e negaria tudo: cai no padrão.
+    const lido = this.opts.permissionTimeoutMs?.()
+    const ms = typeof lido === 'number' && Number.isFinite(lido) && lido > 0 ? lido : 15 * 60_000
+    const createdAt = Date.now()
+    const info: PendingPermission = {
+      requestId: rid,
+      toolUseId: String(req.tool_use_id ?? ''),
+      toolName: String(req.tool_name ?? 'desconhecido'),
+      ...(str(req.mcp_server) ? { mcpServer: str(req.mcp_server) } : {}),
+      input,
+      ...(str(req.description) ? { description: str(req.description) } : {}),
+      ...(str(req.decision_reason) ? { decisionReason: str(req.decision_reason) } : {}),
+      ...(str(req.blocked_path) ? { blockedPath: str(req.blocked_path) } : {}),
+      rules,
+      createdAt,
+      expiresAt: createdAt + ms,
+    }
+    // O prazo vencido NUNCA aprova: nega, e o modelo segue sabendo o que faltou.
+    const min = Math.max(1, Math.round(ms / 60_000))
+    const timer = setTimeout(() => this.settlePermission(rid, {
+      behavior: 'deny',
+      message: `Ninguém respondeu ao pedido de permissão em ${min} min; siga sem esta ação e diga na resposta o que ficou faltando.`,
+    }), ms)
+    this.permissions.set(rid, { info, addRules, timer })
+    // Reusa o canal de status, como a pergunta: é assim que o manager retransmite o SessionInfo.
+    this.emit('status', this.status)
+  }
+
+  /**
+   * Decisão do operador num cartão. `session` e `always` devolvem à CLI as
+   * próprias sugestões addRules dela, com o destino trocado: `session` vale só
+   * para este processo; `localSettings` faz a CLI gravar a regra no
+   * `.claude/settings.local.json` do projeto (medido).
+   */
+  answerPermission(requestId: string, decision: PermissionDecision, message?: string): void {
+    const p = this.permissions.get(requestId)
+    // Já respondido, vencido, cancelado pela CLI ou com a CLI morta: nada a responder.
+    if (!p) throw new Error('pedido de permissão não está pendente')
+    if (decision === 'deny') {
+      const motivo = message?.trim()
+      const texto = motivo
+        ? `O operador negou esta ação: ${motivo}`
+        : p.info.toolName === 'ExitPlanMode' ? 'O operador quer continuar planejando.' : 'O operador negou esta ação.'
+      this.settlePermission(requestId, { behavior: 'deny', message: texto })
+      return
+    }
+    if (decision === 'once') {
+      this.settlePermission(requestId, { behavior: 'allow', updatedInput: p.info.input })
+      return
+    }
+    if (decision !== 'session' && decision !== 'always') throw new Error(`decisão inválida: ${String(decision)}`)
+    if (p.info.rules.length === 0) throw new Error('este pedido não tem regra para lembrar')
+    const destination = decision === 'session' ? 'session' : 'localSettings'
+    this.settlePermission(requestId, {
+      behavior: 'allow',
+      updatedInput: p.info.input,
+      updatedPermissions: p.addRules.map((sug) => ({ ...sug, destination })),
+    })
+  }
+
+  /**
+   * Única saída de um cartão (resposta, prazo, cancel da CLI, interrupt): tira da
+   * lista, cancela o temporizador, responde à CLI quando há resposta e avisa o
+   * manager. Item que já saiu é no-op: um pedido nunca é respondido duas vezes.
+   */
+  private settlePermission(requestId: string, response?: object): void {
+    const p = this.permissions.get(requestId)
+    if (!p) return
+    this.permissions.delete(requestId)
+    clearTimeout(p.timer)
+    if (response) this.respondControl(requestId, response)
+    this.emit('status', this.status)
   }
 
   /**
@@ -537,7 +688,11 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
   }
 
   async setModel(model: string): Promise<void> { if (model) await this.sendControl('set_model', { model }) }
-  async setPermissionMode(mode: string): Promise<void> { await this.sendControl('set_permission_mode', { mode }) }
+  async setPermissionMode(mode: string): Promise<void> {
+    await this.sendControl('set_permission_mode', { mode })
+    // O modo atual decide, junto com o de subida, se um pedido vira cartão.
+    this.opts.permissionMode = mode as PermissionMode
+  }
   /** No-op: o Claude aplica effort via mensagem /effort do frontend (protocolo próprio, inalterado). */
   setEffort(_effort: string): Promise<void> { return Promise.resolve() }
 
@@ -564,6 +719,11 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
   async interrupt(): Promise<void> {
     const turno = this.turnSeq
     const pending = [...this.bgTasks.keys()]
+    // Cada cartão leva o seu deny ANTES do interrupt, em qualquer status (o pedido
+    // pode ser de um subagente que sobreviveu ao turno). O control_cancel_request
+    // que a CLI manda depois cai num item que já saiu e não gera 2ª resposta. A
+    // pergunta (AskUserQuestion) segue como antes: a própria CLI a cancela.
+    for (const rid of [...this.permissions.keys()]) this.settlePermission(rid, { behavior: 'deny', message: 'O operador parou o turno.' })
     // O guard antigo (`status !== 'working'` → no-op) deixava o Stop sem efeito e
     // sem aviso; com task pendente ainda há o que parar mesmo fora de working.
     if (this.status === 'working') {
@@ -703,6 +863,19 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
       return
     }
     if ((evt.kind === 'system' && evt.subtype === 'compact_boundary') || evt.kind === 'result') this.endCompacting()
+  }
+
+  /**
+   * A CLI troca de modo sozinha: aprovado o ExitPlanMode, ela sai do plano e
+   * avisa com `system/status {status:null, permissionMode:'default'}` (medido).
+   * O manager grava o modo novo e o mostra na engrenagem.
+   */
+  private trackPermissionMode(evt: ClaudeEvent): void {
+    if (evt.kind !== 'system' || evt.subtype !== 'status') return
+    const mode = (evt.raw as { permissionMode?: unknown } | undefined)?.permissionMode
+    if (typeof mode !== 'string' || !mode || mode === this.opts.permissionMode) return
+    this.opts.permissionMode = mode as PermissionMode
+    this.emit('permissionMode', mode)
   }
 
   private endCompacting(): void {

@@ -286,8 +286,9 @@ describe('AskUserQuestion (can_use_tool vindo da CLI)', () => {
     expect(s.status).toBe('needs_attention')
   })
 
+  // Em bypass. Fora dele estes pedidos viram cartões (permission-cards.test.ts).
   it('pedido interativo de OUTRA tool é negado com explicação — o modelo fica sabendo', async () => {
-    const s = start()
+    const s = start({ permissionMode: 'bypassPermissions' })
     const rs = results(s)
     await waitUntil(() => s.status === 'idle')
     s.send('pedido-interativo')
@@ -298,7 +299,7 @@ describe('AskUserQuestion (can_use_tool vindo da CLI)', () => {
   })
 
   it('pedido sem interação é permitido (espelha o bypass)', async () => {
-    const s = start()
+    const s = start({ permissionMode: 'bypassPermissions' })
     const rs = results(s)
     await waitUntil(() => s.status === 'idle')
     s.send('pedido-comum')

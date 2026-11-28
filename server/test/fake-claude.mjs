@@ -31,6 +31,26 @@
 //   contém "pedido-interativo" -> can_use_tool de ExitPlanMode com requires_user_interaction (espera deny)
 //   contém "pedido-comum"      -> can_use_tool de Bash sem interação (espera allow)
 //   interrupt com pergunta pendente -> control_cancel_request antes do control_response (probe H)
+//   Cartões de permissão (sessão fora do bypass). Os pedidos ficam abertos num Map
+//   por request_id; cada control_response fecha o seu: allow → tool_result "ok" e
+//   "eco: permitido <tool> <json do updatedPermissions ou ->" (mais " (input alterado)"
+//   se o updatedInput não for o input original); deny → tool_result is_error e
+//   "eco: negado <message>". O result do turno só sai quando o último fecha.
+//   Resposta a um pedido já fechado ou cancelado escreve "resposta-fora <id>" no
+//   stderr: é assim que os testes pegam resposta dupla ou atrasada.
+//   contém "pede-bash"      -> Bash no formato medido (p-req-1/toolu_p_1), com uma
+//                         sugestão addRules e uma addDirectories.
+//   contém "pede-sem-regra" -> Bash sem permission_suggestions (p-req-9).
+//   contém "pede-dois"      -> p-req-1 (Bash) e p-req-2 (Edit) antes de qualquer resposta.
+//   contém "pede-plano"     -> ExitPlanMode com requires_user_interaction; depois do
+//                         allow, system/status com permissionMode "default" (medido).
+//   contém "pede-e-fecha"   -> Bash (p-req-5) seguido NA HORA de um result: o pedido
+//                         sobrevive ao turno (como o de um subagente em background).
+//   contém "cancela:<id>"   -> a CLI desiste do pedido <id> (control_cancel_request).
+//   interrupt com cartões   -> o host nega cada um com "O operador parou o turno." ANTES
+//                         do interrupt; o fake só anota esses denies e, no interrupt,
+//                         manda o control_cancel_request de cada um DEPOIS do deny
+//                         (prova que o cancel não gera 2ª resposta).
 //   contém "faz-aviso" -> responde normal e, como o plugin "You should know", passa a
 //                         desenhar um cartão no AbovePrompt (system ui_invalidate; o
 //                         ui_render seguinte devolve a árvore). "faz-outro-aviso" troca por outro.
@@ -88,6 +108,42 @@ if (cut?.startsWith('msg_')) {
 // Pergunta (AskUserQuestion) esperando o control_response do host. Replica a CLI
 // real: o turno fica bloqueado até a resposta chegar pelo stdin.
 let pendingQuestion = null
+// Cartões de permissão abertos, por request_id (ver o cabeçalho).
+const cartoes = new Map()
+// Ids de cartão já fechados (respondidos ou cancelados): resposta a eles é dupla ou atrasada.
+const fechados = new Set()
+// Negados com "O operador parou o turno.": o interrupt seguinte manda o cancel deles.
+let paradosNoTurno = []
+const PAROU = 'O operador parou o turno.'
+const BASH_MEDIDO = {
+  input: { command: 'echo probe-ok > probe.txt', description: 'Write probe-ok to probe.txt' },
+  description: 'Write probe-ok to probe.txt',
+  permission_suggestions: [
+    { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'echo probe-ok *' }], behavior: 'allow', destination: 'localSettings' },
+    { type: 'addDirectories', directories: ['/tmp/x'], destination: 'session' },
+  ],
+  blocked_path: '/tmp/x/probe.txt',
+}
+const pedeCartao = (request_id, tool_use_id, tool, extra) => {
+  cartoes.set(request_id, { request_id, tool_use_id, tool, input: extra.input })
+  out({ type: 'assistant', session_id: sid, message: { role: 'assistant', content: [{ type: 'tool_use', id: tool_use_id, name: tool, input: extra.input }] } })
+  out({ type: 'control_request', request_id, request: { subtype: 'can_use_tool', tool_name: tool, display_name: tool, tool_use_id, ...extra } })
+}
+const fechaCartao = (c, r) => {
+  let eco
+  if (r.behavior === 'allow') {
+    const igual = JSON.stringify(r.updatedInput) === JSON.stringify(c.input)
+    eco = `eco: permitido ${c.tool} ${r.updatedPermissions ? JSON.stringify(r.updatedPermissions) : '-'}${igual ? '' : ' (input alterado)'}`
+    out({ type: 'user', session_id: sid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: c.tool_use_id, content: 'ok' }] } })
+  } else {
+    eco = `eco: negado ${r.message ?? ''}`.trim()
+    out({ type: 'user', session_id: sid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: c.tool_use_id, content: r.message ?? 'rejected', is_error: true }] } })
+  }
+  out({ type: 'assistant', session_id: sid, message: { role: 'assistant', content: [{ type: 'text', text: eco }], usage: ctxUsage() } })
+  // Medido: aprovado o plano, a CLI sai do modo plano e avisa o modo novo.
+  if (c.tool === 'ExitPlanMode' && r.behavior === 'allow') out({ type: 'system', subtype: 'status', status: null, permissionMode: 'default', session_id: sid })
+  if (cartoes.size === 0) out({ type: 'result', subtype: 'success', is_error: false, result: eco, session_id: sid, num_turns: 1, total_cost_usd: 0, usage: turnUsage() })
+}
 // demorada-junto: o próximo interrupt responde e fecha o turno num write só.
 let interruptJunto = false
 
@@ -205,6 +261,17 @@ rl.on('line', (line) => {
   // faz-duas-perguntas) escorregava para o fallback de texto lá embaixo e virava
   // um eco/result espúrio, fechando um turno que devia continuar aberto.
   if (msg?.type === 'control_response') {
+    const rid = msg.response?.request_id
+    const cartao = cartoes.get(rid)
+    if (cartao) {
+      cartoes.delete(rid); fechados.add(rid)
+      const r = msg.response?.response ?? {}
+      // Parada pelo host: o turno fecha pelo interrupt que vem logo atrás.
+      if (r.behavior === 'deny' && r.message === PAROU) { paradosNoTurno.push(rid); return }
+      fechaCartao(cartao, r)
+      return
+    }
+    if (fechados.has(rid)) { process.stderr.write(`resposta-fora ${rid}\n`); return }
     if (pendingQuestion && msg.response?.request_id === pendingQuestion.request_id) {
       const r = msg.response?.response ?? {}
       const p = pendingQuestion; pendingQuestion = null
@@ -241,6 +308,16 @@ rl.on('line', (line) => {
   if (msg?.type === 'control_request') {
     const r = msg.request ?? {}
     if (r.subtype === 'interrupt') {
+      if (paradosNoTurno.length || cartoes.size) {
+        // O cancel de cada cartão vem DEPOIS do deny que o host já mandou; os
+        // ainda abertos são cancelados também, como a CLI faz com a pergunta.
+        const ids = [...paradosNoTurno, ...cartoes.keys()]
+        paradosNoTurno = []
+        for (const id of ids) { cartoes.delete(id); fechados.add(id); out({ type: 'control_cancel_request', request_id: id }) }
+        out({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } })
+        out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '', session_id: sid, num_turns: 1, total_cost_usd: 0 })
+        return
+      }
       if (pendingQuestion) {
         // Ordem EMPÍRICA (probe H): a CLI cancela o pedido pendente ANTES de
         // responder o interrupt, e o tool_result de rejeição vem depois.
@@ -312,6 +389,34 @@ rl.on('line', (line) => {
   }
   const text = msg?.message?.content?.[0]?.text ?? ''
   if (text.includes('crash')) process.exit(1)
+  const cancela = text.match(/cancela:(\S+)/)
+  if (cancela) {
+    cartoes.delete(cancela[1]); fechados.add(cancela[1])
+    out({ type: 'control_cancel_request', request_id: cancela[1] })
+    return
+  }
+  if (text.includes('pede-bash')) { pedeCartao('p-req-1', 'toolu_p_1', 'Bash', BASH_MEDIDO); return }
+  if (text.includes('pede-sem-regra')) {
+    pedeCartao('p-req-9', 'toolu_p_9', 'Bash', { input: { command: 'rm -rf build' }, description: 'Remove build' })
+    return
+  }
+  if (text.includes('pede-dois')) {
+    pedeCartao('p-req-1', 'toolu_p_1', 'Bash', BASH_MEDIDO)
+    pedeCartao('p-req-2', 'toolu_p_2', 'Edit', {
+      input: { file_path: '/tmp/x/a.ts', old_string: 'const a = 1', new_string: 'const a = 2' },
+      permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Edit' }], behavior: 'allow', destination: 'localSettings' }],
+    })
+    return
+  }
+  if (text.includes('pede-plano')) {
+    pedeCartao('p-req-7', 'toolu_p_7', 'ExitPlanMode', { input: { plan: '# plano\n- passo' }, requires_user_interaction: true })
+    return
+  }
+  if (text.includes('pede-e-fecha')) {
+    pedeCartao('p-req-5', 'toolu_p_5', 'Bash', BASH_MEDIDO)
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'fim sem esperar', session_id: sid, num_turns: 1, total_cost_usd: 0 })
+    return
+  }
   if (text.includes('faz-pergunta')) {
     const questions = [
       { question: 'Qual cor você prefere?', header: 'Cor', multiSelect: false,

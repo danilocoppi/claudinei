@@ -201,6 +201,72 @@ describe('cartões de permissão no manager', () => {
     expect(criadas).toHaveLength(2)
   })
 
+  // Revisão final do ramo: a volta da conversa segura o id novo até o 1º result;
+  // o banco ainda tem o id de antes da volta, e reabrir por ele desfaria a volta.
+  it('trocar de bypass para "default" logo depois de voltar a conversa → rewind_pending, sem reabrir', async () => {
+    const localId = await startIdle('bypassPermissions')
+    const antigo = mgr.get(localId)!.engineSessionId!
+    transcript(antigo)
+    await mgr.relaunch(localId, { resumeSessionId: antigo, holdEngineId: true })
+    await waitUntil(() => mgr.get(localId)?.status === 'idle')
+    expect(mgr.rewindPending(localId)).toBe(true)
+    expect(criadas).toHaveLength(2)
+    await expect(mgr.setSessionOptions(localId, { permissionMode: 'default' })).rejects.toMatchObject({ code: 'rewind_pending' })
+    expect(criadas).toHaveLength(2)
+    expect((db.prepare('SELECT permission_mode FROM sessions WHERE local_id=?').get(localId) as any).permission_mode).toBe('bypassPermissions')
+    // Só a reabertura é recusada: o effort (que o /effort manda logo em seguida) continua valendo.
+    await mgr.setSessionOptions(localId, { effort: 'high' })
+    expect((db.prepare('SELECT effort FROM sessions WHERE local_id=?').get(localId) as any).effort).toBe('high')
+  })
+
+  it('mensagem durante a reabertura → session_busy, e nada vai ao processo que está saindo', async () => {
+    const localId = await startIdle('bypassPermissions')
+    transcript(mgr.get(localId)!.engineSessionId!)
+    const velho = criadas[0].session
+    const spy = vi.spyOn(velho, 'send')
+    const a = mgr.setSessionOptions(localId, { permissionMode: 'default' })
+    expect(() => mgr.send(localId, 'oi')).toThrow(expect.objectContaining({ code: 'session_busy' }))
+    expect(() => mgr.send(localId, '/compact')).toThrow(expect.objectContaining({ code: 'session_busy' }))
+    expect(() => mgr.sendAsClaudinei(localId, 'retomando')).toThrow(expect.objectContaining({ code: 'session_busy' }))
+    await expect(mgr.sendAndWait(localId, 'agendado', { wait: false })).rejects.toMatchObject({ code: 'session_busy' })
+    expect(spy).not.toHaveBeenCalled()
+    await a
+    // Depois da reabertura, a mensagem vai ao processo novo.
+    await waitUntil(() => mgr.get(localId)?.status === 'idle')
+    mgr.send(localId, 'oi')
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('abrir no terminal durante a reabertura → session_busy', async () => {
+    const localId = await startIdle('bypassPermissions')
+    transcript(mgr.get(localId)!.engineSessionId!)
+    const a = mgr.setSessionOptions(localId, { permissionMode: 'default' })
+    await expect(mgr.openInTerminal(localId)).rejects.toMatchObject({ code: 'session_busy' })
+    await a
+    expect(mgr.liveSession(localId)).toBe(criadas[1].session)
+  })
+
+  it('projeto apagado: a troca que reabriria é recusada antes de gravar o modo', async () => {
+    const localId = await startIdle('bypassPermissions')
+    db.pragma('foreign_keys = OFF')
+    db.prepare('DELETE FROM projects WHERE id=?').run(project.id)
+    await expect(mgr.setSessionOptions(localId, { permissionMode: 'default' })).rejects.toMatchObject({ code: 'session_project_gone' })
+    expect((db.prepare('SELECT permission_mode FROM sessions WHERE local_id=?').get(localId) as any).permission_mode).toBe('bypassPermissions')
+    expect(criadas).toHaveLength(1)
+  })
+
+  it('modo desconhecido vindo da CLI é ignorado: nem banco, nem engrenagem', async () => {
+    const localId = await startIdle('default')
+    mgr.send(localId, 'muda-modo:inventado')
+    await waitUntil(() => statusesOf(localId).at(-1)?.status === 'needs_attention')
+    expect((db.prepare('SELECT permission_mode FROM sessions WHERE local_id=?').get(localId) as any).permission_mode).toBe('default')
+    expect(msgs.some((m) => m.permissionMode === 'inventado')).toBe(false)
+    expect(criadas[0].opts.permissionMode).toBe('default')
+    // Um modo conhecido continua valendo.
+    mgr.send(localId, 'muda-modo:acceptEdits')
+    await waitUntil(() => (db.prepare('SELECT permission_mode FROM sessions WHERE local_id=?').get(localId) as any).permission_mode === 'acceptEdits')
+  })
+
   it('trocar de bypass para "default" com tarefa em segundo plano é recusado (session_has_background) e não reabre', async () => {
     const localId = await startIdle('bypassPermissions')
     // Um servidor de dev em background: o turno fecha e o processo segue rodando.
@@ -255,6 +321,7 @@ describe('cartões de permissão no manager', () => {
     expect(() => mgr.answerPermission(localId, 'p-req-1', 'once')).toThrow(/não está pendente/)
     expect(statusesOf(localId)).toHaveLength(antes + 1)
     expect(statusesOf(localId).at(-1)).toMatchObject({ status: 'needs_attention', pendingPermissions: undefined })
+    expect(() => mgr.answerPermission(localId, 'p-req-1', 'once')).toThrow(expect.objectContaining({ code: 'permission_not_pending' }))
   })
 
   it('answerPermission em sessão parada → session_not_active', () => {

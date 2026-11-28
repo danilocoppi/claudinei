@@ -2,13 +2,13 @@ import type { BackgroundTask } from '../../../shared/background-tasks.js'
 import { randomUUID } from 'node:crypto'
 import type { Db } from '../db.js'
 import type { Project } from '../projects.js'
-import { asksPermission, type SessionStatus, type PermissionMode, type PendingQuestion, type PendingPermission, type PermissionDecision } from './session.js'
+import { asksPermission, isPermissionMode, type SessionStatus, type PermissionMode, type PendingQuestion, type PendingPermission, type PermissionDecision } from './session.js'
 import type { ClaudeEvent } from './events.js'
 import { getEngine, DEFAULT_ENGINE_ID, type EngineId, type EngineSession, type EngineSessionOptions } from '../engine/index.js'
 import { userEchoEvent } from '../engine/echo.js'
 import { contextWindowFor, windowFromModelUsage, DEFAULT_CONTEXT_WINDOW } from './context-window.js'
 import { recordThread, foreignThreadIds, ownLatestThread, isSharedPath } from '../project-threads.js'
-import { UserError } from '../user-error.js'
+import { UserError, rewindPending as rewindPendingError } from '../user-error.js'
 import { createHeadsUp, type HeadsUpNode, type HeadsUpPress, type HeadsUpSurface } from './heads-up.js'
 import { RESTART_FAIL_TEXT, type LimitOrigin } from '../restart/terminal-state.js'
 import type { SlotContext } from '../queue/operator-queue.js'
@@ -363,8 +363,11 @@ export function createSessionManager(deps: Deps) {
     return deps.sessionFactory ? deps.sessionFactory(opts) : getEngine(engineId).createSession(opts)
   }
   /** Todo envio (menos o /compact) passa pelo observador, que pode pôr uma nota na frente; o que ele lança sobe. */
-  const sendVia = (entry: { projectId: number; engine: EngineId }, localId: string, text: string, origin: InputOrigin, doSend: (t: string) => void): void =>
+  const sendVia = (entry: { projectId: number; engine: EngineId }, localId: string, text: string, origin: InputOrigin, doSend: (t: string) => void): void => {
+    // O processo da reabertura está saindo: o stdin dele já não lê nada.
+    notSwapping(localId)
     deps.turnObserver ? deps.turnObserver.onInput({ localId, projectId: entry.projectId, engine: entry.engine }, text, origin, doSend) : doSend(text)
+  }
   /** O terminal dono de uma entrada viva (askAgent e dispatchTask escolhem a entrada, não o id). */
   const idOf = (entry: object): string => [...live].find(([, e]) => e === entry)![0]
   /**
@@ -540,13 +543,20 @@ export function createSessionManager(deps: Deps) {
    */
   const swapping = new Set<string>()
   /**
+   * Durante a troca, o processo antigo segue em `live`, ocioso, mas saindo: o que
+   * fosse escrito nele (mensagem, /compact, terminal) se perdia sem aviso.
+   */
+  const notSwapping = (localId: string): void => {
+    if (swapping.has(localId)) throw new UserError('session_busy', 'a sessão está sendo reaberta; aguarde')
+  }
+  /**
    * Para o processo vivo do terminal (se houver) e chama `launch` para subir o
    * novo. O stop não anuncia o fim (veja relaunchStopping). Se o stop ou a
    * subida falhar depois de o fim ter sido engolido, o terminal ficou sem
    * processo: aí é um encerramento de verdade e anuncia.
    */
   const swapProcess = async (localId: string, projectId: number, launch: () => void): Promise<void> => {
-    if (swapping.has(localId)) throw new UserError('session_busy', 'a sessão está sendo reaberta; aguarde')
+    notSwapping(localId)
     const cur = live.get(localId)
     if (!cur) { launch(); return }
     swapping.add(localId)
@@ -758,6 +768,8 @@ export function createSessionManager(deps: Deps) {
     // modo novo vai ao banco, para o revive e o terminal subirem nele, e à
     // engrenagem. Roda no handler de stdout da engine: o SQLite não pode lançar daqui.
     session.on('permissionMode', (mode: string) => {
+      // A sessão já filtra; a guarda aqui protege o banco de outra engine que emita o evento.
+      if (!isPermissionMode(mode)) return
       try {
         deps.db.prepare(`UPDATE sessions SET permission_mode=?, updated_at=datetime('now') WHERE local_id=?`).run(mode, localId)
       } catch (err) { console.error('[manager] gravar o modo de permissão falhou', err) }
@@ -1070,6 +1082,8 @@ export function createSessionManager(deps: Deps) {
       if (deps.interceptCommand && typeof text === 'string' && GOAL_COMMAND.test(text.trim())) {
         if (deps.interceptCommand({ projectId: entry.projectId, engine: entry.engine, localId }, text)) return
       }
+      // O /compact não passa pelo sendVia: a guarda da reabertura vem antes dele.
+      notSwapping(localId)
       if (typeof text === 'string' && text.trim() === '/compact') {
         if (!entry.session.compact) throw new UserError('engine_no_compact', 'esta engine não oferece compactação no chat')
         if (!['idle', 'needs_attention'].includes(entry.session.status)) throw new UserError('wait_turn_to_compact', 'aguarde o turno terminar para compactar')
@@ -1308,6 +1322,14 @@ export function createSessionManager(deps: Deps) {
        * Reabrir mata o processo e, com ele, o que roda em background: aí recusa.
        */
       const reopen = !!entry && !!opts.permissionMode && asksPermission(opts.permissionMode) && !!entry.session.spawnedInBypass
+      // Volta da conversa ainda sem o 1º result (ou o init): o banco tem o id de
+      // ANTES da volta, e reabrir por ele desfaria a volta. Só a reabertura
+      // espera; model e effort seguem valendo (o /effort manda o PATCH na hora).
+      if (reopen && (heldEngineId.has(localId) || awaitingInit.has(localId))) throw rewindPendingError()
+      // Lido antes de qualquer escrita: sem o projeto não há reabertura, e o modo
+      // gravado mostraria na engrenagem um modo que o processo não tem.
+      const project = reopen ? deps.db.prepare('SELECT * FROM projects WHERE id=?').get(row.project_id) as any : undefined
+      if (reopen && !project) throw new UserError('session_project_gone', 'projeto da sessão não existe mais')
       if (entry) {
         // Hot-swap de model/permission exige turno parado (control_request no meio
         // do turno não vale). Effort NÃO entra no guard: é no-op no Claude (aplicado
@@ -1347,8 +1369,6 @@ export function createSessionManager(deps: Deps) {
           .run(opts.effort === 'auto' ? null : opts.effort, localId)
       }
       if (reopen && entry) {
-        const project = deps.db.prepare('SELECT * FROM projects WHERE id=?').get(row.project_id) as any
-        if (!project) throw new UserError('session_project_gone', 'projeto da sessão não existe mais')
         // A conversa sai da mesma regra do revive (ramo ainda sem cópia, sessão
         // de "continuar" antes do init, pasta compartilhada, id fantasma), lida
         // DEPOIS do stop: o 'stopped' grava no banco o id que o processo conhecia.
@@ -1378,6 +1398,9 @@ export function createSessionManager(deps: Deps) {
       const row = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
       if (!row) throw new UserError('session_not_found', 'sessão não existe')
       if (row.status === 'in_terminal') throw new UserError('already_in_terminal', 'esta sessão já está aberta no terminal')
+      // No meio da reabertura, o stop abaixo pararia o processo que já está
+      // saindo, e o novo subiria depois, fora do terminal.
+      notSwapping(localId)
       if (!deps.terminalLauncher) throw new Error('terminal launcher não configurado')
 
       const project = deps.db.prepare('SELECT * FROM projects WHERE id=?').get(row.project_id) as any

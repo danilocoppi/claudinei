@@ -6,7 +6,7 @@ import type { PermissionMode } from '../claude/session.js'
 import { createProjectsService, type Project } from '../projects.js'
 import { parseEngines, sortEngines } from '../terminal-engines.js'
 import { getEngine } from '../engine/index.js'
-import { UserError } from '../user-error.js'
+import { UserError, rewindPending } from '../user-error.js'
 import { cutFor, type CutPoint } from './cut.js'
 import { collectHandoff, type Handoff } from './handoff.js'
 import type { ForkSource } from './fork-source.js'
@@ -57,12 +57,8 @@ export const canFork = (u: AuthUser | undefined): boolean => !u || (u.kind === '
 
 const noConversation = () => new UserError('no_conversation', 'Ainda não há conversa para copiar')
 
-/**
- * Volta da conversa pendente ("Editar a partir daqui" antes do primeiro
- * result): o id que o manager mostra ainda é o de antes da volta, e copiá-lo
- * levaria a conversa antiga. O `/side`, o `/fork` e a ⇄ recusam até lá.
- */
-export const rewindPending = () => new UserError('rewind_pending', 'Espere a primeira resposta depois de voltar a conversa')
+/** Mora em user-error.ts, onde o manager também a alcança; o ramo a reexporta. */
+export { rewindPending }
 
 /**
  * "Editar a partir daqui" em curso: o desfazer segura o terminal enquanto

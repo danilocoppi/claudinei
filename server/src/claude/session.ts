@@ -10,10 +10,14 @@ import { PROGRESS_RULE } from '../hermes/instructions.js'
 import { rateLimitWindows } from '../usage.js'
 import { LIMIT_TEXT_RE } from '../limit/texts.js'
 import { withMarker } from '../local-servers/marker.js'
+import { UserError } from '../user-error.js'
 
 export type SessionStatus = 'starting' | 'idle' | 'working' | 'needs_attention' | 'stopped' | 'dead' | 'in_terminal'
 
 export type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'bypassPermissions'
+/** Os modos que o Claudinei aceita: na rota (PATCH/POST) e no modo que a CLI reporta. */
+export const PERMISSION_MODES: ReadonlySet<string> = new Set<PermissionMode>(['default', 'auto', 'acceptEdits', 'plan', 'bypassPermissions'])
+export const isPermissionMode = (v: unknown): v is PermissionMode => typeof v === 'string' && PERMISSION_MODES.has(v)
 
 export interface QuestionOption { label: string; description: string }
 /** Uma pergunta da AskUserQuestion, como a CLI a manda no can_use_tool. */
@@ -573,7 +577,8 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
   answerPermission(requestId: string, decision: PermissionDecision, message?: string): void {
     const p = this.permissions.get(requestId)
     // Já respondido, vencido, cancelado pela CLI ou com a CLI morta: nada a responder.
-    if (!p) throw new Error('pedido de permissão não está pendente')
+    // O código deixa a web calar a linha de erro: o status republicado já tira o cartão.
+    if (!p) throw new UserError('permission_not_pending', 'pedido de permissão não está pendente')
     if (decision === 'deny') {
       const motivo = message?.trim()
       // No plano, negar é "continuar planejando", e o texto do operador é a orientação para o plano.
@@ -882,8 +887,10 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // da sessão (a lateral sobe em plano), e gravá-lo poria 'plan' no terminal.
     if (this.opts.readOnly || !this.launchMode) return
     const mode = (evt.raw as { permissionMode?: unknown } | undefined)?.permissionMode
-    if (typeof mode !== 'string' || !mode || mode === this.opts.permissionMode) return
-    this.opts.permissionMode = mode as PermissionMode
+    // Modo que o Claudinei não conhece (CLI mais nova, ou lixo): não vai ao
+    // banco, ao revive nem à engrenagem.
+    if (!isPermissionMode(mode) || mode === this.opts.permissionMode) return
+    this.opts.permissionMode = mode
     this.emit('permissionMode', mode)
   }
 

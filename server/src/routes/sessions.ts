@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { SessionManager } from '../claude/manager.js'
 import type { Db } from '../db.js'
 import type { Config } from '../config.js'
-import type { PermissionMode } from '../claude/session.js'
+import { PERMISSION_MODES, type PermissionMode } from '../claude/session.js'
 import { createProjectsService } from '../projects.js'
 import { createSettingsService } from '../settings.js'
 import { canAccessProject, requireAdmin, requireProjectAccess } from '../auth/guards.js'
@@ -14,7 +14,6 @@ import { errorBody, fail } from '../user-error.js'
 import { lastEventsOf, readPage, type HistoryResponse } from '../history-page.js'
 import type { Engine } from '../engine/types.js'
 
-const PERMISSION_MODES = new Set(['default', 'auto', 'acceptEdits', 'plan', 'bypassPermissions'])
 // Níveis persistíveis do effort ('auto' limpa; 'ultracode' é por sessão — o front não persiste).
 // Vão ao argv/config da engine no relaunch, então allowlist estrita — mas
 // específica da engine: ultra do Codex não é ultracode do Claude.

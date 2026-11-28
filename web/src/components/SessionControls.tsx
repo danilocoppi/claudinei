@@ -2,7 +2,8 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { SessionInfo } from '../types'
-import { fetchAutoCompact, putAutoCompact, setProjectHeadsUp, setSessionOptions, setTerminalRestart, type PermissionMode } from '../api'
+import { fetchAutoCompact, putAutoCompact, putPermissionTimeout, setProjectHeadsUp, setSessionOptions, setTerminalRestart, type PermissionMode } from '../api'
+import { usePermissionTimeout } from '../usePermissionTimeout'
 import { WsContext } from '../wsContext'
 import { useStore, useEngineFor, useSessionSlashCommands, progressKey } from '../store'
 import { MODE_KEY, MODE_COLOR } from '../permissionLabels'
@@ -89,6 +90,18 @@ export function SessionControls({ session }: { session: SessionInfo }) {
     if (!open || !supportsContext) return
     fetchAutoCompact().then((r) => setAutoCompact(typeof r.pct === 'number' ? r.pct : null)).catch(() => setAutoCompact(null))
   }, [open, supportsContext])
+  // Prazo global das licenças (aviso para todos; campo só para o admin).
+  const [permTimeout, setPermTimeout] = usePermissionTimeout(open)
+  const [timeoutDraft, setTimeoutDraft] = useState<string | null>(null)
+  const timeoutText = timeoutDraft ?? String(permTimeout)
+  const timeoutValid = /^\d+$/.test(timeoutText) && Number(timeoutText) >= 1 && Number(timeoutText) <= 120
+  const savePermTimeout = () => {
+    if (!timeoutValid) return
+    setError(null)
+    void putPermissionTimeout(Number(timeoutText))
+      .then((r) => { setPermTimeout(r.minutes); setTimeoutDraft(null) })
+      .catch((err) => setError((err as Error).message))
+  }
   const compactNow = () => {
     const text = '/compact'
     ws?.send({ type: 'send_message', localId: session.localId, text })
@@ -192,6 +205,18 @@ export function SessionControls({ session }: { session: SessionInfo }) {
                 )}
               </>
             )}
+            {isAdmin && permissions.length > 0 && (
+              <div className="sess-pop__item sess-pop__item--row" title={t('controls.permTimeoutHint')}>
+                <span style={{ flex: 1 }}>{t('controls.permTimeout')}</span>
+                <input className="sess-pop__select" data-testid="permission-timeout-input" type="number" min={1} max={120} step={1}
+                       style={{ width: '4.5em' }} value={timeoutText} aria-label={t('controls.permTimeout')}
+                       onChange={(e) => setTimeoutDraft(e.target.value)}
+                       onKeyDown={(e) => { if (e.key === 'Enter') savePermTimeout() }} />
+                <button type="button" className="sess-pop__select" data-testid="permission-timeout-save"
+                        disabled={!timeoutValid || timeoutDraft === null || Number(timeoutText) === permTimeout}
+                        onClick={savePermTimeout}>{t('controls.permTimeoutSave')}</button>
+              </div>
+            )}
             {(session.engine ?? 'claude') === 'claude' && (
               <label className="sess-pop__item sess-pop__item--row" title={t('controls.headsUpHint')}>
                 <span style={{ flex: 1 }}>{t('controls.headsUp')}</span>
@@ -228,7 +253,7 @@ export function SessionControls({ session }: { session: SessionInfo }) {
                 </span>
               </label>
             )}
-            {permissions.length > 0 && mode !== 'bypassPermissions' && <div className="sess-pop__warn">{t('session.permWarning')}</div>}
+            {permissions.length > 0 && mode !== 'bypassPermissions' && <div className="sess-pop__warn">{t('session.permWarning', { n: permTimeout })}</div>}
             {error && <div className="sess-pop__error">⚠ {error}</div>}
           </div>
         </div>,

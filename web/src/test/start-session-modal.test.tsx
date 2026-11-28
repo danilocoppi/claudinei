@@ -67,12 +67,12 @@ describe('StartSessionModal', () => {
 
   it('trocar o modo de permissão para algo diferente de bypass revela o aviso', () => {
     render(<StartSessionModal project={project} onClose={() => {}} />)
-    expect(screen.queryByText(/negadas automaticamente/)).toBeNull()
+    expect(screen.queryByText(/pede licença aqui no chat/)).toBeNull()
 
     const permSelect = screen.getByLabelText(/Pular permissões/) as HTMLSelectElement
     fireEvent.change(permSelect, { target: { value: 'plan' } })
 
-    expect(screen.getByText(/negadas automaticamente/)).toBeTruthy()
+    expect(screen.getByText(/pede licença aqui no chat/)).toBeTruthy()
   })
 
   it('clicar em "Iniciar sessão" envia as flags default (continue:true, permissionMode:bypassPermissions) e abre a sessão', async () => {
@@ -130,7 +130,7 @@ describe('StartSessionModal', () => {
     expect('model' in parsed).toBe(false)
   })
 
-  it('desmarcar continuar e escolher modo "Manual" envia continueConversation:false e permissionMode:"default"', async () => {
+  it('desmarcar continuar e escolher modo "Perguntar" envia continueConversation:false e permissionMode:"default"', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       okJson({ localId: 'l2', projectId: 1, status: 'starting', engineSessionId: null, updatedAt: 'x' }, 201),
     )
@@ -139,9 +139,10 @@ describe('StartSessionModal', () => {
     fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.change(screen.getByLabelText(/Pular permissões/), { target: { value: 'default' } })
     fireEvent.click(screen.getByText('Iniciar sessão'))
-    await vi.waitFor(() => expect(spy).toHaveBeenCalled())
+    await vi.waitFor(() => expect(spy.mock.calls.some(([u]) => String(u).includes('/sessions'))).toBe(true))
 
-    const opts = spy.mock.calls[0][1] as RequestInit
+    // fora do bypass o modal também consulta o prazo das licenças (GET); o POST é a chamada da sessão
+    const opts = spy.mock.calls.find(([u]) => String(u).includes('/sessions'))![1] as RequestInit
     expect(JSON.parse(opts.body as string)).toEqual({ continueConversation: false, permissionMode: 'default', engine: 'claude' })
   })
 

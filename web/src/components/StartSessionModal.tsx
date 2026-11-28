@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { EngineMeta, Project } from '../types'
+import { usePermissionTimeout } from '../usePermissionTimeout'
 import { startSession, type PermissionMode } from '../api'
 import { useStore } from '../store'
 import { MODE_KEY } from '../permissionLabels'
@@ -80,6 +81,7 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
   const engine = resolveEngine(offered, engineId)
   const models = engine?.models ?? []
   const permissions = engine?.permissions ?? []
+  const [permTimeout] = usePermissionTimeout(permissions.length > 0 && permissionMode !== 'bypassPermissions')
   // Valida o lembrado contra as listas atuais da engine (model removido/lista ainda
   // carregando → Padrão; permission desconhecida → bypass) — nunca submete valor inválido.
   const modelValue = models.includes(model) ? model : ''
@@ -225,7 +227,7 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
           {permissions.length > 0 && permissionMode !== 'bypassPermissions' && (
             <div className="notice-warn">
               <span aria-hidden="true">⚠️</span>
-              <span>{t('session.permWarning')}</span>
+              <span>{t('session.permWarning', { n: permTimeout })}</span>
             </div>
           )}
 

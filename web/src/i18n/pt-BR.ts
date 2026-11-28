@@ -209,7 +209,7 @@ export const ptBR: typeof en = {
     modelSonnet: 'Sonnet', modelHaiku: 'Haiku (mais rápido)',
     continueTitle: 'Continuar conversa', continueDesc: 'Retoma a última conversa desta pasta, se houver uma.',
     skipTitle: 'Pular permissões', skipDesc: 'O Claude executa comandos sem pedir sua confirmação a cada passo.',
-    permWarning: 'Com isto desligado, ações que exigem permissão são negadas automaticamente no chat web. Para aprovar interativamente, use o “Abrir no terminal”.',
+    permWarning: 'Fora do bypass, o agente pede licença aqui no chat; sem resposta em {{n}} min, nega sozinho.',
     start: 'Iniciar sessão',
     noEngineInstalled: 'Nenhum motor desta lista está instalado', noEngineEdit: 'editar',
   },
@@ -339,7 +339,7 @@ export const ptBR: typeof en = {
   },
   notify: { needsAttention: 'terminou e aguarda você', died: 'sessão morreu', question: 'tem uma pergunta para você', permission: 'O agente pede sua licença para continuar' },
   perm: {
-    manual: 'Manual', auto: 'Auto', acceptEdits: 'Aceitar edições', plan: 'Plano', bypass: 'Pular permissões',
+    manual: 'Perguntar', auto: 'Auto', acceptEdits: 'Aceitar edições', plan: 'Plano', bypass: 'Pular permissões',
     // Cartão de licença (PermissionCard).
     title: 'O agente pede licença',
     once: 'Permitir uma vez', session: 'Permitir nesta sessão', always: 'Sempre neste projeto',
@@ -356,6 +356,7 @@ export const ptBR: typeof en = {
     autoResume: 'Retomar trabalho interrompido', autoResumeHint: 'Se o serviço reiniciar no meio de um turno, o agente continua sozinho de onde parou (até 3 vezes seguidas). Desligado, aparece um aviso com o botão Continuar.',
     autoResumeLimit: 'Continuar sozinho quando o limite reabrir', autoResumeLimitHint: 'Quando o Claude bate no limite de uso, o turno continua sozinho 1 minuto depois que a janela reabre (uma tentativa por janela). Desligado, aparece um aviso com as opções.',
     autoCompact: 'Auto-compactar em', autoCompactOff: 'desligado', autoCompactHint: 'ao fim do turno, compacta sessões Claude e Codex acima deste percentual (global). Desligado mantém a compactação nativa de cada agente.',
+    permTimeout: 'Prazo das licenças (min)', permTimeoutSave: 'Salvar', permTimeoutHint: 'Prazo em minutos (1 a 120) para responder a um pedido de licença; depois disso o agente é negado sozinho (global).',
   },
   slash: {
     compact: 'resume o contexto para liberar espaço',
@@ -820,6 +821,7 @@ export const ptBR: typeof en = {
     session_project_gone: 'O terminal desta sessão não existe mais.',
     effort_not_supported: 'O esforço {{effort}} não é suportado por {{model}}.',
     session_busy: 'A sessão está trabalhando; aguarde o turno terminar.',
+    session_has_background: 'pare os processos em segundo plano ou espere que terminem para passar a pedir licença',
     already_in_terminal: 'Esta sessão já está aberta no terminal.',
     project_has_open_sessions: 'Este terminal tem sessões abertas; finalize-as antes de excluir.',
     sessions_not_stopped: 'Não foi possível finalizar todas as sessões; o terminal não foi excluído.',

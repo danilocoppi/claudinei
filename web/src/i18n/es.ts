@@ -209,7 +209,7 @@ export const es: typeof en = {
     modelSonnet: 'Sonnet', modelHaiku: 'Haiku (más rápido)',
     continueTitle: 'Continuar conversación', continueDesc: 'Retoma la última conversación de esta carpeta, si existe.',
     skipTitle: 'Omitir permisos', skipDesc: 'Claude ejecuta comandos sin pedir tu confirmación en cada paso.',
-    permWarning: 'Con esto desactivado, las acciones que requieren permiso se deniegan automáticamente en el chat web. Para aprobar interactivamente, usa “Abrir en la terminal”.',
+    permWarning: 'Fuera del bypass, el agente pide permiso aquí en el chat; sin respuesta en {{n}} min, se deniega solo.',
     start: 'Iniciar sesión',
     noEngineInstalled: 'Ningún motor de esta lista está instalado', noEngineEdit: 'editar',
   },
@@ -338,7 +338,7 @@ export const es: typeof en = {
   },
   notify: { needsAttention: 'terminó y te espera', died: 'la sesión murió', question: 'tiene una pregunta para ti', permission: 'El agente pide tu permiso para continuar' },
   perm: {
-    manual: 'Manual', auto: 'Auto', acceptEdits: 'Aceptar ediciones', plan: 'Plan', bypass: 'Omitir permisos',
+    manual: 'Preguntar', auto: 'Auto', acceptEdits: 'Aceptar ediciones', plan: 'Plan', bypass: 'Omitir permisos',
     // Cartão de licença (PermissionCard).
     title: 'El agente pide permiso',
     once: 'Permitir una vez', session: 'Permitir en esta sesión', always: 'Siempre en este proyecto',
@@ -355,6 +355,7 @@ export const es: typeof en = {
     autoResume: 'Retomar trabajo interrumpido', autoResumeHint: 'Si el servicio se reinicia en medio de un turno, el agente continúa solo donde lo dejó (hasta 3 veces seguidas). Apagado, aparece un aviso con el botón Continuar.',
     autoResumeLimit: 'Continuar solo cuando el límite se reabra', autoResumeLimitHint: 'Cuando Claude alcanza el límite de uso, el turno continúa solo 1 minuto después de que la ventana se reabre (un intento por ventana). Apagado, aparece un aviso con las opciones.',
     autoCompact: 'Auto-compactar al', autoCompactOff: 'apagado', autoCompactHint: 'al terminar el turno, compacta sesiones Claude y Codex por encima de este porcentaje (global). Apagado conserva la compactación nativa de cada agente.',
+    permTimeout: 'Plazo de los permisos (min)', permTimeoutSave: 'Guardar', permTimeoutHint: 'Minutos (1 a 120) para responder a una solicitud de permiso; después se deniega solo (global).',
   },
   slash: {
     compact: 'compacta el contexto para liberar espacio',
@@ -819,6 +820,7 @@ export const es: typeof en = {
     session_project_gone: 'El terminal de esta sesión ya no existe.',
     effort_not_supported: 'El esfuerzo {{effort}} no es compatible con {{model}}.',
     session_busy: 'La sesión está trabajando; espera a que termine el turno.',
+    session_has_background: 'detén los procesos en segundo plano o espera a que terminen para pasar a pedir permiso',
     already_in_terminal: 'Esta sesión ya está abierta en la terminal.',
     project_has_open_sessions: 'Este terminal tiene sesiones abiertas; finalízalas antes de eliminarlo.',
     sessions_not_stopped: 'No se pudieron finalizar todas las sesiones; el terminal no se eliminó.',

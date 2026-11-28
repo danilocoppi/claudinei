@@ -110,6 +110,11 @@ export const fetchAutoCompact = () => req<{ pct: number }>('/api/auto-compact')
 export const putAutoCompact = (pct: number) =>
   req<{ pct: number }>('/api/auto-compact', { method: 'PUT', body: JSON.stringify({ pct }) })
 
+/** Prazo global (min) para responder a um pedido de licença; sem resposta, o agente é negado. PUT é admin-only. */
+export const fetchPermissionTimeout = () => req<{ minutes: number }>('/api/permission-timeout')
+export const putPermissionTimeout = (minutes: number) =>
+  req<{ minutes: number }>('/api/permission-timeout', { method: 'PUT', body: JSON.stringify({ minutes }) })
+
 export const setSessionOptions = (localId: string, opts: { model?: string; permissionMode?: PermissionMode; effort?: string }) =>
   req<SessionInfo>(`/api/sessions/${localId}/options`, { method: 'PATCH', body: JSON.stringify(opts) })
 /** Sessão que impede excluir um terminal — o servidor manda a lista ao recusar (409). */

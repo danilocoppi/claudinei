@@ -207,7 +207,7 @@ export const en = {
     modelSonnet: 'Sonnet', modelHaiku: 'Haiku (fastest)',
     continueTitle: 'Continue conversation', continueDesc: 'Resumes the latest conversation of this folder, if any.',
     skipTitle: 'Skip permissions', skipDesc: 'Claude runs commands without asking for your confirmation at each step.',
-    permWarning: 'With this off, actions that need permission are auto-denied in the web chat. To approve interactively, use “Open in terminal”.',
+    permWarning: 'Outside bypass, the agent asks permission here in the chat; with no answer in {{n}} min, it denies on its own.',
     start: 'Start session',
     noEngineInstalled: 'None of the engines in this list is installed', noEngineEdit: 'edit',
   },
@@ -336,7 +336,7 @@ export const en = {
   },
   notify: { needsAttention: 'finished and awaits you', died: 'session died', question: 'has a question for you', permission: 'The agent needs your permission to continue' },
   perm: {
-    manual: 'Manual', auto: 'Auto', acceptEdits: 'Accept edits', plan: 'Plan', bypass: 'Skip permissions',
+    manual: 'Ask', auto: 'Auto', acceptEdits: 'Accept edits', plan: 'Plan', bypass: 'Skip permissions',
     // Cartão de licença (PermissionCard).
     title: 'The agent asks permission',
     once: 'Allow once', session: 'Allow for this session', always: 'Always in this project',
@@ -353,6 +353,7 @@ export const en = {
     autoResume: 'Resume interrupted work', autoResumeHint: 'If the service restarts in the middle of a turn, the agent continues on its own where it left off (up to 3 times in a row). When off, a notice with a Continue button appears.',
     autoResumeLimit: 'Continue on its own when the limit reopens', autoResumeLimitHint: 'When Claude hits its usage limit, the turn continues on its own 1 minute after the window reopens (one attempt per window). When off, a notice with the options appears.',
     autoCompact: 'Auto-compact at', autoCompactOff: 'off', autoCompactHint: 'after each turn, compacts Claude and Codex sessions above this percentage (global). Off preserves each agent’s native auto-compaction.',
+    permTimeout: 'Permission timeout (min)', permTimeoutSave: 'Save', permTimeoutHint: 'Minutes (1 to 120) to answer a permission request; after that it is denied automatically (global).',
   },
   slash: {
     compact: 'compact the context to free space',
@@ -817,6 +818,7 @@ export const en = {
     session_project_gone: "This session's terminal no longer exists.",
     effort_not_supported: 'Effort {{effort}} is not supported by {{model}}.',
     session_busy: 'The session is working; wait for the turn to finish.',
+    session_has_background: 'stop the background processes or wait for them to finish before switching to asking permission',
     already_in_terminal: 'This session is already open in the terminal.',
     project_has_open_sessions: 'This terminal has open sessions; end them before deleting it.',
     sessions_not_stopped: "Couldn't end all sessions; the terminal was not deleted.",

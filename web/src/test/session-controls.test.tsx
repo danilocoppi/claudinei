@@ -290,3 +290,66 @@ describe('contexto: compactar agora + auto-compact', () => {
     })
   })
 })
+
+describe('licenças: aviso, rótulo e prazo', () => {
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
+  const calls: Array<[string, RequestInit | undefined]> = []
+  beforeEach(() => {
+    calls.length = 0
+    vi.mocked(globalThis.fetch).mockImplementation((async (u: string, init?: RequestInit) => {
+      calls.push([String(u), init])
+      if (String(u).includes('/api/permission-timeout')) return json({ minutes: init?.method === 'PUT' ? JSON.parse(String(init.body)).minutes : 15 })
+      if (String(u).includes('/api/auto-compact')) return json({ pct: 70 })
+      return json({})
+    }) as never)
+  })
+
+  it('fora do bypass, o aviso traz o prazo atual', async () => {
+    render(<SessionControls session={sess({ permissionMode: 'default' })} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    expect(await screen.findByText('Fora do bypass, o agente pede licença aqui no chat; sem resposta em 15 min, nega sozinho.')).toBeTruthy()
+  })
+
+  it('o modo default aparece como Perguntar', () => {
+    render(<SessionControls session={sess()} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    expect(screen.getByText('Perguntar')).toBeTruthy()
+    expect(screen.queryByText('Manual')).toBeNull()
+  })
+
+  it('admin vê o campo do prazo e salvar faz PUT', async () => {
+    useStore.setState({ me: { isAdmin: true } as never })
+    render(<SessionControls session={sess()} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    const input = await screen.findByTestId('permission-timeout-input') as HTMLInputElement
+    expect(screen.getByText('Prazo das licenças (min)')).toBeTruthy()
+    await vi.waitFor(() => expect(input.value).toBe('15'))
+    fireEvent.change(input, { target: { value: '30' } })
+    fireEvent.click(screen.getByTestId('permission-timeout-save'))
+    await vi.waitFor(() => {
+      const put = calls.find(([u, i]) => u.includes('/api/permission-timeout') && i?.method === 'PUT')
+      expect(put).toBeTruthy()
+      expect(JSON.parse(String(put![1]!.body))).toEqual({ minutes: 30 })
+    })
+  })
+
+  it('não admin não vê o campo do prazo', () => {
+    useStore.setState({ me: { isAdmin: false } as never })
+    render(<SessionControls session={sess()} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    expect(screen.queryByTestId('permission-timeout-input')).toBeNull()
+    useStore.setState({ me: null as never })
+  })
+
+  it('troca recusada por processo em segundo plano mostra a mensagem e mantém o modo', async () => {
+    const msg = 'pare os processos em segundo plano ou espere que terminem para passar a pedir licença'
+    vi.mocked(globalThis.fetch).mockImplementation((async (u: string) =>
+      String(u).includes('/options') ? json({ error: msg, code: 'session_has_background' }, 409) : json({ pct: 70, minutes: 15 })) as never)
+    render(<SessionControls session={sess()} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    fireEvent.click(screen.getByText('Perguntar'))
+    expect(await screen.findByText(new RegExp(msg))).toBeTruthy()
+    const active = document.querySelector('.sess-pop__item.active .sess-pill__dot')?.parentElement
+    expect(active?.textContent).toContain('Pular permissões')
+  })
+})

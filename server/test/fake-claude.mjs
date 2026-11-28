@@ -10,6 +10,8 @@
 //                         stdout e o result é processado antes de o interrupt() resolver.
 //   contém "com-bg"    -> como "demorada", mas antes anuncia uma task de background
 //                         em aberto (reproduz o turno interrompido com shell rodando)
+//   contém "bg-livre"  -> anuncia um Bash em background (local_bash, como um servidor
+//                         de dev) e fecha o turno: a sessão fica livre com a task aberta
 //   contém "compact-real" -> replica o stream REAL de uma compactação (capturado da
 //                         CLI): status compacting, compact_boundary com pre/post_tokens,
 //                         o resumo, e um result de usage ZERADO. NÃO use "/compact" para
@@ -504,6 +506,11 @@ rl.on('line', (line) => {
     out({ type: 'user', session_id: sid, message: { role: 'user', content: [{ type: 'text', text: 'resumo da conversa' }], isCompactSummary: true } })
     out({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: sid, num_turns: 0, total_cost_usd: 0,
           usage: { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0 } })
+    return
+  }
+  if (text.includes('bg-livre')) {
+    out({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg-2', task_type: 'local_bash', description: 'npm run dev' }] })
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'servidor no ar', session_id: sid, num_turns: 1, total_cost_usd: 0 })
     return
   }
   if (text.includes('com-bg')) {

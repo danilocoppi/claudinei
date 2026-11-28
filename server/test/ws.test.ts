@@ -210,4 +210,49 @@ describe('websocket hub', () => {
     await waitUntil(() => msgs.some((m) => m.type === 'error' && /pendente/.test(m.message)))
     ws.close()
   })
+
+  /** Sessão fora do bypass com o cartão p-req-1 (Bash) aberto. */
+  const abrirComCartao = async (ws: WebSocket, msgs: any[]): Promise<string> => {
+    await waitUntil(() => msgs.some((m) => m.type === 'sessions_snapshot'))
+    const post = await app.inject({ method: 'POST', url: '/api/projects', payload: { name: 'PP', path: mkdtempSync(join(tmpdir(), 'tm-')) } })
+    const sess = await app.inject({ method: 'POST', url: `/api/projects/${post.json().id}/sessions`, payload: { permissionMode: 'default' } })
+    const { localId } = sess.json()
+    await waitUntil(() => msgs.some((m) => m.type === 'session_status' && m.localId === localId && m.status === 'idle'))
+    ws.send(JSON.stringify({ type: 'send_message', localId, text: 'pede-bash' }))
+    await waitUntil(() => msgs.some((m) => m.type === 'session_status' && m.localId === localId && m.pendingPermissions?.length === 1))
+    return localId
+  }
+
+  it('answer_permission pelo socket libera a ferramenta e o cartão some', async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
+    const msgs: any[] = collect(ws)
+    const localId = await abrirComCartao(ws, msgs)
+    ws.send(JSON.stringify({ type: 'answer_permission', localId, requestId: 'p-req-1', decision: 'deny', message: 'agora não' }))
+    await waitUntil(() => msgs.some((m) => m.type === 'session_event' && m.localId === localId && m.event?.kind === 'result'))
+    const ultimo = msgs.filter((m) => m.type === 'session_status' && m.localId === localId).at(-1)
+    expect(ultimo.pendingPermissions).toBeUndefined()
+    expect(msgs.some((m) => m.type === 'error')).toBe(false)
+    ws.close()
+  })
+
+  it('answer_permission malformado volta como erro e não responde o cartão', async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
+    const msgs: any[] = collect(ws)
+    const localId = await abrirComCartao(ws, msgs)
+    const ruins = [
+      { requestId: 'p-req-1', decision: 'sempre' },
+      { requestId: 'p-req-1' },
+      { requestId: 7, decision: 'once' },
+      { requestId: 'p-req-1', decision: 'deny', message: 42 },
+      { requestId: 'p-req-1', decision: 'deny', message: 'x'.repeat(2001) },
+    ]
+    for (const r of ruins) ws.send(JSON.stringify({ type: 'answer_permission', localId, ...r }))
+    await waitUntil(() => msgs.filter((m) => m.type === 'error').length === ruins.length)
+    expect(msgs.filter((m) => m.type === 'error').every((m) => m.code === 'invalid_permission_answer' && m.localId === localId)).toBe(true)
+    expect(manager.get(localId)?.pendingPermissions).toHaveLength(1)
+    // Pedido que não está pendente: o erro da sessão volta pelo mesmo canal.
+    ws.send(JSON.stringify({ type: 'answer_permission', localId, requestId: 'p-req-x', decision: 'once' }))
+    await waitUntil(() => msgs.some((m) => m.type === 'error' && /não está pendente/.test(m.message)))
+    ws.close()
+  })
 })

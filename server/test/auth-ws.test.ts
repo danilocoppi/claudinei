@@ -227,4 +227,15 @@ describe('comandos do WS respeitam RBAC', () => {
     await expect(err).resolves.toMatchObject({ type: 'error', message: 'forbidden' })
     anaWs.close()
   })
+
+  it('ws answer_permission de usuário sem acesso ao projeto → forbidden', async () => {
+    const start = await app.inject({ method: 'POST', url: `/api/projects/${p2.id}/sessions`, headers: { cookie: await loginCookie('root') }, payload: { permissionMode: 'default' } })
+    const localId = start.json().localId
+    const anaWs = openWs(await loginCookie('ana'))
+    await opened(anaWs); await nextMsg(anaWs)
+    const err = nextMsg(anaWs)
+    anaWs.send(JSON.stringify({ type: 'answer_permission', localId, requestId: 'p-req-1', decision: 'once' }))
+    await expect(err).resolves.toMatchObject({ type: 'error', message: 'forbidden' })
+    anaWs.close()
+  })
 })

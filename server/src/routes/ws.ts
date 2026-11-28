@@ -9,7 +9,7 @@ import { runShell } from '../shell.js'
 import { createProjectsService, type ProjectsService } from '../projects.js'
 import type { Db } from '../db.js'
 import { watchSocketAccess } from '../auth/socket-access.js'
-import { errorBody } from '../user-error.js'
+import { errorBody, UserError } from '../user-error.js'
 
 /** Erro devolvido pelo socket: o texto em `message` e, se for erro da tela, código e parâmetros. */
 const wsError = (err: unknown) => {
@@ -27,6 +27,10 @@ interface Client {
 }
 
 const MAX_BUFFERED_BYTES = 4 * 1024 * 1024
+/** Decisões que um cartão de permissão aceita (PermissionDecision). */
+const PERMISSION_DECISIONS = new Set(['once', 'session', 'always', 'deny'])
+/** Teto do motivo que acompanha a resposta (vai à CLI dentro do deny). */
+const PERMISSION_MESSAGE_MAX = 2000
 
 export function createWsHub() {
   const clients = new Set<Client>()
@@ -151,6 +155,15 @@ export function createWsHub() {
             // seguinte é a confirmação.
             else if (msg.type === 'answer_question') deps.manager.answerQuestion(msg.localId, msg.answers)
             else if (msg.type === 'dismiss_question') deps.manager.dismissQuestion(msg.localId)
+            // Cartão de permissão: a mesma ação de chat. O payload é conferido aqui,
+            // e não só na sessão, porque `decision` e `message` seguem até a CLI.
+            else if (msg.type === 'answer_permission') {
+              const okMessage = msg.message === undefined || (typeof msg.message === 'string' && msg.message.length <= PERMISSION_MESSAGE_MAX)
+              if (typeof msg.requestId !== 'string' || !PERMISSION_DECISIONS.has(msg.decision) || !okMessage) {
+                throw new UserError('invalid_permission_answer', 'resposta de permissão inválida')
+              }
+              deps.manager.answerPermission(msg.localId, msg.requestId, msg.decision, msg.message)
+            }
             // Botão do aviso do plugin "You should know" (heads-up.ts): o plugin
             // redesenha ou tira o cartão, e o heads_up seguinte confirma.
             else if (msg.type === 'heads_up_press') {

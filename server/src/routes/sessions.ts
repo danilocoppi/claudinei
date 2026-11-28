@@ -151,6 +151,20 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     return { pct }
   })
 
+  // Prazo dos cartões de permissão: minutos até o pedido sem resposta ser negado
+  // sozinho. Global da instalação, como o auto-compact; a sessão o lê a cada
+  // pedido novo. PUT é admin-only.
+  app.get('/api/permission-timeout', async () => ({ minutes: settings.getPermissionTimeoutMin() }))
+  app.put('/api/permission-timeout', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
+    const minutes = (req.body as { minutes?: unknown })?.minutes
+    if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > 120) {
+      return reply.code(400).send(fail('permission_timeout_invalid', 'minutes deve ser um inteiro de 1 a 120'))
+    }
+    settings.set('permissionTimeoutMinutes', String(minutes))
+    return { minutes }
+  })
+
   app.post('/api/projects/:id/sessions', async (req, reply) => {
     const project = projects.get(Number((req.params as { id: string }).id))
     if (!project) return reply.code(404).send(fail('project_not_found', 'projeto não existe'))

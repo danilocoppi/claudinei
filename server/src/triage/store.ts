@@ -21,7 +21,7 @@ export interface TriageDto {
 }
 
 /** Por que um terminal assentado ou adiado volta (ver o despertador). */
-export type WakeReason = 'question' | 'failed' | 'dead' | 'interrupted' | 'usage_limit'
+export type WakeReason = 'question' | 'permission' | 'failed' | 'dead' | 'interrupted' | 'usage_limit'
 
 export interface TriagePatch {
   pinned?: boolean

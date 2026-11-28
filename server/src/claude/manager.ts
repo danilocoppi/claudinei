@@ -2,7 +2,7 @@ import type { BackgroundTask } from '../../../shared/background-tasks.js'
 import { randomUUID } from 'node:crypto'
 import type { Db } from '../db.js'
 import type { Project } from '../projects.js'
-import type { SessionStatus, PermissionMode, PendingQuestion } from './session.js'
+import { asksPermission, type SessionStatus, type PermissionMode, type PendingQuestion, type PendingPermission, type PermissionDecision } from './session.js'
 import type { ClaudeEvent } from './events.js'
 import { getEngine, DEFAULT_ENGINE_ID, type EngineId, type EngineSession, type EngineSessionOptions } from '../engine/index.js'
 import { userEchoEvent } from '../engine/echo.js'
@@ -46,6 +46,8 @@ export interface SessionInfo {
   contextWindow?: number
   /** Pergunta (AskUserQuestion) esperando o operador — só sessão VIVA, só memória. Ausente = nenhuma. */
   pendingQuestion?: PendingQuestion
+  /** Pedidos de permissão (cartões) esperando o operador, na ordem de chegada — só sessão VIVA, só memória. Ausente = nenhum (nunca vazio). */
+  pendingPermissions?: PendingPermission[]
   /** Compactação de contexto em curso: epoch ms do início — só sessão VIVA, só memória. Ausente = não está compactando. */
   compactingSince?: number
   /** Aviso do plugin "You should know" desenhado agora (árvore do plugin) — só sessão VIVA do Claude. Ausente = nenhum. */
@@ -105,6 +107,12 @@ interface Deps {
    */
   autoCompactPct?: () => number
   /**
+   * Prazo global (minutos) de um cartão de permissão antes de ser negado sozinho.
+   * Repassado a cada sessão como função: a sessão o lê a cada pedido novo, então
+   * mudar a configuração vale na hora. Ausente = o padrão da sessão (15 min).
+   */
+  permissionTimeoutMin?: () => number
+  /**
    * Chamado a cada evento result de qualquer sessão: o turno terminou de verdade.
    * `isError` = o result veio com erro; `interrupted` = o operador (ou o "enviar
    * agora") interrompeu este turno, pelo interrupt() do manager; `limited` = o
@@ -154,12 +162,13 @@ interface Deps {
    */
   interceptCommand?: (ctx: SlotContext, text: string) => boolean
   /**
-   * O terminal precisa do operador: abriu uma pergunta, o turno falhou ou a
-   * sessão morreu. Liga ao despertador da triagem (assentado e adiado voltam).
+   * O terminal precisa do operador: abriu uma pergunta ou um pedido de
+   * permissão, o turno falhou ou a sessão morreu. Liga ao despertador da triagem
+   * (assentado e adiado voltam).
    * Turno que só terminou, `working`, a interrupção pedida pelo operador e a
    * morte no encerramento NÃO chamam.
    */
-  onNeedsOperator?: (projectId: number, reason: 'question' | 'failed' | 'dead') => void
+  onNeedsOperator?: (projectId: number, reason: 'question' | 'permission' | 'failed' | 'dead') => void
   /** Rastreador de turnos do desfazer: vê cada mensagem, status e evento. O que o onInput lança sobe a quem enviou. */
   turnObserver?: TurnObserver
 }
@@ -344,8 +353,13 @@ export function createSessionManager(deps: Deps) {
     headsUp?: HeadsUpNode | null; headsUpCtl?: ReturnType<typeof createHeadsUp>; setHeadsUp?: (on: boolean) => Promise<void>
   }>()
   // Resolve a sessão pela engine (registry) — ou, em teste, pelo override sessionFactory.
-  const makeSession = (engineId: EngineId, opts: EngineSessionOptions): EngineSession =>
-    deps.sessionFactory ? deps.sessionFactory(opts) : getEngine(engineId).createSession(opts)
+  // O prazo dos cartões entra aqui, uma vez para as três subidas (start, revive e
+  // relaunch), como função: a sessão o lê a cada pedido.
+  const makeSession = (engineId: EngineId, base: EngineSessionOptions): EngineSession => {
+    const min = deps.permissionTimeoutMin
+    const opts = min ? { ...base, permissionTimeoutMs: () => min() * 60_000 } : base
+    return deps.sessionFactory ? deps.sessionFactory(opts) : getEngine(engineId).createSession(opts)
+  }
   /** Todo envio (menos o /compact) passa pelo observador, que pode pôr uma nota na frente; o que ele lança sobe. */
   const sendVia = (entry: { projectId: number; engine: EngineId }, localId: string, text: string, origin: InputOrigin, doSend: (t: string) => void): void =>
     deps.turnObserver ? deps.turnObserver.onInput({ localId, projectId: entry.projectId, engine: entry.engine }, text, origin, doSend) : doSend(text)
@@ -391,6 +405,8 @@ export function createSessionManager(deps: Deps) {
 
   /** Havia pergunta aberta no último status de cada sessão: só a borda ausente→presente acorda. */
   const hadQuestion = new Map<string, boolean>()
+  /** O mesmo para os cartões de permissão: acorda quando a lista deixa de estar vazia. */
+  const hadPermission = new Map<string, boolean>()
   /**
    * Sessões com uma interrupção do operador em curso. O Claude fecha o turno
    * interrompido com um result de erro (`error_during_execution`), que não é
@@ -572,8 +588,8 @@ export function createSessionManager(deps: Deps) {
       try { sendOriginal(text, o) } finally { sendingSince = undefined }
     }
     // Um lugar só monta o session_status do wire(): cada campo novo do SessionInfo
-    // (hoje, pendingQuestion) entra aqui e chega igual nos três momentos em que
-    // ele publica — mudança de status, init e arranque.
+    // (hoje, pendingQuestion e pendingPermissions) entra aqui e chega igual nos
+    // três momentos em que ele publica — mudança de status, init e arranque.
     const statusMsg = (over: { status?: SessionStatus; engineSessionId?: string | null; detail?: string } = {}) => {
       const info = infoOf(localId)
       return {
@@ -587,6 +603,7 @@ export function createSessionManager(deps: Deps) {
         contextTokens: info?.contextTokens,
         contextWindow: info?.contextWindow,
         pendingQuestion: info?.pendingQuestion,
+        pendingPermissions: info?.pendingPermissions,
         compactingSince: info?.compactingSince,
       }
     }
@@ -618,6 +635,11 @@ export function createSessionManager(deps: Deps) {
         try { deps.onNeedsOperator?.(projectId, 'question') } catch {}
       }
       hadQuestion.set(localId, hasQuestion)
+      const hasPermission = (session.pendingPermissions?.length ?? 0) > 0
+      if (hasPermission && !hadPermission.get(localId)) {
+        try { deps.onNeedsOperator?.(projectId, 'permission') } catch {}
+      }
+      hadPermission.set(localId, hasPermission)
       // No encerramento, a sessão que morre foi derrubada pelo próprio Claudinei.
       if (status === 'dead' && !shuttingDown) {
         try { deps.onNeedsOperator?.(projectId, 'dead') } catch {}
@@ -628,6 +650,7 @@ export function createSessionManager(deps: Deps) {
         if (live.get(localId)?.headsUp) deps.broadcast({ type: 'heads_up', localId, projectId, tree: null })
         live.delete(localId)
         hadQuestion.delete(localId)
+        hadPermission.delete(localId)
         interruptedTurn.delete(localId)
         if (relaunchStopping.has(session)) relaunchStopping.set(session, true) // o relaunch decide
         else announceEnd(projectId, engine, localId)
@@ -656,6 +679,15 @@ export function createSessionManager(deps: Deps) {
           available(projectId, localId, engine)
         })
       }
+    })
+    // A CLI trocou de modo sozinha (aprovado o ExitPlanMode, sai do plano): o
+    // modo novo vai ao banco, para o revive e o terminal subirem nele, e à
+    // engrenagem. Roda no handler de stdout da engine: o SQLite não pode lançar daqui.
+    session.on('permissionMode', (mode: string) => {
+      try {
+        deps.db.prepare(`UPDATE sessions SET permission_mode=?, updated_at=datetime('now') WHERE local_id=?`).run(mode, localId)
+      } catch (err) { console.error('[manager] gravar o modo de permissão falhou', err) }
+      deps.broadcast(statusMsg())
     })
     session.on('event', (event) => {
       try { deps.turnObserver?.onEvent({ localId, projectId, engine }, event) } catch (err) { console.error('[manager] onEvent do desfazer falhou', err) }
@@ -828,6 +860,9 @@ export function createSessionManager(deps: Deps) {
     return { target: undefined, anyActive }
   }
 
+  /** Lista vazia vira ausente: o SessionInfo nunca carrega `pendingPermissions: []`. */
+  const nonEmpty = <T>(list: T[] | undefined): T[] | undefined => (list?.length ? list : undefined)
+
   const infoOf = (localId: string): SessionInfo | undefined => {
     const row = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
     if (!row) return undefined
@@ -847,6 +882,7 @@ export function createSessionManager(deps: Deps) {
       contextTokens: liveEntry?.contextTokens,
       contextWindow: liveEntry?.contextWindow,
       pendingQuestion: liveEntry?.session.pendingQuestion,
+      pendingPermissions: nonEmpty(liveEntry?.session.pendingPermissions),
       compactingSince: liveEntry?.session.compactingSince,
       headsUp: liveEntry?.headsUp ?? undefined,
     }
@@ -882,7 +918,8 @@ export function createSessionManager(deps: Deps) {
        )`,
   ).run(keep)
 
-  return {
+  // Com nome: a troca de modo (setSessionOptions) reabre a sessão pelo relaunch.
+  const api = {
     start(project: Project, opts?: { continueLatest?: boolean; permissionMode?: PermissionMode; model?: string; engine?: string; effort?: string; forkSource?: ForkSource }): SessionInfo {
       const engine = (opts?.engine ?? DEFAULT_ENGINE_ID) as EngineId
       for (const [id, entry] of live) {
@@ -1081,6 +1118,14 @@ export function createSessionManager(deps: Deps) {
       session.dismissQuestion()
     },
 
+    /** Responde um cartão de permissão da sessão — só Claude, e só fora do bypass. */
+    answerPermission(localId: string, requestId: string, decision: PermissionDecision, message?: string): void {
+      const session = live.get(localId)?.session
+      if (!session) throw new UserError('session_not_active', `sessão ${localId} não está ativa`)
+      if (!session.answerPermission) throw new UserError('engine_no_permissions', 'esta engine não pede permissão por ferramenta')
+      session.answerPermission(requestId, decision, message)
+    },
+
     async stopBackgroundTask(localId: string, taskId: string): Promise<void> {
       const session = live.get(localId)?.session as { stopTask?: (id: string) => Promise<void> } | undefined
       await session?.stopTask?.(taskId)
@@ -1215,6 +1260,13 @@ export function createSessionManager(deps: Deps) {
         }
       }
       const entry = live.get(localId)
+      /**
+       * Sair do bypass para um modo que pede licença não vale no processo vivo:
+       * a CLI que subiu com `--dangerously-skip-permissions` nunca pergunta. A
+       * sessão reabre na mesma conversa (relaunch com --resume), já no modo novo.
+       * Reabrir mata o processo e, com ele, o que roda em background: aí recusa.
+       */
+      const reopen = !!entry && !!opts.permissionMode && asksPermission(opts.permissionMode) && !!entry.session.spawnedInBypass
       if (entry) {
         // Hot-swap de model/permission exige turno parado (control_request no meio
         // do turno não vale). Effort NÃO entra no guard: é no-op no Claude (aplicado
@@ -1225,12 +1277,19 @@ export function createSessionManager(deps: Deps) {
         if ((opts.model !== undefined || opts.permissionMode) && entry.session.status === 'working') {
           throw new UserError('session_busy', 'sessão está trabalhando; aguarde o turno terminar')
         }
-        // model !== undefined inclui '' (voltar ao Padrão): as engines turn-based
-        // tratam '' como "sem -m no próximo turno"; no Claude o protocolo não tem
-        // reset, então o setModel('') é no-op no processo vivo (vale no relaunch).
-        if (opts.model !== undefined) await entry.session.setModel(opts.model)
-        if (opts.permissionMode) await entry.session.setPermissionMode(opts.permissionMode)
-        if (opts.effort !== undefined) await entry.session.setEffort(opts.effort === 'auto' ? '' : opts.effort)
+        if (reopen && (entry.session.backgroundTasks?.length ?? 0) > 0) {
+          throw new UserError('session_has_background', 'pare os processos em segundo plano ou espere que terminem para passar a pedir licença')
+        }
+        // Na reabertura, nada vai ao processo que está saindo: o relaunch lê
+        // modelo, modo e effort do banco, gravados logo abaixo.
+        if (!reopen) {
+          // model !== undefined inclui '' (voltar ao Padrão): as engines turn-based
+          // tratam '' como "sem -m no próximo turno"; no Claude o protocolo não tem
+          // reset, então o setModel('') é no-op no processo vivo (vale no relaunch).
+          if (opts.model !== undefined) await entry.session.setModel(opts.model)
+          if (opts.permissionMode) await entry.session.setPermissionMode(opts.permissionMode)
+          if (opts.effort !== undefined) await entry.session.setEffort(opts.effort === 'auto' ? '' : opts.effort)
+        }
       }
       // '' = limpar (Padrão): COALESCE não distingue "limpar" de "não tocar",
       // então o model tem update próprio com NULLIF.
@@ -1246,8 +1305,15 @@ export function createSessionManager(deps: Deps) {
         deps.db.prepare(`UPDATE sessions SET effort = ?, updated_at = datetime('now') WHERE local_id = ?`)
           .run(opts.effort === 'auto' ? null : opts.effort, localId)
       }
+      if (reopen && entry) {
+        // O id que a UI conhece: o do processo ou, antes do init (a CLI retomando
+        // só o emite com a 1ª mensagem), o do banco. Só `session.sessionId` abriria
+        // uma conversa em branco no terminal que acabou de ser retomado.
+        await api.relaunch(localId, { resumeSessionId: effectiveEngineSessionId(localId, entry.session), holdEngineId: true })
+      }
       const info = infoOf(localId)!
-      // pendingQuestion (e os outros campos só-memória abaixo) precisam vir aqui:
+      // pendingQuestion, pendingPermissions e os outros campos só-memória abaixo
+      // precisam vir aqui:
       // o guard de `working` acima não cobre effort, então este broadcast é
       // alcançável com uma AskUserQuestion pendente (operador troca o effort
       // enquanto uma pergunta está aberta) — e o store não tem fallback: campo
@@ -1257,7 +1323,7 @@ export function createSessionManager(deps: Deps) {
         type: 'session_status', localId, projectId: row.project_id, engine: info.engine, status: info.status,
         engineSessionId: info.engineSessionId, model: info.model, permissionMode: info.permissionMode, effort: info.effort,
         backgroundTasks: info.backgroundTasks, authExpired: info.authExpired, contextTokens: info.contextTokens, contextWindow: info.contextWindow,
-        pendingQuestion: info.pendingQuestion, compactingSince: info.compactingSince,
+        pendingQuestion: info.pendingQuestion, pendingPermissions: info.pendingPermissions, compactingSince: info.compactingSince,
       })
       return info
     },
@@ -1535,6 +1601,7 @@ export function createSessionManager(deps: Deps) {
       return target.engine
     },
   }
+  return api
 }
 
 export type SessionManager = ReturnType<typeof createSessionManager>

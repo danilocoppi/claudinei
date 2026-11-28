@@ -1,5 +1,8 @@
 import type { Db } from './db.js'
 
+/** Prazo padrão (minutos) de um cartão de permissão antes de ser negado sozinho. */
+export const DEFAULT_PERMISSION_TIMEOUT_MIN = 15
+
 /** Key-value simples persistido no SQLite (settings global do app). */
 export function createSettingsService(db: Db) {
   return {
@@ -18,6 +21,11 @@ export function createSettingsService(db: Db) {
     },
     setSlashCommands(cmds: string[]): void {
       this.set('slash_commands', JSON.stringify(cmds))
+    },
+    /** Prazo global dos cartões de permissão, em minutos (chave `permissionTimeoutMinutes`). Ausente ou torto → o padrão. */
+    getPermissionTimeoutMin(): number {
+      const n = Number(this.get('permissionTimeoutMinutes'))
+      return Number.isInteger(n) && n > 0 ? n : DEFAULT_PERMISSION_TIMEOUT_MIN
     },
   }
 }

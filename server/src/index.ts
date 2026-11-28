@@ -238,6 +238,7 @@ if (process.argv.includes('--hermes')) {
     keepSessionsPerProject: config.keepSessionsPerProject,
     onSlashCommands: (cmds) => settings.setSlashCommands(cmds),
     autoCompactPct: () => Number(settings.get('autoCompactPct') || 0),
+    permissionTimeoutMin: () => settings.getPermissionTimeoutMin(),
     // Sem a sessão (ou antes de o árbitro existir), direto às tarefas, como sempre.
     onSessionAvailable: (projectId, ctx) => both('sessão livre', () => {
       if (ctx && nextSend) nextSend.onSessionAvailable({ projectId, engine: ctx.engine, localId: ctx.localId })

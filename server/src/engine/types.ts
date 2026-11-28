@@ -1,7 +1,7 @@
 import type { BackgroundTask } from '../../../shared/background-tasks.js'
 import type { EventEmitter } from 'node:events'
 import type { ClaudeEvent } from '../claude/events.js'
-import type { SessionStatus, HermesOptions, PendingQuestion } from '../claude/session.js'
+import type { SessionStatus, HermesOptions, PendingQuestion, PendingPermission, PermissionDecision } from '../claude/session.js'
 import type { ModelCatalog } from '../../../shared/engine-options.js'
 import type { HistoryPage, HistoryPageOptions } from '../history-page.js'
 
@@ -51,6 +51,8 @@ export interface EngineSessionOptions {
    */
   terminalMarker?: string
   extraArgs?: string[] // Acrescentados ao argv montado (só o Claude; o desfazer volta a conversa com eles).
+  /** Só o Claude: prazo (ms) de um cartão de permissão, lido a cada pedido novo. */
+  permissionTimeoutMs?: () => number
 }
 
 /** Uma sessão viva. EventEmitter: o manager assina 'status' e 'event' e chama start(). */
@@ -85,6 +87,15 @@ export interface EngineSession extends EventEmitter {
   /** Responde a pergunta pendente (`answers` chaveado pelo texto da pergunta) / nega para responder em prosa. */
   answerQuestion?(answers: Record<string, string>): void
   dismissQuestion?(): void
+  /**
+   * Pedidos de permissão (cartões) esperando o operador numa sessão fora do
+   * bypass — só o Claude Code. Estado do processo vivo, publicado no SessionInfo.
+   */
+  readonly pendingPermissions?: PendingPermission[]
+  /** O processo subiu em bypass: passar a pedir licença exige reabrir a sessão (só Claude). */
+  readonly spawnedInBypass?: boolean
+  /** Responde um cartão de permissão pelo `requestId`. */
+  answerPermission?(requestId: string, decision: PermissionDecision, message?: string): void
   start(): void
   /**
    * `echoToClients`: emite também um evento `user` com o mesmo texto, para a UI

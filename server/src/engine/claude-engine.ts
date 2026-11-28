@@ -50,6 +50,7 @@ export const claudeEngine: Engine = {
       ephemeral: opts.ephemeral,
       extraArgs: opts.extraArgs,
       terminalMarker: opts.terminalMarker,
+      permissionTimeoutMs: opts.permissionTimeoutMs,
     })
   },
 

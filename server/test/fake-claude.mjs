@@ -47,6 +47,7 @@
 //   contém "pede-e-fecha"   -> Bash (p-req-5) seguido NA HORA de um result: o pedido
 //                         sobrevive ao turno (como o de um subagente em background).
 //   contém "cancela:<id>"   -> a CLI desiste do pedido <id> (control_cancel_request).
+//   contém "muda-modo:<m>"  -> system/status com permissionMode <m> e result (a CLI trocando de modo sozinha).
 //   interrupt com cartões   -> o host nega cada um com "O operador parou o turno." ANTES
 //                         do interrupt; o fake só anota esses denies e, no interrupt,
 //                         manda o control_cancel_request de cada um DEPOIS do deny
@@ -389,6 +390,12 @@ rl.on('line', (line) => {
   }
   const text = msg?.message?.content?.[0]?.text ?? ''
   if (text.includes('crash')) process.exit(1)
+  const mudaModo = text.match(/muda-modo:(\S+)/)
+  if (mudaModo) {
+    out({ type: 'system', subtype: 'status', status: null, permissionMode: mudaModo[1], session_id: sid })
+    out({ type: 'result', subtype: 'success', is_error: false, result: `eco: ${text}`, session_id: sid, num_turns: 1, total_cost_usd: 0, usage: turnUsage() })
+    return
+  }
   const cancela = text.match(/cancela:(\S+)/)
   if (cancela) {
     cartoes.delete(cancela[1]); fechados.add(cancela[1])

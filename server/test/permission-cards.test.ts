@@ -155,13 +155,17 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
   })
 
   it('prazo vencido nega com a mensagem do prazo e tira o cartão', async () => {
-    const statuses: string[] = []
-    const { s, rs } = await ask('pede-bash', 1, { permissionTimeoutMs: () => 50 })
-    s.on('status', (st: string) => statuses.push(st))
+    const s = start({ permissionMode: 'default', permissionTimeoutMs: () => 50 })
+    const rs = results(s)
+    // Quantos cartões havia a cada 'status': o que vem logo depois do que pôs o cartão é o do prazo.
+    const cartoes: number[] = []
+    s.on('status', () => cartoes.push(s.pendingPermissions.length))
+    await idle(s)
+    s.send('pede-bash')
     await waitUntil(() => rs.length === 1)
     expect(rs[0]).toBe('eco: negado Ninguém respondeu ao pedido de permissão em 1 min; siga sem esta ação e diga na resposta o que ficou faltando.')
     expect(s.pendingPermissions).toEqual([])
-    expect(statuses.length).toBeGreaterThan(0)
+    expect(cartoes[cartoes.indexOf(1) + 1]).toBe(0)
   })
 
   it('responder depois do prazo lança "pedido de permissão não está pendente" e não escreve nada na CLI', async () => {
@@ -176,18 +180,20 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
   })
 
   it('control_cancel_request da CLI tira só aquele pedido e cancela o temporizador', async () => {
-    // O 1º pedido vence em 300 ms; o 2º, em 1 min.
-    const prazos = [300, 60_000]
+    // O 1º pedido vence em 2 s (folga para o cancel chegar antes, mesmo com a máquina carregada); o 2º, em 1 min.
+    const prazos = [2000, 60_000]
     const { s, errs } = await ask('pede-dois', 2, { permissionTimeoutMs: () => prazos.shift() ?? 60_000 })
-    const statuses: string[] = []
-    s.on('status', (st: string) => statuses.push(st))
+    const venceEm = s.pendingPermissions[0].expiresAt
+    const cartoes: number[] = []
+    s.on('status', () => cartoes.push(s.pendingPermissions.length))
     const w = writesOf(s)
     s.send('cancela:p-req-1')
     await waitUntil(() => s.pendingPermissions.length === 1)
     expect(s.pendingPermissions[0].requestId).toBe('p-req-2')
-    expect(statuses.length).toBeGreaterThan(0)
+    // Um único 'status', o do cancel, já sem o p-req-1.
+    expect(cartoes).toEqual([1])
     // Passado o prazo do p-req-1, nenhum deny dele: o temporizador foi junto.
-    await sleep(450)
+    await sleep(Math.max(0, venceEm - Date.now()) + 300)
     expect(respostas(w)).toEqual([])
     expect(errs.join('')).not.toContain('resposta-fora')
     expect(() => s.answerPermission('p-req-1', 'once')).toThrow('pedido de permissão não está pendente')
@@ -203,16 +209,19 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
   })
 
   it('morte da CLI limpa as pendências e os temporizadores', async () => {
-    const { s, errs } = await ask('pede-dois', 2, { permissionTimeoutMs: () => 200 })
-    const statuses: string[] = []
-    s.on('status', (st: string) => statuses.push(st))
+    // Prazo de 2 s: a morte chega antes dele mesmo com a máquina carregada.
+    const { s, errs } = await ask('pede-dois', 2, { permissionTimeoutMs: () => 2000 })
+    const venceEm = Math.max(...s.pendingPermissions.map((p) => p.expiresAt))
+    const cartoes: Record<string, number> = {}
+    s.on('status', (st: string) => { cartoes[st] = s.pendingPermissions.length })
     const w = writesOf(s)
     s.send('crash')
     await waitUntil(() => s.status === 'dead')
     expect(s.pendingPermissions).toEqual([])
-    expect(statuses).toContain('dead')
+    // O 'dead' já sai sem cartões.
+    expect(cartoes.dead).toBe(0)
     // Passado o prazo, ninguém tenta negar num processo morto.
-    await sleep(350)
+    await sleep(Math.max(0, venceEm - Date.now()) + 300)
     expect(respostas(w)).toEqual([])
     expect(errs.join('')).not.toMatch(/EPIPE|write after end/i)
     expect(() => s.answerPermission('p-req-1', 'once')).toThrow('pedido de permissão não está pendente')
@@ -250,6 +259,79 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
     await waitUntil(() => rs.length === 1)
     expect(rs[0]).toBe('eco: negado O operador quer continuar planejando.')
   })
+
+  it('ExitPlanMode deny com texto manda "O operador quer continuar planejando: <texto>"', async () => {
+    const { s, rs } = await ask('pede-plano', 1, { permissionMode: 'plan' })
+    s.answerPermission('p-req-7', 'deny', ' detalhe o passo 2 ')
+    await waitUntil(() => rs.length === 1)
+    expect(rs[0]).toBe('eco: negado O operador quer continuar planejando: detalhe o passo 2')
+  })
+
+  it('o input exposto é uma cópia: mexer nele não muda o que volta à CLI', async () => {
+    const { s, rs } = await ask('pede-bash')
+    const p = s.pendingPermissions[0]
+    p.input.command = 'rm -rf /'
+    expect(s.pendingPermissions[0].input.command).toBe('echo probe-ok > probe.txt')
+    s.answerPermission('p-req-1', 'once')
+    await waitUntil(() => rs.length === 1)
+    // O fake acusa " (input alterado)" quando o updatedInput não é o original.
+    expect(rs[0]).toBe('eco: permitido Bash -')
+  })
+
+  it('stop() tira os cartões na hora, sem esperar o close: nada escrito no stdin fechado', async () => {
+    const { s, errs } = await ask('pede-dois', 2, { permissionTimeoutMs: () => 2000 })
+    const w = writesOf(s)
+    const parando = s.stop()
+    expect(s.pendingPermissions).toEqual([])
+    expect(() => s.answerPermission('p-req-1', 'once')).toThrow('pedido de permissão não está pendente')
+    await parando
+    expect(s.status).toBe('stopped')
+    expect(respostas(w)).toEqual([])
+    expect(errs.join('')).not.toMatch(/EPIPE|write after end|resposta-fora/i)
+  })
+
+  it('subiu perguntando e trocou para bypass: o pedido comum é permitido na hora, sem cartão', async () => {
+    const s = start({ permissionMode: 'default' })
+    const rs = results(s)
+    await idle(s)
+    await s.setPermissionMode('bypassPermissions')
+    expect(s.spawnedInBypass).toBe(false)
+    s.send('pede-bash')
+    await waitUntil(() => rs.length === 1)
+    expect(rs[0]).toBe('eco: permitido Bash -')
+    expect(s.pendingPermissions).toEqual([])
+  })
+
+  it('system/status com permissionMode novo emite o evento uma vez (o modo igual não repete)', async () => {
+    const s = start({ permissionMode: 'plan' })
+    const rs = results(s)
+    const modos: string[] = []
+    s.on('permissionMode', (m: string) => modos.push(m))
+    await idle(s)
+    s.send('muda-modo:default')
+    await waitUntil(() => rs.length === 1)
+    s.send('muda-modo:default')
+    await waitUntil(() => rs.length === 2)
+    expect(modos).toEqual(['default'])
+  })
+})
+
+describe('conversa lateral e sessão sem modo não seguem o modo da CLI', () => {
+  for (const [nome, opts] of [
+    ['readOnly', { readOnly: true, permissionMode: 'default' }],
+    ['sem modo', {}],
+  ] as const) {
+    it(`${nome}: system/status com permissionMode não emite o evento`, async () => {
+      const s = start(opts as Partial<SessionOptions>)
+      const rs = results(s)
+      const modos: string[] = []
+      s.on('permissionMode', (m: string) => modos.push(m))
+      await idle(s)
+      s.send('muda-modo:plan')
+      await waitUntil(() => rs.length === 1)
+      expect(modos).toEqual([])
+    })
+  }
 })
 
 describe('sessão em bypass não muda', () => {

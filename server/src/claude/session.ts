@@ -215,7 +215,8 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
 
   /** Cartões abertos, do mais antigo para o mais novo. Cópia nova a cada leitura. */
   get pendingPermissions(): PendingPermission[] {
-    return [...this.permissions.values()].map((p) => ({ ...p.info, rules: p.info.rules.map((r) => ({ ...r })) }))
+    // O input é o mesmo que volta à CLI no updatedInput: quem lê não pode alterá-lo.
+    return [...this.permissions.values()].map((p) => ({ ...p.info, input: structuredClone(p.info.input), rules: p.info.rules.map((r) => ({ ...r })) }))
   }
 
   /**
@@ -575,9 +576,10 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     if (!p) throw new Error('pedido de permissão não está pendente')
     if (decision === 'deny') {
       const motivo = message?.trim()
-      const texto = motivo
-        ? `O operador negou esta ação: ${motivo}`
-        : p.info.toolName === 'ExitPlanMode' ? 'O operador quer continuar planejando.' : 'O operador negou esta ação.'
+      // No plano, negar é "continuar planejando", e o texto do operador é a orientação para o plano.
+      const texto = p.info.toolName === 'ExitPlanMode'
+        ? (motivo ? `O operador quer continuar planejando: ${motivo}` : 'O operador quer continuar planejando.')
+        : (motivo ? `O operador negou esta ação: ${motivo}` : 'O operador negou esta ação.')
       this.settlePermission(requestId, { behavior: 'deny', message: texto })
       return
     }
@@ -759,6 +761,10 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     this.bgMeta.clear()
     if (!this.proc || this.status === 'stopped' || this.status === 'dead') return
     this.stopping = true
+    // Os cartões saem já, não no close: entre o end() e o close, um prazo que
+    // vencesse (ou uma resposta tardia) escreveria num stdin já fechado.
+    for (const p of this.permissions.values()) clearTimeout(p.timer)
+    this.permissions.clear()
     this.proc.stdin.end()
     await new Promise<void>((resolve) => {
       const proc = this.proc!
@@ -872,6 +878,9 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
    */
   private trackPermissionMode(evt: ClaudeEvent): void {
     if (evt.kind !== 'system' || evt.subtype !== 'status') return
+    // Conversa lateral (readOnly) ou sessão sem modo: o modo da CLI ali não é o
+    // da sessão (a lateral sobe em plano), e gravá-lo poria 'plan' no terminal.
+    if (this.opts.readOnly || !this.launchMode) return
     const mode = (evt.raw as { permissionMode?: unknown } | undefined)?.permissionMode
     if (typeof mode !== 'string' || !mode || mode === this.opts.permissionMode) return
     this.opts.permissionMode = mode as PermissionMode

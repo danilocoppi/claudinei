@@ -494,6 +494,75 @@ export function createSessionManager(deps: Deps) {
     return own
   }
 
+  /**
+   * Como subir de novo um terminal a partir da linha do banco: a conversa a
+   * retomar, ou a intenção que ele tinha sem ela. É o que o revive faz, e a
+   * reabertura da troca de modo (setSessionOptions) usa o mesmo, para as duas
+   * nunca escolherem conversas diferentes.
+   */
+  const resumeOptionsOf = (localId: string, row: any, projectPath: string, engine: EngineId): EngineSessionOptions => {
+    // Fantasma (transcript sumiu) é descartado aqui também: sem isto, reviver o
+    // chat caía no mesmo "No conversation found" do terminal.
+    // Ramo antes do primeiro turno gravar a cópia: copia de novo da origem.
+    const forkSource = parseForkSource(row.fork_source)
+    let reviveResume = forkSource ? null : resolveResume(engine, projectPath, localId, row.claude_session_id ?? null)
+    // Sem conversa própria para retomar (--resume), preserva a intenção
+    // original: sessão nascida com --continue revive continuando a última
+    // conversa da pasta — não uma conversa nova em branco.
+    let reviveContinue: boolean | undefined = forkSource ? false : reviveResume ? undefined : row.continue_latest !== 0
+    if (!forkSource && !reviveResume && isSharedPath(deps.db, row.project_id)) {
+      // Em pasta compartilhada, "a última da pasta" é uma resposta errada:
+      // tenta o thread deste projeto e, sem ele, abre conversa nova.
+      reviveResume = ownResume(row.project_id, engine, projectPath) ?? null
+      reviveContinue = false
+    }
+    return {
+      projectPath,
+      resumeSessionId: reviveResume ?? undefined,
+      continueLatest: reviveContinue,
+      permissionMode: (row.permission_mode ?? 'bypassPermissions') as PermissionMode,
+      model: row.model ?? undefined,
+      effort: row.effort ?? undefined,
+      hermes: deps.hermes ? { ...deps.hermes, projectId: row.project_id, engine } : undefined,
+      terminalMarker: terminalMarker(row.project_id, engine),
+      ...(forkSource ? forkPlanOf(forkSource, projectPath) : {}),
+    }
+  }
+
+  /**
+   * Terminais trocando de processo agora (relaunch, ou a reabertura da troca de
+   * modo). Enquanto o processo antigo para (até 10 s antes do SIGKILL), ele
+   * continua em `live`, parado e com cara de livre: uma 2ª troca nesse meio
+   * tempo subiria um 2º processo, e o 1º ficaria órfão, fora do `live` e do
+   * stopAll. A 2ª é recusada.
+   */
+  const swapping = new Set<string>()
+  /**
+   * Para o processo vivo do terminal (se houver) e chama `launch` para subir o
+   * novo. O stop não anuncia o fim (veja relaunchStopping). Se o stop ou a
+   * subida falhar depois de o fim ter sido engolido, o terminal ficou sem
+   * processo: aí é um encerramento de verdade e anuncia.
+   */
+  const swapProcess = async (localId: string, projectId: number, launch: () => void): Promise<void> => {
+    if (swapping.has(localId)) throw new UserError('session_busy', 'a sessão está sendo reaberta; aguarde')
+    const cur = live.get(localId)
+    if (!cur) { launch(); return }
+    swapping.add(localId)
+    relaunchStopping.set(cur.session, false)
+    let ok = false
+    try {
+      await cur.session.stop()
+      live.delete(localId)
+      launch()
+      ok = true
+    } finally {
+      const swallowed = relaunchStopping.get(cur.session)
+      relaunchStopping.delete(cur.session)
+      swapping.delete(localId)
+      if (!ok && swallowed) announceEnd(projectId, cur.engine, localId)
+    }
+  }
+
   const persist = (localId: string, status: SessionStatus, engineSessionId: string | null) => {
     if (heldEngineId.has(localId)) engineSessionId = null // o COALESCE mantém o antigo
     deps.db.prepare(
@@ -648,7 +717,8 @@ export function createSessionManager(deps: Deps) {
       if (status === 'dead' || status === 'stopped') {
         // O processo saiu: o aviso que estava na tela some com ele.
         if (live.get(localId)?.headsUp) deps.broadcast({ type: 'heads_up', localId, projectId, tree: null })
-        live.delete(localId)
+        // Só a própria entrada: um processo que já foi trocado não tira o novo do mapa.
+        if (live.get(localId)?.session === session) live.delete(localId)
         hadQuestion.delete(localId)
         hadPermission.delete(localId)
         interruptedTurn.delete(localId)
@@ -918,8 +988,7 @@ export function createSessionManager(deps: Deps) {
        )`,
   ).run(keep)
 
-  // Com nome: a troca de modo (setSessionOptions) reabre a sessão pelo relaunch.
-  const api = {
+  return {
     start(project: Project, opts?: { continueLatest?: boolean; permissionMode?: PermissionMode; model?: string; engine?: string; effort?: string; forkSource?: ForkSource }): SessionInfo {
       const engine = (opts?.engine ?? DEFAULT_ENGINE_ID) as EngineId
       for (const [id, entry] of live) {
@@ -1146,32 +1215,7 @@ export function createSessionManager(deps: Deps) {
       }
       const project = deps.db.prepare('SELECT * FROM projects WHERE id=?').get(row.project_id) as any
       if (!project) throw new UserError('session_project_gone', 'projeto da sessão não existe mais')
-      // Fantasma (transcript sumiu) é descartado aqui também: sem isto, reviver o
-      // chat caía no mesmo "No conversation found" do terminal.
-      // Ramo antes do primeiro turno gravar a cópia: copia de novo da origem.
-      const forkSource = parseForkSource(row.fork_source)
-      let reviveResume = forkSource ? null : resolveResume(engine, project.path, localId, row.claude_session_id ?? null)
-      // Sem conversa própria para retomar (--resume), preserva a intenção
-      // original: sessão nascida com --continue revive continuando a última
-      // conversa da pasta — não uma conversa nova em branco.
-      let reviveContinue: boolean | undefined = forkSource ? false : reviveResume ? undefined : row.continue_latest !== 0
-      if (!forkSource && !reviveResume && isSharedPath(deps.db, row.project_id)) {
-        // Em pasta compartilhada, "a última da pasta" é uma resposta errada:
-        // tenta o thread deste projeto e, sem ele, abre conversa nova.
-        reviveResume = ownResume(row.project_id, engine, project.path) ?? null
-        reviveContinue = false
-      }
-      wire(localId, row.project_id, engine, makeSession(engine, {
-        projectPath: project.path,
-        resumeSessionId: reviveResume ?? undefined,
-        continueLatest: reviveContinue,
-        permissionMode: (row.permission_mode ?? 'bypassPermissions') as PermissionMode,
-        model: row.model ?? undefined,
-        effort: row.effort ?? undefined,
-        hermes: deps.hermes ? { ...deps.hermes, projectId: row.project_id, engine } : undefined,
-        terminalMarker: terminalMarker(row.project_id, engine),
-        ...(forkSource ? forkPlanOf(forkSource, project.path) : {}),
-      }))
+      wire(localId, row.project_id, engine, makeSession(engine, resumeOptionsOf(localId, row, project.path, engine)))
       return infoOf(localId)!
     },
 
@@ -1208,7 +1252,6 @@ export function createSessionManager(deps: Deps) {
       // O id vai como argv: mesma defesa do resolveResume.
       if (opts.resumeSessionId && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts.resumeSessionId)) throw new Error('id de sessão inválido')
       const engine = (row.engine ?? DEFAULT_ENGINE_ID) as EngineId
-      const cur = live.get(localId)
       const launch = () => wire(localId, row.project_id, engine, makeSession(engine, {
         projectPath: project.path,
         resumeSessionId: opts.resumeSessionId ?? undefined,
@@ -1220,31 +1263,16 @@ export function createSessionManager(deps: Deps) {
         terminalMarker: terminalMarker(row.project_id, engine),
         extraArgs: opts.extraArgs,
       }), { holdEngineId: opts.holdEngineId, awaitInit: opts.awaitInit })
-      if (!cur) {
-        launch()
-        return infoOf(localId)!
-      }
-      // O stop do relaunch não anuncia o fim (veja relaunchStopping). Se o stop ou
-      // a subida da sessão nova falhar depois de o fim ter sido engolido, o
-      // terminal ficou sem processo: aí é um encerramento de verdade e anuncia.
-      relaunchStopping.set(cur.session, false)
-      let ok = false
-      try {
-        await cur.session.stop()
-        live.delete(localId)
-        launch()
-        ok = true
-      } finally {
-        const swallowed = relaunchStopping.get(cur.session)
-        relaunchStopping.delete(cur.session)
-        if (!ok && swallowed) announceEnd(row.project_id, cur.engine, localId)
-      }
+      await swapProcess(localId, row.project_id, launch)
       return infoOf(localId)!
     },
 
     async setSessionOptions(localId: string, opts: { model?: string; permissionMode?: PermissionMode; effort?: string }): Promise<SessionInfo> {
       const row = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
       if (!row) throw new UserError('session_not_found', `sessão ${localId} não existe`)
+      // Antes de qualquer escrita: uma troca no meio da reabertura iria a um
+      // processo que está saindo, e uma 2ª reabertura deixaria um órfão.
+      if (swapping.has(localId)) throw new UserError('session_busy', 'a sessão está sendo reaberta; aguarde')
       const catalog = getEngine(row.engine ?? DEFAULT_ENGINE_ID).capabilities()
       const selectedModel = (opts.model ?? row.model) || catalog.defaultModel || ''
       const modelOptions = catalog.modelOptions?.[selectedModel]
@@ -1306,10 +1334,15 @@ export function createSessionManager(deps: Deps) {
           .run(opts.effort === 'auto' ? null : opts.effort, localId)
       }
       if (reopen && entry) {
-        // O id que a UI conhece: o do processo ou, antes do init (a CLI retomando
-        // só o emite com a 1ª mensagem), o do banco. Só `session.sessionId` abriria
-        // uma conversa em branco no terminal que acabou de ser retomado.
-        await api.relaunch(localId, { resumeSessionId: effectiveEngineSessionId(localId, entry.session), holdEngineId: true })
+        const project = deps.db.prepare('SELECT * FROM projects WHERE id=?').get(row.project_id) as any
+        if (!project) throw new UserError('session_project_gone', 'projeto da sessão não existe mais')
+        // A conversa sai da mesma regra do revive (ramo ainda sem cópia, sessão
+        // de "continuar" antes do init, pasta compartilhada, id fantasma), lida
+        // DEPOIS do stop: o 'stopped' grava no banco o id que o processo conhecia.
+        await swapProcess(localId, row.project_id, () => {
+          const fresh = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
+          wire(localId, fresh.project_id, entry.engine, makeSession(entry.engine, resumeOptionsOf(localId, fresh, project.path, entry.engine)))
+        })
       }
       const info = infoOf(localId)!
       // pendingQuestion, pendingPermissions e os outros campos só-memória abaixo
@@ -1601,7 +1634,6 @@ export function createSessionManager(deps: Deps) {
       return target.engine
     },
   }
-  return api
 }
 
 export type SessionManager = ReturnType<typeof createSessionManager>

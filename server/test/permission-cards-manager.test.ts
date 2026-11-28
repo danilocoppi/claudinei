@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +11,8 @@ import { buildApp } from '../src/app.js'
 import { loadConfig } from '../src/config.js'
 import { createAuthService } from '../src/auth/index.js'
 import { COOKIE_NAME } from '../src/auth/plugin.js'
+import { encodeCwd } from '../src/history.js'
+import type { ForkSource } from '../src/branch/fork-source.js'
 import '../src/engine/index.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
@@ -42,7 +44,20 @@ const fakeFactory = (opts: SessionOptions) => {
 const novoManager = (extra: Partial<Parameters<typeof createSessionManager>[0]> = {}) =>
   createSessionManager({ db, sessionFactory: fakeFactory as never, broadcast: (m) => msgs.push(m), onNeedsOperator, ...extra })
 
+// O revive e a reabertura conferem que a conversa existe no disco antes do
+// --resume: cada teste tem o próprio CLAUDE_CONFIG_DIR, vazio até o `transcript`.
+let cfgDir: string
+let prevCfg: string | undefined
+const transcript = (id: string) => {
+  const dir = join(cfgDir, 'projects', encodeCwd(project.path))
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, `${id}.jsonl`), '{"type":"user"}\n')
+}
+
 beforeEach(() => {
+  prevCfg = process.env.CLAUDE_CONFIG_DIR
+  cfgDir = mkdtempSync(join(tmpdir(), 'pcm-cfg-'))
+  process.env.CLAUDE_CONFIG_DIR = cfgDir
   db = openDb(':memory:')
   project = createProjectsService(db).create({ name: 'P1', path: mkdtempSync(join(tmpdir(), 'pcm-')) })
   msgs = []
@@ -52,7 +67,11 @@ beforeEach(() => {
   mgr = novoManager()
 })
 
-afterEach(async () => { await mgr.stopAll() })
+afterEach(async () => {
+  await mgr.stopAll()
+  if (prevCfg === undefined) delete process.env.CLAUDE_CONFIG_DIR
+  else process.env.CLAUDE_CONFIG_DIR = prevCfg
+})
 
 const statusesOf = (localId: string) => msgs.filter((m) => m.type === 'session_status' && m.localId === localId)
 const startIdle = async (permissionMode: 'default' | 'bypassPermissions' | 'plan' = 'default') => {
@@ -107,6 +126,7 @@ describe('cartões de permissão no manager', () => {
     const localId = await startIdle('bypassPermissions')
     const engineSessionId = mgr.get(localId)!.engineSessionId
     expect(engineSessionId).toBeTruthy()
+    transcript(engineSessionId!)
     const info = await mgr.setSessionOptions(localId, { permissionMode: 'default' })
     expect(info.permissionMode).toBe('default')
     expect(criadas).toHaveLength(2)
@@ -124,10 +144,61 @@ describe('cartões de permissão no manager', () => {
     const { localId } = mgr.start(project, { permissionMode: 'bypassPermissions' })
     await waitUntil(() => criadas.length === 1 && (criadas[0].session as any).proc)
     db.prepare('UPDATE sessions SET claude_session_id=? WHERE local_id=?').run('conv-antiga', localId)
+    transcript('conv-antiga')
     expect(criadas[0].session.sessionId).toBeUndefined()
     await mgr.setSessionOptions(localId, { permissionMode: 'default' })
     expect(criadas).toHaveLength(2)
     expect(criadas[1].opts).toMatchObject({ permissionMode: 'default', resumeSessionId: 'conv-antiga' })
+  })
+
+  it('sessão de "continuar" antes do init reabre continuando, não em branco', async () => {
+    fakeExtra = ['--init-tardio']
+    const { localId } = mgr.start(project, { permissionMode: 'bypassPermissions', continueLatest: true })
+    await waitUntil(() => criadas.length === 1 && (criadas[0].session as any).proc)
+    await mgr.setSessionOptions(localId, { permissionMode: 'default' })
+    expect(criadas).toHaveLength(2)
+    expect(criadas[1].opts).toMatchObject({ permissionMode: 'default', continueLatest: true })
+    expect(criadas[1].opts.resumeSessionId).toBeUndefined()
+  })
+
+  it('ramo antes do 1º turno reabre copiando de novo da origem, sem --resume do id que ainda não existe', async () => {
+    const SRC: ForkSource = {
+      engine: 'claude', sourceId: '11111111-1111-4111-8111-111111111111', cut: 'aaaaaaaa-0000-4000-8000-000000000003',
+      cutAt: '2026-11-20T10:00:00.000Z', previewBefore: 1234, sessionId: '22222222-2222-4222-8222-222222222222',
+    }
+    const { localId } = mgr.start(project, { permissionMode: 'bypassPermissions', forkSource: SRC })
+    await waitUntil(() => mgr.get(localId)?.status === 'idle')
+    await mgr.setSessionOptions(localId, { permissionMode: 'default' })
+    expect(criadas).toHaveLength(2)
+    expect(criadas[1].opts).toMatchObject({
+      permissionMode: 'default', sessionId: SRC.sessionId, forkFrom: { sourceId: SRC.sourceId, cut: SRC.cut },
+    })
+    expect(criadas[1].opts.resumeSessionId).toBeUndefined()
+    expect(criadas[1].opts.continueLatest).toBeFalsy()
+  })
+
+  it('duas trocas de modo ao mesmo tempo: a 2ª é recusada e não sobra processo órfão', async () => {
+    const localId = await startIdle('bypassPermissions')
+    transcript(mgr.get(localId)!.engineSessionId!)
+    // Sem await: a 2ª chega enquanto o processo antigo ainda está parando.
+    const a = mgr.setSessionOptions(localId, { permissionMode: 'default' })
+    const b = mgr.setSessionOptions(localId, { permissionMode: 'acceptEdits' })
+    await expect(b).rejects.toMatchObject({ code: 'session_busy' })
+    await a
+    expect(criadas).toHaveLength(2)
+    expect(mgr.get(localId)?.permissionMode).toBe('default')
+    expect(mgr.liveSession(localId)).toBe(criadas[1].session)
+    // Nenhum processo fora do mapa: o stopAll alcança todos.
+    await mgr.stopAll()
+    expect(criadas.every((c) => c.session.status === 'stopped')).toBe(true)
+  })
+
+  it('relaunch no meio de uma reabertura também é recusado', async () => {
+    const localId = await startIdle('bypassPermissions')
+    const a = mgr.setSessionOptions(localId, { permissionMode: 'default' })
+    await expect(mgr.relaunch(localId, { resumeSessionId: null })).rejects.toMatchObject({ code: 'session_busy' })
+    await a
+    expect(criadas).toHaveLength(2)
   })
 
   it('trocar de bypass para "default" com tarefa em segundo plano é recusado (session_has_background) e não reabre', async () => {

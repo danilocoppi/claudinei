@@ -351,6 +351,8 @@ export function createSessionManager(deps: Deps) {
     turnStartedAt?: number
     /** Avisos do plugin You should know (só Claude): o cartão de agora e o controlador da superfície. */
     headsUp?: HeadsUpNode | null; headsUpCtl?: ReturnType<typeof createHeadsUp>; setHeadsUp?: (on: boolean) => Promise<void>
+    /** Publica o session_status de agora, sem passar pelo handler de 'status' (nada vai ao banco nem à triagem). */
+    publishStatus?: () => void
   }>()
   // Resolve a sessão pela engine (registry) — ou, em teste, pelo override sessionFactory.
   // O prazo dos cartões entra aqui, uma vez para as três subidas (start, revive e
@@ -676,6 +678,8 @@ export function createSessionManager(deps: Deps) {
         compactingSince: info?.compactingSince,
       }
     }
+    const wired = live.get(localId)
+    if (wired) wired.publishStatus = () => deps.broadcast(statusMsg())
     session.on('status', (status: SessionStatus) => {
       const entryT = live.get(localId)
       if (entryT?.session === session) {
@@ -1189,10 +1193,19 @@ export function createSessionManager(deps: Deps) {
 
     /** Responde um cartão de permissão da sessão — só Claude, e só fora do bypass. */
     answerPermission(localId: string, requestId: string, decision: PermissionDecision, message?: string): void {
-      const session = live.get(localId)?.session
+      const entry = live.get(localId)
+      const session = entry?.session
       if (!session) throw new UserError('session_not_active', `sessão ${localId} não está ativa`)
       if (!session.answerPermission) throw new UserError('engine_no_permissions', 'esta engine não pede permissão por ferramenta')
-      session.answerPermission(requestId, decision, message)
+      try {
+        session.answerPermission(requestId, decision, message)
+      } catch (err) {
+        // Pedido que já não está pendente (respondido em outra aba, vencido,
+        // cancelado): o status de agora vai junto do erro, e é ele que tira o
+        // cartão velho da tela. Sem isso, o cartão ficava até o próximo status.
+        entry.publishStatus?.()
+        throw err
+      }
     },
 
     async stopBackgroundTask(localId: string, taskId: string): Promise<void> {

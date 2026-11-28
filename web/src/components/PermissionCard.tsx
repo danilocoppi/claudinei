@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WsContext } from '../wsContext'
+import { useStore } from '../store'
 import { DiffView } from './DiffView'
 import { AssistantMarkdown } from './MessageBlock'
 import type { PendingPermission, PermissionDecision, PermissionRule } from '../types'
@@ -9,6 +10,8 @@ import type { PendingPermission, PermissionDecision, PermissionRule } from '../t
 const MESSAGE_MAX = 2000
 /** A contagem é em minutos: redesenhar a cada 30 s basta, e nada roda por quadro. */
 const TICK_MS = 30_000
+/** Sem status nem erro depois do clique, os botões destravam (o mesmo prazo do QuestionPanel). */
+const UNLOCK_MS = 5000
 
 /** Ferramentas com corpo próprio ganham o nome em cima; nas outras ele já está no <summary>. */
 const LABELED = new Set(['Bash', 'Edit', 'MultiEdit', 'Write', 'WebFetch', 'WebSearch'])
@@ -93,13 +96,20 @@ function ToolBody({ pending, localId }: { pending: PendingPermission; localId: s
  * ExitPlanMode os botões viram "Aprovar o plano" e "Continuar planejando".
  *
  * Depois do clique os botões travam: quem tira o cartão é o session_status
- * seguinte, sem a pendência. A contagem até a negação automática anda a cada
- * 30 s, nunca por quadro.
+ * seguinte, sem a pendência. Destravam se vier um erro deste terminal (resposta
+ * recusada ou perdida na reconexão) ou se nada voltar em 5 s, como no
+ * QuestionPanel: a pendência pode seguir aberta, e o cartão não pode ficar mudo
+ * até o prazo. A contagem até a negação automática anda a cada 30 s, nunca por
+ * quadro.
  */
 export function PermissionCard({ localId, pending, now = Date.now }: { localId: string; pending: PendingPermission; now?: () => number }) {
   const { t } = useTranslation()
   const ws = useContext(WsContext)
-  const [busy, setBusy] = useState(false)
+  // Só o número de erros deste chat (seletor estreito: um inteiro). O clique
+  // guarda o número da hora; um erro novo muda o número, e o cartão destrava.
+  const errors = useStore((s) => s.sendErrors[localId] ?? 0)
+  const [sentWith, setSentWith] = useState<number | null>(null)
+  const busy = sentWith === errors
   const [denying, setDenying] = useState(false)
   const [reason, setReason] = useState('')
   // Só força o redesenho: o tempo restante sai de `now()` na hora de desenhar.
@@ -109,6 +119,11 @@ export function PermissionCard({ localId, pending, now = Date.now }: { localId: 
     const timer = setInterval(() => setTick((n) => n + 1), TICK_MS)
     return () => clearInterval(timer)
   }, [])
+  useEffect(() => {
+    if (!busy) return
+    const timer = setTimeout(() => setSentWith(null), UNLOCK_MS)
+    return () => clearTimeout(timer)
+  }, [busy])
 
   const isPlan = pending.toolName === 'ExitPlanMode'
   const hasRules = !isPlan && pending.rules.length > 0
@@ -118,7 +133,7 @@ export function PermissionCard({ localId, pending, now = Date.now }: { localId: 
 
   const answer = (decision: PermissionDecision, message?: string) => {
     if (busy) return
-    setBusy(true)
+    setSentWith(errors)
     ws?.send({ type: 'answer_permission', localId, requestId: pending.requestId, decision, ...(message ? { message } : {}) })
   }
   const confirmDeny = () => answer('deny', reason.trim().slice(0, MESSAGE_MAX))

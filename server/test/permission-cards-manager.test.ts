@@ -243,6 +243,20 @@ describe('cartões de permissão no manager', () => {
     expect(() => mgr.answerPermission(localId, 'p-req-1', 'once')).toThrow(expect.objectContaining({ code: 'engine_no_permissions' }))
   })
 
+  // O front tira o cartão velho pelo status: sem republicar, um pedido já
+  // respondido em outra aba (ou vencido) ficava na tela até o próximo status.
+  it('answerPermission de pedido que não está pendente: erro, e o status atual é republicado', async () => {
+    const localId = await startIdle()
+    mgr.send(localId, 'pede-bash')
+    await waitUntil(() => mgr.get(localId)?.pendingPermissions?.length === 1)
+    mgr.answerPermission(localId, 'p-req-1', 'once')
+    await waitUntil(() => statusesOf(localId).at(-1)?.status === 'needs_attention')
+    const antes = statusesOf(localId).length
+    expect(() => mgr.answerPermission(localId, 'p-req-1', 'once')).toThrow(/não está pendente/)
+    expect(statusesOf(localId)).toHaveLength(antes + 1)
+    expect(statusesOf(localId).at(-1)).toMatchObject({ status: 'needs_attention', pendingPermissions: undefined })
+  })
+
   it('answerPermission em sessão parada → session_not_active', () => {
     expect(() => mgr.answerPermission('nao-existe', 'p-req-1', 'once')).toThrow(expect.objectContaining({ code: 'session_not_active' }))
   })

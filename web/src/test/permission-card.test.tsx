@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, cleanup, screen, fireEvent, act } from '@testing-library/react'
 import { PermissionCard } from '../components/PermissionCard'
 import { WsContext } from '../wsContext'
+import { useStore } from '../store'
 import type { PendingPermission } from '../types'
 
 const T0 = 1_700_000_000_000
@@ -152,6 +153,35 @@ describe('PermissionCard — as decisões', () => {
     for (const b of screen.getAllByRole('button')) expect((b as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(botao(/permitir nesta sessão/i))
     expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  // Resposta que não chegou (socket caído, fila vencida, erro do servidor): o
+  // pedido segue pendente, então o cartão não pode ficar travado até o prazo.
+  it('um erro do servidor neste terminal destrava os botões', () => {
+    const { send } = mount(pedido())
+    fireEvent.click(botao(/permitir uma vez/i))
+    expect(botao(/permitir uma vez/i).disabled).toBe(true)
+    act(() => { useStore.getState().applyWsMessage({ type: 'error', localId: 's1', message: 'pedido de permissão não está pendente' }) })
+    expect(botao(/permitir uma vez/i).disabled).toBe(false)
+    fireEvent.click(botao(/permitir uma vez/i))
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it('erro de outro terminal não destrava', () => {
+    mount(pedido())
+    fireEvent.click(botao(/permitir uma vez/i))
+    act(() => { useStore.getState().applyWsMessage({ type: 'error', localId: 'outro', message: 'x' }) })
+    expect(botao(/permitir uma vez/i).disabled).toBe(true)
+  })
+
+  it('sem resposta em 5 s, os botões destravam para tentar de novo', () => {
+    vi.useFakeTimers()
+    mount(pedido())
+    fireEvent.click(botao(/permitir uma vez/i))
+    act(() => { vi.advanceTimersByTime(4_999) })
+    expect(botao(/permitir uma vez/i).disabled).toBe(true)
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(botao(/permitir uma vez/i).disabled).toBe(false)
   })
 })
 

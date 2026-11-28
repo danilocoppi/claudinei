@@ -48,7 +48,7 @@
 
 ---
 
-### Tarefa 1: subida por modo (argv do Claude e do terminal PTY)
+### Task 1: subida por modo (argv do Claude e do terminal PTY)
 
 **Arquivos:**
 - Modificar: `server/src/claude/session.ts` (`buildClaudeArgs`, a chamada em `start()` e a aplicação do modo no `init`, por volta da linha 298)
@@ -123,7 +123,7 @@ Esperado: PASS e o tsc sem erros.
 
 ---
 
-### Tarefa 2: pendências de permissão na sessão
+### Task 2: pendências de permissão na sessão
 
 **Arquivos:**
 - Modificar: `server/src/claude/session.ts` (tipos, `handleControlRequest`, `control_cancel_request`, `close`, `interrupt`, rastreio do `system/status`)
@@ -233,7 +233,7 @@ Esperado: PASS.
 
 ---
 
-### Tarefa 3: manager, WebSocket, troca de modo e prazo global
+### Task 3: manager, WebSocket, troca de modo e prazo global
 
 **Arquivos:**
 - Modificar: `server/src/engine/types.ts` (`EngineSession`, `EngineSessionOptions`)
@@ -291,7 +291,7 @@ Esperado: a suíte inteira passa. Os testes de tempo (`history-search`, `hermes-
 
 ---
 
-### Tarefa 4: web — estado, "esperando você" e notificação
+### Task 4: web — estado, "esperando você" e notificação
 
 **Arquivos:**
 - Modificar: `web/src/types.ts` (`PendingPermission`, `PermissionRule`, `PermissionDecision` e `SessionInfo.pendingPermissions?`)
@@ -328,7 +328,7 @@ Esperado: PASS.
 
 ---
 
-### Tarefa 5: web — o `PermissionCard`
+### Task 5: web — o `PermissionCard`
 
 **Arquivos:**
 - Criar: `web/src/components/PermissionCard.tsx`
@@ -384,7 +384,7 @@ Esperado: PASS.
 
 ---
 
-### Tarefa 6: web — engrenagem (aviso, rótulo e prazo)
+### Task 6: web — engrenagem (aviso, rótulo e prazo)
 
 **Arquivos:**
 - Modificar: `web/src/components/SessionControls.tsx` (o aviso `permWarning`, o rótulo do modo `default`, o campo do prazo para o admin junto do auto-compact, e o erro `session_has_background` legível)
@@ -416,7 +416,7 @@ Esperado: PASS e o build ok.
 
 ---
 
-### Tarefa 7: verificação de ponta a ponta e entrega
+### Task 7: verificação de ponta a ponta e entrega
 
 - [ ] **Passo 1:** rodar as duas suítes inteiras, `cd server && npx vitest run` e `cd web && npx vitest run`, mais o `tsc` dos dois. Esperado: tudo verde, exceto os testes de tempo sob carga já conhecidos, confirmados verdes isolados.
 - [ ] **Passo 2:** repetir a sonda da CLI real, numa pasta temporária, passando pelo `buildClaudeArgs` de verdade:

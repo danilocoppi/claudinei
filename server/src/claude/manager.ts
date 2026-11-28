@@ -1303,6 +1303,7 @@ export function createSessionManager(deps: Deps) {
       const { file, args, env } = getEngine(engineId).terminalCommand({
         resumeSessionId: resumeId,
         projectPath: project.path,
+        permissionMode: row.permission_mode,
       })
 
       const entry = live.get(localId)

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { ClaudeSession, type PermissionMode } from '../claude/session.js'
+import { ClaudeSession, asksPermission, type PermissionMode } from '../claude/session.js'
 import { latestTranscriptId, readTranscript, readTranscriptPage, transcriptExists, transcriptPath } from '../history.js'
 import type { HistoryPage, HistoryPageOptions } from '../history-page.js'
 import type { Engine, EngineSession, EngineSessionOptions, EngineCapabilities, AgentEvent } from './types.js'
@@ -73,13 +73,15 @@ export const claudeEngine: Engine = {
     return transcriptPath(claudeConfigDir(), projectPath, id)
   },
 
-  terminalCommand(opts: { resumeSessionId?: string | null; projectPath: string; bin?: string }) {
+  terminalCommand(opts: { resumeSessionId?: string | null; projectPath: string; bin?: string; permissionMode?: string | null }) {
+    // Mesmo critério do chat: fora do bypass abre no modo da sessão (sem hermes no PTY).
+    const mode = asksPermission(opts.permissionMode)
+      ? ['--permission-mode', opts.permissionMode as string]
+      : ['--dangerously-skip-permissions']
     return {
       file: opts.bin ?? process.env.CLAUDINEI_CLAUDE_BIN ?? 'claude',
       // Com conversa → retoma; sem conversa → sessão nova (fresh).
-      args: opts.resumeSessionId
-        ? ['--resume', opts.resumeSessionId, '--dangerously-skip-permissions']
-        : ['--dangerously-skip-permissions'],
+      args: opts.resumeSessionId ? ['--resume', opts.resumeSessionId, ...mode] : mode,
     }
   },
 

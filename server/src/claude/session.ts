@@ -63,7 +63,7 @@ export interface SessionOptions {
   model?: string
   /** Nível de effort persistido (--effort low|medium|high|xhigh|max). Ausente → padrão (auto). */
   effort?: string
-  /** Modo de permissão desejado; aplicado por control_request pós-init se ≠ bypassPermissions. Default bypass. */
+  /** Modo de permissão desejado; fora do bypass vai no argv do launch (o override de testes o aplica por control_request pós-init). Default bypass. */
   permissionMode?: PermissionMode
   /** Timeout (ms) para o control_response. Default 10000. */
   controlTimeoutMs?: number
@@ -79,8 +79,14 @@ export interface SessionOptions {
   ephemeral?: boolean
 }
 
+/** True quando o modo faz a CLI perguntar antes de agir: existe e não é bypassPermissions. */
+export function asksPermission(mode?: PermissionMode | string | null): boolean {
+  return !!mode && mode !== 'bypassPermissions'
+}
+
 /** Monta a lista de args do `claude` a partir das opções de sessão. Pura e exportada para testes. */
 export function buildClaudeArgs(opts: {
+  permissionMode?: PermissionMode
   continueLatest?: boolean
   resumeSessionId?: string
   hermes?: HermesOptions
@@ -93,15 +99,21 @@ export function buildClaudeArgs(opts: {
     '--output-format', 'stream-json',
     '--verbose',
     '--include-partial-messages',
-    '--dangerously-skip-permissions',
+    // Em bypass, a CLI não pede nada. Fora dele sobe com o modo no argv e
+    // --allow-dangerously-skip-permissions (sem a flag de bypass): assim os
+    // pedidos de permissão (Bash e afins) chegam ao host pelo prompt stdio.
+    ...(asksPermission(opts.permissionMode)
+      ? ['--allow-dangerously-skip-permissions', '--permission-mode', opts.permissionMode as string]
+      : ['--dangerously-skip-permissions']),
     // Sem isto a AskUserQuestion NEM EXISTE para o modelo (medido: fora da lista
     // de tools do init). Com isto, cada pergunta chega como control_request
-    // can_use_tool no stdout e a CLI espera o control_response no stdin. Não
-    // afeta mais nada: em bypass (e mesmo com set_permission_mode default
-    // pós-init) Bash e afins seguem sem pedir permissão — só chega ao host o
-    // que tem requires_user_interaction.
+    // can_use_tool no stdout e a CLI espera o control_response no stdin. Em
+    // bypass só chega ao host o que tem requires_user_interaction; fora dele,
+    // também os pedidos de permissão das ferramentas.
     '--permission-prompt-tool', 'stdio',
   ]
+  // Fora do bypass o hermes não pode cair no prompt de permissão.
+  if (asksPermission(opts.permissionMode) && opts.hermes) args.push('--allowedTools', 'mcp__hermes')
   if (opts.resumeSessionId) args.push('--resume', opts.resumeSessionId)
   else if (opts.continueLatest) args.push('--continue')
   if (opts.model) args.push('--model', opts.model)
@@ -207,6 +219,8 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
       args = this.opts.extraArgsOverride
     } else {
       args = buildClaudeArgs({
+        // Conversa lateral (readOnly) já ganha o próprio --permission-mode plan.
+        permissionMode: this.opts.readOnly ? undefined : this.opts.permissionMode,
         continueLatest: this.opts.continueLatest,
         resumeSessionId: this.opts.resumeSessionId,
         hermes: this.opts.hermes,
@@ -296,8 +310,9 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
       this.sessionId = evt.sessionId
       if (this.status === 'starting') this.setStatus('idle')
       const desired = this.opts.permissionMode
-      if (desired && desired !== 'bypassPermissions') {
-        void this.setPermissionMode(desired).catch((err) => {
+      // Com o modo no argv (launch real) a chamada seria redundante.
+      if (asksPermission(desired) && this.opts.extraArgsOverride) {
+        void this.setPermissionMode(desired as string).catch((err) => {
           this.emit('stderr', `[claudinei] falha ao aplicar modo de permissão "${desired}" no init: ${(err as Error).message} — a sessão pode estar em bypassPermissions\n`)
         })
       }

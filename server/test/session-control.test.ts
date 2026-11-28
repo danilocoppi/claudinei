@@ -20,11 +20,33 @@ let live: ClaudeSession[] = []
 afterEach(async () => { for (const s of live) await s.stop(); live = [] })
 const start = (opts = {}) => { const s = mk(opts); live.push(s); s.start(); return s }
 
+const HERMES = { command: 'node', args: ['h.js'], apiUrl: 'http://x', projectId: 1 }
+
 describe('buildClaudeArgs', () => {
-  it('sempre usa --dangerously-skip-permissions e nunca --permission-mode', () => {
-    const args = buildClaudeArgs({})
-    expect(args).toContain('--dangerously-skip-permissions')
-    expect(args).not.toContain('--permission-mode')
+  it('em bypass (ou sem modo) sobe com --dangerously-skip-permissions e sem --permission-mode', () => {
+    for (const permissionMode of [undefined, 'bypassPermissions'] as const) {
+      const a = buildClaudeArgs({ permissionMode })
+      expect(a).toContain('--dangerously-skip-permissions')
+      expect(a).not.toContain('--permission-mode')
+      expect(a).not.toContain('--allow-dangerously-skip-permissions')
+    }
+  })
+
+  it('fora do bypass sobe perguntando: --allow-dangerously-skip-permissions + --permission-mode <modo>', () => {
+    const a = buildClaudeArgs({ permissionMode: 'default' })
+    expect(a).not.toContain('--dangerously-skip-permissions')
+    expect(a).toContain('--allow-dangerously-skip-permissions')
+    expect(a[a.indexOf('--permission-mode') + 1]).toBe('default')
+    expect(a).toContain('--permission-prompt-tool')
+  })
+
+  it('fora do bypass, com hermes, libera as ferramentas do hermes', () => {
+    const a = buildClaudeArgs({ permissionMode: 'acceptEdits', hermes: HERMES })
+    expect(a[a.indexOf('--allowedTools') + 1]).toBe('mcp__hermes')
+  })
+
+  it('em bypass não passa --allowedTools', () => {
+    expect(buildClaudeArgs({ permissionMode: 'bypassPermissions', hermes: HERMES })).not.toContain('--allowedTools')
   })
 
   it('liga o prompt de permissão via stdio — sem ele a AskUserQuestion nem existe para o modelo', () => {

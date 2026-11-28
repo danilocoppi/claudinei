@@ -172,8 +172,9 @@ export interface Engine {
    * Comando do terminal interativo. resumeSessionId ausente/null → sessão NOVA (fresh), sem retomar.
    * `env` (opcional) é MESCLADO ao ambiente do PTY — o Kimi precisa disso para abrir
    * no mesmo data root (KIMI_CODE_HOME) das sessões do chat.
+   * `permissionMode`: modo da sessão; só o Claude o usa, os outros motores o ignoram.
    */
-  terminalCommand(opts: { resumeSessionId?: string | null; projectPath: string; bin?: string }): { file: string; args: string[]; env?: Record<string, string> }
+  terminalCommand(opts: { resumeSessionId?: string | null; projectPath: string; bin?: string; permissionMode?: string | null }): { file: string; args: string[]; env?: Record<string, string> }
   capabilities(): EngineCapabilities
   /** Atualiza metadados sem abrir conversa (ex.: model/list do Codex). */
   refreshCapabilities?(): Promise<void>

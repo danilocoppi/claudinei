@@ -5,7 +5,7 @@ import { renderComJanela as render } from './viewport'
 import { ChatView } from '../components/ChatView'
 import { WsContext } from '../wsContext'
 import { useStore } from '../store'
-import type { EngineMeta, SessionInfo, ClaudeEvent } from '../types'
+import type { EngineMeta, SessionInfo, ClaudeEvent, PendingPermission } from '../types'
 
 const sess = (localId: string, overrides: Partial<SessionInfo> = {}): SessionInfo =>
   ({ localId, projectId: 1, status: 'needs_attention', engineSessionId: 'c', updatedAt: 'x', engine: 'claude', ...overrides })
@@ -431,6 +431,31 @@ it('sem pergunta pendente não há painel, e o placeholder de working continua o
   render(<WsContext.Provider value={{ send: vi.fn() }}><ChatView /></WsContext.Provider>)
   expect(screen.queryByTestId('question-panel')).toBeNull()
   expect(screen.getByPlaceholderText(/processando/i)).toBeTruthy()
+  spy.mockRestore()
+})
+
+const PERM = (requestId: string, createdAt: number, command: string): PendingPermission => ({
+  requestId, toolUseId: `toolu_${requestId}`, toolName: 'Bash', input: { command }, rules: [],
+  createdAt, expiresAt: createdAt + 15 * 60_000,
+})
+
+it('licenças pendentes: os cartões se empilham do mais antigo ao mais novo, e o placeholder muda', async () => {
+  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => Promise.resolve(vazio(url)))
+  // O mais novo chega primeiro na lista: a ordem na tela é a do createdAt.
+  const pendingPermissions = [PERM('novo', Date.now(), 'echo segundo'), PERM('velho', Date.now() - 60_000, 'echo primeiro')]
+  useStore.setState({ sessions: { a: sess('a', { status: 'working', pendingPermissions }) }, activeLocalId: 'a', view: 'chat' })
+  render(<WsContext.Provider value={{ send: vi.fn() }}><ChatView /></WsContext.Provider>)
+  const cards = screen.getAllByTestId('permission-card')
+  expect(cards.map((c) => c.querySelector('pre code')?.textContent)).toEqual(['echo primeiro', 'echo segundo'])
+  expect(screen.getByPlaceholderText(/esperando a sua licença/i)).toBeTruthy()
+  spy.mockRestore()
+})
+
+it('licença pendente com o terminal em in_terminal: sem cartão', async () => {
+  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => Promise.resolve(vazio(url)))
+  useStore.setState({ sessions: { a: sess('a', { status: 'in_terminal', pendingPermissions: [PERM('r', Date.now(), 'ls')] }) }, activeLocalId: 'a', view: 'chat' })
+  render(<WsContext.Provider value={{ send: vi.fn() }}><ChatView /></WsContext.Provider>)
+  expect(screen.queryByTestId('permission-card')).toBeNull()
   spy.mockRestore()
 })
 

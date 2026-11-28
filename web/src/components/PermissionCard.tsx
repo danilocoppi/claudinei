@@ -1,0 +1,166 @@
+import { useContext, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { WsContext } from '../wsContext'
+import { DiffView } from './DiffView'
+import { AssistantMarkdown } from './MessageBlock'
+import type { PendingPermission, PermissionDecision, PermissionRule } from '../types'
+
+/** Teto do motivo que o servidor aceita (PERMISSION_MESSAGE_MAX em routes/ws.ts). */
+const MESSAGE_MAX = 2000
+/** A contagem é em minutos: redesenhar a cada 30 s basta, e nada roda por quadro. */
+const TICK_MS = 30_000
+
+/** Ferramentas com corpo próprio ganham o nome em cima; nas outras ele já está no <summary>. */
+const LABELED = new Set(['Bash', 'Edit', 'MultiEdit', 'Write', 'WebFetch', 'WebSearch'])
+
+const str = (v: unknown) => (typeof v === 'string' ? v : '')
+
+/** A regra como a CLI a escreve nas configurações: `Ferramenta(conteúdo)`, ou só a ferramenta. */
+export const ruleText = (r: PermissionRule) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName)
+
+/** O que a ferramenta vai fazer, no formato que se lê melhor para cada uma. */
+function ToolBody({ pending, localId }: { pending: PendingPermission; localId: string }) {
+  const { toolName, input } = pending
+  const path = str(input.file_path)
+  switch (toolName) {
+    case 'Bash': {
+      const description = pending.description ?? str(input.description)
+      return (
+        <>
+          {/* <pre> puro, sem cerca de markdown: um comando com ``` não quebra o bloco. */}
+          <pre className="pcard__code"><code>{str(input.command)}</code></pre>
+          {description && <div className="pcard__desc">{description}</div>}
+        </>
+      )
+    }
+    case 'Edit':
+      return (
+        <>
+          <div className="pcard__path">{path}</div>
+          <div className="pcard__scroll"><DiffView oldText={str(input.old_string)} newText={str(input.new_string)} /></div>
+        </>
+      )
+    case 'MultiEdit': {
+      const edits = Array.isArray(input.edits) ? (input.edits as { old_string?: unknown; new_string?: unknown }[]) : []
+      return (
+        <>
+          <div className="pcard__path">{path}</div>
+          <div className="pcard__scroll">
+            {edits.map((e, i) => <DiffView key={i} oldText={str(e.old_string)} newText={str(e.new_string)} />)}
+          </div>
+        </>
+      )
+    }
+    case 'Write':
+      return (
+        <>
+          <div className="pcard__path">{path}</div>
+          <div className="pcard__scroll"><DiffView oldText="" newText={str(input.content)} /></div>
+        </>
+      )
+    case 'WebFetch':
+      return <div className="pcard__path">{str(input.url)}</div>
+    case 'WebSearch':
+      return <div className="pcard__path">{str(input.query)}</div>
+    case 'ExitPlanMode':
+      // O mesmo markdown das respostas do agente: o plano se lê como no chat.
+      return (
+        <div className="pcard__scroll pcard__plan markdown">
+          <AssistantMarkdown text={str(input.plan)} currentLocalId={localId} />
+        </div>
+      )
+    default:
+      // MCP e o resto: sem formato conhecido, o input cru, recolhido para não
+      // empurrar a caixa de mensagem para fora da tela.
+      return (
+        <>
+          {pending.mcpServer && <div className="pcard__server">{pending.mcpServer}</div>}
+          <details className="pcard__details">
+            <summary>{toolName}</summary>
+            <pre className="pcard__code">{JSON.stringify(input, null, 2)}</pre>
+          </details>
+        </>
+      )
+  }
+}
+
+/**
+ * O pedido de licença do agente para usar uma ferramenta, acima da caixa de
+ * mensagem, como o QuestionPanel. O corpo muda com a ferramenta; o rodapé traz
+ * as decisões. "Nesta sessão" e "Sempre neste projeto" só existem quando a CLI
+ * sugeriu regras, e o "sempre" mostra em letra menor as regras que grava.
+ * Negar pede confirmação, com um motivo opcional que vai para o agente. No
+ * ExitPlanMode os botões viram "Aprovar o plano" e "Continuar planejando".
+ *
+ * Depois do clique os botões travam: quem tira o cartão é o session_status
+ * seguinte, sem a pendência. A contagem até a negação automática anda a cada
+ * 30 s, nunca por quadro.
+ */
+export function PermissionCard({ localId, pending, now = Date.now }: { localId: string; pending: PendingPermission; now?: () => number }) {
+  const { t } = useTranslation()
+  const ws = useContext(WsContext)
+  const [busy, setBusy] = useState(false)
+  const [denying, setDenying] = useState(false)
+  const [reason, setReason] = useState('')
+  // Só força o redesenho: o tempo restante sai de `now()` na hora de desenhar.
+  const [, setTick] = useState(0)
+
+  useEffect(() => {
+    const timer = setInterval(() => setTick((n) => n + 1), TICK_MS)
+    return () => clearInterval(timer)
+  }, [])
+
+  const isPlan = pending.toolName === 'ExitPlanMode'
+  const hasRules = !isPlan && pending.rules.length > 0
+  const minutes = Math.floor((pending.expiresAt - now()) / 60_000)
+  const countdown = minutes < 1 ? t('perm.expiresSoon') : t('perm.expiresIn', { n: minutes })
+  const title = t('perm.title')
+
+  const answer = (decision: PermissionDecision, message?: string) => {
+    if (busy) return
+    setBusy(true)
+    ws?.send({ type: 'answer_permission', localId, requestId: pending.requestId, decision, ...(message ? { message } : {}) })
+  }
+  const confirmDeny = () => answer('deny', reason.trim().slice(0, MESSAGE_MAX))
+
+  return (
+    <div className="pcard" role="group" data-testid="permission-card" aria-label={title}>
+      <div className="qpanel__head">
+        <span className="qpanel__badge" aria-hidden="true">!</span>
+        <span className="qpanel__title">{title}</span>
+        <span className="qpanel__progress">{countdown}</span>
+      </div>
+      <div className="qpanel__body">
+        {LABELED.has(pending.toolName) && <div className="pcard__tool">{pending.toolName}</div>}
+        <ToolBody pending={pending} localId={localId} />
+        {pending.decisionReason && <div className="pcard__reason">{pending.decisionReason}</div>}
+        {denying && (
+          <textarea className="qpanel__free pcard__deny" autoFocus rows={2} maxLength={MESSAGE_MAX}
+                    value={reason} placeholder={t('perm.denyReason')} disabled={busy}
+                    onChange={(e) => setReason(e.target.value)} />
+        )}
+      </div>
+      <div className="qpanel__foot">
+        <div className="qpanel__actions">
+          {denying
+            ? <button type="button" className="ghost" disabled={busy} onClick={confirmDeny}>{t('perm.confirm')}</button>
+            : <button type="button" className="ghost" disabled={busy} onClick={() => setDenying(true)}>
+                {isPlan ? t('perm.keepPlanning') : t('perm.deny')}
+              </button>}
+          {hasRules && (
+            <>
+              <button type="button" className="ghost pcard__always" disabled={busy} onClick={() => answer('always')}>
+                {t('perm.always')}
+                <small className="pcard__rule">{pending.rules.map(ruleText).join(', ')}</small>
+              </button>
+              <button type="button" className="ghost" disabled={busy} onClick={() => answer('session')}>{t('perm.session')}</button>
+            </>
+          )}
+          <button type="button" disabled={busy} onClick={() => answer('once')}>
+            {isPlan ? t('perm.approvePlan') : t('perm.once')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

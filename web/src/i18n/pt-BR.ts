@@ -230,6 +230,7 @@ export const ptBR: typeof en = {
     placeholderShort: 'Mensagem para o {{engine}}…',
     placeholderWorking: 'processando… adendos enviados agora entram no turno atual', placeholderUploading: 'enviando anexo…',
     placeholderQuestion: 'Responda acima — ou escreva aqui para orientar o agente',
+    placeholderPermission: 'O agente está esperando a sua licença acima',
     mentionSearch: 'buscar terminal…',
     mentionEmpty: 'nenhum terminal com esse nome',
     fileMentionTitle: 'Referenciar arquivo',
@@ -339,6 +340,12 @@ export const ptBR: typeof en = {
   notify: { needsAttention: 'terminou e aguarda você', died: 'sessão morreu', question: 'tem uma pergunta para você', permission: 'O agente pede sua licença para continuar' },
   perm: {
     manual: 'Manual', auto: 'Auto', acceptEdits: 'Aceitar edições', plan: 'Plano', bypass: 'Pular permissões',
+    // Cartão de licença (PermissionCard).
+    title: 'O agente pede licença',
+    once: 'Permitir uma vez', session: 'Permitir nesta sessão', always: 'Sempre neste projeto',
+    deny: 'Negar', denyReason: 'Motivo (opcional)', confirm: 'Confirmar',
+    approvePlan: 'Aprovar o plano', keepPlanning: 'Continuar planejando',
+    expiresIn: 'nega sozinho em {{n}} min', expiresSoon: 'nega sozinho em menos de 1 min',
   },
   controls: {
     headsUp: 'Avisos "You should know"', headsUpHint: 'Avisos do Claude acima do campo, sobre algo importante que pode ter passado batido. Desligar economiza o agente paralelo que procura esses avisos (vale para este terminal).',

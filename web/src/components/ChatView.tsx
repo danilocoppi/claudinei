@@ -21,6 +21,7 @@ import { QueuePanel } from './QueuePanel'
 import { TaskResultNotice } from './TaskResultNotice'
 import { GoalNotice } from './GoalNotice'
 import { QuestionPanel } from './QuestionPanel'
+import { PermissionCard } from './PermissionCard'
 import { groupActions, type ChatNode } from '../chat/grouping'
 import { nodeKey, useFirstItemIndex } from '../chat/nodes'
 import { chatFollow, chatListRef, chatUserScroll } from '../chat/listHandle'
@@ -669,6 +670,16 @@ export function ChatView() {
           como o diálogo no terminal. Some sozinho quando o status chega sem ela. */}
       {session.pendingQuestion && session.status !== 'in_terminal' && (
         <QuestionPanel localId={session.localId} pending={session.pendingQuestion} />
+      )}
+      {/* Pedidos de licença: no mesmo lugar, empilhados do mais antigo ao mais novo.
+          Cópia antes do sort: a lista é estado do store. A key pelo requestId zera
+          o estado do cartão (botões travados, motivo) a cada pedido novo. */}
+      {!!session.pendingPermissions?.length && session.status !== 'in_terminal' && (
+        <div className="pcard-stack">
+          {[...session.pendingPermissions].sort((a, b) => a.createdAt - b.createdAt).map((p) => (
+            <PermissionCard key={p.requestId} localId={session.localId} pending={p} />
+          ))}
+        </div>
       )}
       <ReauthBanner localId={session.localId} expired={session.authExpired} />
       <InlineFileView localId={session.localId} />

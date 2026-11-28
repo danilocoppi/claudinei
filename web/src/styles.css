@@ -2274,6 +2274,45 @@ button.usage-info-btn:hover { color: var(--accent); filter: none; background: tr
 .qpanel__navbtn { padding: 7px 12px; font-size: 12.5px; }
 .qpanel__actions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
 
+/* Cartão de licença (PermissionCard): o mesmo desenho do painel de pergunta, e
+   aproveita as faixas dele (.qpanel__head/__body/__foot). Sem animação de entrada:
+   vários cartões podem chegar juntos, e quem roda sem GPU paga cada quadro. */
+.pcard-stack {
+  display: flex; flex-direction: column; gap: 8px; flex: 0 1 auto; min-height: 0;
+  margin: 8px 20px 0;
+  /* Vários pedidos de uma vez: a pilha rola, e a conversa e a caixa continuam à vista. */
+  max-height: 60vh; overflow-y: auto; overscroll-behavior: contain;
+}
+.pcard {
+  display: flex; flex-direction: column; flex: none; padding: 0; border-radius: var(--radius-lg); overflow: hidden;
+  background: color-mix(in srgb, var(--surface-solid) 90%, var(--accent));
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  font-size: 13px;
+}
+.pcard__tool { font-weight: 650; font-size: 12.5px; font-family: var(--font-code); }
+.pcard__server { color: var(--text-dim); font-size: 12px; }
+.pcard__path { font-family: var(--font-code); font-size: 12.5px; overflow-wrap: anywhere; }
+.pcard__desc { color: var(--text-dim); font-size: 12.5px; }
+/* Diff, plano e JSON têm teto: um Write grande não empurra o rodapé para fora. */
+.pcard__scroll { max-height: 260px; overflow: auto; }
+.pcard__code {
+  margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: var(--radius-xs);
+  font-family: var(--font-code); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--ink) calc(35% * var(--ink-k)), transparent);
+}
+.pcard__plan { line-height: 1.55; }
+.pcard__details > summary { cursor: pointer; font-family: var(--font-code); font-size: 12.5px; font-weight: 650; }
+.pcard__details > .pcard__code { margin-top: 6px; }
+/* Por que a CLI perguntou: contexto, não alerta. */
+.pcard__reason {
+  color: var(--text-dim); font-size: 12px; padding-left: 8px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.pcard__deny { resize: vertical; }
+/* "Sempre neste projeto" carrega, em letra menor, as regras que vai gravar. */
+.pcard__always { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+.pcard__rule { font-family: var(--font-code); font-size: 10.5px; color: var(--text-dim); overflow-wrap: anywhere; }
+
 /* ⏱ do cartão: "este terminal faz algo sozinho". Discreto por padrão — é um fato,
    não um alerta; âmbar só quando um agendamento vem falhando seguido, e ESTÁTICO,
    porque o anel pulsante é a língua de "esperando você agora". */

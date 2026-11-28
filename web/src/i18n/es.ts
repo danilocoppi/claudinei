@@ -229,6 +229,7 @@ export const es: typeof en = {
     placeholderShort: 'Mensaje para {{engine}}…',
     placeholderWorking: 'procesando… lo que envíes ahora se suma al turno actual', placeholderUploading: 'subiendo adjunto…',
     placeholderQuestion: 'Responde arriba — o escribe aquí para orientar al agente',
+    placeholderPermission: 'El agente espera tu permiso arriba',
     mentionSearch: 'buscar terminal…',
     mentionEmpty: 'ningún terminal con ese nombre',
     fileMentionTitle: 'Referenciar archivo',
@@ -338,6 +339,12 @@ export const es: typeof en = {
   notify: { needsAttention: 'terminó y te espera', died: 'la sesión murió', question: 'tiene una pregunta para ti', permission: 'El agente pide tu permiso para continuar' },
   perm: {
     manual: 'Manual', auto: 'Auto', acceptEdits: 'Aceptar ediciones', plan: 'Plan', bypass: 'Omitir permisos',
+    // Cartão de licença (PermissionCard).
+    title: 'El agente pide permiso',
+    once: 'Permitir una vez', session: 'Permitir en esta sesión', always: 'Siempre en este proyecto',
+    deny: 'Denegar', denyReason: 'Motivo (opcional)', confirm: 'Confirmar',
+    approvePlan: 'Aprobar el plan', keepPlanning: 'Seguir planificando',
+    expiresIn: 'se deniega solo en {{n}} min', expiresSoon: 'se deniega solo en menos de 1 min',
   },
   controls: {
     headsUp: 'Avisos "You should know"', headsUpHint: 'Avisos de Claude sobre el campo, de algo importante que puede haber pasado desapercibido. Desactivar ahorra el agente paralelo que los busca (solo en este terminal).',

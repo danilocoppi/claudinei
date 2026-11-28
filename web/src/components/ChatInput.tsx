@@ -613,6 +613,8 @@ export function ChatInput({
             // Pergunta pendente ANTES de "working": o turno ainda está aberto
             // enquanto ela espera, mas o lugar certo pra responder é o painel acima.
             : session?.pendingQuestion ? t('chat.placeholderQuestion')
+            // Licença pendente, pelo mesmo motivo. Digitar aqui não responde ao cartão.
+            : session?.pendingPermissions?.length ? t('chat.placeholderPermission')
             : enterQueues && termQueue?.paused ? t('queue.placeholderPaused')
             : enterQueues ? t('queue.placeholderQueue')
             : session?.status === 'working' ? t('chat.placeholderWorking')

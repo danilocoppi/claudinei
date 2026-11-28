@@ -84,7 +84,6 @@ export interface ContentBlock {
 export interface QuestionOption { label: string; description: string }
 /** Uma pergunta da AskUserQuestion, como a CLI a manda. */
 export interface Question { question: string; header: string; options: QuestionOption[]; multiSelect: boolean }
-/** Pergunta que o agente fez e está esperando resposta. Estado do processo vivo: vem no session_status/snapshot, nunca do histórico. */
 /** Regra de permissão que o cartão pode gravar ("sempre permitir"). */
 export interface PermissionRule { toolName: string; ruleContent?: string }
 /** Decisão do operador sobre um pedido de licença. */
@@ -103,6 +102,7 @@ export interface PendingPermission {
   createdAt: number
   expiresAt: number
 }
+/** Pergunta que o agente fez e está esperando resposta. Estado do processo vivo: vem no session_status/snapshot, nunca do histórico. */
 export interface PendingQuestion { toolUseId: string; questions: Question[] }
 
 export interface ApiMessage { role: string; content: ContentBlock[] | string }

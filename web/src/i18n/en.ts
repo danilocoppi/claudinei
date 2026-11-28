@@ -227,6 +227,7 @@ export const en = {
     placeholderShort: 'Message for {{engine}}…',
     placeholderWorking: 'processing… additions you send now join the current turn', placeholderUploading: 'uploading attachment…',
     placeholderQuestion: 'Answer above — or write here to steer the agent',
+    placeholderPermission: 'The agent is waiting for your permission above',
     mentionSearch: 'search terminal…',
     mentionEmpty: 'no terminal with that name',
     fileMentionTitle: 'Reference a file',
@@ -336,6 +337,12 @@ export const en = {
   notify: { needsAttention: 'finished and awaits you', died: 'session died', question: 'has a question for you', permission: 'The agent needs your permission to continue' },
   perm: {
     manual: 'Manual', auto: 'Auto', acceptEdits: 'Accept edits', plan: 'Plan', bypass: 'Skip permissions',
+    // Cartão de licença (PermissionCard).
+    title: 'The agent asks permission',
+    once: 'Allow once', session: 'Allow for this session', always: 'Always in this project',
+    deny: 'Deny', denyReason: 'Reason (optional)', confirm: 'Confirm',
+    approvePlan: 'Approve the plan', keepPlanning: 'Keep planning',
+    expiresIn: 'auto-denies in {{n}} min', expiresSoon: 'auto-denies in under 1 min',
   },
   controls: {
     headsUp: 'Heads-ups "You should know"', headsUpHint: 'Claude heads-ups above the input, about something important you may have missed. Turning off saves the parallel agent that looks for them (this terminal only).',

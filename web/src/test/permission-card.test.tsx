@@ -213,6 +213,15 @@ describe('PermissionCard — contagem regressiva', () => {
     expect(screen.getByText('nega sozinho em 12 min')).toBeTruthy()
   })
 
+  // Arredonda para cima: um cartão novo de 15 min diz 15, não 14.
+  it('cartão novo de 15 min, 1 s depois: "nega sozinho em 15 min"', () => {
+    mount(pedido({ expiresAt: T0 + 15 * 60_000 }), () => T0 + 1_000)
+    expect(screen.getByText('nega sozinho em 15 min')).toBeTruthy()
+    cleanup()
+    mount(pedido({ expiresAt: T0 + 61_000 }))
+    expect(screen.getByText('nega sozinho em 2 min')).toBeTruthy()
+  })
+
   it('abaixo de 1 min: "nega sozinho em menos de 1 min" (também depois do prazo)', () => {
     mount(pedido({ expiresAt: T0 + 59_000 }))
     expect(screen.getByText('nega sozinho em menos de 1 min')).toBeTruthy()
@@ -225,7 +234,7 @@ describe('PermissionCard — contagem regressiva', () => {
     vi.useFakeTimers()
     let t = T0
     const setSpy = vi.spyOn(globalThis, 'setInterval')
-    const { unmount } = mount(pedido({ expiresAt: T0 + 61_000 }), () => t)
+    const { unmount } = mount(pedido({ expiresAt: T0 + 60_000 }), () => t)
     expect(screen.getByText('nega sozinho em 1 min')).toBeTruthy()
     // Só um intervalo, de 30 s — nunca requestAnimationFrame.
     expect(setSpy.mock.calls.filter((c) => c[1] === 30_000)).toHaveLength(1)

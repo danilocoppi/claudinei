@@ -127,8 +127,9 @@ export function PermissionCard({ localId, pending, now = Date.now }: { localId: 
 
   const isPlan = pending.toolName === 'ExitPlanMode'
   const hasRules = !isPlan && pending.rules.length > 0
-  const minutes = Math.floor((pending.expiresAt - now()) / 60_000)
-  const countdown = minutes < 1 ? t('perm.expiresSoon') : t('perm.expiresIn', { n: minutes })
+  // Para cima: um cartão novo de 15 min diz 15, não 14. Abaixo de 1 min, "menos de 1 min".
+  const left = pending.expiresAt - now()
+  const countdown = left < 60_000 ? t('perm.expiresSoon') : t('perm.expiresIn', { n: Math.ceil(left / 60_000) })
   const title = t('perm.title')
 
   const answer = (decision: PermissionDecision, message?: string) => {

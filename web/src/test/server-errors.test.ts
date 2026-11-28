@@ -128,3 +128,35 @@ describe('erros do desfazer turno', () => {
     expect(i18n.t('undo.reason.engine_unsupported', { engine: 'OpenCode' })).toBe('O OpenCode não deixa o Claudinei voltar a conversa.')
   })
 })
+
+describe('erros dos cartões de licença', () => {
+  // Sem tradução, a tela mostrava o texto em português do servidor nos três idiomas.
+  const casos: Array<[string, Record<'pt-BR' | 'en' | 'es', string>]> = [
+    ['invalid_permission_answer', {
+      'pt-BR': 'Resposta inválida ao pedido de licença.',
+      en: 'Invalid answer to the permission request.',
+      es: 'Respuesta inválida a la solicitud de permiso.',
+    }],
+    ['engine_no_permissions', {
+      'pt-BR': 'Esta engine não pede licença por ferramenta.',
+      en: "This engine doesn't ask permission per tool.",
+      es: 'Este motor no pide permiso por herramienta.',
+    }],
+    ['permission_timeout_invalid', {
+      'pt-BR': 'O prazo deve ser um número inteiro de 1 a 120 minutos.',
+      en: 'The time limit must be a whole number from 1 to 120 minutes.',
+      es: 'El plazo debe ser un número entero de 1 a 120 minutos.',
+    }],
+    ['permission_not_pending', {
+      'pt-BR': 'Este pedido de licença já não está pendente.',
+      en: 'This permission request is no longer pending.',
+      es: 'Esta solicitud de permiso ya no está pendiente.',
+    }],
+  ]
+  it.each(casos)('%s nos três idiomas', async (code, textos) => {
+    for (const lang of ['pt-BR', 'en', 'es'] as const) {
+      await i18n.changeLanguage(lang)
+      expect(localizeServerError({ error: 'texto do servidor', code })).toBe(textos[lang])
+    }
+  })
+})

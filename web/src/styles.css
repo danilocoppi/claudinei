@@ -2283,20 +2283,29 @@ button.usage-info-btn:hover { color: var(--accent); filter: none; background: tr
   /* Vários pedidos de uma vez: a pilha rola, e a conversa e a caixa continuam à vista. */
   max-height: 60vh; overflow-y: auto; overscroll-behavior: contain;
 }
+/* Cartão alto (diff de Edit/Write, rodapé quebrado em linhas no celular): o
+   cartão tem teto, só o corpo (.qpanel__body) rola, e cabeçalho e rodapé, com as
+   decisões, ficam à vista. O teto em vh casa com o da pilha (um % não resolveria:
+   a pilha só tem max-height). */
 .pcard {
-  display: flex; flex-direction: column; flex: none; padding: 0; border-radius: var(--radius-lg); overflow: hidden;
+  display: flex; flex-direction: column; flex: none; max-height: min(60vh, 480px);
+  padding: 0; border-radius: var(--radius-lg); overflow: hidden;
   background: color-mix(in srgb, var(--surface-solid) 90%, var(--accent));
   border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
   font-size: 13px;
 }
+/* Um cartão só: encolhe junto com a pilha (tela baixa, a pilha também encolhe),
+   e a pilha não chega a rolar. Com vários, cada um guarda a altura e a pilha rola. */
+.pcard:only-child { flex-shrink: 1; min-height: 0; }
 .pcard__tool { font-weight: 650; font-size: 12.5px; font-family: var(--font-code); }
 .pcard__server { color: var(--text-dim); font-size: 12px; }
 .pcard__path { font-family: var(--font-code); font-size: 12.5px; overflow-wrap: anywhere; }
 .pcard__desc { color: var(--text-dim); font-size: 12.5px; }
-/* Diff, plano e JSON têm teto: um Write grande não empurra o rodapé para fora. */
-.pcard__scroll { max-height: 260px; overflow: auto; }
+/* Diff, plano, comando e JSON não rolam sozinhos: o teto é o do cartão, e a
+   rolagem, a do corpo dele (três rolagens aninhadas escondiam os botões). */
+.pcard__scroll { min-width: 0; }
 .pcard__code {
-  margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: var(--radius-xs);
+  margin: 0; padding: 8px 10px; border-radius: var(--radius-xs);
   font-family: var(--font-code); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere;
   background: color-mix(in srgb, var(--ink) calc(35% * var(--ink-k)), transparent);
 }

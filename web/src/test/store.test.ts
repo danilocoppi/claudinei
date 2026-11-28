@@ -16,6 +16,18 @@ describe('store', () => {
     ])
   })
 
+  // O status republicado junto do erro já tira o cartão velho: a linha vermelha
+  // no chat seria ruído. O contador de erros sobe mesmo assim (destrava o cartão).
+  it('pedido de licença que já não está pendente: sem linha de erro no chat, mas conta como erro', () => {
+    useStore.getState().addLocalUserText('pnp', 'pedido')
+    const antes = useStore.getState().sendErrors.pnp ?? 0
+    useStore.getState().applyWsMessage({ type: 'error', localId: 'pnp', message: 'pedido de permissão não está pendente', code: 'permission_not_pending' })
+    expect(useStore.getState().chat.pnp).toEqual([
+      { kind: 'user_text', text: 'pedido', key: expect.stringMatching(/^l\d+$/) },
+    ])
+    expect(useStore.getState().sendErrors.pnp).toBe(antes + 1)
+  })
+
   it('mensagem pendente perdida na engine tem aviso explícito no chat', () => {
     useStore.getState().applyWsMessage({ type: 'session_event', localId: 'a', event: {
       kind: 'system', subtype: 'message_error', raw: { message: 'Mensagem pendente: pedido\nProcesso encerrado.' },

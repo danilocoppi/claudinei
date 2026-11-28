@@ -697,7 +697,12 @@ export const useStore = create<State>((set, get) => ({
       return { headsUps: { ...s.headsUps, [localId]: next } }
     })
     if (msg.type === 'error' && typeof msg.localId === 'string' && typeof msg.message === 'string') {
-      get().addLocalItem(msg.localId, { kind: 'command_output', text: localizeServerError(msg), isError: true })
+      // Pedido de licença que já não está pendente: o status que o servidor
+      // republica junto já tira o cartão velho, e a linha vermelha seria ruído.
+      // O contador sobe assim mesmo: é ele que destrava o cartão.
+      if (msg.code !== 'permission_not_pending') {
+        get().addLocalItem(msg.localId, { kind: 'command_output', text: localizeServerError(msg), isError: true })
+      }
       const errLocalId = msg.localId
       set((s) => ({ sendErrors: { ...s.sendErrors, [errLocalId]: (s.sendErrors[errLocalId] ?? 0) + 1 } }))
     } else if (msg.type === 'action_exit') {

@@ -169,6 +169,7 @@ export const en = {
     in_terminal: 'in terminal',
     in_terminal_working: 'in terminal — working…', in_terminal_waiting: 'in terminal — waiting for you',
     question: 'awaiting your answer',
+    permission: 'asking permission',
     compacting: 'compacting context…',
     yourTurn: 'YOUR TURN',
   },
@@ -332,7 +333,7 @@ export const en = {
     empty: 'No tasks dispatched yet. An agent can delegate with the dispatch_task tool.',
     queued: 'queued', inProgress: 'in progress', completed: 'done', failed: 'failed', operator: 'operator',
   },
-  notify: { needsAttention: 'finished and awaits you', died: 'session died', question: 'has a question for you' },
+  notify: { needsAttention: 'finished and awaits you', died: 'session died', question: 'has a question for you', permission: 'The agent needs your permission to continue' },
   perm: {
     manual: 'Manual', auto: 'Auto', acceptEdits: 'Accept edits', plan: 'Plan', bypass: 'Skip permissions',
   },

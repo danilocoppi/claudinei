@@ -171,6 +171,7 @@ export const ptBR: typeof en = {
     in_terminal: 'no terminal',
     in_terminal_working: 'no terminal — processando…', in_terminal_waiting: 'no terminal — esperando você',
     question: 'aguardando sua resposta',
+    permission: 'pedindo licença',
     compacting: 'compactando o contexto…',
     yourTurn: 'SUA VEZ',
   },
@@ -335,7 +336,7 @@ export const ptBR: typeof en = {
     empty: 'Nenhuma tarefa despachada ainda. Um agente pode delegar tarefas com a ferramenta dispatch_task.',
     queued: 'na fila', inProgress: 'em andamento', completed: 'concluída', failed: 'falhou', operator: 'operador',
   },
-  notify: { needsAttention: 'terminou e aguarda você', died: 'sessão morreu', question: 'tem uma pergunta para você' },
+  notify: { needsAttention: 'terminou e aguarda você', died: 'sessão morreu', question: 'tem uma pergunta para você', permission: 'O agente pede sua licença para continuar' },
   perm: {
     manual: 'Manual', auto: 'Auto', acceptEdits: 'Aceitar edições', plan: 'Plano', bypass: 'Pular permissões',
   },

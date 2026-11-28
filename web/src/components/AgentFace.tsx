@@ -24,7 +24,7 @@ export function faceStateOf(session: SessionInfo | undefined): FaceState {
   // A vez é sua nos dois casos, mas o amarelo é RESERVADO a quem perguntou: o motor
   // parou e espera resposta — needs_attention e a pergunta pendente. O terminal
   // parado no prompt é o roxo — ele não perguntou nada, só chegou ao fim da linha.
-  if (isWaitingForYou(session)) return session.status === 'needs_attention' || session.pendingQuestion ? 'attention' : 'waiting'
+  if (isWaitingForYou(session)) return session.status === 'needs_attention' || session.pendingQuestion || session.pendingPermissions?.length ? 'attention' : 'waiting'
   // Compactar é trabalho, mas de outro gesto: o rosto se espreme em vez de balançar.
   if (session.compactingSince) return 'compacting'
   if (session.status === 'working') return 'working'

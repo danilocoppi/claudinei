@@ -46,6 +46,8 @@ export interface SessionInfo {
   contextWindow?: number
   /** Pergunta (AskUserQuestion) esperando você. Ausente = nenhuma. */
   pendingQuestion?: PendingQuestion
+  /** Pedidos de licença de ferramenta esperando você, do mais antigo ao mais novo. Ausente = nenhum. */
+  pendingPermissions?: PendingPermission[]
   /** Aviso do plugin "You should know" desenhado agora (só Claude vivo). Ausente = nenhum. */
   headsUp?: HeadsUpNode
   /** Compactação de contexto em curso: epoch ms do início. Vem no session_status/snapshot só enquanto dura; ausente = não está compactando. */
@@ -83,6 +85,24 @@ export interface QuestionOption { label: string; description: string }
 /** Uma pergunta da AskUserQuestion, como a CLI a manda. */
 export interface Question { question: string; header: string; options: QuestionOption[]; multiSelect: boolean }
 /** Pergunta que o agente fez e está esperando resposta. Estado do processo vivo: vem no session_status/snapshot, nunca do histórico. */
+/** Regra de permissão que o cartão pode gravar ("sempre permitir"). */
+export interface PermissionRule { toolName: string; ruleContent?: string }
+/** Decisão do operador sobre um pedido de licença. */
+export type PermissionDecision = 'once' | 'session' | 'always' | 'deny'
+/** Pedido de licença do agente para usar uma ferramenta; datas em epoch ms. */
+export interface PendingPermission {
+  requestId: string
+  toolUseId: string
+  toolName: string
+  mcpServer?: string
+  input: Record<string, unknown>
+  description?: string
+  decisionReason?: string
+  blockedPath?: string
+  rules: PermissionRule[]
+  createdAt: number
+  expiresAt: number
+}
 export interface PendingQuestion { toolUseId: string; questions: Question[] }
 
 export interface ApiMessage { role: string; content: ContentBlock[] | string }

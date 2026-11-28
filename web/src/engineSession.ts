@@ -118,6 +118,7 @@ export function unreadOf(projectId: number, sessions: Record<string, SessionInfo
 export function displayStatusKey(s: SessionInfo): string {
   // O agente perguntou e parou: é o rótulo que importa, não o "trabalhando" do turno aberto.
   if (s.pendingQuestion) return 'question'
+  if (s.pendingPermissions?.length) return 'permission'
   // Resumindo o contexto: é "trabalhando", mas o operador quer saber que é ISSO — e que demora.
   if (s.compactingSince) return 'compacting'
   if (s.status === 'in_terminal' && s.terminalActivity && s.terminalActivity !== 'idle') {
@@ -134,8 +135,9 @@ export function displayStatusKey(s: SessionInfo): string {
  */
 export function isWaitingForYou(s: SessionInfo): boolean {
   // Três caminhos: needs_attention (chat), pergunta pendente (o agente parou e
-  // perguntou — o turno segue `working`, mas quem trava é você) e o TUI parado.
-  return s.status === 'needs_attention' || !!s.pendingQuestion || (s.status === 'in_terminal' && s.terminalActivity === 'waiting')
+  // perguntou — o turno segue `working`, mas quem trava é você), licença de ferramenta
+  // pendente (idem) e o TUI parado.
+  return s.status === 'needs_attention' || !!s.pendingQuestion || !!s.pendingPermissions?.length || (s.status === 'in_terminal' && s.terminalActivity === 'waiting')
 }
 
 /**
@@ -149,7 +151,7 @@ export function isTerminalProcessing(s: SessionInfo): boolean {
 
 /** Classe do status-dot: pergunta pendente ou terminal esperando = âmbar (como needs_attention); processando = pulso. */
 export function dotClassOf(s: SessionInfo): string {
-  if (s.pendingQuestion) return 'status-dot status-needs_attention'
+  if (s.pendingQuestion || s.pendingPermissions?.length) return 'status-dot status-needs_attention'
   if (s.status === 'in_terminal' && s.terminalActivity === 'waiting') return 'status-dot status-needs_attention'
   if (isTerminalProcessing(s)) return 'status-dot status-in_terminal status-dot--pulse'
   return `status-dot status-${s.status}`

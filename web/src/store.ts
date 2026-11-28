@@ -7,7 +7,7 @@ import type { BoardPost, Group, Schedule, Sector, Task } from './api'
 import { resolvedKey, type FileKind, type ScopeResult } from './files'
 import { applyEvent, liveKey } from './chat/applyEvent'
 import { mergeOlder, mergeTail, type OrphanResults } from './chat/reconcile'
-import { notifyQuestion, notifySessionChange } from './notifications'
+import { notifyPermission, notifyQuestion, notifySessionChange } from './notifications'
 import { BUILTIN_FALLBACK, CLAUDINEI_COMMANDS } from './slash'
 import { CLAUDE_ICON, OPENAI_ICON } from './components/EngineIcon'
 import { applyAppearance, cacheAppearance, DEFAULT_APPEARANCE, type Appearance } from './appearance'
@@ -759,6 +759,10 @@ export const useStore = create<State>((set, get) => ({
       // Pergunta nova (não havia, agora há): avisa uma vez. Os rebroadcasts do
       // mesmo status com a mesma pergunta não repetem o aviso.
       if (msg.pendingQuestion && !get().sessions[msg.localId]?.pendingQuestion) notifyQuestion(projectName)
+      // Licença nova: só quando surge um requestId que não estava na lista — resolver
+      // uma pendência (a lista encolhe) ou rebroadcast do mesmo status não avisam.
+      const knownPerms = new Set(get().sessions[msg.localId]?.pendingPermissions?.map((p) => p.requestId))
+      if (msg.pendingPermissions?.some((p: { requestId: string }) => !knownPerms.has(p.requestId))) notifyPermission(projectName)
       // Turno terminou (working → descanso): invalida o histórico carregado da
       // sessão para o ChatView rebuscar do TRANSCRIPT. O stream ao vivo não traz
       // flags como isMeta/isCompactSummary (injeções da engine) — o transcript
@@ -803,6 +807,8 @@ export const useStore = create<State>((set, get) => ({
             // Pergunta do agente: SEM fallback para a anterior — o servidor manda o
             // campo sempre que há pergunta; ausente quer dizer que não há mais.
             pendingQuestion: msg.pendingQuestion,
+            // Licenças pendentes: mesma regra, SEM fallback — ausente = nenhuma.
+            pendingPermissions: msg.pendingPermissions,
             // Compactação em curso: mesma regra — o servidor manda enquanto dura.
             compactingSince: msg.compactingSince,
             // Atividade do TUI só sobrevive à PERMANÊNCIA em in_terminal; na entrada

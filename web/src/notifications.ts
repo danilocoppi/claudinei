@@ -37,6 +37,14 @@ export function notifySessionChange(projectName: string, status: SessionStatus, 
   }
 }
 
+/** O agente pediu licença para uma ferramenta e parou até você decidir. */
+export function notifyPermission(projectName: string): void {
+  beep()
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification(`Claudinei · ${projectName}`, { body: i18n.t('notify.permission') })
+  }
+}
+
 /** O agente fez uma pergunta e parou: é o caso mais "esperando você" que existe. */
 export function notifyQuestion(projectName: string): void {
   beep()

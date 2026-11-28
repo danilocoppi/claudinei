@@ -171,6 +171,7 @@ export const es: typeof en = {
     in_terminal: 'en la terminal',
     in_terminal_working: 'en la terminal — procesando…', in_terminal_waiting: 'en la terminal — esperándote',
     question: 'esperando tu respuesta',
+    permission: 'pidiendo permiso',
     compacting: 'compactando el contexto…',
     yourTurn: 'TE TOCA',
   },
@@ -334,7 +335,7 @@ export const es: typeof en = {
     empty: 'Aún no se han despachado tareas. Un agente puede delegar con la herramienta dispatch_task.',
     queued: 'en cola', inProgress: 'en curso', completed: 'completada', failed: 'falló', operator: 'operador',
   },
-  notify: { needsAttention: 'terminó y te espera', died: 'la sesión murió', question: 'tiene una pregunta para ti' },
+  notify: { needsAttention: 'terminó y te espera', died: 'la sesión murió', question: 'tiene una pregunta para ti', permission: 'El agente pide tu permiso para continuar' },
   perm: {
     manual: 'Manual', auto: 'Auto', acceptEdits: 'Aceptar ediciones', plan: 'Plan', bypass: 'Omitir permisos',
   },

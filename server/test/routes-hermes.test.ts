@@ -16,6 +16,8 @@ import type { AgentEvent, EngineSession, EngineSessionOptions } from '../src/eng
 import type { NextSend } from '../src/queue/next-send.js'
 import type { TaskWake } from '../src/delegate/task-wake.js'
 import { TASK_RESULT_PREFIX } from '../src/delegate/texts.js'
+import Fastify from 'fastify'
+import { registerHermesRoutes } from '../src/routes/hermes.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
@@ -409,6 +411,27 @@ describe('ask_agent: a cópia responde ao ocupado', () => {
     expect((await primeira).statusCode).toBe(200)
   }, 20000)
 
+  it('o terminal ocupado é o próprio que pergunta: falha como hoje, sem cópia', async () => {
+    await startBusy(b)
+    const r = await ask(b, 'B', 'eu mesmo?', { fromEngine: 'claude' })
+    expect(r.statusCode).toBe(400)
+    expect(r.json().error).toBe('target agent is busy; try again shortly')
+    expect(fakes).toHaveLength(0)
+  }, 20000)
+
+  it('quem pergunta é desconhecido (sem projeto de origem): a resposta volta, o aviso não sai', async () => {
+    const lb = await startBusy(b)
+    const res = app.inject({ method: 'POST', url: '/api/hermes/ask', payload: { toProjectName: 'B', question: 'qual a porta?' } })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    fakes[0].answer('x')
+    const r = await res
+    expect(r.statusCode).toBe(200)
+    expect(r.json().answer).toMatch(/\]\nx$/)
+    await endTurn(lb)
+    await new Promise((res2) => setTimeout(res2, 100))
+    expect(temAviso(lb)).toBe(false)
+  }, 20000)
+
   it('alvo ocioso: como hoje, sem cópia e sem aviso', async () => {
     const lb = await startIdle(b)
     const r = await ask(a, 'B', 'como vai?', { fromEngine: 'claude' })
@@ -446,4 +469,58 @@ describe('ask_agent: a cópia responde ao ocupado', () => {
     expect(nova.statusCode).toBe(400)
     expect(nova.json().error).toMatch(/no active session/)
   }, 30000)
+})
+
+/**
+ * O prazo da cópia é um orçamento só: a leitura do pacote do turno gasta dos
+ * mesmos 120 s, e a cópia recebe o que sobra. A rota sozinha, com o manager e
+ * a cópia falsos (o prazo e a leitura do pacote injetados).
+ */
+describe('ask_agent: o prazo da cópia conta a leitura do pacote', () => {
+  const montar = async (opts: { budget: number; readMs: number }) => {
+    const db2 = openDb(':memory:')
+    const ps = createProjectsService(db2)
+    const pa = ps.create({ name: 'A', path: mkdtempSync(join(tmpdir(), 'ask-prazo-')) })
+    ps.create({ name: 'B', path: mkdtempSync(join(tmpdir(), 'ask-prazo-')) })
+    const prazos: number[] = []
+    const manager = {
+      isShuttingDown: () => false,
+      list: () => [],
+      askTarget: () => ({ busy: true, localId: 'L', engine: 'claude', engineSessionId: 'sid', turnStartedAt: 1 }),
+      askAgent: async () => { throw new Error('não devia chegar ao principal') },
+    } as unknown as SessionManager
+    const srv = Fastify()
+    registerHermesRoutes(srv, {
+      db: db2, manager,
+      branch: () => ({
+        answerAsCopy: async (_p: number, _e: string, _q: string, o: { timeoutMs: number }) => {
+          prazos.push(o.timeoutMs)
+          return { answer: 'x', takenAt: new Date().toISOString() }
+        },
+      }),
+      copyTimeoutMs: opts.budget,
+      readPacket: () => new Promise((r) => setTimeout(() => r('PKT'), opts.readMs)),
+    })
+    await srv.ready()
+    const res = await srv.inject({ method: 'POST', url: '/api/hermes/ask', payload: { fromProjectId: pa.id, toProjectName: 'B', question: 'q' } })
+    await srv.close()
+    return { res, prazos }
+  }
+
+  it('a cópia recebe o que sobrou do prazo depois do pacote', async () => {
+    const { res, prazos } = await montar({ budget: 2000, readMs: 200 })
+    expect(res.statusCode).toBe(200)
+    expect(prazos).toHaveLength(1)
+    expect(prazos[0]).toBeGreaterThan(0)
+    expect(prazos[0]).toBeLessThanOrEqual(1800 + 20)
+  })
+
+  it('o pacote que estoura o prazo inteiro: falha com o texto do prazo, sem abrir a cópia', async () => {
+    const t0 = Date.now()
+    const { res, prazos } = await montar({ budget: 100, readMs: 1000 })
+    expect(Date.now() - t0).toBeLessThan(900)
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error).toBe('timed out waiting for the copy to answer')
+    expect(prazos).toEqual([])
+  })
 })

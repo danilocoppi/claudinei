@@ -42,6 +42,9 @@ export function registerHermesRoutes(
     branch?: () => Pick<BranchService, 'answerAsCopy'> | undefined
     /** O aviso ao terminal copiado, no fim do turno dele. */
     copyNotices?: Pick<CopyNotices, 'add'>
+    /** Só os testes: o prazo inteiro da cópia (padrão 120 s) e a leitura do pacote do turno. */
+    copyTimeoutMs?: number
+    readPacket?: typeof readTurnPacket
   },
 ) {
   const projects = createProjectsService(deps.db)
@@ -178,24 +181,48 @@ export function registerHermesRoutes(
     const pick = deps.manager.askTarget(target.id, { accept })
     const branch = deps.branch?.()
 
-    if (pick?.busy && branch) {
-      // Ocupado: a cópia escondida da conversa responde, com o pacote do turno em andamento.
+    // O terminal ocupado é o próprio que pergunta (no meio do turno dele): sem
+    // cópia de si mesmo, falha como sempre ("busy").
+    const selfAsk = !!pick?.busy && fromProject?.id === target.id && fromEngine === pick.engine
+    if (pick?.busy && branch && !selfAsk) {
+      // Ocupado: a cópia escondida da conversa responde, com o pacote do turno em
+      // andamento. Os 120 s valem para tudo: a leitura do pacote gasta deles.
+      const budget = deps.copyTimeoutMs ?? COPY_TIMEOUT_MS
+      const deadline = Date.now() + budget
+      const timedOut = () => reply.code(400).send({ error: COPY_TIMEOUT_MESSAGE })
       let packet: string | null = null
       if (pick.engineSessionId && pick.turnStartedAt !== undefined) {
+        const read = (deps.readPacket ?? readTurnPacket)(getEngine(pick.engine), target.path, pick.engineSessionId, pick.turnStartedAt)
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const late = new Promise<typeof PACKET_LATE>((resolve) => { timer = setTimeout(() => resolve(PACKET_LATE), budget) })
         try {
-          packet = await readTurnPacket(getEngine(pick.engine), target.path, pick.engineSessionId, pick.turnStartedAt)
+          const r = await Promise.race([read, late])
+          if (r === PACKET_LATE) {
+            // A leitura que perdeu a corrida não pode virar recusa solta.
+            read.catch(() => {})
+            return timedOut()
+          }
+          packet = r
         } catch (err) {
           // Sem o pacote, a cópia responde só com o que já está fechado.
           req.log.warn({ err }, '[ask_agent] pacote do turno falhou')
+        } finally {
+          clearTimeout(timer)
         }
       }
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return timedOut()
       try {
-        const { answer, takenAt } = await branch.answerAsCopy(target.id, pick.engine, question, { packet, timeoutMs: COPY_TIMEOUT_MS })
-        try {
-          deps.copyNotices?.add(target.id, pick.engine, { from: fromLabel, question, answer })
-        } catch (err) {
-          // O aviso falhou, mas a resposta já existe: quem perguntou a recebe.
-          req.log.error({ err }, '[ask_agent] aviso da cópia falhou')
+        const { answer, takenAt } = await branch.answerAsCopy(target.id, pick.engine, question, { packet, timeoutMs: remaining })
+        // Quem perguntou é desconhecido (sem projeto de origem): a resposta volta,
+        // mas não há a quem mandar a correção, então o aviso não sai.
+        if (fromProject) {
+          try {
+            deps.copyNotices?.add(target.id, pick.engine, { from: fromLabel, question, answer })
+          } catch (err) {
+            // O aviso falhou, mas a resposta já existe: quem perguntou a recebe.
+            req.log.error({ err }, '[ask_agent] aviso da cópia falhou')
+          }
         }
         return { answer: copyAnswerText(target.name, hhmm(takenAt), answer) }
       } catch (err) {
@@ -219,8 +246,10 @@ export function registerHermesRoutes(
   })
 }
 
-/** O mesmo prazo do ask_agent à sessão principal. */
+/** O mesmo prazo do ask_agent à sessão principal, contando a leitura do pacote. */
 const COPY_TIMEOUT_MS = 120_000
+/** A leitura do pacote que estourou o prazo inteiro. */
+const PACKET_LATE = Symbol('packet-late')
 const BUSY_TEXT = 'target agent is busy; try again shortly'
 const UNDO_TEXT = 'target agent is busy (undo in progress); try again shortly'
 

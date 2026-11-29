@@ -82,6 +82,12 @@ describe('instructions do Hermes: mensagem de outro projeto', () => {
     expect(txt).toContain('[Task from')
     expect(txt).toContain('[Question from agent of')
   })
+  // Os avisos do Claudinei (resultado de tarefa, pergunta respondida pela cópia)
+  // citam outro projeto de propósito: também não disparam a pergunta.
+  it('mensagem do Claudinei ([Claudinei: …]) não dispara a pergunta', () => {
+    const txt = buildInstructions(1, PROJETOS)
+    expect(txt).toContain("those that start with [Claudinei: …] come from Claudinei itself; all were routed here on purpose")
+  })
   // O Claude carrega as ferramentas de MCP "adiadas" (só o nome, sem descrição):
   // a orientação de usar update_progress precisa estar nas instructions, que
   // ele sempre lê — conferido numa sessão real do acompanhamento de tarefas.
@@ -96,19 +102,21 @@ describe('instructions do Hermes: mensagem de outro projeto', () => {
 
 // Delegar e goals: tudo de novo foi para descrições de ferramenta e mensagens do
 // Claudinei; as instructions (teto de 4096 do Claude, e a mesma regra que o
-// Codex recebe nas developerInstructions) não mudam. Os hashes foram tirados da
-// buildInstructions do commit d56133b (antes da trilha), não desta.
-describe('instructions do Hermes idênticas às de antes da trilha', () => {
+// Codex recebe nas developerInstructions) só mudaram de propósito. Os hashes
+// vieram da buildInstructions do commit d56133b (antes da trilha) e foram
+// refeitos uma vez, nos freios entre agentes: a regra do outro projeto passou a
+// isentar também as mensagens do Claudinei (`[Claudinei: …]`).
+describe('instructions do Hermes: o texto fixo', () => {
   const sha = (s: string) => createHash('sha256').update(s).digest('hex')
-  it('mesma entrada, mesmo texto que em d56133b', () => {
+  it('mesma entrada, mesmo texto (o de d56133b com a isenção das mensagens do Claudinei)', () => {
     const muitos = Array.from({ length: 200 }, (_, i) => ({ id: i + 1, name: `Projeto ${i + 1}` }))
     const dois = buildInstructions(1, PROJETOS)
     const generica = buildInstructions(1, undefined)
     const duzentos = buildInstructions(1, muitos)
-    expect([dois.length, generica.length, duzentos.length]).toEqual([1993, 1942, 2792])
-    expect(sha(dois)).toBe('4afd51b6a05c81943152ad5fe63482e7cd3f2ba3572d9fcc52922608f13ce1aa')
-    expect(sha(generica)).toBe('eaee8d9cea6ea6ad7c6bff211a3ea0cab830d9e0cae4be8eaa4a6265f244bc48')
-    expect(sha(duzentos)).toBe('e8d67fff6cd144aa9f93e30cb75a1e91f8ec836ee37641876de506b2898e9f8b')
+    expect([dois.length, generica.length, duzentos.length]).toEqual([2063, 2012, 2862])
+    expect(sha(dois)).toBe('c49235dfa75d81cc6641e745ecea0a41ec617aa0b041c079ca956d2f04fc1202')
+    expect(sha(generica)).toBe('2803e6a4dbc4f2eb2fbe80920e5314e92549232e016cf81a60d08b0f2a33d1d5')
+    expect(sha(duzentos)).toBe('e8b62736b8fc4d3ed8a2ba2d4b2f466f53aa38be140448c778411bf3f24e98dd')
     for (const s of [dois, generica, duzentos]) expect(s).not.toMatch(/goal/i)
   })
 })

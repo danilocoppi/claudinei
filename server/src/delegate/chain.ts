@@ -98,3 +98,23 @@ export function decideDispatch(input: {
   if (from.kind === 'sibling') return { ok: true, chain: { parentTaskId: from.woken.parentTaskId, rootTaskId: from.woken.rootTaskId, depth } }
   return { ok: true, chain: { parentTaskId: null, rootTaskId: null, depth } }
 }
+
+/**
+ * Perguntas em cadeia (ask_agent): contador próprio, separado do das tarefas.
+ * O terminal que responde a uma pergunta de nível N, enquanto o turno dela
+ * dura, faz perguntas de nível N+1; a primeira pergunta tem nível 1.
+ */
+export const ASK_MAX_DEPTH = 4
+
+export type AskDecision =
+  | { ok: true; level: number }
+  | { ok: false; reason: 'depth'; message: string }
+
+/** `askerLevel`: o nível da pergunta que o terminal que pergunta está respondendo (ausente = nenhuma). */
+export function decideAsk(askerLevel: number | undefined): AskDecision {
+  const level = (askerLevel ?? 0) + 1
+  if (level > ASK_MAX_DEPTH) {
+    return { ok: false, reason: 'depth', message: `Refused: this chain of questions is already ${ASK_MAX_DEPTH} levels deep. Answer with what you know or use dispatch_task.` }
+  }
+  return { ok: true, level }
+}

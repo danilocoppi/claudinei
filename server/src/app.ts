@@ -53,6 +53,7 @@ import { createOperatorQueueService, createOperatorQueueStore, type OperatorQueu
 import { createNextSend, holdsForNotice, holdsForSchedule, type NextSend } from './queue/next-send.js'
 import { registerOperatorQueueRoutes } from './routes/operator-queue.js'
 import { createTaskWake, type TaskWake } from './delegate/task-wake.js'
+import { createCopyNotices } from './delegate/copy-notice.js'
 import { createGoalService, type GoalService } from './goal/goal.js'
 import { getEngine } from './engine/index.js'
 import { createBranchService, type BranchService, type SideTestDeps } from './branch/service.js'
@@ -271,9 +272,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   deps.onUndoReady?.(undo)
   const holds = (projectId: number, engine: string): boolean =>
     deps.manager.isShuttingDown() || holdsForNotice(terminalState.get(projectId, engine)) || undo.holds(projectId, engine)
+  // O aviso ao terminal que a cópia escondida respondeu (ask_agent ao ocupado):
+  // lugar 4 do árbitro, depois do resultado de tarefa. Segura no Esc e no limite
+  // como o resultado de tarefa (a marca é a do aviso dele, que nasce mais abaixo).
+  const copyNotices = createCopyNotices({
+    manager: deps.manager, nextSend: () => nextSendRef,
+    holds: (projectId, engine) => taskWake?.decorate(projectId, engine).taskResultsHeld ?? false,
+  })
   registerHermesRoutes(app, {
     db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, goal: () => goal,
     canTake: (projectId, engine) => !holds(projectId, engine),
+    // A lateral nasce depois (com o ramificar): a cópia é lida pela referência.
+    branch: () => branchRef,
+    copyNotices,
   })
   registerProgressRoutes(app, { db: deps.db, store: createProgressStore({ dir: deps.config.progressDir }), broadcast: deps.wsHub?.broadcast })
   const orchestrator = registerOrchestratorRoutes(app, {
@@ -426,6 +437,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   goal = goalService
   taskWake = wake
   nextSend.register(wake.provider)
+  // Mesmo lugar, registrado depois: com os dois pendentes, cada um sai numa folga.
+  nextSend.register(copyNotices.provider)
   nextSend.register(goalService.provider)
   registerTerminalStateRoutes(app, { db: deps.db, restart, limit, taskWake: wake, goal: goalService })
   deps.onRestartReady?.(restart)

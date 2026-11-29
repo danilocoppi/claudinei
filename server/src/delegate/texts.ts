@@ -25,10 +25,16 @@ export interface TaskResultItem {
  */
 function cutResult(id: number, result: string): string {
   if (result.length <= TASK_RESULT_MAX) return result
-  let end = TASK_RESULT_MAX
-  const code = result.charCodeAt(end - 1)
+  return `${cutText(result, TASK_RESULT_MAX)}\n(full text: list_tasks #${id})`
+}
+
+/** Os primeiros `max` caracteres, sem partir um par substituto (emoji) ao meio. */
+function cutText(text: string, max: number): string {
+  if (text.length <= max) return text
+  let end = max
+  const code = text.charCodeAt(end - 1)
   if (code >= 0xd800 && code <= 0xdbff) end -= 1
-  return `${result.slice(0, end)}\n(full text: list_tasks #${id})`
+  return text.slice(0, end)
 }
 
 /** Um bloco por tarefa: a linha do cabeçalho e, abaixo, o resultado (cortado). */
@@ -53,3 +59,32 @@ export { TASK_CONTRACT } from '../../../shared/task-contract.js'
  * outro agente enquanto o terminal trabalha (branch/side.ts, `answerAsCopy`).
  */
 export const COPY_PREAMBLE = "You are a read-only copy of this conversation, answering a question from another project's agent while the original keeps working. Answer from what is in this conversation and in the files; say so when you cannot know."
+
+/** Selo do aviso ao terminal copiado: uma cópia da conversa dele respondeu a outro agente. */
+export const COPY_NOTICE_PREFIX = '[Claudinei: question answered by a copy]'
+
+/** Uma pergunta que a cópia respondeu, como o aviso a mostra. */
+export interface CopyNoticeItem {
+  /** O projeto que perguntou. */
+  from: string
+  question: string
+  answer: string
+}
+
+/**
+ * O aviso ao agente principal, ao fim do turno em que a cópia respondeu por
+ * ele: uma frase inteira por pergunta (o selo em cada uma), separadas por uma
+ * linha em branco. Pergunta e resposta cortadas no teto do aviso de tarefa,
+ * sem rodapé: a pergunta não tem linha no banco.
+ */
+export function copyNoticeText(items: CopyNoticeItem[]): string {
+  return items.map((i) =>
+    `${COPY_NOTICE_PREFIX} ${i.from} asked: "${cutText(i.question, TASK_RESULT_MAX)}". `
+    + `A copy of your conversation answered: "${cutText(i.answer, TASK_RESULT_MAX)}". `
+    + `If this is wrong or out of date given what you are doing now, send the correction to ${i.from} with dispatch_task.`,
+  ).join('\n\n')
+}
+
+/** O selo da resposta da cópia a quem perguntou; `hhmm` é a hora da pergunta. */
+export const copyAnswerText = (projectName: string, hhmm: string, answer: string): string =>
+  `[Answered by a copy of ${projectName}'s conversation taken at ${hhmm}]\n${answer}`

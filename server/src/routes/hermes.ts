@@ -7,7 +7,15 @@ import { createGroupsService } from '../groups.js'
 import { canAccessProject, requireProjectAccess } from '../auth/guards.js'
 import type { GoalService } from '../goal/goal.js'
 import { GOAL_EVIDENCE_MAX } from '../goal/texts.js'
-import { fail } from '../user-error.js'
+import { fail, UserError } from '../user-error.js'
+import { ASK_TIMEOUT_TEXT } from '../claude/manager.js'
+import type { BranchService } from '../branch/service.js'
+import { COPY_CLOSED_MESSAGE, COPY_TIMEOUT_MESSAGE } from '../branch/side.js'
+import type { CopyNotices } from '../delegate/copy-notice.js'
+import { decideAsk } from '../delegate/chain.js'
+import { copyAnswerText } from '../delegate/texts.js'
+import { readTurnPacket } from '../delegate/turn-packet.js'
+import { getEngine } from '../engine/index.js'
 
 // Teto de tamanho: título/conteúdo/pergunta vão direto ao SQLite e ao
 // broadcast WS — sem limite, um agente em loop incha o banco de todos.
@@ -26,6 +34,14 @@ export function registerHermesRoutes(
     canTake?: (projectId: number, engine: string) => boolean
     /** O serviço do goal (nasce depois destas rotas, por isso a referência tardia). Ausente = nenhum goal ativo. */
     goal?: () => Pick<GoalService, 'done'> | undefined
+    /**
+     * O serviço de ramificar a conversa (nasce depois destas rotas, como o
+     * goal): a cópia escondida responde ao alvo ocupado. Ausente = o ocupado
+     * falha como antes.
+     */
+    branch?: () => Pick<BranchService, 'answerAsCopy'> | undefined
+    /** O aviso ao terminal copiado, no fim do turno dele. */
+    copyNotices?: Pick<CopyNotices, 'add'>
   },
 ) {
   const projects = createProjectsService(deps.db)
@@ -102,8 +118,35 @@ export function registerHermesRoutes(
     return { ok: true }
   })
 
+  /**
+   * As sessões que estão respondendo a uma pergunta agora, com o nível dela.
+   * Preenchido quando a pergunta vai à sessão principal; apagado no fim do
+   * turno dela (no prazo vencido, o turno segue aberto e a marca também).
+   */
+  const answering = new Map<string, { level: number }>()
+
+  /** O nível da pergunta que o terminal que pergunta responde; sem motor, o maior do projeto. */
+  const askerLevel = (projectId: number | undefined, engine: string | undefined): number | undefined => {
+    if (projectId == null) return undefined
+    let level: number | undefined
+    for (const s of deps.manager.list()) {
+      if (s.projectId !== projectId || (engine && s.engine !== engine)) continue
+      const l = answering.get(s.localId)?.level
+      if (l !== undefined && (level === undefined || l > level)) level = l
+    }
+    return level
+  }
+
+  /** Solta a marca da sessão no fim do turno da pergunta; a marca de outra pergunta fica. */
+  const release = (localId: string, mark: { level: number }, err: unknown): void => {
+    const drop = () => { if (answering.get(localId) === mark) answering.delete(localId) }
+    // Prazo vencido: o turno ainda está aberto, e a marca vale até ele acabar.
+    if ((err as Error | undefined)?.message === ASK_TIMEOUT_TEXT && deps.manager.watchTurn(localId, drop)) return
+    drop()
+  }
+
   app.post('/api/hermes/ask', async (req, reply) => {
-    const body = req.body as { fromProjectId?: number; toProjectName?: string; question?: string }
+    const body = req.body as { fromProjectId?: number; toProjectName?: string; question?: string; fromEngine?: unknown }
     if (!body?.toProjectName || !body?.question) {
       return reply.code(400).send({ error: 'toProjectName and question are required' })
     }
@@ -124,12 +167,84 @@ export function registerHermesRoutes(
           + 'or use dispatch_task instead (the task waits for the restart)',
       })
     }
+    const fromEngine = typeof body.fromEngine === 'string' && body.fromEngine ? body.fromEngine : undefined
+    const decision = decideAsk(askerLevel(fromProject?.id, fromEngine))
+    // Recusa em texto, nunca como erro: o turno de quem pergunta segue.
+    if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
+
+    const question = body.question
+    const accept = deps.canTake ? (engine: string) => deps.canTake!(target.id, engine) : undefined
+    // Sem await entre a escolha e o askAgent: a sessão livre escolhida aqui é a que recebe a pergunta.
+    const pick = deps.manager.askTarget(target.id, { accept })
+    const branch = deps.branch?.()
+
+    if (pick?.busy && branch) {
+      // Ocupado: a cópia escondida da conversa responde, com o pacote do turno em andamento.
+      let packet: string | null = null
+      if (pick.engineSessionId && pick.turnStartedAt !== undefined) {
+        try {
+          packet = await readTurnPacket(getEngine(pick.engine), target.path, pick.engineSessionId, pick.turnStartedAt)
+        } catch (err) {
+          // Sem o pacote, a cópia responde só com o que já está fechado.
+          req.log.warn({ err }, '[ask_agent] pacote do turno falhou')
+        }
+      }
+      try {
+        const { answer, takenAt } = await branch.answerAsCopy(target.id, pick.engine, question, { packet, timeoutMs: COPY_TIMEOUT_MS })
+        try {
+          deps.copyNotices?.add(target.id, pick.engine, { from: fromLabel, question, answer })
+        } catch (err) {
+          // O aviso falhou, mas a resposta já existe: quem perguntou a recebe.
+          req.log.error({ err }, '[ask_agent] aviso da cópia falhou')
+        }
+        return { answer: copyAnswerText(target.name, hhmm(takenAt), answer) }
+      } catch (err) {
+        return reply.code(400).send({ error: copyErrorText(err) })
+      }
+    }
+
+    // Livre (ou sem sessão aceita, e o askAgent dá o erro de sempre): como sempre.
+    const mark = pick && !pick.busy ? { level: decision.level } : undefined
+    if (pick && mark) answering.set(pick.localId, mark)
+    let failure: unknown
     try {
-      const accept = deps.canTake ? (engine: string) => deps.canTake!(target.id, engine) : undefined
-      const answer = await deps.manager.askAgent(target.id, fromLabel, body.question, undefined, { accept })
+      const answer = await deps.manager.askAgent(target.id, fromLabel, question, undefined, { accept })
       return { answer }
     } catch (err) {
+      failure = err
       return reply.code(400).send({ error: (err as Error).message })
+    } finally {
+      if (pick && mark) release(pick.localId, mark, failure)
     }
   })
+}
+
+/** O mesmo prazo do ask_agent à sessão principal. */
+const COPY_TIMEOUT_MS = 120_000
+const BUSY_TEXT = 'target agent is busy; try again shortly'
+const UNDO_TEXT = 'target agent is busy (undo in progress); try again shortly'
+
+/** As recusas da cópia em texto legível ao agente (as mensagens dos UserError são em português). */
+const COPY_REFUSALS: Record<string, string> = {
+  copy_busy: 'busy answering another question; retry later or use dispatch_task',
+  // Kimi (pode escrever na pasta) e Codex sem turno fechado: falha como antes da cópia.
+  copy_unsupported: BUSY_TEXT,
+  no_conversation: BUSY_TEXT,
+  undo_writing: UNDO_TEXT,
+  rewind_in_progress: UNDO_TEXT,
+  rewind_pending: UNDO_TEXT,
+}
+
+function copyErrorText(err: unknown): string {
+  if (err instanceof UserError) return COPY_REFUSALS[err.code] ?? BUSY_TEXT
+  const message = err instanceof Error ? err.message : String(err)
+  if (message === COPY_TIMEOUT_MESSAGE) return message
+  if (message === COPY_CLOSED_MESSAGE) return "target agent's session ended before the copy could answer; use dispatch_task instead"
+  return `the copy of the target's conversation could not answer: ${message}`
+}
+
+/** A hora local de um instante ISO, em HH:MM. */
+function hhmm(iso: string): string {
+  const d = new Date(iso)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }

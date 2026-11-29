@@ -15,9 +15,8 @@ interface Project {
   hasActiveSession: boolean
 }
 
-interface AskResponse {
-  answer: string
-}
+/** A resposta, ou a recusa dos freios (a cadeia de perguntas funda demais), em texto ao agente. */
+type AskResponse = { answer: string; refused?: undefined } | { refused: true; reason: string; message: string }
 
 interface BoardPost {
   projectName: string
@@ -103,7 +102,8 @@ export async function runHermes(opts: { api: string; projectId: number; serviceT
       description:
         "Asks the agent of another project a question and waits for its answer, which comes back as this tool's result. "
         + 'Use it when you cannot continue without the answer; when you just want work done, use dispatch_task instead. '
-        + 'The call blocks for up to 120 seconds and fails when the target project has no idle session — an agent in the middle of a turn is skipped, not queued, so a busy project returns an error to retry later or to replace with dispatch_task. '
+        + 'The call blocks for up to 120 seconds and fails when the target project has no active session. '
+        + 'When the target is in the middle of a turn, a read-only copy of its conversation answers instead, and the original is told afterwards. '
         + "What comes back is the other agent's own reply text, not a delivery status.",
       inputSchema: {
         project: z.string().describe('exact project name, as list_projects prints it'),
@@ -113,9 +113,9 @@ export async function runHermes(opts: { api: string; projectId: number; serviceT
     async ({ project, question }) => {
       const r = (await call('/api/hermes/ask', {
         method: 'POST',
-        body: JSON.stringify({ fromProjectId: PROJECT_ID, toProjectName: project, question }),
+        body: JSON.stringify({ fromProjectId: PROJECT_ID, toProjectName: project, question, ...(ENGINE ? { fromEngine: ENGINE } : {}) }),
       })) as AskResponse
-      return text(r.answer)
+      return text(r.refused ? r.message : r.answer)
     },
   )
 

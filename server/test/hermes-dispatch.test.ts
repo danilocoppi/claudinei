@@ -35,6 +35,38 @@ describe('hermes: freios da delegação', () => {
     )
   }, 30000)
 
+  it('ask_agent diante de { refused: true } devolve a message como texto, e manda o motor de quem pergunta', async () => {
+    const message = 'Refused: this chain of questions is already 4 levels deep. Answer with what you know or use dispatch_task.'
+    const api = await fakeApi(() => [200, { refused: true, reason: 'depth', message }], '/api/hermes/ask')
+    const [r] = await hermesCall(api.url, { CLAUDINEI_ENGINE: 'codex' }, [{
+      method: 'tools/call', params: { name: 'ask_agent', arguments: { project: 'Beta', question: 'e aí?' } },
+    }])
+    api.close()
+    expect(api.got).toEqual([{ fromProjectId: 1, toProjectName: 'Beta', question: 'e aí?', fromEngine: 'codex' }])
+    expect(r.result.isError).toBeFalsy()
+    expect(r.result.content[0].text).toBe(message)
+  }, 30000)
+
+  it('ask_agent respondido segue devolvendo a resposta', async () => {
+    const api = await fakeApi(() => [200, { answer: '42' }], '/api/hermes/ask')
+    const [r] = await hermesCall(api.url, {}, [{
+      method: 'tools/call', params: { name: 'ask_agent', arguments: { project: 'Beta', question: 'q' } },
+    }])
+    api.close()
+    expect(r.result.content[0].text).toBe('42')
+  }, 30000)
+
+  it('a descrição de ask_agent fala da cópia, não mais do "busy"', async () => {
+    const api = await fakeApi(() => [200, {}])
+    const [r] = await hermesCall(api.url, {}, [{ method: 'tools/list', params: {} }])
+    api.close()
+    const tool = r.result.tools.find((t: { name: string }) => t.name === 'ask_agent')
+    expect(tool.description).toContain(
+      'When the target is in the middle of a turn, a read-only copy of its conversation answers instead, and the original is told afterwards.',
+    )
+    expect(tool.description).not.toContain('skipped, not queued')
+  }, 30000)
+
   it('list_tasks mostra "#12 ← #9" quando há mãe e nada a mais sem cadeia', async () => {
     const api = await fakeApi(() => [200, [
       { id: 12, status: 'queued', toProjectName: 'Beta', toEngine: null, description: 'filha', parentTaskId: 9 },

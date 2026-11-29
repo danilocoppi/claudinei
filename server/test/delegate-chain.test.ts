@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { openDb } from '../src/db.js'
 import { createTasksService } from '../src/tasks.js'
 import { TASK_INTERRUPTED_TEXT } from '../src/claude/manager.js'
-import { decideDispatch, countsAsFailure, ancestorWalkStart, INTERRUPTED_TEXT, CHAIN_MAX_DEPTH, CHAIN_MAX_TASKS } from '../src/delegate/chain.js'
+import { decideDispatch, decideAsk, countsAsFailure, ancestorWalkStart, INTERRUPTED_TEXT, CHAIN_MAX_DEPTH, CHAIN_MAX_TASKS, ASK_MAX_DEPTH } from '../src/delegate/chain.js'
 
 const NOW = Date.parse('2026-11-29T12:00:00Z')
 const iso = (minAgo: number) => new Date(NOW - minAgo * 60_000).toISOString()
@@ -81,6 +81,18 @@ describe('decideDispatch', () => {
   it('a ordem: ancestral antes de profundidade e teto', () => {
     const r = decideDispatch(base({ from: child(9, 9, 9), openAncestorOrigins: [2], tasksInRoot: 99 }))
     expect(r).toMatchObject({ ok: false, reason: 'ancestor' })
+  })
+})
+
+describe('decideAsk', () => {
+  it('a primeira pergunta tem nível 1; quem responde ao nível N pergunta no N+1, até 4', () => {
+    expect(ASK_MAX_DEPTH).toBe(4)
+    expect(decideAsk(undefined)).toEqual({ ok: true, level: 1 })
+    expect(decideAsk(3)).toEqual({ ok: true, level: 4 })
+    expect(decideAsk(4)).toEqual({
+      ok: false, reason: 'depth',
+      message: 'Refused: this chain of questions is already 4 levels deep. Answer with what you know or use dispatch_task.',
+    })
   })
 })
 

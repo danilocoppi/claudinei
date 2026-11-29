@@ -187,6 +187,9 @@ export interface TurnResultInfo { isError: boolean; interrupted: boolean; limite
  */
 export const TASK_INTERRUPTED_TEXT = 'interrupted by the operator'
 
+/** O prazo do "manda e espera a resposta" venceu com o turno ainda aberto (o único fim sem o turno ter acabado). */
+export const ASK_TIMEOUT_TEXT = 'timed out waiting for the agent response'
+
 /** `/goal` sozinho ou seguido de espaço: o comando do objetivo, não `/goalx`. */
 const GOAL_COMMAND = /^\/goal(\s|$)/
 
@@ -302,7 +305,7 @@ function waitForResult(session: EngineSession, timeoutMs: number, ctx: TurnCtx):
           : end.kind === 'dead' ? 'target agent exited unexpectedly before responding'
             : end.kind === 'stopped' ? 'target agent was stopped before responding'
               : end.kind === 'interrupted' ? TASK_INTERRUPTED_TEXT
-                : 'timed out waiting for the agent response'))
+                : ASK_TIMEOUT_TEXT))
     })
   })
 }
@@ -1569,6 +1572,34 @@ export function createSessionManager(deps: Deps) {
      */
     hasFreeSession(projectId: number, opts?: TaskTarget): boolean {
       return !!pickTaskTarget(projectId, opts).target
+    },
+
+    /**
+     * Para onde a pergunta de outro agente iria agora, na mesma escolha do
+     * `askAgent` (sem mandar nada): a primeira sessão viva e livre que o
+     * `accept` aceita (`busy: false`, a mesma que o `askAgent` chamado em
+     * seguida, sem await no meio, vai usar); se todas as aceitas estão no meio
+     * de um turno, a primeira delas (`busy: true`), com a conversa e o início do
+     * turno. null sem nenhuma aceita (sem sessão, ou só terminais recusados): o
+     * `askAgent` dá o erro de sempre.
+     */
+    askTarget(projectId: number, opts?: Pick<TaskTarget, 'accept'>):
+      | { busy: false; localId: string; engine: EngineId }
+      | { busy: true; localId: string; engine: EngineId; engineSessionId: string | null; turnStartedAt?: number }
+      | null {
+      let working: { localId: string; entry: { engine: EngineId; turnStartedAt?: number } } | undefined
+      for (const [localId, entry] of live) {
+        if (entry.projectId !== projectId || !ACTIVE.has(entry.session.status)) continue
+        if (opts?.accept && !opts.accept(entry.engine)) continue
+        if (entry.session.status !== 'working') return { busy: false, localId, engine: entry.engine }
+        working ??= { localId, entry }
+      }
+      if (!working) return null
+      return {
+        busy: true, localId: working.localId, engine: working.entry.engine,
+        engineSessionId: infoOf(working.localId)?.engineSessionId ?? null,
+        turnStartedAt: working.entry.turnStartedAt,
+      }
     },
 
     async stopAll(): Promise<void> {

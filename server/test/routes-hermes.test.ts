@@ -1,14 +1,21 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { openDb, type Db } from '../src/db.js'
 import { loadConfig } from '../src/config.js'
-import { createSessionManager } from '../src/claude/manager.js'
-import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
-import { mkdtempSync } from 'node:fs'
+import { createSessionManager, type SessionManager } from '../src/claude/manager.js'
+import { ClaudeSession, type SessionOptions, type SessionStatus } from '../src/claude/session.js'
+import { EventEmitter } from 'node:events'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTerminalStateStore } from '../src/restart/terminal-state.js'
+import { createProjectsService, type Project } from '../src/projects.js'
+import { createTasksService } from '../src/tasks.js'
+import type { AgentEvent, EngineSession, EngineSessionOptions } from '../src/engine/types.js'
+import type { NextSend } from '../src/queue/next-send.js'
+import type { TaskWake } from '../src/delegate/task-wake.js'
+import { TASK_RESULT_PREFIX } from '../src/delegate/texts.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
@@ -28,25 +35,25 @@ let db: Db
 let fromId: number
 let toId: number
 
-beforeEach(async () => {
-  db = openDb(':memory:')
-  const manager = createSessionManager({ db, sessionFactory: fakeFactory, broadcast: () => {} })
-  app = await buildApp({ config: loadConfig({}), db, manager })
-
-  const from = await app.inject({
-    method: 'POST', url: '/api/projects',
-    payload: { name: 'Origem', path: mkdtempSync(join(tmpdir(), 'tm-')) },
-  })
-  fromId = from.json().id
-
-  const to = await app.inject({
-    method: 'POST', url: '/api/projects',
-    payload: { name: 'Destino', path: mkdtempSync(join(tmpdir(), 'tm-')) },
-  })
-  toId = to.json().id
-})
-
 describe('rotas hermes', () => {
+  beforeEach(async () => {
+    db = openDb(':memory:')
+    const manager = createSessionManager({ db, sessionFactory: fakeFactory, broadcast: () => {} })
+    app = await buildApp({ config: loadConfig({}), db, manager })
+
+    const from = await app.inject({
+      method: 'POST', url: '/api/projects',
+      payload: { name: 'Origem', path: mkdtempSync(join(tmpdir(), 'tm-')) },
+    })
+    fromId = from.json().id
+
+    const to = await app.inject({
+      method: 'POST', url: '/api/projects',
+      payload: { name: 'Destino', path: mkdtempSync(join(tmpdir(), 'tm-')) },
+    })
+    toId = to.json().id
+  })
+
   it('GET /api/hermes/projects lista projetos com hasActiveSession', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/hermes/projects' })
     expect(res.statusCode).toBe(200)
@@ -200,4 +207,243 @@ describe('rotas hermes', () => {
 
     await app.inject({ method: 'POST', url: `/api/sessions/${localId}/stop` })
   })
+})
+
+/** A cópia escondida falsa (a mesma SideFake da side-copy.test.ts): o teste decide quando ela responde. */
+class SideFake extends EventEmitter implements EngineSession {
+  status: SessionStatus = 'starting'
+  sessionId?: string
+  lastStderr = ''
+  sends: string[] = []
+  stopped = false
+  constructor(readonly engine: string, readonly opts: EngineSessionOptions) { super() }
+  set(s: SessionStatus) { if (this.status !== s) { this.status = s; this.emit('status', s) } }
+  ev(e: AgentEvent) { this.emit('event', e) }
+  start(): void { this.set('idle') }
+  send(text: string): void {
+    if (this.status === 'dead' || this.status === 'stopped') throw new Error('sessão encerrada')
+    this.sends.push(text)
+    this.set('working')
+  }
+  markRead(): void {}
+  async interrupt(): Promise<void> {}
+  async setModel(): Promise<void> {}
+  async setPermissionMode(): Promise<void> {}
+  async setEffort(): Promise<void> {}
+  async stop(): Promise<void> { this.stopped = true; this.set('stopped') }
+  /** A resposta da cópia: o result do turno dela. */
+  answer(text: string) {
+    this.ev({ kind: 'result', subtype: 'success', isError: false, resultText: text, costUsd: 0, raw: {} } as AgentEvent)
+  }
+}
+
+/** O aviso que o terminal copiado recebe, no formato exato do design. */
+const avisoDe = (from: string, q: string, a: string) =>
+  `[Claudinei: question answered by a copy] ${from} asked: "${q}". A copy of your conversation answered: "${a}". `
+  + `If this is wrong or out of date given what you are doing now, send the correction to ${from} with dispatch_task.`
+
+/**
+ * A pergunta a um terminal ocupado, o aviso ao principal e a profundidade: o
+ * app real com o manager e o CLI falso, os ganchos do manager ligados como em
+ * index.ts (o "livre" vai ao árbitro do próximo envio) e a cópia escondida
+ * falsa pelos ganchos de teste da lateral.
+ */
+describe('ask_agent: a cópia responde ao ocupado', () => {
+  const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CLAUDINEI_KIMI_HOMES', 'CLAUDINEI_OPENCODE_BIN'] as const
+  let envAntes: Record<string, string | undefined>
+  let tmp: string
+  let mgr: SessionManager
+  let mgrBroadcasts: any[]
+  let fakes: SideFake[]
+  let projects: ReturnType<typeof createProjectsService>
+  let a: Project, b: Project
+  let pendentes: Array<Promise<unknown>>
+
+  beforeEach(async () => {
+    envAntes = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]))
+    tmp = mkdtempSync(join(tmpdir(), 'ask-copia-'))
+    // Nunca os dados reais: o pacote do turno e a limpeza da cópia leem daqui.
+    process.env.CLAUDE_CONFIG_DIR = join(tmp, 'claude')
+    process.env.CODEX_HOME = join(tmp, 'codex')
+    process.env.CLAUDINEI_KIMI_HOMES = join(tmp, 'kimi-homes')
+    process.env.CLAUDINEI_OPENCODE_BIN = join(tmp, 'nao-existe-opencode')
+    db = openDb(':memory:')
+    mgrBroadcasts = []
+    fakes = []
+    pendentes = []
+    let nextSend: NextSend | undefined
+    let taskWake: TaskWake | undefined
+    mgr = createSessionManager({
+      db, sessionFactory: fakeFactory, broadcast: (m) => mgrBroadcasts.push(m),
+      onSessionAvailable: (projectId, ctx) => { if (ctx && nextSend) nextSend.onSessionAvailable({ projectId, ...ctx }) },
+      onTurnResult: (projectId, engine, info) => taskWake?.onTurnResult(projectId, engine, info),
+      onSessionEnded: (projectId, engine) => taskWake?.onSessionEnded(projectId, engine),
+    })
+    app = await buildApp({
+      config: loadConfig({}), db, manager: mgr,
+      onNextSendReady: (n) => { nextSend = n },
+      onTaskWakeReady: (w) => { taskWake = w },
+      branchTest: {
+        makeSession: (engine, opts) => { const s = new SideFake(engine, opts); fakes.push(s); return s },
+        cutFor: async () => ({ cut: 'turn-1', at: '2026-11-29T10:00:00.000Z', previewBefore: 100 }),
+        collect: async () => ({ text: 'PACOTE', messages: 1, tokens: 1 }),
+        cleanup: { claudeConfigDir: join(tmp, 'claude'), run: async () => ({ stdout: '' }) },
+      },
+    })
+    projects = createProjectsService(db)
+    a = projects.create({ name: 'A', path: pasta('a') })
+    b = projects.create({ name: 'B', path: pasta('b') })
+  })
+
+  afterEach(async () => {
+    await mgr.stopAll()
+    await Promise.allSettled(pendentes)
+    await app.close()
+    for (const k of ENV_KEYS) {
+      if (envAntes[k] === undefined) delete process.env[k]
+      else process.env[k] = envAntes[k]
+    }
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const pasta = (n: string) => { const p = join(tmp, n); mkdirSync(p); return p }
+  const startIdle = async (p: Project): Promise<string> => {
+    const { localId } = mgr.start(p)
+    await waitUntil(() => mgr.get(localId)?.status === 'idle')
+    await new Promise((r) => setTimeout(r, 20))
+    return localId
+  }
+  /** Um terminal no meio de um turno que só fecha quando o teste manda outra mensagem. */
+  const startBusy = async (p: Project): Promise<string> => {
+    const localId = await startIdle(p)
+    mgr.send(localId, 'demorada')
+    await waitUntil(() => mgr.get(localId)?.status === 'working')
+    return localId
+  }
+  /** Textos que entraram no chat da sessão, na ordem (todo envio do Claudinei ecoa como `user`). */
+  const userTexts = (localId: string) => mgrBroadcasts
+    .filter((m) => m.type === 'session_event' && m.localId === localId && m.event?.kind === 'user')
+    .map((m) => String(m.event.message?.content?.[0]?.text ?? ''))
+    .filter((t) => t)
+  /** Fecha o turno em andamento: a mensagem no meio dele sai com um result, como na CLI real. */
+  const endTurn = async (localId: string) => {
+    mgr.send(localId, 'encerra', { echo: true })
+    await waitUntil(() => mgr.get(localId)?.status !== 'working')
+  }
+  const ask = (from: Project, to: string, question: string, extra: object = {}) => app.inject({
+    method: 'POST', url: '/api/hermes/ask',
+    payload: { fromProjectId: from.id, toProjectName: to, question, ...extra },
+  })
+  const temAviso = (localId: string) => userTexts(localId).some((t) => t.startsWith('[Claudinei: question answered by a copy]'))
+
+  it('alvo ocupado: a cópia responde com o selo e a hora da pergunta', async () => {
+    await startBusy(b)
+    const antes = new Date()
+    const res = ask(a, 'B', 'qual a porta?', { fromEngine: 'claude' })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    // O preâmbulo, o pacote do turno (aqui sem histórico gravado) e a pergunta crua.
+    expect(fakes[0].sends[0]).toMatch(/^You are a read-only copy of this conversation/)
+    expect(fakes[0].sends[0]).toMatch(/=== question ===\nqual a porta\?$/)
+    fakes[0].answer('x')
+    const r = await res
+    expect(r.statusCode).toBe(200)
+    const answer: string = r.json().answer
+    expect(answer.startsWith("[Answered by a copy of B's conversation taken at ")).toBe(true)
+    expect(answer).toMatch(/^\[Answered by a copy of B's conversation taken at \d\d:\d\d\]\nx$/)
+    // A hora local da pergunta.
+    const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    expect([hhmm(antes), hhmm(new Date())]).toContain(answer.match(/at (\d\d:\d\d)\]/)![1])
+  }, 20000)
+
+  it('fim do turno principal: o terminal copiado recebe o aviso', async () => {
+    const lb = await startBusy(b)
+    const res = ask(a, 'B', 'qual a porta?')
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    fakes[0].answer('x')
+    expect((await res).statusCode).toBe(200)
+    // Trabalhando: o aviso espera o fim do turno.
+    await new Promise((r) => setTimeout(r, 50))
+    expect(temAviso(lb)).toBe(false)
+    await endTurn(lb)
+    await waitUntil(() => userTexts(lb).includes(avisoDe('A', 'qual a porta?', 'x')))
+  }, 20000)
+
+  it('turno principal que termina antes de a cópia responder: o aviso sai mesmo assim', async () => {
+    const lb = await startBusy(b)
+    const res = ask(a, 'B', 'qual a porta?')
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    await endTurn(lb)
+    await new Promise((r) => setTimeout(r, 50))
+    // Livre (o fim do turno do operador deixa a sessão em needs_attention, que também é livre).
+    expect(['idle', 'needs_attention']).toContain(mgr.get(lb)?.status)
+    fakes[0].answer('x')
+    expect((await res).statusCode).toBe(200)
+    await waitUntil(() => userTexts(lb).includes(avisoDe('A', 'qual a porta?', 'x')))
+  }, 20000)
+
+  it('resultado de tarefa e aviso da cópia pendentes juntos: os dois chegam', async () => {
+    const lb = await startBusy(b)
+    const res = ask(a, 'B', 'qual a porta?')
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    fakes[0].answer('x')
+    expect((await res).statusCode).toBe(200)
+    // Uma tarefa que B delegou terminou enquanto ele trabalhava.
+    const tasks = createTasksService(db)
+    const { id } = tasks.create(b.id, a.id, 'trabalho de A', 'in_progress', 'claude')
+    tasks.setResult(id, 'completed', 'feito')
+    tasks.setNotify([id], 'pending')
+    await endTurn(lb)
+    await waitUntil(() => userTexts(lb).some((t) => t.startsWith(TASK_RESULT_PREFIX)))
+    await waitUntil(() => userTexts(lb).includes(avisoDe('A', 'qual a porta?', 'x')))
+  }, 20000)
+
+  it('a vaga da cópia ocupada: a segunda pergunta recebe o texto claro', async () => {
+    await startBusy(b)
+    const primeira = ask(a, 'B', 'um')
+    pendentes.push(primeira)
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    const r = await ask(a, 'B', 'dois')
+    expect(r.statusCode).toBe(400)
+    expect(r.json().error).toBe('busy answering another question; retry later or use dispatch_task')
+    fakes[0].answer('x')
+    expect((await primeira).statusCode).toBe(200)
+  }, 20000)
+
+  it('alvo ocioso: como hoje, sem cópia e sem aviso', async () => {
+    const lb = await startIdle(b)
+    const r = await ask(a, 'B', 'como vai?', { fromEngine: 'claude' })
+    expect(r.statusCode).toBe(200)
+    expect(r.json().answer).toMatch(/^eco: \[Question from agent of A\]: como vai\?/)
+    await new Promise((res) => setTimeout(res, 50))
+    expect(fakes).toHaveLength(0)
+    expect(temAviso(lb)).toBe(false)
+  }, 20000)
+
+  it('pergunta de nível 5: recusada com o texto de profundidade', async () => {
+    // P1 → P2 → P3 → P4 → P5 em cadeia (níveis 1 a 4): cada um responde num turno
+    // que fica aberto ("demorada") e, enquanto isso, pergunta ao seguinte.
+    const ps = [1, 2, 3, 4, 5, 6].map((n) => projects.create({ name: `P${n}`, path: pasta(`p${n}`) }))
+    const ids: string[] = []
+    for (const p of ps.slice(1, 5)) ids.push(await startIdle(p))
+    for (let i = 0; i < 4; i++) {
+      pendentes.push(ask(ps[i], ps[i + 1].name, `demorada ${i + 1}`, { fromEngine: 'claude' }))
+      await waitUntil(() => mgr.get(ids[i])?.status === 'working')
+    }
+    const r = await ask(ps[4], 'P6', 'mais uma?', { fromEngine: 'claude' })
+    expect(r.statusCode).toBe(200)
+    expect(r.json()).toEqual({
+      refused: true, reason: 'depth',
+      message: 'Refused: this chain of questions is already 4 levels deep. Answer with what you know or use dispatch_task.',
+    })
+    // O nível 4 passou (P5 está trabalhando na pergunta de P4), e o nível 5 não foi a lugar nenhum.
+    expect(mgr.get(ids[3])?.status).toBe('working')
+
+    // Acabou o turno da pergunta de nível 4: P5 já não responde a nada, e a
+    // próxima pergunta dele abre cadeia nova (P6 sem sessão dá o erro de sempre).
+    await endTurn(ids[3])
+    expect((await pendentes[3] as { statusCode: number }).statusCode).toBe(200)
+    const nova = await ask(ps[4], 'P6', 'mais uma?', { fromEngine: 'claude' })
+    expect(nova.statusCode).toBe(400)
+    expect(nova.json().error).toMatch(/no active session/)
+  }, 30000)
 })

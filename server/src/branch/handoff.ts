@@ -46,13 +46,13 @@ const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff
 const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff
 
 /** Os primeiros `n` caracteres, com "…" quando corta; nunca parte um par substituto. */
-function cortar(s: string, n: number): string {
+export function cortar(s: string, n: number): string {
   if (s.length <= n) return s
   const fim = isHigh(s.charCodeAt(n - 1)) ? n - 1 : n
   return s.slice(0, fim) + '…'
 }
 
-const umaLinha = (s: string) => s.replace(/\s+/g, ' ').trim()
+export const umaLinha = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 /**
  * O maior fim de `s` com até `maxChars` caracteres e `maxBytes` bytes UTF-8,
@@ -101,7 +101,7 @@ const rawOf = (evt: AgentEvent): RawFlags | undefined =>
   ('raw' in evt ? evt.raw as RawFlags | undefined : undefined) ?? undefined
 
 /** Evento de um subagente: não é a conversa principal. */
-const deSubagente = (evt: AgentEvent) => {
+export const deSubagente = (evt: AgentEvent) => {
   const raw = rawOf(evt)
   return !!raw?.parent_tool_use_id || raw?.isSidechain === true
 }
@@ -131,7 +131,7 @@ function injetado(evt: AgentEvent & { kind: 'user' }): boolean {
 const INTERRUPCAO = /^\[Request interrupted/
 
 /** O texto do operador neste evento, como a tela mostra; '' se não houver. */
-function textoDoOperador(evt: AgentEvent): string {
+export function textoDoOperador(evt: AgentEvent): string {
   if (evt.kind !== 'user' || deSubagente(evt) || isCompactionSummary(evt) || injetado(evt)) return ''
   return textosDoUser(evt).map(visibleUserText).filter((t) => t && !INTERRUPCAO.test(t)).join('\n')
 }
@@ -195,7 +195,7 @@ const abreTurno = (p: Piece) => p.t === 'turn' || (p.t === 'operator' && !p.embu
 const cortaNoResumo = (p: Piece) => p.t === 'summary' && !p.embutido
 
 /** Saída da ferramenta como texto (mesma regra da tela). */
-function saidaDaFerramenta(content: unknown): string {
+export function saidaDaFerramenta(content: unknown): string {
   if (typeof content === 'string') return content
   if (Array.isArray(content)) return content.map((b: { text?: string }) => b?.text ?? '').join('\n')
   return content === undefined || content === null ? '' : JSON.stringify(content)

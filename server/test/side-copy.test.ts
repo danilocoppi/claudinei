@@ -1,0 +1,320 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openDb, type Db } from '../src/db.js'
+import { createProjectsService, type Project } from '../src/projects.js'
+import type { SessionStatus } from '../src/claude/session.js'
+import type { AgentEvent, EngineSession, EngineSessionOptions } from '../src/engine/types.js'
+import type { CutPoint, ExecLike } from '../src/branch/cut.js'
+import type { Handoff } from '../src/branch/handoff.js'
+import { createSideService, type SideMain } from '../src/branch/side.js'
+import { listSideThreads } from '../src/branch/side-threads.js'
+import { COPY_PREAMBLE } from '../src/delegate/texts.js'
+import '../src/engine/index.js'
+
+const PACOTE = '[Claudinei: context handoff]: PACOTE'
+const PREAMBULO = "You are a read-only copy of this conversation, answering a question from another project's agent while the original keeps working. Answer from what is in this conversation and in the files; say so when you cannot know."
+
+/** Sessão falsa (a mesma da branch-side.test.ts): grava as opções e os envios; o teste manda nos eventos e no status. */
+class SideFake extends EventEmitter implements EngineSession {
+  status: SessionStatus = 'starting'
+  sessionId?: string
+  lastStderr = ''
+  sends: string[] = []
+  stopped = false
+  interrupted = 0
+  constructor(readonly engine: string, readonly opts: EngineSessionOptions) { super() }
+  set(s: SessionStatus) { if (this.status !== s) { this.status = s; this.emit('status', s) } }
+  ev(e: AgentEvent) { this.emit('event', e) }
+  start(): void { this.set('idle') }
+  send(text: string): void {
+    if (this.status === 'dead' || this.status === 'stopped') throw new Error('sessão encerrada')
+    this.sends.push(text)
+    this.set('working')
+  }
+  markRead(): void {}
+  async interrupt(): Promise<void> { this.interrupted++ }
+  async setModel(): Promise<void> {}
+  async setPermissionMode(): Promise<void> {}
+  async setEffort(): Promise<void> {}
+  async stop(): Promise<void> { this.stopped = true; this.set('stopped') }
+}
+
+const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CLAUDINEI_KIMI_HOMES', 'CODEX_HOME', 'CLAUDINEI_OPENCODE_BIN'] as const
+let envAntes: Record<string, string | undefined>
+let tmp: string
+let cfg: string
+let db: Db
+let project: Project
+let broadcasts: any[]
+let fakes: SideFake[]
+let mainState: SideMain | null
+let working: Array<[number, string, boolean]>
+const run: ExecLike = async () => ({ stdout: '' })
+
+beforeEach(() => {
+  envAntes = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]))
+  tmp = mkdtempSync(join(tmpdir(), 'side-copy-'))
+  cfg = join(tmp, 'claude')
+  // Nunca os dados reais: tudo sob o tmp.
+  process.env.CLAUDE_CONFIG_DIR = cfg
+  process.env.CLAUDINEI_KIMI_HOMES = join(tmp, 'kimi-homes')
+  process.env.CODEX_HOME = join(tmp, 'codex')
+  process.env.CLAUDINEI_OPENCODE_BIN = join(tmp, 'nao-existe-opencode')
+  db = openDb(':memory:')
+  mkdirSync(join(tmp, 'projeto'))
+  project = createProjectsService(db).create({ name: 'P1', path: join(tmp, 'projeto') })
+  broadcasts = []
+  fakes = []
+  working = []
+  mainState = {
+    localId: 'main-1', status: 'working', engineSessionId: 'src-1', model: 'modelo-x', effort: 'high',
+    turnStartedAt: Date.parse('2026-11-20T10:05:00.000Z'),
+  }
+})
+
+afterEach(() => {
+  for (const k of ENV_KEYS) {
+    if (envAntes[k] === undefined) delete process.env[k]
+    else process.env[k] = envAntes[k]
+  }
+  rmSync(tmp, { recursive: true, force: true })
+})
+
+const corte = (over: Partial<CutPoint> = {}): CutPoint => ({ cut: 'turn-2', at: '2026-11-20T10:05:11.000Z', previewBefore: 500, ...over })
+const pacote = (text = PACOTE): Handoff => ({ text, messages: 2, tokens: 10 })
+
+function service(over: Partial<Parameters<typeof createSideService>[0]> = {}) {
+  return createSideService({
+    db,
+    broadcast: (m) => broadcasts.push(m),
+    main: () => mainState,
+    projectPath: (id) => (id === project.id ? project.path : null),
+    makeSession: (engine, opts) => { const s = new SideFake(engine, opts); fakes.push(s); return s },
+    cutFor: async () => corte(),
+    collect: async () => pacote(),
+    cleanup: { claudeConfigDir: cfg, run },
+    onWorking: (projectId, engine, w) => working.push([projectId, engine, w]),
+    ...over,
+  })
+}
+
+const waitUntil = async (cond: () => boolean, ms = 3000) => {
+  const inicio = Date.now()
+  while (!cond()) {
+    if (Date.now() - inicio > ms) throw new Error('timeout esperando condição')
+    await new Promise((r) => setTimeout(r, 5))
+  }
+}
+const resultado = (resultText: string, isError = false): AgentEvent =>
+  ({ kind: 'result', subtype: isError ? 'error' : 'success', isError, resultText, costUsd: 0, raw: {} }) as AgentEvent
+const primeira = (packet: string | null, question: string) => `${PREAMBULO}\n\n${packet ?? ''}\n\n=== question ===\n${question}`
+/** O que a cópia manda à rede: nada. */
+const daRede = () => broadcasts.filter((b) => b.type === 'side_state' || b.type === 'side_event')
+
+describe('cópia escondida (answerAsCopy)', () => {
+  it('o preâmbulo é o texto exato do design', () => {
+    expect(COPY_PREAMBLE).toBe(PREAMBULO)
+  })
+
+  it('responde e fecha: sem thread sobrando, sem nada na rede, e a vaga da /side continua vazia', async () => {
+    const svc = service()
+    const antes = Date.now()
+    const p = svc.answerAsCopy(project.id, 'claude', 'qual o status?', { packet: 'PKT', timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    const o = fakes[0].opts
+    // Cópia nativa até o último turno fechado, como a /side, sem hermes e só leitura.
+    expect(o.forkFrom).toEqual({ sourceId: 'src-1', cut: 'turn-2' })
+    expect(o.hermes).toBeUndefined()
+    expect(o.permissionMode).toBeUndefined()
+    expect(o.readOnly).toBe(true)
+    expect(o.ephemeral).toBe(true)
+    expect(o.model).toBe('modelo-x')
+    expect(fakes[0].sends[0]).toBe(primeira('PKT', 'qual o status?'))
+    // Enquanto responde, a anotação da limpeza existe e a /side não vê nada.
+    expect(listSideThreads(db)).toHaveLength(1)
+    expect(svc.snapshot(project.id, 'claude')).toBeNull()
+
+    fakes[0].ev({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'parcial' }] }, raw: {} } as AgentEvent)
+    fakes[0].ev(resultado('está no passo 3'))
+    const r = await p
+    expect(r.answer).toBe('está no passo 3')
+    expect(Date.parse(r.takenAt)).toBeGreaterThanOrEqual(antes)
+    expect(Date.parse(r.takenAt)).toBeLessThanOrEqual(Date.now())
+    expect(new Date(r.takenAt).toISOString()).toBe(r.takenAt)
+    expect(fakes[0].stopped).toBe(true)
+    expect(listSideThreads(db)).toEqual([])
+    expect(svc.snapshot(project.id, 'claude')).toBeNull()
+    expect(daRede()).toEqual([])
+    // O desfazer contou a cópia (ela pode escrever pelo shell) e a soltou.
+    expect(working).toEqual([[project.id, 'claude', true], [project.id, 'claude', false]])
+    expect(svc.working()).toEqual([])
+  })
+
+  it('o resultado sem texto (motor que não o preenche): vale o último texto do assistente', async () => {
+    const svc = service()
+    const p = svc.answerAsCopy(project.id, 'codex', 'e aí?', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    expect(fakes[0].sends[0]).toBe(primeira(null, 'e aí?'))
+    fakes[0].ev({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'a resposta' }] }, raw: {} } as AgentEvent)
+    fakes[0].ev(resultado(''))
+    expect((await p).answer).toBe('a resposta')
+  })
+
+  it('abre com a /side do operador aberta, e a /side continua viva', async () => {
+    const svc = service()
+    const side = await svc.open(project.id, 'claude', 'pergunta do operador')
+    const antesDaCopia = broadcasts.length
+    const p = svc.answerAsCopy(project.id, 'claude', 'pergunta do agente', { packet: 'PKT', timeoutMs: 3000 })
+    await waitUntil(() => fakes[1]?.sends.length === 1)
+    fakes[1].ev(resultado('ok'))
+    expect((await p).answer).toBe('ok')
+    expect(fakes[0].stopped).toBe(false)
+    expect(fakes[1].stopped).toBe(true)
+    const snap = svc.snapshot(project.id, 'claude')!
+    expect(snap.side.id).toBe(side.id)
+    expect(listSideThreads(db).map((r) => r.id)).toEqual([side.id])
+    // Nada da cópia na rede (nem o `side_state` nulo que apagaria a coluna).
+    expect(broadcasts.slice(antesDaCopia)).toEqual([])
+    // E a /side fecha sozinha, sem levar a cópia junto (outra pergunta abre).
+    await svc.close(project.id, 'claude')
+    expect(svc.snapshot(project.id, 'claude')).toBeNull()
+  })
+
+  it('a /side abre com uma cópia respondendo', async () => {
+    const svc = service()
+    const p = svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    const side = await svc.open(project.id, 'claude', null)
+    expect(svc.snapshot(project.id, 'claude')!.side.id).toBe(side.id)
+    fakes[0].ev(resultado('r'))
+    await p
+    expect(svc.snapshot(project.id, 'claude')!.side.id).toBe(side.id)
+    expect(fakes[1].stopped).toBe(false)
+  })
+
+  it('com a vaga escondida ocupada, a segunda pergunta dá copy_busy', async () => {
+    const svc = service()
+    const p = svc.answerAsCopy(project.id, 'claude', 'um', { packet: null, timeoutMs: 3000 })
+    await expect(svc.answerAsCopy(project.id, 'claude', 'dois', { packet: null, timeoutMs: 3000 }))
+      .rejects.toMatchObject({ code: 'copy_busy' })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    expect(fakes).toHaveLength(1)
+    fakes[0].ev(resultado('r'))
+    await p
+    // Livre de novo depois da resposta.
+    const q = svc.answerAsCopy(project.id, 'claude', 'três', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[1]?.sends.length === 1)
+    fakes[1].ev(resultado('r3'))
+    expect((await q).answer).toBe('r3')
+  })
+
+  it('Kimi dá copy_unsupported, sem abrir sessão', async () => {
+    const svc = service()
+    await expect(svc.answerAsCopy(project.id, 'kimi', 'q', { packet: null, timeoutMs: 3000 }))
+      .rejects.toMatchObject({ code: 'copy_unsupported' })
+    expect(fakes).toHaveLength(0)
+  })
+
+  it('sem corte (o primeiro turno em curso): abre em seed, e a primeira mensagem leva o pacote', async () => {
+    const svc = service({ cutFor: async () => null })
+    const p = svc.answerAsCopy(project.id, 'claude', 'q', { packet: 'PKT-DO-TURNO', timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    expect(fakes[0].opts.forkFrom).toBeUndefined()
+    expect(fakes[0].opts.readOnly).toBe(true)
+    expect(fakes[0].sends[0]).toBe(primeira('PKT-DO-TURNO', 'q'))
+    fakes[0].ev(resultado('r'))
+    await p
+  })
+
+  it('OpenCode trabalhando: o pacote da conversa (sem o turno) e, depois, o do turno com a pergunta', async () => {
+    const svc = service()
+    const p = svc.answerAsCopy(project.id, 'opencode', 'q', { packet: 'PKT', timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    expect(fakes[0].opts.forkFrom).toBeUndefined()
+    expect(fakes[0].sends[0]).toBe(`${PACOTE}\n\n=== request ===\n${primeira('PKT', 'q')}`)
+    fakes[0].ev(resultado('r'))
+    await p
+  })
+
+  it('o prazo: rejeita com o texto do prazo, e a cópia recebe stop e é limpa', async () => {
+    const svc = service()
+    await expect(svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 50 }))
+      .rejects.toThrow('timed out waiting for the copy to answer')
+    expect(fakes).toHaveLength(1)
+    expect(fakes[0].stopped).toBe(true)
+    expect(listSideThreads(db)).toEqual([])
+    expect(daRede()).toEqual([])
+    // Um resultado atrasado não faz nada, e a vaga ficou livre.
+    fakes[0].ev(resultado('tarde'))
+    const q = svc.answerAsCopy(project.id, 'claude', 'q2', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[1]?.sends.length === 1)
+    fakes[1].ev(resultado('r2'))
+    expect((await q).answer).toBe('r2')
+  })
+
+  it('o prazo vale também enquanto o corte é calculado', async () => {
+    const svc = service({ cutFor: () => new Promise(() => {}) })
+    await expect(svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 50 }))
+      .rejects.toThrow('timed out waiting for the copy to answer')
+    expect(fakes).toHaveLength(0)
+    expect(listSideThreads(db)).toEqual([])
+  })
+
+  it('a cópia que morre ou devolve erro rejeita e fecha', async () => {
+    const svc = service()
+    const p = svc.answerAsCopy(project.id, 'codex', 'q', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    fakes[0].ev({ kind: 'init', sessionId: 'x', model: '', slashCommands: [], raw: {} } as AgentEvent)
+    fakes[0].lastStderr = 'caiu'
+    fakes[0].set('dead')
+    await expect(p).rejects.toThrow('caiu')
+
+    const q = svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[1]?.sends.length === 1)
+    fakes[1].ev(resultado('API error', true))
+    await expect(q).rejects.toThrow('API error')
+    expect(fakes[1].stopped).toBe(true)
+    expect(listSideThreads(db)).toEqual([])
+    expect(daRede()).toEqual([])
+  })
+
+  it('cópia nativa recusada (morre antes do init): recria em seed e reenvia a pergunta, sem nada na rede', async () => {
+    const svc = service()
+    const p = svc.answerAsCopy(project.id, 'claude', 'q', { packet: 'PKT', timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    fakes[0].set('dead')
+    await waitUntil(() => fakes[1]?.sends.length === 1)
+    expect(fakes[1].opts.forkFrom).toBeUndefined()
+    expect(fakes[1].sends[0]).toBe(`${PACOTE}\n\n=== request ===\n${primeira('PKT', 'q')}`)
+    fakes[1].ev(resultado('pelo seed'))
+    expect((await p).answer).toBe('pelo seed')
+    expect(fakes[1].stopped).toBe(true)
+    expect(listSideThreads(db)).toEqual([])
+    expect(daRede()).toEqual([])
+  })
+
+  it('sem conversa na principal: no_conversation, sem sessão', async () => {
+    mainState = null
+    await expect(service().answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 3000 }))
+      .rejects.toMatchObject({ code: 'no_conversation' })
+    expect(fakes).toHaveLength(0)
+  })
+
+  it('o fim da sessão principal e o dispose fecham a cópia', async () => {
+    const svc = service()
+    const p = svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    svc.onSessionEnded(project.id, 'claude')
+    await expect(p).rejects.toThrow('the copy was closed before answering')
+    expect(fakes[0].stopped).toBe(true)
+
+    const q = svc.answerAsCopy(project.id, 'codex', 'q', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[1]?.sends.length === 1)
+    await svc.dispose()
+    await expect(q).rejects.toThrow('the copy was closed before answering')
+    expect(fakes[1].stopped).toBe(true)
+  })
+})

@@ -29,6 +29,11 @@ export type SideTestDeps = Pick<Parameters<typeof createSideService>[0], 'makeSe
  */
 export interface BranchService {
   side: SideService
+  /**
+   * A pergunta de outro agente a um terminal ocupado: a cópia escondida da
+   * conversa responde e é descartada (ver `SideService.answerAsCopy`).
+   */
+  answerAsCopy: SideService['answerAsCopy']
   /** `/fork`: o terminal irmão com a cópia da conversa (ver fork.ts). */
   fork(req: { projectId: number; engine: string; name?: string; user?: AuthUser }): Promise<{ project: Project; session: SessionInfo }>
   /** ⇄: abre uma conversa nova em `to` com o pacote da conversa de `from` (ver switch-engine.ts). */
@@ -207,6 +212,7 @@ export function createBranchService(deps: {
 
   return {
     side,
+    answerAsCopy: (projectId, engine, question, opts) => side.answerAsCopy(projectId, engine, question, opts),
     fork: (req) => forkTerminal({ db: deps.db, manager: deps.manager, rewinding: deps.rewinding, deliver, cutFor: deps.side?.cutFor, collect: deps.side?.collect }, req),
 
     async switchEngine(req) {

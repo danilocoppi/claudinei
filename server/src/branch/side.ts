@@ -10,6 +10,7 @@ import { cutFor, type ExecLike } from './cut.js'
 import { collectHandoff, withRequest } from './handoff.js'
 import { kimiSideHome } from './engine-args.js'
 import { terminalMarker } from '../local-servers/marker.js'
+import { COPY_PREAMBLE } from '../delegate/texts.js'
 import {
   cleanupSideTrace, isTerminalConversationId, listSideThreads, recordSideThread, removeSideThread, setSideThreadId,
 } from './side-threads.js'
@@ -69,7 +70,24 @@ export interface SideService {
   onSessionEnded(projectId: number, engine: string): void
   bootCleanup(): Promise<void>
   dispose(): Promise<void>
+  /**
+   * A cópia escondida: uma lateral numa vaga própria (uma por terminal+motor,
+   * separada da `/side` do operador), sem coluna e sem nada na rede, que
+   * responde a uma pergunta de outro agente enquanto o terminal trabalha e é
+   * descartada. `packet` é o pacote do turno em andamento (delegate/turn-packet.ts),
+   * que o corte deixa de fora. `takenAt` é a hora da pergunta (ISO). Recusa com
+   * `copy_busy` (a vaga ocupada) e `copy_unsupported` (motor que pode escrever,
+   * o Kimi); no prazo, lança {@link COPY_TIMEOUT_MESSAGE}. Fecha sempre, também
+   * no erro e no prazo, sem deixar thread.
+   */
+  answerAsCopy(projectId: number, engine: string, question: string,
+    opts: { packet: string | null; timeoutMs: number }): Promise<{ answer: string; takenAt: string }>
 }
+
+/** O erro do prazo da cópia escondida. */
+export const COPY_TIMEOUT_MESSAGE = 'timed out waiting for the copy to answer'
+/** A cópia escondida fechada antes de responder (fim da sessão principal, encerramento do serviço). */
+export const COPY_CLOSED_MESSAGE = 'the copy was closed before answering'
 
 const FILES: Record<string, SideFiles> = { codex: 'read_only', claude: 'no_edit_tools', opencode: 'no_edit_tools' }
 /** Motor desconhecido não promete nada: "pode alterar arquivos", como o Kimi. */
@@ -105,6 +123,12 @@ interface Side {
   bytes: number
   /** Eventos emitidos de dentro do `send` síncrono: saem depois do eco da mensagem. */
   holding?: AgentEvent[]
+  /** Cópia escondida (`answerAsCopy`): nada vai à rede, e a vaga é a de `copies`. */
+  hidden: boolean
+  /** Cópia escondida: quem espera a resposta do turno dela. */
+  answer?: { resolve: (text: string) => void; reject: (err: Error) => void }
+  /** Cópia escondida: o último texto do assistente (o resultado sem texto usa este). */
+  copyText: string | null
 }
 
 export function createSideService(deps: {
@@ -127,6 +151,8 @@ export function createSideService(deps: {
   onWorking?: (projectId: number, engine: string, working: boolean) => void
 }): SideService {
   const sides = new Map<string, Side>()
+  /** As cópias escondidas, na mesma chave: nunca tomam a vaga da `/side`, nem o contrário. */
+  const copies = new Map<string, Side>()
   /**
    * Fechadas trabalhando, com o processo ainda parando: já saíram de `sides`
    * (a chave fica livre para reabrir), mas uma ferramenta de shell ainda viva
@@ -144,6 +170,7 @@ export function createSideService(deps: {
   const notFound = () => new UserError('side_not_found', 'não há conversa lateral aberta neste terminal')
 
   const publish = (side: Side) => {
+    if (side.hidden) return
     deps.broadcast({ type: 'side_state', projectId: side.info.projectId, engine: side.info.engine, side: { ...side.info } })
   }
   const publishNull = (projectId: number, engine: string) => {
@@ -152,6 +179,8 @@ export function createSideService(deps: {
 
   /** Publica e guarda o evento (os `stream` só passam), descartando os mais antigos acima do teto. */
   const pushEvent = (side: Side, event: AgentEvent) => {
+    // A cópia escondida não guarda nem publica: quem espera lê o resultado em `launch`.
+    if (side.hidden) return
     deps.broadcast({ type: 'side_event', projectId: side.info.projectId, engine: side.info.engine, sideId: side.info.id, event })
     if (event.kind === 'stream') return
     let size: number
@@ -220,6 +249,7 @@ export function createSideService(deps: {
           setSideThreadId(deps.db, side.info.id, tid)
         }
       }
+      if (side.hidden) { onCopyEvent(side, event); return }
       if (side.holding) { side.holding.push(event); return }
       pushEvent(side, event)
     })
@@ -238,6 +268,7 @@ export function createSideService(deps: {
       // A lateral não tem "não lida": o fim de turno volta a ociosa.
       setStatus(side, status === 'needs_attention' ? 'idle' : status)
       if (status === 'dead') pushEvent(side, errorEvent(session.lastStderr || 'O processo do agente encerrou inesperadamente.'))
+      if (status === 'dead') side.answer?.reject(new Error(session.lastStderr.trim() || 'the copy stopped before answering'))
       publish(side)
     })
     session.start()
@@ -266,6 +297,7 @@ export function createSideService(deps: {
     } catch (err) {
       setStatus(side, 'dead')
       pushEvent(side, errorEvent(err instanceof Error ? err.message : String(err)))
+      side.answer?.reject(err instanceof Error ? err : new Error(String(err)))
       publish(side)
       return
     }
@@ -275,8 +307,32 @@ export function createSideService(deps: {
         deliver(side, side.lastRequest, { echo: false })
       } catch (err) {
         pushEvent(side, errorEvent(err instanceof Error ? err.message : String(err)))
+        side.answer?.reject(err instanceof Error ? err : new Error(String(err)))
       }
     }
+  }
+
+  /**
+   * Os eventos da cópia escondida: guarda o último texto do assistente (fora
+   * os subagentes) e, no `result` do turno, entrega a resposta (ou o erro).
+   */
+  const onCopyEvent = (side: Side, event: AgentEvent) => {
+    if (event.kind === 'assistant') {
+      const raw = event.raw as { parent_tool_use_id?: unknown; isSidechain?: unknown } | undefined
+      if (raw?.parent_tool_use_id || raw?.isSidechain === true) return
+      const c = event.message?.content
+      const textos = typeof c === 'string' ? [c]
+        : (Array.isArray(c) ? c : []).filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text!)
+      const ultimo = textos.filter((t) => t.trim()).at(-1)
+      if (ultimo !== undefined) side.copyText = ultimo
+      return
+    }
+    if (event.kind !== 'result') return
+    if (event.isError) {
+      side.answer?.reject(new Error(event.resultText?.trim() || 'the copy failed to answer'))
+      return
+    }
+    side.answer?.resolve(event.resultText?.trim() ? event.resultText : side.copyText ?? '')
   }
 
   /** Para a sessão e, fora do encerramento do serviço, limpa os rastros e a anotação. */
@@ -289,6 +345,9 @@ export function createSideService(deps: {
     const owned = sides.get(side.key) === side
     if (owned) sides.delete(side.key)
     if (owned && !opts.shutdown) publishNull(side.info.projectId, side.info.engine)
+    if (copies.get(side.key) === side) copies.delete(side.key)
+    // Quem esperava a resposta da cópia não espera o prazo (a que já respondeu não muda).
+    side.answer?.reject(new Error(COPY_CLOSED_MESSAGE))
     side.closing = (async () => {
       try { await side.session?.stop() } catch (err) { console.error(`[lateral] falha ao parar ${side.info.id}`, err) }
       if (stopping.delete(side)) setStatus(side, 'stopped')
@@ -299,6 +358,72 @@ export function createSideService(deps: {
     })()
     return side.closing
   }
+
+  /**
+   * O modo da lateral: cópia nativa até o último turno fechado, ou o pacote.
+   * Preenche o corte em `side`; null quando não há nada fechado para copiar
+   * (primeiro turno em curso, conversa vazia, export que falhou).
+   */
+  const chooseMode = async (side: Side, main: SideMain, vivo: () => void): Promise<{ forkFrom?: ForkFrom; seed: string | null } | null> => {
+    const engine = side.info.engine
+    const working = main.status === 'working'
+    const native = engine === 'claude' || engine === 'codex' || (engine === 'opencode' && !working)
+    if (native) {
+      const cut = await cutFn(engine, side.projectPath, side.sourceId, { working, turnStartedAt: main.turnStartedAt })
+      vivo()
+      if (!cut?.cut) return null
+      side.info.cutAt = cut.at
+      side.previewBefore = cut.previewBefore
+      // Claude: `--resume-session-at` só no meio do turno; ociosa, copia a conversa
+      // toda. Codex: o `lastTurnId` é sempre o último turno fechado. OpenCode:
+      // o `--fork` não tem corte (ocioso, copia tudo).
+      const comCorte = engine === 'codex' || (engine === 'claude' && working)
+      return { forkFrom: { sourceId: side.sourceId, ...(comCorte ? { cut: cut.cut } : {}) }, seed: null }
+    }
+    // O OpenCode trabalhando e o Kimi: o pacote, sem o turno em andamento.
+    const h = await collect(getEngine(engine), side.projectPath, side.sourceId, { working })
+    vivo()
+    if (!h) return null
+    side.info.mode = 'seed'
+    return { seed: h.text }
+  }
+
+  /**
+   * As opções da sessão (`side.base`) e a anotação do que fica no disco, ANTES
+   * de a sessão nascer: uma queda no meio deixa a anotação para a subida limpar.
+   */
+  const prepareBase = (side: Side, main: SideMain) => {
+    const { id, projectId, engine } = side.info
+    // Sem hermes e sem permissionMode: o `set_permission_mode` pós-init
+    // tiraria o Claude do modo plano.
+    side.base = {
+      projectPath: side.projectPath,
+      ...(main.model ? { model: main.model } : {}),
+      ...(main.effort ? { effort: main.effort } : {}),
+      readOnly: true,
+      ephemeral: true,
+      ...(engine === 'claude' ? { sessionId: randomUUID() } : {}),
+      ...(engine === 'kimi' ? { dataRoot: kimiSideHome(id) } : {}),
+      // A lateral leva o marcador do terminal: o que ela subir é dele.
+      terminalMarker: terminalMarker(projectId, engine),
+    }
+    // A limpeza só apaga caminho absoluto: um data root relativo ficaria para trás.
+    if (side.base.dataRoot !== undefined && !isAbsolute(side.base.dataRoot)) {
+      throw new Error(`data root da lateral não é absoluto: ${JSON.stringify(side.base.dataRoot)}`)
+    }
+    if (engine === 'claude') side.threadId = side.base.sessionId!
+    if (engine === 'claude' || engine === 'opencode' || engine === 'kimi') {
+      recordSideThread(deps.db, { id, projectId, engine, threadId: side.threadId })
+    }
+  }
+
+  const newSide = (key: string, projectId: number, engine: string, question: string | null, hidden: boolean): Side => ({
+    key,
+    info: { id: randomUUID(), projectId, engine, status: 'starting', mode: 'native', cutAt: null, files: filesOf(engine), question, openedAt: new Date().toISOString() },
+    projectPath: '', sourceId: '', previewBefore: null, base: { projectPath: '' }, threadId: null,
+    seed: null, lastRequest: null, sawInit: false, retried: false, opening: true, closed: false,
+    events: [], sizes: [], bytes: 0, hidden, copyText: null,
+  })
 
   const current = (projectId: number, engine: string): Side => {
     const side = sides.get(keyOf(projectId, engine))
@@ -325,14 +450,7 @@ export function createSideService(deps: {
       // Com pergunta, algo sai para o agente: o desfazer segurando a pasta (ou
       // voltando a conversa) recusa com o código dele, sem mexer em nada.
       if (q !== null) deps.holdInput?.(projectId, engine)
-      const id = randomUUID()
-      const side: Side = {
-        key,
-        info: { id, projectId, engine, status: 'starting', mode: 'native', cutAt: null, files: filesOf(engine), question: q, openedAt: new Date().toISOString() },
-        projectPath: '', sourceId: '', previewBefore: null, base: { projectPath: '' }, threadId: null,
-        seed: null, lastRequest: null, sawInit: false, retried: false, opening: true, closed: false,
-        events: [], sizes: [], bytes: 0,
-      }
+      const side = newSide(key, projectId, engine, q, false)
       sides.set(key, side)
       const vivo = () => { if (side.closed) throw notFound() }
       try {
@@ -344,61 +462,18 @@ export function createSideService(deps: {
         if (!projectPath) throw noConversation()
         side.projectPath = projectPath
         side.sourceId = main.engineSessionId
-        const working = main.status === 'working'
 
         // O modo: cópia nativa até o último turno fechado, ou o pacote.
-        let forkFrom: ForkFrom | undefined
-        let seed: string | null = null
-        const native = engine === 'claude' || engine === 'codex' || (engine === 'opencode' && !working)
-        if (native) {
-          const cut = await cutFn(engine, projectPath, side.sourceId, { working, turnStartedAt: main.turnStartedAt })
-          vivo()
-          // Nada fechado para copiar (primeiro turno em curso, conversa vazia, export que falhou).
-          if (!cut?.cut) throw noConversation()
-          side.info.cutAt = cut.at
-          side.previewBefore = cut.previewBefore
-          // Claude: `--resume-session-at` só no meio do turno; ociosa, copia a conversa
-          // toda. Codex: o `lastTurnId` é sempre o último turno fechado. OpenCode:
-          // o `--fork` não tem corte (ocioso, copia tudo).
-          const comCorte = engine === 'codex' || (engine === 'claude' && working)
-          forkFrom = { sourceId: side.sourceId, ...(comCorte ? { cut: cut.cut } : {}) }
-        } else {
-          // O OpenCode trabalhando e o Kimi: o pacote, sem o turno em andamento.
-          const h = await collect(getEngine(engine), projectPath, side.sourceId, { working })
-          vivo()
-          if (!h) throw noConversation()
-          seed = h.text
-          side.info.mode = 'seed'
-        }
+        const modo = await chooseMode(side, main, vivo)
+        if (!modo) throw noConversation()
+        const { forkFrom, seed } = modo
 
         // A trava de novo depois dos awaits (fechar a antiga, cortar, montar o
         // pacote): daqui até o envio da pergunta tudo é síncrono. A recusa cai
         // no catch, que fecha a lateral antes de a sessão nascer.
         if (q !== null) deps.holdInput?.(projectId, engine)
 
-        // Sem hermes e sem permissionMode: o `set_permission_mode` pós-init
-        // tiraria o Claude do modo plano.
-        side.base = {
-          projectPath,
-          ...(main.model ? { model: main.model } : {}),
-          ...(main.effort ? { effort: main.effort } : {}),
-          readOnly: true,
-          ephemeral: true,
-          ...(engine === 'claude' ? { sessionId: randomUUID() } : {}),
-          ...(engine === 'kimi' ? { dataRoot: kimiSideHome(id) } : {}),
-          // A lateral leva o marcador do terminal: o que ela subir é dele.
-          terminalMarker: terminalMarker(projectId, engine),
-        }
-        // A limpeza só apaga caminho absoluto: um data root relativo ficaria para trás.
-        if (side.base.dataRoot !== undefined && !isAbsolute(side.base.dataRoot)) {
-          throw new Error(`data root da lateral não é absoluto: ${JSON.stringify(side.base.dataRoot)}`)
-        }
-        // O que fica no disco é anotado ANTES de a sessão nascer: uma queda no
-        // meio deixa a anotação para a subida limpar.
-        if (engine === 'claude') side.threadId = side.base.sessionId!
-        if (engine === 'claude' || engine === 'opencode' || engine === 'kimi') {
-          recordSideThread(deps.db, { id, projectId, engine, threadId: side.threadId })
-        }
+        prepareBase(side, main)
         side.seed = seed
         launch(side, { ...side.base, ...(forkFrom ? { forkFrom } : {}) })
         side.opening = false
@@ -442,20 +517,23 @@ export function createSideService(deps: {
     },
 
     working() {
-      const vivas = [...sides.values()].filter((s) => !s.opening && !s.closed)
+      // As cópias escondidas contam também: as do Claude e do OpenCode escrevem pelo shell.
+      const vivas = [...sides.values(), ...copies.values()].filter((s) => !s.opening && !s.closed)
       return [...new Set([...vivas, ...stopping])]
         .filter((s) => s.info.status === 'working' && s.info.files !== 'read_only')
         .map((s) => ({ projectId: s.info.projectId, engine: s.info.engine }))
     },
 
     onSessionEnded(projectId, engine) {
-      const side = sides.get(keyOf(projectId, engine))
-      if (!side) return
-      void closeSide(side).catch((err) => console.error(`[lateral] falha ao fechar ${side.info.id}`, err))
+      // A cópia escondida sai junto: quem perguntou recebe o erro na hora.
+      for (const side of [sides.get(keyOf(projectId, engine)), copies.get(keyOf(projectId, engine))]) {
+        if (!side) continue
+        void closeSide(side).catch((err) => console.error(`[lateral] falha ao fechar ${side.info.id}`, err))
+      }
     },
 
     async bootCleanup() {
-      const abertas = new Set([...sides.values()].map((s) => s.info.id))
+      const abertas = new Set([...sides.values(), ...copies.values()].map((s) => s.info.id))
       for (const row of listSideThreads(deps.db)) {
         if (abertas.has(row.id)) continue
         await cleanupSideTrace(row, cleanupDeps)
@@ -464,7 +542,61 @@ export function createSideService(deps: {
     },
 
     async dispose() {
-      await Promise.all([...sides.values()].map((s) => closeSide(s, { shutdown: true })))
+      await Promise.all([...sides.values(), ...copies.values()].map((s) => closeSide(s, { shutdown: true })))
+    },
+
+    async answerAsCopy(projectId, engine, question, opts) {
+      const takenAt = new Date().toISOString()
+      // O Kimi (e motor desconhecido) pode escrever na pasta: sem cópia.
+      if (filesOf(engine) === 'can_write') {
+        throw new UserError('copy_unsupported', 'este motor não tem cópia escondida')
+      }
+      const key = keyOf(projectId, engine)
+      // A reserva é síncrona, antes de qualquer await: duas perguntas ao mesmo
+      // tempo não abrem duas cópias.
+      if (copies.has(key)) throw new UserError('copy_busy', 'a cópia escondida deste terminal já responde outra pergunta')
+      const side = newSide(key, projectId, engine, question, true)
+      copies.set(key, side)
+      const vivo = () => { if (side.closed) throw new Error(COPY_CLOSED_MESSAGE) }
+      const resposta = new Promise<string>((resolve, reject) => { side.answer = { resolve, reject } })
+      // A recusa que chega antes de alguém esperar (o fechamento no meio do corte) não fica solta.
+      resposta.catch(() => {})
+
+      const trabalho = async (): Promise<string> => {
+        const main = deps.main(projectId, engine)
+        const projectPath = deps.projectPath(projectId)
+        if (!main?.engineSessionId || !projectPath) throw noConversation()
+        side.projectPath = projectPath
+        side.sourceId = main.engineSessionId
+        // Algo sai para o agente: o desfazer segurando a pasta recusa com o código dele.
+        deps.holdInput?.(projectId, engine)
+        // Sem nada fechado (o primeiro turno em curso), em vez do `no_conversation`
+        // da `/side`: `seed` sem pacote da conversa; o do turno vai na mensagem.
+        const modo = await chooseMode(side, main, vivo)
+        if (!modo) side.info.mode = 'seed'
+        // De novo depois do await: daqui até o envio tudo é síncrono.
+        deps.holdInput?.(projectId, engine)
+        prepareBase(side, main)
+        side.seed = modo?.seed ?? null
+        launch(side, { ...side.base, ...(modo?.forkFrom ? { forkFrom: modo.forkFrom } : {}) })
+        side.opening = false
+        deliver(side, `${COPY_PREAMBLE}\n\n${opts.packet ?? ''}\n\n=== question ===\n${question}`, { echo: false })
+        return resposta
+      }
+
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const prazo = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(COPY_TIMEOUT_MESSAGE)), opts.timeoutMs)
+      })
+      try {
+        const answer = await Promise.race([trabalho(), prazo])
+        return { answer, takenAt }
+      } finally {
+        clearTimeout(timer)
+        side.opening = false
+        // Sempre fecha (resposta, erro ou prazo) antes de devolver: sem thread sobrando.
+        try { await closeSide(side) } catch (err) { console.error(`[lateral] falha ao fechar a cópia ${side.info.id}`, err) }
+      }
     },
   }
 }

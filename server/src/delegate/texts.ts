@@ -47,3 +47,9 @@ export function taskResultText(tasks: TaskResultItem[]): string {
 }
 
 export { TASK_CONTRACT } from '../../../shared/task-contract.js'
+
+/**
+ * Preâmbulo da primeira mensagem da cópia escondida que responde à pergunta de
+ * outro agente enquanto o terminal trabalha (branch/side.ts, `answerAsCopy`).
+ */
+export const COPY_PREAMBLE = "You are a read-only copy of this conversation, answering a question from another project's agent while the original keeps working. Answer from what is in this conversation and in the files; say so when you cannot know."

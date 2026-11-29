@@ -84,16 +84,39 @@ export interface SideService {
    */
   answerAsCopy(projectId: number, engine: string, question: string,
     opts: { packet: string | null; timeoutMs: number }): Promise<{ answer: string; takenAt: string }>
+  /** A vaga da cópia escondida do terminal está ocupada (respondendo ou ainda fechando). */
+  hasCopy(projectId: number, engine: string): boolean
 }
 
 /** O erro do prazo da cópia escondida. */
 export const COPY_TIMEOUT_MESSAGE = 'timed out waiting for the copy to answer'
 /** A cópia escondida fechada antes de responder (fim da sessão principal, encerramento do serviço). */
 export const COPY_CLOSED_MESSAGE = 'the copy was closed before answering'
+/** O turno da pergunta terminou sem texto nenhum: não é resposta. */
+export const COPY_EMPTY_MESSAGE = 'the copy could not answer'
+
+/**
+ * Quanto o fechamento da cópia escondida espera o `stop()` da sessão antes de
+ * seguir com a limpeza e soltar a vaga. Passa do SIGKILL do Claude (10 s), do
+ * Codex e do OpenCode (até 5 s): depois disso o processo já morreu.
+ */
+const COPY_STOP_CAP_MS = 15_000
+
+/**
+ * A cópia escondida do Claude sobe sem os servidores MCP do usuário e do
+ * projeto: só os do `--mcp-config`, e ela não leva nenhum (nem o hermes).
+ */
+const COPY_CLAUDE_ARGS = ['--strict-mcp-config']
 
 const FILES: Record<string, SideFiles> = { codex: 'read_only', claude: 'no_edit_tools', opencode: 'no_edit_tools' }
 /** Motor desconhecido não promete nada: "pode alterar arquivos", como o Kimi. */
 const filesOf = (engine: string): SideFiles => FILES[engine] ?? 'can_write'
+
+/**
+ * O motor tem cópia escondida? O Kimi (e motor desconhecido) pode escrever na
+ * pasta: não. O Codex sem turno fechado também não, mas isso só o corte sabe.
+ */
+export const copySupported = (engine: string): boolean => filesOf(engine) !== 'can_write'
 
 /** Id de conversa aceito em `side_threads` (vira argv na limpeza do OpenCode). */
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
@@ -151,6 +174,8 @@ export function createSideService(deps: {
   holdInput?: (projectId: number, engine: string) => void
   /** A lateral entrou em working (true) ou saiu (false): o rastreador do desfazer marca o intervalo. */
   onWorking?: (projectId: number, engine: string, working: boolean) => void
+  /** Testes: o teto da espera do `stop()` da cópia escondida (padrão {@link COPY_STOP_CAP_MS}). */
+  copyStopCapMs?: number
 }): SideService {
   const sides = new Map<string, Side>()
   /** As cópias escondidas, na mesma chave: nunca tomam a vaga da `/side`, nem o contrário. */
@@ -330,29 +355,54 @@ export function createSideService(deps: {
       return
     }
     if (event.kind !== 'result') return
-    // Um `result` que não é do turno da pergunta: segue esperando (dentro do prazo).
-    // O texto do assistente visto até aqui era desse outro turno.
-    if (notCopyTurn(event)) { side.copyText = null; return }
+    // O erro primeiro: venha de que turno vier, quem perguntou sabe na hora.
     if (event.isError) {
       side.answer?.reject(new Error(event.resultText?.trim() || 'the copy failed to answer'))
       return
     }
-    side.answer?.resolve(event.resultText?.trim() ? event.resultText : side.copyText ?? '')
+    // Um `result` que não é do turno da pergunta: segue esperando (dentro do prazo).
+    // O texto do assistente visto até aqui era desse outro turno.
+    if (notCopyTurn(event)) { side.copyText = null; return }
+    const answer = event.resultText?.trim() ? event.resultText : side.copyText ?? ''
+    // Sem texto nenhum: não é resposta (quem perguntou recebe o erro, e o aviso não sai).
+    if (!answer.trim()) { side.answer?.reject(new Error(COPY_EMPTY_MESSAGE)); return }
+    side.answer?.resolve(answer)
   }
 
   /**
-   * O `result` de um turno que a cópia não pediu. Com uma tarefa em segundo
-   * plano na conversa copiada, o Claude reabre sozinho um turno de aviso
+   * O `result` sem texto de um turno que a cópia não pediu. Com uma tarefa em
+   * segundo plano na conversa copiada, o Claude reabre sozinho um turno de aviso
    * (`origin.kind === 'task-notification'`, medido no CLI real, ver
    * claude/session.ts) e fecha com um `result` vazio de `num_turns: 0` antes do
    * turno da pergunta; resolver nele devolvia resposta vazia e descartava a
-   * real. Os campos só existem no `raw` do Claude: o Codex e o OpenCode montam
-   * o `result` com `raw: {}` e não abrem turno sozinhos, então seguem como antes.
+   * real. Com texto, o `result` vale mesmo vindo do turno de aviso: a pergunta
+   * pode ter entrado nele. Os campos só existem no `raw` do Claude: o Codex e o
+   * OpenCode montam o `result` com `raw: {}` e não abrem turno sozinhos.
    */
   const notCopyTurn = (event: AgentEvent & { kind: 'result' }): boolean => {
+    if (event.resultText?.trim()) return false
     const raw = event.raw as { origin?: { kind?: unknown }; num_turns?: unknown } | undefined
-    if (raw?.origin?.kind === 'task-notification') return true
-    return raw?.num_turns === 0 && !event.resultText?.trim()
+    return raw?.origin?.kind === 'task-notification' || raw?.num_turns === 0
+  }
+
+  /**
+   * Espera o `stop()` da sessão. A da cópia escondida espera no máximo o teto:
+   * depois dele o processo já levou SIGKILL, e a vaga não fica presa a um
+   * `stop()` que nunca resolve.
+   */
+  const awaitStop = async (side: Side): Promise<void> => {
+    const stop = side.session?.stop()
+    if (!stop) return
+    if (!side.hidden) { await stop; return }
+    // O `stop()` que perde a corrida não vira recusa solta.
+    stop.catch((err) => console.error(`[lateral] falha ao parar ${side.info.id}`, err))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, deps.copyStopCapMs ?? COPY_STOP_CAP_MS) })
+    try {
+      await Promise.race([stop, cap])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /** Para a sessão e, fora do encerramento do serviço, limpa os rastros e a anotação. */
@@ -369,7 +419,7 @@ export function createSideService(deps: {
     side.answer?.reject(new Error(COPY_CLOSED_MESSAGE))
     side.closing = (async () => {
       try {
-        try { await side.session?.stop() } catch (err) { console.error(`[lateral] falha ao parar ${side.info.id}`, err) }
+        try { await awaitStop(side) } catch (err) { console.error(`[lateral] falha ao parar ${side.info.id}`, err) }
         if (stopping.delete(side)) setStatus(side, 'stopped')
         // No encerramento só o processo para: a subida seguinte limpa pelo side_threads.
         if (opts.shutdown) return
@@ -420,8 +470,10 @@ export function createSideService(deps: {
   const prepareBase = (side: Side, main: SideMain) => {
     const { id, projectId, engine } = side.info
     // Sem hermes e sem permissionMode: o `set_permission_mode` pós-init
-    // tiraria o Claude do modo plano.
+    // tiraria o Claude do modo plano. A cópia escondida do Claude também sem os
+    // MCP do usuário e do projeto (a `/side` do operador fica com eles).
     side.base = {
+      ...(side.hidden && engine === 'claude' ? { extraArgs: [...COPY_CLAUDE_ARGS] } : {}),
       projectPath: side.projectPath,
       ...(main.model ? { model: main.model } : {}),
       ...(main.effort ? { effort: main.effort } : {}),
@@ -570,10 +622,14 @@ export function createSideService(deps: {
       await Promise.all([...sides.values(), ...copies.values()].map((s) => closeSide(s, { shutdown: true })))
     },
 
+    hasCopy(projectId, engine) {
+      return copies.has(keyOf(projectId, engine))
+    },
+
     async answerAsCopy(projectId, engine, question, opts) {
       const takenAt = new Date().toISOString()
       // O Kimi (e motor desconhecido) pode escrever na pasta: sem cópia.
-      if (filesOf(engine) === 'can_write') {
+      if (!copySupported(engine)) {
         throw new UserError('copy_unsupported', 'este motor não tem cópia escondida')
       }
       const key = keyOf(projectId, engine)

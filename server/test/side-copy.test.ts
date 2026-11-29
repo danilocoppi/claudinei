@@ -109,10 +109,12 @@ const waitUntil = async (cond: () => boolean, ms = 3000) => {
   }
 }
 /**
- * O fechamento da cópia corre em segundo plano, depois da resposta: a anotação
- * da limpeza e a vaga escondida saem juntas, no mesmo passo síncrono do fim dele.
+ * O fechamento da cópia corre em segundo plano, depois da resposta: espera a
+ * anotação da limpeza sair e a vaga escondida do motor ficar livre (a do Codex
+ * nunca tem anotação, então só a vaga diz que acabou).
  */
-const fechou = () => waitUntil(() => listSideThreads(db).length === 0)
+const fechou = (svc: ReturnType<typeof service>, engine = 'claude') =>
+  waitUntil(() => listSideThreads(db).length === 0 && !svc.hasCopy(project.id, engine))
 const resultado = (resultText: string, isError = false): AgentEvent =>
   ({ kind: 'result', subtype: isError ? 'error' : 'success', isError, resultText, costUsd: 0, raw: {} }) as AgentEvent
 const primeira = (packet: string | null, question: string) => `${PREAMBULO}\n\n${packet ?? ''}\n\n=== question ===\n${question}`
@@ -137,6 +139,8 @@ describe('cópia escondida (answerAsCopy)', () => {
     expect(o.readOnly).toBe(true)
     expect(o.ephemeral).toBe(true)
     expect(o.model).toBe('modelo-x')
+    // Sem os servidores MCP do usuário e do projeto (o hermes já não vai).
+    expect(o.extraArgs).toEqual(['--strict-mcp-config'])
     expect(fakes[0].sends[0]).toBe(primeira('PKT', 'qual o status?'))
     // Enquanto responde, a anotação da limpeza existe e a /side não vê nada.
     expect(listSideThreads(db)).toHaveLength(1)
@@ -150,7 +154,7 @@ describe('cópia escondida (answerAsCopy)', () => {
     expect(Date.parse(r.takenAt)).toBeLessThanOrEqual(Date.now())
     expect(new Date(r.takenAt).toISOString()).toBe(r.takenAt)
     expect(fakes[0].stopped).toBe(true)
-    await fechou()
+    await fechou(svc)
     expect(svc.snapshot(project.id, 'claude')).toBeNull()
     expect(daRede()).toEqual([])
     // O desfazer contou a cópia (ela pode escrever pelo shell) e a soltou.
@@ -178,14 +182,13 @@ describe('cópia escondida (answerAsCopy)', () => {
     fakes[0].ev({ kind: 'system', subtype: 'task_notification', raw: { task_id: 'b1' } } as AgentEvent)
     fakes[0].ev({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'do aviso' }] }, raw: {} } as AgentEvent)
     fakes[0].ev(falso({ num_turns: 0, origin: { kind: 'task-notification' } }))
-    // Também um replay vazio sem a origem, e um erro vindo do turno de aviso.
+    // Também um replay vazio sem a origem.
     fakes[0].ev(falso({ num_turns: 0 }))
-    fakes[0].ev(falso({ num_turns: 1, origin: { kind: 'task-notification' } }, true))
     await new Promise((r) => setTimeout(r, 20))
     expect(fakes[0].stopped).toBe(false)
     fakes[0].ev(resultado('a resposta real'))
     expect((await p).answer).toBe('a resposta real')
-    await fechou()
+    await fechou(svc)
 
     // O texto do turno de aviso não vira a resposta quando o result real vem sem texto.
     const q = svc.answerAsCopy(project.id, 'claude', 'q2', { packet: null, timeoutMs: 3000 })
@@ -197,9 +200,41 @@ describe('cópia escondida (answerAsCopy)', () => {
     expect((await q).answer).toBe('da pergunta')
   })
 
+  it('tarefa em segundo plano: o result de origem task-notification COM texto é a resposta', async () => {
+    const svc = service()
+    const p = svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    // A pergunta que entrou no turno de aviso: o result dele traz a resposta.
+    fakes[0].ev({ kind: 'result', subtype: 'success', isError: false, resultText: 'a resposta no aviso', costUsd: 0,
+      raw: { type: 'result', num_turns: 1, origin: { kind: 'task-notification' } } } as AgentEvent)
+    expect((await p).answer).toBe('a resposta no aviso')
+  })
+
+  it('o erro vem antes do descarte: um result de erro do turno de aviso rejeita na hora', async () => {
+    const svc = service()
+    const inicio = Date.now()
+    const p = svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    fakes[0].ev({ kind: 'result', subtype: 'error', isError: true, resultText: 'API error', costUsd: 0,
+      raw: { type: 'result', num_turns: 0, origin: { kind: 'task-notification' } } } as AgentEvent)
+    await expect(p).rejects.toThrow('API error')
+    expect(Date.now() - inicio).toBeLessThan(1000)
+  })
+
+  it('a resposta vazia (sem texto no result nem do assistente) não é resposta: rejeita legível', async () => {
+    const svc = service()
+    const p = svc.answerAsCopy(project.id, 'codex', 'q', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    fakes[0].ev(resultado('   '))
+    await expect(p).rejects.toThrow('the copy could not answer')
+    await fechou(svc, 'codex')
+  })
+
   it('abre com a /side do operador aberta, e a /side continua viva', async () => {
     const svc = service()
     const side = await svc.open(project.id, 'claude', 'pergunta do operador')
+    // A /side do operador segue com os MCP de sempre: só a cópia escondida leva o --strict-mcp-config.
+    expect(fakes[0].opts.extraArgs).toBeUndefined()
     const antesDaCopia = broadcasts.length
     const p = svc.answerAsCopy(project.id, 'claude', 'pergunta do agente', { packet: 'PKT', timeoutMs: 3000 })
     await waitUntil(() => fakes[1]?.sends.length === 1)
@@ -240,7 +275,7 @@ describe('cópia escondida (answerAsCopy)', () => {
     fakes[0].ev(resultado('r'))
     await p
     // Livre de novo depois da resposta (e do fechamento).
-    await fechou()
+    await fechou(svc)
     const q = svc.answerAsCopy(project.id, 'claude', 'três', { packet: null, timeoutMs: 3000 })
     await waitUntil(() => fakes[1]?.sends.length === 1)
     fakes[1].ev(resultado('r3'))
@@ -281,7 +316,7 @@ describe('cópia escondida (answerAsCopy)', () => {
       .rejects.toThrow('timed out waiting for the copy to answer')
     expect(fakes).toHaveLength(1)
     expect(fakes[0].stopped).toBe(true)
-    await fechou()
+    await fechou(svc)
     expect(daRede()).toEqual([])
     // Um resultado atrasado não faz nada, e a vaga ficou livre.
     fakes[0].ev(resultado('tarde'))
@@ -313,7 +348,7 @@ describe('cópia escondida (answerAsCopy)', () => {
     fakes[1].ev(resultado('API error', true))
     await expect(q).rejects.toThrow('API error')
     expect(fakes[1].stopped).toBe(true)
-    await fechou()
+    await fechou(svc)
     expect(daRede()).toEqual([])
   })
 
@@ -328,7 +363,7 @@ describe('cópia escondida (answerAsCopy)', () => {
     fakes[1].ev(resultado('pelo seed'))
     expect((await p).answer).toBe('pelo seed')
     expect(fakes[1].stopped).toBe(true)
-    await fechou()
+    await fechou(svc)
     expect(daRede()).toEqual([])
   })
 
@@ -339,6 +374,20 @@ describe('cópia escondida (answerAsCopy)', () => {
     expect(fakes).toHaveLength(0)
     expect(listSideThreads(db)).toEqual([])
     expect(daRede()).toEqual([])
+  })
+
+  it('Codex sem corte recusado: a vaga fica livre, e a pergunta seguinte não é copy_busy', async () => {
+    let semCorte = true
+    const svc = service({ cutFor: async () => (semCorte ? null : corte()) })
+    await expect(svc.answerAsCopy(project.id, 'codex', 'q', { packet: null, timeoutMs: 3000 }))
+      .rejects.toMatchObject({ code: 'copy_unsupported' })
+    await fechou(svc, 'codex')
+    expect(svc.hasCopy(project.id, 'codex')).toBe(false)
+    semCorte = false
+    const q = svc.answerAsCopy(project.id, 'codex', 'q2', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    fakes[0].ev(resultado('r2'))
+    expect((await q).answer).toBe('r2')
   })
 
   it('stop lento: a resposta e o prazo chegam na hora, e a vaga só fica livre quando o fechamento termina', async () => {
@@ -363,7 +412,7 @@ describe('cópia escondida (answerAsCopy)', () => {
       .rejects.toMatchObject({ code: 'copy_busy' })
     expect(listSideThreads(db)).toHaveLength(1)
     soltar()
-    await fechou()
+    await fechou(svc)
     // Livre: outra pergunta abre uma cópia nova (o stop dela também é lento, e o prazo vale).
     const inicio = Date.now()
     await expect(svc.answerAsCopy(project.id, 'claude', 'q2', { packet: null, timeoutMs: 50 }))
@@ -372,8 +421,9 @@ describe('cópia escondida (answerAsCopy)', () => {
     expect(fakes).toHaveLength(2)
   })
 
-  it('stop que nunca termina: o prazo chega mesmo assim', async () => {
+  it('stop que nunca termina: o prazo chega mesmo assim, e a vaga sai depois do teto da espera', async () => {
     const svc = service({
+      copyStopCapMs: 150,
       makeSession: (engine, opts) => {
         const s = new SideFake(engine, opts)
         s.stop = () => { s.stopped = true; return new Promise<void>(() => {}) }
@@ -386,8 +436,15 @@ describe('cópia escondida (answerAsCopy)', () => {
       .rejects.toThrow('timed out waiting for the copy to answer')
     expect(Date.now() - inicio).toBeLessThan(1000)
     expect(fakes[0].stopped).toBe(true)
+    // Ainda dentro do teto: a vaga segue ocupada.
     await expect(svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 50 }))
       .rejects.toMatchObject({ code: 'copy_busy' })
+    // Passado o teto (a CLI já levou SIGKILL), a limpeza segue e a vaga fica livre.
+    await fechou(svc)
+    const q = svc.answerAsCopy(project.id, 'claude', 'q2', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[1]?.sends.length === 1)
+    fakes[1].ev(resultado('r2'))
+    expect((await q).answer).toBe('r2')
   })
 
   it('sem conversa na principal: no_conversation, sem sessão', async () => {

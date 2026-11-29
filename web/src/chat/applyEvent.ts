@@ -1,4 +1,5 @@
 import { isCompactSummary } from './history'
+import { TASK_CONTRACT } from '../../../shared/task-contract'
 import { stripNotes, turnKey } from '../../../shared/undo'
 import type { ChatItem, ClaudeEvent, ClaudineiTaskResult, ContentBlock } from '../types'
 import { HANDOFF_PREFIX, parseHandoffHeader } from '../branch/handoff'
@@ -22,6 +23,18 @@ export { HANDOFF_PREFIX }
  * depois de uma linha em branco, sozinho na linha.
  */
 const TASK_HEAD = /(?:^|\n\n)Task #(\d+) sent to (.+?) (completed|failed)\.(?=\n|$)/g
+
+/**
+ * O servidor fecha cada task entregue com `TASK_CONTRACT` (instruções ao agente);
+ * o operador não precisa vê-las. Só sai o sufixo exato (tolerando CRLF e espaço
+ * no fim): um `---` qualquer no texto da task fica como está.
+ */
+const TASK_CONTRACT_TAIL = new RegExp(
+  `${TASK_CONTRACT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\n/g, '\\r?\\n')}\\s*$`,
+)
+function stripTaskContract(text: string): string {
+  return text.replace(TASK_CONTRACT_TAIL, '')
+}
 
 /**
  * Separa a mensagem do aviso em um item por tarefa. O rodapé do corte
@@ -142,7 +155,7 @@ function classifyUserText(text: string): ChatItem[] {
   // indistinguível de texto do operador — o prefixo é o único sinal que sobrevive.
   // O reminder é retirado antes (`cleaned`, acima) para não grudar no fim do corpo.
   const task = cleaned.match(/^\[Task from ([^\]]+)\]:\s*([\s\S]*)$/)
-  if (task) return [{ kind: 'task_message', from: task[1].trim(), text: task[2].trim() }]
+  if (task) return [{ kind: 'task_message', from: task[1].trim(), text: stripTaskContract(task[2]).trim() }]
 
   // Retomada depois de um reinício do serviço ou da reabertura do limite de
   // uso: quem escreveu foi o próprio Claudinei, em inglês para o agente.

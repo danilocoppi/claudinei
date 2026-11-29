@@ -333,6 +333,7 @@ export const en = {
     title: 'Tasks',
     empty: 'No tasks dispatched yet. An agent can delegate with the dispatch_task tool.',
     queued: 'queued', inProgress: 'in progress', completed: 'done', failed: 'failed', operator: 'operator',
+    parentOf: 'created by task #{{id}}',
   },
   notify: { needsAttention: 'finished and awaits you', died: 'session died', question: 'has a question for you', permission: 'The agent needs your permission to continue' },
   perm: {

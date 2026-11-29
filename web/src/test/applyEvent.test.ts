@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { applyEvent as applyEventComChave } from '../chat/applyEvent'
+import { TASK_CONTRACT } from '../../../shared/task-contract'
 import type { ChatItem, ClaudeEvent } from '../types'
 import { CONVERSATION_REWOUND_NOTE, filesRevertedNote, turnKey, withNote } from '../../../shared/undo'
 
@@ -245,6 +246,24 @@ describe('task despachada de outro terminal ([Task from …])', () => {
   it('vira task_message com a origem separada do corpo', () => {
     const items = applyEvent([], evt('[Task from AIFinex - Frontend]: mude o sizing') as never)
     expect(items).toEqual([{ kind: 'task_message', from: 'AIFinex - Frontend', text: 'mude o sizing' }])
+  })
+
+  it('esconde o contrato fixo que o servidor anexa à entrega', () => {
+    for (const tail of ['', '\n', '  \n\n']) {
+      const items = applyEvent([], evt(`[Task from Origem]: faça X${TASK_CONTRACT}${tail}`) as never)
+      expect(items).toEqual([{ kind: 'task_message', from: 'Origem', text: 'faça X' }])
+    }
+    const crlf = applyEvent([], evt(`[Task from Origem]: faça X${TASK_CONTRACT.replace(/\n/g, '\r\n')}`) as never)
+    expect(crlf).toEqual([{ kind: 'task_message', from: 'Origem', text: 'faça X' }])
+  })
+
+  it('mantém intacto um texto com --- no meio (ou contrato alterado)', () => {
+    const body = 'parte 1\n---\nparte 2'
+    expect(applyEvent([], evt(`[Task from Origem]: ${body}`) as never))
+      .toEqual([{ kind: 'task_message', from: 'Origem', text: body }])
+    const altered = `faça X${TASK_CONTRACT.replace('three', 'two')}`
+    expect(applyEvent([], evt(`[Task from Origem]: ${altered}`) as never))
+      .toEqual([{ kind: 'task_message', from: 'Origem', text: altered.trim() }])
   })
 
   it('preserva o corpo markdown multilinha intacto', () => {

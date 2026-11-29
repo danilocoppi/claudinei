@@ -280,6 +280,10 @@ export interface Task {
   description: string
   status: string
   result: string | null
+  /** Cadeia de delegação (null nas tarefas antigas). */
+  parentTaskId?: number | null
+  rootTaskId?: number | null
+  depth?: number | null
   createdAt: string
   updatedAt: string
 }

@@ -335,6 +335,7 @@ export const es: typeof en = {
     title: 'Tareas',
     empty: 'Aún no se han despachado tareas. Un agente puede delegar con la herramienta dispatch_task.',
     queued: 'en cola', inProgress: 'en curso', completed: 'completada', failed: 'falló', operator: 'operador',
+    parentOf: 'creada por la tarea #{{id}}',
   },
   notify: { needsAttention: 'terminó y te espera', died: 'la sesión murió', question: 'tiene una pregunta para ti', permission: 'El agente pide tu permiso para continuar' },
   perm: {

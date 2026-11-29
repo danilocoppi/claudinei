@@ -63,6 +63,12 @@ export function TasksPanel() {
           <div key={task.id} className="glass" style={{ borderRadius: 'var(--radius)', padding: '14px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
               <StatusChip status={task.status} />
+              <span
+                title={task.parentTaskId != null ? t('tasks.parentOf', { id: task.parentTaskId }) : undefined}
+                style={{ color: 'var(--text-dim)', fontSize: 12 }}
+              >
+                {task.parentTaskId != null ? `#${task.id} ← #${task.parentTaskId}` : `#${task.id}`}
+              </span>
               <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>{task.createdAt}</span>
             </div>
             <div style={{ color: 'var(--text-dim)', fontSize: 12, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>

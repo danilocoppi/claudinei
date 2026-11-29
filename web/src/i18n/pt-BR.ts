@@ -336,6 +336,7 @@ export const ptBR: typeof en = {
     title: 'Tarefas',
     empty: 'Nenhuma tarefa despachada ainda. Um agente pode delegar tarefas com a ferramenta dispatch_task.',
     queued: 'na fila', inProgress: 'em andamento', completed: 'concluída', failed: 'falhou', operator: 'operador',
+    parentOf: 'criada pela tarefa #{{id}}',
   },
   notify: { needsAttention: 'terminou e aguarda você', died: 'sessão morreu', question: 'tem uma pergunta para você', permission: 'O agente pede sua licença para continuar' },
   perm: {

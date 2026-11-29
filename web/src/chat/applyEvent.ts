@@ -155,7 +155,11 @@ function classifyUserText(text: string): ChatItem[] {
   // indistinguível de texto do operador — o prefixo é o único sinal que sobrevive.
   // O reminder é retirado antes (`cleaned`, acima) para não grudar no fim do corpo.
   const task = cleaned.match(/^\[Task from ([^\]]+)\]:\s*([\s\S]*)$/)
-  if (task) return [{ kind: 'task_message', from: task[1].trim(), text: stripTaskContract(task[2]).trim() }]
+  if (task) {
+    const full = task[2].trim()
+    const text = stripTaskContract(task[2]).trim()
+    return [{ kind: 'task_message', from: task[1].trim(), text, ...(text !== full ? { keyText: full } : {}) }]
+  }
 
   // Retomada depois de um reinício do serviço ou da reabertura do limite de
   // uso: quem escreveu foi o próprio Claudinei, em inglês para o agente.

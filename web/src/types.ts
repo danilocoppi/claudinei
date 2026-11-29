@@ -184,7 +184,7 @@ type ChatItemBody =
    * transcript o prefixo `[Task from …]` é o único sinal que sobra de que não foi o
    * operador que escreveu. `from` é o terminal de origem; `text` é o corpo (markdown).
    */
-  | { kind: 'task_message'; from: string; text: string; fromSubagent?: boolean; parentId?: string }
+  | { kind: 'task_message'; from: string; text: string; /** Corpo inteiro, com o contrato que a tela esconde: a turnKey do desfazer casa com o texto gravado no servidor. */ keyText?: string; fromSubagent?: boolean; parentId?: string }
   /**
    * Mensagem que um AGENDAMENTO despachou. Chega pelo mesmo canal de uma digitada
    * (o backend escreve no stdin da CLI), então o selo `[Agendamento: <nome> #<n>]`

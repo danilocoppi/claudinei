@@ -20,7 +20,7 @@ describe('TasksPanel: cadeia', () => {
     render(<TasksPanel />)
     const label = await screen.findByText('#12 ← #9')
     expect(label.getAttribute('title')).toMatch(/#9/)
-    expect(label.getAttribute('title')).toMatch(/criada pela tarefa|created by task|creada por la tarea/)
+    expect(label.getAttribute('title')).toBe('criada pela tarefa #9')
   })
 
   it('sem tarefa mãe não mostra seta', async () => {

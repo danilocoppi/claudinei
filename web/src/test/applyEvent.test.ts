@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { applyEvent as applyEventComChave } from '../chat/applyEvent'
 import { TASK_CONTRACT } from '../../../shared/task-contract'
 import type { ChatItem, ClaudeEvent } from '../types'
-import { CONVERSATION_REWOUND_NOTE, filesRevertedNote, turnKey, withNote } from '../../../shared/undo'
+import { attachTurns } from '../undo/attachTurns'
+import { CONVERSATION_REWOUND_NOTE, filesRevertedNote, turnKey, withNote, type TurnDto } from '../../../shared/undo'
 
 /**
  * Aqui interessa o conteúdo dos itens; as chaves (`l<n>` vêm de um contador do
@@ -251,10 +252,21 @@ describe('task despachada de outro terminal ([Task from …])', () => {
   it('esconde o contrato fixo que o servidor anexa à entrega', () => {
     for (const tail of ['', '\n', '  \n\n']) {
       const items = applyEvent([], evt(`[Task from Origem]: faça X${TASK_CONTRACT}${tail}`) as never)
-      expect(items).toEqual([{ kind: 'task_message', from: 'Origem', text: 'faça X' }])
+      expect(items).toMatchObject([{ kind: 'task_message', from: 'Origem', text: 'faça X' }])
     }
     const crlf = applyEvent([], evt(`[Task from Origem]: faça X${TASK_CONTRACT.replace(/\n/g, '\r\n')}`) as never)
-    expect(crlf).toEqual([{ kind: 'task_message', from: 'Origem', text: 'faça X' }])
+    expect(crlf).toMatchObject([{ kind: 'task_message', from: 'Origem', text: 'faça X' }])
+  })
+
+  it('a turnKey do desfazer casa com o texto gravado no servidor (com o contrato)', () => {
+    const stored = `[Task from Origem]: faça X${TASK_CONTRACT}`
+    const items = applyEvent([], evt(stored) as never)
+    const turn = {
+      id: 1, localId: 'L', projectId: 1, engine: 'claude', origin: 'operator', key: turnKey(stored),
+      midTurn: false, state: 'ok', limited: false, endKind: 'result', summary: null, lastRun: null,
+      startedAt: '2026-11-21T00:00:00Z', endedAt: '2026-11-21T00:01:00Z',
+    } as TurnDto
+    expect(attachTurns(items, [turn])[0].itemIndex).toBe(0)
   })
 
   it('mantém intacto um texto com --- no meio (ou contrato alterado)', () => {

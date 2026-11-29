@@ -58,7 +58,7 @@ function itemKeys(it: ChatItem): string[] {
         const byRequest = turnKey(it.request)
         if (byRequest !== it.turnKey) keys.push(byRequest)
       }
-    } else keys = [turnKey(it.kind === 'user_text' ? it.text : ENVELOPED + it.text)]
+    } else keys = [turnKey(it.kind === 'user_text' ? it.text : ENVELOPED + (it.kind === 'task_message' ? it.keyText ?? it.text : it.text))]
   }
   keyCache.set(it, keys)
   return keys

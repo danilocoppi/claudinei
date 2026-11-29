@@ -10,12 +10,12 @@ import { GOAL_EVIDENCE_MAX } from '../goal/texts.js'
 import { fail, UserError } from '../user-error.js'
 import { ASK_TIMEOUT_TEXT } from '../claude/manager.js'
 import type { BranchService } from '../branch/service.js'
-import { COPY_CLOSED_MESSAGE, COPY_TIMEOUT_MESSAGE } from '../branch/side.js'
+import { COPY_CLOSED_MESSAGE, COPY_EMPTY_MESSAGE, COPY_TIMEOUT_MESSAGE, copySupported } from '../branch/side.js'
 import type { CopyNotices } from '../delegate/copy-notice.js'
 import { decideAsk } from '../delegate/chain.js'
 import { copyAnswerText } from '../delegate/texts.js'
 import { readTurnPacket } from '../delegate/turn-packet.js'
-import { getEngine } from '../engine/index.js'
+import { getEngine, hasEngine } from '../engine/index.js'
 
 // Teto de tamanho: título/conteúdo/pergunta vão direto ao SQLite e ao
 // broadcast WS — sem limite, um agente em loop incha o banco de todos.
@@ -170,7 +170,8 @@ export function registerHermesRoutes(
           + 'or use dispatch_task instead (the task waits for the restart)',
       })
     }
-    const fromEngine = typeof body.fromEngine === 'string' && body.fromEngine ? body.fromEngine : undefined
+    // Motor desconhecido vale como ausente: a profundidade usa o maior nível do projeto.
+    const fromEngine = typeof body.fromEngine === 'string' && hasEngine(body.fromEngine) ? body.fromEngine : undefined
     const decision = decideAsk(askerLevel(fromProject?.id, fromEngine))
     // Recusa em texto, nunca como erro: o turno de quem pergunta segue.
     if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
@@ -185,6 +186,9 @@ export function registerHermesRoutes(
     // cópia de si mesmo, falha como sempre ("busy").
     const selfAsk = !!pick?.busy && fromProject?.id === target.id && fromEngine === pick.engine
     if (pick?.busy && branch && !selfAsk) {
+      // O motor sem cópia (o Kimi) falha como antes, sem ler o pacote do turno.
+      // O Codex sem turno fechado só o corte revela: a recusa vem da cópia.
+      if (!copySupported(pick.engine)) return reply.code(400).send({ error: BUSY_TEXT })
       // Ocupado: a cópia escondida da conversa responde, com o pacote do turno em
       // andamento. Os 120 s valem para tudo: a leitura do pacote gasta deles.
       const budget = deps.copyTimeoutMs ?? COPY_TIMEOUT_MS
@@ -269,6 +273,7 @@ function copyErrorText(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err)
   if (message === COPY_TIMEOUT_MESSAGE) return message
   if (message === COPY_CLOSED_MESSAGE) return "target agent's session ended before the copy could answer; use dispatch_task instead"
+  if (message === COPY_EMPTY_MESSAGE) return "the copy of the target's conversation returned no answer; retry later or use dispatch_task"
   return `the copy of the target's conversation could not answer: ${message}`
 }
 

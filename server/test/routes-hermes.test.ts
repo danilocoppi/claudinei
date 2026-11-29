@@ -18,6 +18,7 @@ import type { TaskWake } from '../src/delegate/task-wake.js'
 import { TASK_RESULT_PREFIX } from '../src/delegate/texts.js'
 import Fastify from 'fastify'
 import { registerHermesRoutes } from '../src/routes/hermes.js'
+import { COPY_EMPTY_MESSAGE } from '../src/branch/side.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
@@ -460,6 +461,10 @@ describe('ask_agent: a cópia responde ao ocupado', () => {
     })
     // O nível 4 passou (P5 está trabalhando na pergunta de P4), e o nível 5 não foi a lugar nenhum.
     expect(mgr.get(ids[3])?.status).toBe('working')
+    // Um motor que não existe não fura a profundidade: vale o maior nível do projeto.
+    const bogus = await ask(ps[4], 'P6', 'mais uma?', { fromEngine: 'bogus' })
+    expect(bogus.statusCode).toBe(200)
+    expect(bogus.json()).toMatchObject({ refused: true, reason: 'depth' })
 
     // Acabou o turno da pergunta de nível 4: P5 já não responde a nada, e a
     // próxima pergunta dele abre cadeia nova (P6 sem sessão dá o erro de sempre).
@@ -477,16 +482,21 @@ describe('ask_agent: a cópia responde ao ocupado', () => {
  * a cópia falsos (o prazo e a leitura do pacote injetados).
  */
 describe('ask_agent: o prazo da cópia conta a leitura do pacote', () => {
-  const montar = async (opts: { budget: number; readMs: number }) => {
+  const montar = async (opts: {
+    budget: number; readMs: number; engine?: string
+    answer?: () => Promise<{ answer: string; takenAt: string }>
+  }) => {
     const db2 = openDb(':memory:')
     const ps = createProjectsService(db2)
     const pa = ps.create({ name: 'A', path: mkdtempSync(join(tmpdir(), 'ask-prazo-')) })
     ps.create({ name: 'B', path: mkdtempSync(join(tmpdir(), 'ask-prazo-')) })
     const prazos: number[] = []
+    const avisos: unknown[] = []
+    let leituras = 0
     const manager = {
       isShuttingDown: () => false,
       list: () => [],
-      askTarget: () => ({ busy: true, localId: 'L', engine: 'claude', engineSessionId: 'sid', turnStartedAt: 1 }),
+      askTarget: () => ({ busy: true, localId: 'L', engine: opts.engine ?? 'claude', engineSessionId: 'sid', turnStartedAt: 1 }),
       askAgent: async () => { throw new Error('não devia chegar ao principal') },
     } as unknown as SessionManager
     const srv = Fastify()
@@ -495,16 +505,17 @@ describe('ask_agent: o prazo da cópia conta a leitura do pacote', () => {
       branch: () => ({
         answerAsCopy: async (_p: number, _e: string, _q: string, o: { timeoutMs: number }) => {
           prazos.push(o.timeoutMs)
-          return { answer: 'x', takenAt: new Date().toISOString() }
+          return opts.answer ? opts.answer() : { answer: 'x', takenAt: new Date().toISOString() }
         },
       }),
+      copyNotices: { add: (...a: unknown[]) => { avisos.push(a) } },
       copyTimeoutMs: opts.budget,
-      readPacket: () => new Promise((r) => setTimeout(() => r('PKT'), opts.readMs)),
+      readPacket: () => { leituras++; return new Promise((r) => setTimeout(() => r('PKT'), opts.readMs)) },
     })
     await srv.ready()
     const res = await srv.inject({ method: 'POST', url: '/api/hermes/ask', payload: { fromProjectId: pa.id, toProjectName: 'B', question: 'q' } })
     await srv.close()
-    return { res, prazos }
+    return { res, prazos, avisos, leituras }
   }
 
   it('a cópia recebe o que sobrou do prazo depois do pacote', async () => {
@@ -522,5 +533,28 @@ describe('ask_agent: o prazo da cópia conta a leitura do pacote', () => {
     expect(res.statusCode).toBe(400)
     expect(res.json().error).toBe('timed out waiting for the copy to answer')
     expect(prazos).toEqual([])
+  })
+
+  it('Kimi ocupado: falha como antes, sem ler o pacote do turno nem abrir a cópia', async () => {
+    const { res, prazos, leituras } = await montar({ budget: 2000, readMs: 10, engine: 'kimi' })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error).toBe('target agent is busy; try again shortly')
+    expect(leituras).toBe(0)
+    expect(prazos).toEqual([])
+  })
+
+  it('a cópia sem resposta (turno sem texto): 400 legível, e o aviso ao principal não sai', async () => {
+    const { res, avisos } = await montar({
+      budget: 2000, readMs: 10, answer: async () => { throw new Error(COPY_EMPTY_MESSAGE) },
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error).toBe("the copy of the target's conversation returned no answer; retry later or use dispatch_task")
+    expect(avisos).toEqual([])
+  })
+
+  it('a cópia que responde: o aviso ao principal sai uma vez', async () => {
+    const { res, avisos } = await montar({ budget: 2000, readMs: 10 })
+    expect(res.statusCode).toBe(200)
+    expect(avisos).toHaveLength(1)
   })
 })

@@ -75,12 +75,15 @@ export interface CopyNoticeItem {
  * O aviso ao agente principal, ao fim do turno em que a cópia respondeu por
  * ele: uma frase inteira por pergunta (o selo em cada uma), separadas por uma
  * linha em branco. Pergunta e resposta cortadas no teto do aviso de tarefa,
- * sem rodapé: a pergunta não tem linha no banco.
+ * sem rodapé: a pergunta não tem linha no banco. As duas vão como string JSON
+ * (aspas e quebras de linha escapadas): são texto de outros agentes, e um
+ * delimitador cru nelas forjaria outra pergunta, ou outro projeto, no cartão
+ * da tela (web/src/components/MessageBlock.tsx, `parseCopyAnswers`).
  */
 export function copyNoticeText(items: CopyNoticeItem[]): string {
   return items.map((i) =>
-    `${COPY_NOTICE_PREFIX} ${i.from} asked: "${cutText(i.question, TASK_RESULT_MAX)}". `
-    + `A copy of your conversation answered: "${cutText(i.answer, TASK_RESULT_MAX)}". `
+    `${COPY_NOTICE_PREFIX} ${i.from} asked: ${JSON.stringify(cutText(i.question, TASK_RESULT_MAX))}. `
+    + `A copy of your conversation answered: ${JSON.stringify(cutText(i.answer, TASK_RESULT_MAX))}. `
     + `If this is wrong or out of date given what you are doing now, send the correction to ${i.from} with dispatch_task.`,
   ).join('\n\n')
 }

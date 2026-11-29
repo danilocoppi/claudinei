@@ -408,27 +408,11 @@ function ClaudineiMessageBubble({ item, currentLocalId }: {
       title = t('chat.goalStart')
       body = <div className="msg-claudinei__criterion" style={{ lineHeight: 1.6 }}>{item.criterion}</div>
       break
-    case 'copy_answer': {
+    case 'copy_answer':
       icon = '⧉'
       title = t('chat.copyAnswerTitle')
-      const answers = parseCopyAnswers(item.text)
-      body = answers.length > 0
-        ? (
-          <ul className="msg-claudinei__tasks">
-            {answers.map((a, i) => (
-              <li key={i} className="msg-claudinei__task">
-                <div className="msg-claudinei__task-head">{t('chat.copyAnswerAsked', { from: a.from })}</div>
-                <div className="msg-claudinei__criterion" style={{ lineHeight: 1.6 }}>{a.question}</div>
-                <div className="msg-claudinei__task-head" style={{ marginTop: 6 }}>{t('chat.copyAnswerReply')}</div>
-                <div className="markdown" style={{ lineHeight: 1.6 }}><AssistantMarkdown text={a.answer} currentLocalId={currentLocalId} /></div>
-              </li>
-            ))}
-          </ul>
-        )
-        // Fora do formato conhecido: o texto como veio, para não sumir nada.
-        : <div className="markdown" style={{ lineHeight: 1.6 }}><AssistantMarkdown text={item.text} currentLocalId={currentLocalId} /></div>
+      body = <CopyAnswerBody text={item.text} currentLocalId={currentLocalId} />
       break
-    }
   }
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '8px 0' }}>
@@ -444,18 +428,67 @@ function ClaudineiMessageBubble({ item, currentLocalId }: {
   )
 }
 
-/** O separador entre as perguntas do aviso da cópia (`copyNoticeText` no servidor): o selo de cada uma depois da linha em branco. */
-const COPY_ANSWER_SEP = `\n\n${COPY_NOTICE_PREFIX} `
-/** Uma pergunta do aviso da cópia, no texto fixo do servidor (sem o selo). */
-const COPY_ANSWER = /^(.+?) asked: "([\s\S]*)"\. A copy of your conversation answered: "([\s\S]*)"\. If this is wrong or out of date given what you are doing now, send the correction to \1 with dispatch_task\.$/
+/**
+ * O corpo do aviso da cópia: uma entrada por pergunta. Pergunta e resposta são
+ * texto de outros agentes; o servidor as manda como string JSON
+ * (`copyNoticeText`), e só um aviso que passa inteiro pela leitura estrita, com
+ * quem perguntou entre os projetos conhecidos, ganha os campos. Qualquer outra
+ * coisa sai como texto puro: um campo forjado nunca vira outra pergunta nem
+ * outro projeto no cartão.
+ */
+function CopyAnswerBody({ text, currentLocalId }: { text: string; currentLocalId?: string }) {
+  const { t } = useTranslation()
+  const projects = useStore((s) => s.projects)
+  const answers = useMemo(() => parseCopyAnswers(text, new Set(projects.map((p) => p.name))), [text, projects])
+  if (answers.length === 0) {
+    return <div className="msg-claudinei__criterion" style={{ lineHeight: 1.6 }}>{text}</div>
+  }
+  return (
+    <ul className="msg-claudinei__tasks">
+      {answers.map((a, i) => (
+        <li key={i} className="msg-claudinei__task">
+          <div className="msg-claudinei__task-head">{t('chat.copyAnswerAsked', { from: a.from })}</div>
+          <div className="msg-claudinei__criterion" style={{ lineHeight: 1.6 }}>{a.question}</div>
+          <div className="msg-claudinei__task-head" style={{ marginTop: 6 }}>{t('chat.copyAnswerReply')}</div>
+          <div className="markdown" style={{ lineHeight: 1.6 }}><AssistantMarkdown text={a.answer} currentLocalId={currentLocalId} /></div>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
-/** As perguntas do aviso da cópia; uma fora do formato devolve lista vazia (o cartão mostra o texto cru). */
-function parseCopyAnswers(body: string): Array<{ from: string; question: string; answer: string }> {
+/**
+ * O separador entre as perguntas do aviso da cópia (`copyNoticeText` no
+ * servidor): o selo de cada uma depois da linha em branco. Os campos em JSON
+ * não têm quebra de linha crua, então o separador só aparece entre perguntas.
+ */
+const COPY_ANSWER_SEP = `\n\n${COPY_NOTICE_PREFIX} `
+/** Uma string JSON numa linha só: sem aspas nem quebras de linha cruas. */
+const JSON_STRING = String.raw`"(?:[^"\\\n\r]|\\.)*"`
+/** Uma pergunta do aviso da cópia, no texto fixo do servidor (sem o selo). */
+const COPY_ANSWER = new RegExp(
+  String.raw`^(.+?) asked: (${JSON_STRING})\. A copy of your conversation answered: (${JSON_STRING})\. `
+  + String.raw`If this is wrong or out of date given what you are doing now, send the correction to (.+) with dispatch_task\.$`,
+)
+
+/**
+ * As perguntas do aviso da cópia. Lista vazia (o cartão mostra o texto puro)
+ * quando qualquer pergunta sai do formato: campo que não é string JSON,
+ * projeto da correção diferente do que perguntou, ou projeto desconhecido.
+ */
+function parseCopyAnswers(body: string, known: ReadonlySet<string>): Array<{ from: string; question: string; answer: string }> {
   const out: Array<{ from: string; question: string; answer: string }> = []
   for (const part of body.split(COPY_ANSWER_SEP)) {
     const m = part.trim().match(COPY_ANSWER)
-    if (!m) return []
-    out.push({ from: m[1], question: m[2], answer: m[3] })
+    if (!m || m[1] !== m[4] || !known.has(m[1])) return []
+    try {
+      const question: unknown = JSON.parse(m[2])
+      const answer: unknown = JSON.parse(m[3])
+      if (typeof question !== 'string' || typeof answer !== 'string') return []
+      out.push({ from: m[1], question, answer })
+    } catch {
+      return []
+    }
   }
   return out
 }

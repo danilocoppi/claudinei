@@ -438,6 +438,29 @@ describe('cadeia de tarefas no dispatch', () => {
     expect(broadcasts.some((b: any) => b.type === 'task_update')).toBe(false)
   })
 
+  it('recusa pelo teto: a cadeia já criou 20 tarefas', async () => {
+    const tasks = createTasksService(db)
+    // Destino executa a raiz R (sem origem, para não cair no ancestral) e a cadeia dela soma 20.
+    const { id: r } = tasks.create(null, toId, 'raiz', 'in_progress', null)
+    tasks.setToEngine(r, 'claude')
+    for (let i = 0; i < 19; i++) tasks.create(null, fromId, `parte ${i}`, 'completed', null, { parentTaskId: r, rootTaskId: r, depth: 1 })
+    expect(tasks.countInRoot(r)).toBe(20)
+    const before = countTasks()
+
+    const res = await dispatchFrom(toId, 'Origem', 'a 21ª', 'claude')
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({
+      refused: true, reason: 'cap',
+      message: 'Refused: this chain of tasks already created 20 tasks. Stop delegating and report back to whoever asked.',
+    })
+    expect(countTasks()).toBe(before)
+
+    // Com 19, a 20ª passa e entra na cadeia de R.
+    db.prepare('DELETE FROM tasks WHERE id = (SELECT MAX(id) FROM tasks)').run()
+    const ok = await dispatchFrom(toId, 'Origem', 'a 20ª', 'claude')
+    expect(chainOf(ok.json().id)).toEqual({ parentTaskId: r, rootTaskId: r, depth: 1 })
+  })
+
   it('recusa por ancestral em aberto: delegar de volta a quem espera por esta cadeia', async () => {
     const tasks = createTasksService(db)
     const { id: mother } = tasks.create(fromId, toId, 'de Origem para Destino', 'in_progress', 'claude')

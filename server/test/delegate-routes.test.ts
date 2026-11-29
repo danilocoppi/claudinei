@@ -106,6 +106,7 @@ async function boot(): Promise<Instance> {
       () => goal?.onOperatorMessage(projectId, engine)),
     onUsageLimit: (projectId, engine, p) => limit?.onUsageLimit(projectId, engine, p),
     onSessionDied: (projectId, engine) => queue?.onSessionDied(projectId, engine),
+    onSessionEnded: (projectId, engine) => taskWake?.onSessionEnded(projectId, engine),
     interceptCommand: (ctx, text) => goal?.command(ctx, text) ?? false,
   })
   const app = await buildApp({
@@ -243,6 +244,38 @@ describe('amarrado', () => {
     expect(inst.taskWake!.wakeChainOf(alfa.id, 'claude')).toBeUndefined()
     const fresh = await dispatch(alfa, beta, 'do operador')
     expect(tasks().get(fresh)).toMatchObject({ parentTaskId: null, rootTaskId: fresh, depth: 0 })
+  })
+
+  /** Cadeia M → W com o aviso de W entregue a Alfa num turno que não fecha sozinho ("demorada"). */
+  async function wokenAlfa(): Promise<{ a: string; m: number; w: number }> {
+    const a = await startIdle(inst, alfa)
+    const { id: m } = tasks().create(null, alfa.id, 'mãe', 'in_progress', null)
+    const { id: w } = tasks().create(alfa.id, beta.id, 'trabalho de Beta', 'in_progress', 'claude', { parentTaskId: m, rootTaskId: m, depth: 1 })
+    tasks().setResult(w, 'completed', 'demorada resultado')
+    tasks().setNotify([w], 'pending')
+    expect((await req('POST', resultsUrl(alfa.id, '/continue'))).statusCode).toBe(200)
+    await waitUntil(() => userTexts(inst, a).some((t) => t.startsWith(TASK_RESULT_PREFIX)))
+    expect(inst.taskWake!.wakeChainOf(alfa.id, 'claude')).toEqual({ taskId: w })
+    return { a, m, w }
+  }
+
+  it('sessão parada no meio do turno acordado: a marca sai, e a sessão nova delega como raiz', async () => {
+    const { a } = await wokenAlfa()
+    // O Stop vai direto a stopped, sem result: o onTurnResult não roda.
+    await inst.manager.stop(a)
+    expect(inst.taskWake!.wakeChainOf(alfa.id, 'claude')).toBeUndefined()
+    await startIdle(inst, alfa)
+    const fresh = await dispatch(alfa, beta, 'da sessão nova')
+    expect(tasks().get(fresh)).toMatchObject({ parentTaskId: null, rootTaskId: fresh, depth: 0 })
+  })
+
+  it('terminal acordado que também tem tarefa em andamento: vale a irmã (o aviso vem antes da mãe)', async () => {
+    const { m } = await wokenAlfa()
+    // Uma tarefa entregue a Alfa segue em andamento (só no banco).
+    const { id: other } = tasks().create(null, alfa.id, 'outra cadeia', 'in_progress', null)
+    tasks().setToEngine(other, 'claude')
+    const sib = await dispatch(alfa, beta, 'mais uma parte')
+    expect(tasks().get(sib)).toMatchObject({ parentTaskId: m, rootTaskId: m, depth: 1 })
   })
 
   it('amarrado: resultado pendente + tarefa na fila → sai só o aviso; a tarefa vai na próxima folga', async () => {

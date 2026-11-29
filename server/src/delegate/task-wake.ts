@@ -202,6 +202,15 @@ export function createTaskWake(deps: {
       return wokenBy.get(keyOf({ projectId, engine }))
     },
 
+    /**
+     * A sessão saiu (parada ou morta), o mesmo gancho do manager. O turno acordado
+     * que ela levava não chega ao `onTurnResult`: sem isto, a marca ficaria velha e
+     * venceria a tarefa que uma sessão nova do terminal estivesse executando.
+     */
+    onSessionEnded(projectId: number, engine: string): void {
+      wokenBy.delete(keyOf({ projectId, engine }))
+    },
+
     /** A tarefa terminou (concluída ou falha): marca o aviso e tenta entregar. */
     onTaskEnded(taskId: number): void {
       const t = tasks.get(taskId)

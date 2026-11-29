@@ -110,7 +110,9 @@ export function registerOrchestratorRoutes(
    * De onde nasce a tarefa que o terminal (projeto + motor) delega agora:
    * acordado por um resultado → irmã da tarefa do aviso; executando uma tarefa
    * recebida → filha dela; senão (operador, agenda, `/goal`) → cadeia nova. Sem
-   * projeto ou motor de origem não há terminal a consultar. Tarefa sem cadeia
+   * projeto ou motor de origem não há terminal a consultar: os freios da cadeia
+   * (ancestral, profundidade, teto) dependem do `fromEngine` que o hermes manda, e
+   * sem ele a tarefa abre uma cadeia nova (só o corte ainda vale). Tarefa sem cadeia
    * gravada (de antes dos freios) vale como raiz dela mesma, no nível 0.
    */
   const chainFrom = (fromProjectId: number | null, fromEngine: string | null): ChainFrom => {

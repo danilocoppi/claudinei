@@ -257,8 +257,11 @@ if (process.argv.includes('--hermes')) {
     onSessionDied: (projectId, engine) => both('sessão morreu',
       () => queue?.onSessionDied(projectId, engine),
       () => branch?.onSessionDied(projectId, engine)),
-    // Parada ou morta: a lateral do terminal fecha junto (no encerramento o dispose já a tirou).
-    onSessionEnded: (projectId, engine, localId) => branch?.onSessionEnded(projectId, engine, localId),
+    // Parada ou morta: a lateral do terminal fecha junto (no encerramento o dispose já a tirou),
+    // e a marca do turno acordado pelo aviso de resultado sai.
+    onSessionEnded: (projectId, engine, localId) => both('sessão saiu',
+      () => branch?.onSessionEnded(projectId, engine, localId),
+      () => taskWake?.onSessionEnded(projectId, engine)),
     onOperatorMessage: (projectId, engine, info) => both('mensagem do operador',
       () => restart?.onOperatorMessage(projectId, engine),
       () => limit?.onOperatorMessage(projectId, engine),

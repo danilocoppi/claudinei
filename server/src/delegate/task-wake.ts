@@ -75,6 +75,12 @@ export function createTaskWake(deps: {
    * limite de uso ou pelo Esc do operador (R19).
    */
   const held = new Set<string>()
+  /**
+   * A tarefa mais antiga do aviso que acordou o terminal (chave `projeto:motor`),
+   * até o fim do turno dele: quem delega nesse turno cria uma irmã dela. Só na
+   * memória; o reinício perde o turno e a marca junto.
+   */
+  const wokenBy = new Map<string, { taskId: number }>()
   /** Refaz a marca pelo estado gravado: todo terminal com limite registrado. */
   const markLimitedRows = (): void => {
     for (const r of store.list()) if (r.limitHitAt != null) held.add(keyOf(r))
@@ -171,6 +177,8 @@ export function createTaskWake(deps: {
       }))))
       // Já mandou: daqui em diante nada pode lançar, senão o árbitro ofereceria
       // a sessão ao lugar seguinte e sairiam duas mensagens na mesma folga.
+      // A cadeia do aviso é a da tarefa mais antiga (a lista vem em ordem de id).
+      wokenBy.set(keyOf(ctx), { taskId: pending[0].id })
       try {
         tasks.setNotify(pending.map((t) => t.id), 'delivered')
       } catch (err) {
@@ -188,6 +196,11 @@ export function createTaskWake(deps: {
 
   return {
     provider,
+
+    /** A tarefa do aviso que acordou o terminal, enquanto o turno dele não termina. */
+    wakeChainOf(projectId: number, engine: string): { taskId: number } | undefined {
+      return wokenBy.get(keyOf({ projectId, engine }))
+    },
 
     /** A tarefa terminou (concluída ou falha): marca o aviso e tenta entregar. */
     onTaskEnded(taskId: number): void {
@@ -228,6 +241,9 @@ export function createTaskWake(deps: {
      */
     onTurnResult(projectId: number, engine: string, info: { isError: boolean; interrupted: boolean; limited: boolean; origin: LimitOrigin; compaction?: boolean }): void {
       const key = keyOf({ projectId, engine })
+      // Qualquer fim de turno (bom, com erro, interrompido, no limite) encerra o
+      // turno acordado pelo aviso: a próxima delegação já não é irmã da tarefa dele.
+      wokenBy.delete(key)
       if (info.limited) { held.add(key); return }
       // O Esc vem antes da compactação: o operador que interrompe uma
       // compactação também segura o aviso (R19).

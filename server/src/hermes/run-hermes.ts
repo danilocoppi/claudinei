@@ -25,9 +25,10 @@ interface BoardPost {
   content: string
 }
 
-interface DispatchResponse {
-  id: number
-}
+/** Aceita (o id da tarefa) ou recusada pelos freios da cadeia (o texto que o agente lê). */
+type DispatchResponse =
+  | { id: number; refused?: undefined }
+  | { refused: true; reason: string; message: string }
 
 interface OrchestratorTask {
   id: number
@@ -36,6 +37,8 @@ interface OrchestratorTask {
   toEngine?: string | null
   description: string
   result?: string
+  /** A tarefa-mãe na cadeia; nula na raiz e nas tarefas de antes dos freios. */
+  parentTaskId?: number | null
 }
 
 /** Sobe o servidor MCP hermes (stdio) com as tools de colaboração entre agentes e o acompanhamento de tarefas. Resolve quando o transporte fecha. */
@@ -163,6 +166,7 @@ export async function runHermes(opts: { api: string; projectId: number; serviceT
         + 'Use it to run work in parallel; when you cannot continue without the answer, use ask_agent instead. '
         + 'The task is queued even when the target has no session running, so it does not fail for unavailability — it starts once that project has an agent. '
         + 'There is no time limit: the task runs as long as the other agent needs to finish its turn. '
+        + 'Refused when it would loop, go deeper than 4 levels, exceed 20 tasks in one chain, or follow 3 recent failures; the refusal explains what to do. '
         + 'What comes back is a task id. '
         + 'You will be woken with the result in a Claudinei message when the task ends; you do not need to poll list_tasks.',
       inputSchema: {
@@ -175,6 +179,8 @@ export async function runHermes(opts: { api: string; projectId: number; serviceT
         method: 'POST',
         body: JSON.stringify({ fromProjectId: PROJECT_ID, toProjectName: project, description: task, ...(ENGINE ? { fromEngine: ENGINE } : {}) }),
       })) as DispatchResponse
+      // A recusa é texto normal (sem isError): o turno segue e o agente lê o que fazer.
+      if (r.refused) return text(r.message)
       return text(`task dispatched (id ${r.id})`)
     },
   )
@@ -193,7 +199,7 @@ export async function runHermes(opts: { api: string; projectId: number; serviceT
       const tasks = (await call('/api/orchestrator/tasks')) as OrchestratorTask[]
       return text(
         tasks
-          .map((t) => `#${t.id} [${t.status}] ${t.toProjectName}${t.toEngine ? ` (${t.toEngine})` : ''}: ${t.description}${t.result ? ` → ${t.result}` : ''}`)
+          .map((t) => `#${t.id}${t.parentTaskId != null ? ` ← #${t.parentTaskId}` : ''} [${t.status}] ${t.toProjectName}${t.toEngine ? ` (${t.toEngine})` : ''}: ${t.description}${t.result ? ` → ${t.result}` : ''}`)
           .join('\n') || 'no tasks',
       )
     },

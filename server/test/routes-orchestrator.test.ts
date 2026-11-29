@@ -13,6 +13,7 @@ import type { NextSend } from '../src/queue/next-send.js'
 import type { OperatorQueueService } from '../src/queue/operator-queue.js'
 import { createTasksService } from '../src/tasks.js'
 import { createTerminalStateStore } from '../src/restart/terminal-state.js'
+import { TASK_CONTRACT } from '../src/delegate/texts.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
@@ -345,7 +346,7 @@ describe('drain e o árbitro do próximo envio', () => {
     await waitUntil(() => (db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as any)?.status === 'completed')
     const texts = userTexts(localId)
     expect(texts.indexOf('da fila')).toBeGreaterThan(-1)
-    expect(texts.indexOf('da fila')).toBeLessThan(texts.indexOf('[Task from Origem]: tarefa'))
+    expect(texts.indexOf('da fila')).toBeLessThan(texts.indexOf(`[Task from Origem]: tarefa${TASK_CONTRACT}`))
     await manager.stop(localId)
   })
 
@@ -377,6 +378,97 @@ describe('drain e o árbitro do próximo envio', () => {
     const res = await app.inject({ method: 'DELETE', url: `/api/projects/${toId}/terminals/claude/interruption` })
     expect(res.statusCode).toBe(200)
     await waitUntil(() => (db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as any)?.status === 'completed')
+    await manager.stop(localId)
+  })
+})
+
+describe('cadeia de tarefas no dispatch', () => {
+  const dispatchFrom = (from: number, toName: string, description: string, fromEngine?: string) => app.inject({
+    method: 'POST', url: '/api/orchestrator/dispatch',
+    payload: { fromProjectId: from, toProjectName: toName, description, ...(fromEngine ? { fromEngine } : {}) },
+  })
+  const chainOf = (id: number) => {
+    const t = createTasksService(db).get(id)!
+    return { parentTaskId: t.parentTaskId, rootTaskId: t.rootTaskId, depth: t.depth }
+  }
+  const countTasks = () => (db.prepare('SELECT COUNT(*) as n FROM tasks').get() as { n: number }).n
+
+  it('terminal executando a tarefa #M: a nova é filha dela (mãe M, raiz M, nível 1)', async () => {
+    const { localId } = (await app.inject({ method: 'POST', url: `/api/projects/${fromId}/sessions` })).json()
+    await waitUntil(() => manager.get(localId)?.status === 'idle')
+    // Destino delega a Origem uma tarefa "demorada": o turno dela não fecha sozinho.
+    const mother = (await dispatchFrom(toId, 'Origem', 'demorada tarefa mãe', 'claude')).json().id as number
+    await waitUntil(() => createTasksService(db).get(mother)?.status === 'in_progress')
+    expect(createTasksService(db).get(mother)?.toEngine).toBe('claude')
+
+    // Para um terceiro: devolver a Destino, que espera por esta cadeia, seria recusado.
+    await app.inject({ method: 'POST', url: '/api/projects', payload: { name: 'Terceiro', path: mkdtempSync(join(tmpdir(), 'tm-')) } })
+    const res = await dispatchFrom(fromId, 'Terceiro', 'parte da tarefa', 'claude')
+    expect(res.statusCode).toBe(200)
+    expect(chainOf(res.json().id)).toEqual({ parentTaskId: mother, rootTaskId: mother, depth: 1 })
+
+    await manager.interrupt(localId)
+    await manager.stop(localId)
+  })
+
+  it('turno do operador (sem tarefa em andamento): a nova abre uma cadeia (raiz = ela, nível 0)', async () => {
+    const { id } = (await dispatchFrom(fromId, 'Destino', 'do operador', 'claude')).json()
+    expect(chainOf(id)).toEqual({ parentTaskId: null, rootTaskId: id, depth: 0 })
+    // Sem motor de origem também.
+    const { id: id2 } = (await dispatchFrom(fromId, 'Destino', 'sem motor')).json()
+    expect(chainOf(id2)).toEqual({ parentTaskId: null, rootTaskId: id2, depth: 0 })
+  })
+
+  it('recusa por profundidade: 200 com { refused, reason, message } e nenhuma tarefa criada', async () => {
+    const tasks = createTasksService(db)
+    // Destino executa (só no banco) uma tarefa que já está no nível 4. Sem origem:
+    // a recusa tem de vir da profundidade, não do ancestral em aberto.
+    const { id: deep } = tasks.create(null, toId, 'funda', 'in_progress', 'claude', { parentTaskId: null, rootTaskId: null, depth: 4 })
+    tasks.setToEngine(deep, 'claude')
+    const before = countTasks()
+    broadcasts.length = 0
+
+    const res = await dispatchFrom(toId, 'Origem', 'mais fundo', 'claude')
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({
+      refused: true, reason: 'depth',
+      message: 'Refused: this chain of tasks is already 4 levels deep. Do the work yourself or report back what is missing.',
+    })
+    expect(countTasks()).toBe(before)
+    expect(broadcasts.some((b: any) => b.type === 'task_update')).toBe(false)
+  })
+
+  it('recusa por ancestral em aberto: delegar de volta a quem espera por esta cadeia', async () => {
+    const tasks = createTasksService(db)
+    const { id: mother } = tasks.create(fromId, toId, 'de Origem para Destino', 'in_progress', 'claude')
+    tasks.setToEngine(mother, 'claude')
+    const before = countTasks()
+
+    const res = await dispatchFrom(toId, 'Origem', 'de volta', 'claude')
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({
+      refused: true, reason: 'ancestor',
+      message: 'Refused: Origem is still working on a task above you in this chain. Finish your part; your result reaches whoever asked you automatically.',
+    })
+    expect(countTasks()).toBe(before)
+  })
+
+  it('entrega: o alvo recebe a descrição com o contrato; o banco guarda a descrição sem ele', async () => {
+    const { localId } = (await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })).json()
+    await waitUntil(() => manager.get(localId)?.status === 'idle')
+    const { id } = (await dispatchFrom(fromId, 'Destino', 'faça algo', 'claude')).json()
+    await waitUntil(() => createTasksService(db).get(id)?.status === 'completed')
+    const sent = mgrBroadcasts
+      .filter((b) => b.type === 'session_event' && b.localId === localId && b.event?.kind === 'user')
+      .map((b) => String(b.event.message?.content?.[0]?.text ?? ''))
+    expect(sent).toEqual([`[Task from Origem]: faça algo${TASK_CONTRACT}`])
+    expect(TASK_CONTRACT).toBe(
+      '\n---\n'
+      + 'When you finish, end your reply with a three-sentence summary: what you did, what you found, what is left.\n'
+      + '"Failed" means you could not finish; a test that came out bad still counts as done.\n'
+      + 'This task came from another agent: do not ask the operator questions (no question cards); if you are blocked, end your turn saying what is missing.',
+    )
+    expect(createTasksService(db).get(id)?.description).toBe('faça algo')
     await manager.stop(localId)
   })
 })

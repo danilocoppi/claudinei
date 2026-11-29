@@ -11,6 +11,7 @@ import { createProjectsService, type Project } from '../src/projects.js'
 import { createSessionManager } from '../src/claude/manager.js'
 import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
 import { createTasksService } from '../src/tasks.js'
+import { TASK_CONTRACT } from '../src/delegate/texts.js'
 import {
   createTerminalStateStore, RESTART_FAIL_TEXT,
   type TerminalStateRow, type TerminalStateStore,
@@ -414,7 +415,7 @@ describe('createRestartService.boot', () => {
       expect(tasks.get(id)?.status).toBe('in_progress')
 
       await waitUntil(() => tasks.get(id)?.status === 'completed')
-      expect(tasks.get(id)?.result).toBe('eco: [Task from unknown]: tarefa nova')
+      expect(tasks.get(id)?.result).toBe(`eco: [Task from unknown]: tarefa nova${TASK_CONTRACT}`)
       expect(taskUpdates(id, 'failed')).toHaveLength(0)
     })
   }
@@ -427,7 +428,7 @@ describe('createRestartService.boot', () => {
     expect(mgr.get(localId)?.status).toBe('working')
     expect(() => svc.resumeTerminal(p.id, 'claude')).toThrow(expect.objectContaining({ code: 'session_busy' }))
     await waitUntil(() => tasks.get(id)?.status === 'completed')
-    expect(tasks.get(id)?.result).toBe('eco: [Task from unknown]: tarefa nova')
+    expect(tasks.get(id)?.result).toBe(`eco: [Task from unknown]: tarefa nova${TASK_CONTRACT}`)
     // Turno da tarefa terminado: o Continuar agora retoma.
     await waitUntil(() => mgr.get(localId)?.status !== 'working')
     expect(svc.resumeTerminal(p.id, 'claude')).toBe(true)
@@ -436,7 +437,7 @@ describe('createRestartService.boot', () => {
       b.event?.kind === 'result' && JSON.stringify(b.event).includes('eco: [Claudinei: resume')))
     await new Promise((r) => setTimeout(r, 100))
     expect(taskUpdates(id, 'completed')).toHaveLength(1)
-    expect(tasks.get(id)?.result).toBe('eco: [Task from unknown]: tarefa nova')
+    expect(tasks.get(id)?.result).toBe(`eco: [Task from unknown]: tarefa nova${TASK_CONTRACT}`)
   })
 
   it('boot em lotes de 3', async () => {

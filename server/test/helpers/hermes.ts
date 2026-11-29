@@ -45,7 +45,8 @@ export const fakeApi = async (respond: (body: any) => [number, object], path = '
     req.on('end', () => {
       res.setHeader('content-type', 'application/json')
       if (req.url === path) {
-        const body = JSON.parse(raw)
+        // GET (list_tasks) chega sem corpo.
+        const body = raw ? JSON.parse(raw) : undefined
         got.push(body)
         const [code, payload] = respond(body)
         res.statusCode = code; res.end(JSON.stringify(payload)); return

@@ -22,7 +22,7 @@ import type { OperatorQueueService } from '../src/queue/operator-queue.js'
 import type { TaskWake } from '../src/delegate/task-wake.js'
 import type { GoalService } from '../src/goal/goal.js'
 import { createTasksService } from '../src/tasks.js'
-import { TASK_RESULT_PREFIX, taskResultText } from '../src/delegate/texts.js'
+import { TASK_CONTRACT, TASK_RESULT_PREFIX, taskResultText } from '../src/delegate/texts.js'
 import { GOAL_PREFIX, goalContinueText, goalStartText } from '../src/goal/texts.js'
 
 /**
@@ -213,13 +213,36 @@ describe('amarrado', () => {
     const id = await dispatch(alfa, beta, 'conte os arquivos')
     // O destino executa; quando o turno dele termina, a origem é acordada com o resultado.
     await waitUntil(() => userTexts(inst, a).some((t) => t.startsWith(TASK_RESULT_PREFIX)))
-    expect(userTexts(inst, b)).toEqual(['[Task from Alfa]: conte os arquivos'])
+    expect(userTexts(inst, b)).toEqual([`[Task from Alfa]: conte os arquivos${TASK_CONTRACT}`])
     const task = tasks().get(id)!
     expect(task).toMatchObject({ status: 'completed', notify: 'delivered' })
     expect(userTexts(inst, a)).toEqual([taskResultText([{ id, toProjectName: 'Beta', status: 'completed', result: task.result }])])
-    expect(task.result).toBe('eco: [Task from Alfa]: conte os arquivos')
+    expect(task.result).toBe(`eco: [Task from Alfa]: conte os arquivos${TASK_CONTRACT}`)
     // Entregue: o estado do terminal não mostra aviso.
     expect((await stateOf(alfa.id))?.taskResults ?? []).toEqual([])
+  })
+
+  it('turno acordado por resultado: a nova tarefa é irmã da tarefa do aviso; o fim do turno apaga a cadeia', async () => {
+    const a = await startIdle(inst, alfa)
+    // Cadeia M → W: W (de Alfa para Beta) terminou e o aviso dela espera. O
+    // resultado "demorada" deixa o turno do aviso aberto até o interrupt.
+    const { id: m } = tasks().create(null, alfa.id, 'mãe', 'in_progress', null)
+    const { id: w } = tasks().create(alfa.id, beta.id, 'trabalho de Beta', 'in_progress', 'claude', { parentTaskId: m, rootTaskId: m, depth: 1 })
+    tasks().setResult(w, 'completed', 'demorada resultado')
+    tasks().setNotify([w], 'pending')
+    expect((await req('POST', resultsUrl(alfa.id, '/continue'))).statusCode).toBe(200)
+    await waitUntil(() => userTexts(inst, a).some((t) => t.startsWith(TASK_RESULT_PREFIX)))
+    expect(inst.taskWake!.wakeChainOf(alfa.id, 'claude')).toEqual({ taskId: w })
+
+    const sib = await dispatch(alfa, beta, 'mais uma parte')
+    expect(tasks().get(sib)).toMatchObject({ parentTaskId: m, rootTaskId: m, depth: 1 })
+
+    // O turno do aviso termina (interrompido): a cadeia sai, e o próximo dispatch é raiz.
+    await inst.manager.interrupt(a)
+    await waitUntil(() => inst.manager.get(a)?.status !== 'working')
+    expect(inst.taskWake!.wakeChainOf(alfa.id, 'claude')).toBeUndefined()
+    const fresh = await dispatch(alfa, beta, 'do operador')
+    expect(tasks().get(fresh)).toMatchObject({ parentTaskId: null, rootTaskId: fresh, depth: 0 })
   })
 
   it('amarrado: resultado pendente + tarefa na fila → sai só o aviso; a tarefa vai na próxima folga', async () => {
@@ -250,7 +273,7 @@ describe('amarrado', () => {
     const events = eventsOf(inst, a)
     const notice = echoAt(events, (t) => t.startsWith(TASK_RESULT_PREFIX))
     const noticeResult = resultAt(events, (t) => t.includes(TASK_RESULT_PREFIX))
-    const task = echoAt(events, (t) => t === '[Task from Beta]: tarefa para Alfa')
+    const task = echoAt(events, (t) => t === `[Task from Beta]: tarefa para Alfa${TASK_CONTRACT}`)
     expect(notice).toBeGreaterThan(-1)
     expect(noticeResult).toBeGreaterThan(notice)
     expect(task).toBeGreaterThan(noticeResult)

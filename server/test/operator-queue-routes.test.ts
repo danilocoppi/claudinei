@@ -19,6 +19,7 @@ import type { UsageLimitService } from '../src/limit/usage-limit.js'
 import type { OrchestratorHooks } from '../src/routes/orchestrator.js'
 import type { NextSend } from '../src/queue/next-send.js'
 import type { OperatorQueueService } from '../src/queue/operator-queue.js'
+import { TASK_CONTRACT } from '../src/delegate/texts.js'
 
 /**
  * Rotas da fila do operador, com o manager real e o CLI falso, amarradas como em
@@ -304,7 +305,7 @@ describe('rotas da fila do operador', () => {
     await waitUntil(() => (db.prepare('SELECT status FROM tasks WHERE id=?').get(taskId) as any)?.status === 'completed')
     const texts = userTexts(inst, localId)
     expect(texts.indexOf('guardado na subida')).toBe(0)
-    expect(texts.indexOf('[Task from Beta]: tarefa guardada')).toBeGreaterThan(0)
+    expect(texts.indexOf(`[Task from Beta]: tarefa guardada${TASK_CONTRACT}`)).toBeGreaterThan(0)
   })
 
   it('aviso do limite em none com a reabertura já passada segura até o operador fechar', async () => {

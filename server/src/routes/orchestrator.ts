@@ -6,6 +6,11 @@ import { createTasksService, type Task } from '../tasks.js'
 import { canAccessProject, requireProjectAccess } from '../auth/guards.js'
 import { hasEngine } from '../engine/index.js'
 import { RESTART_FAIL_TEXT } from '../restart/terminal-state.js'
+import { ancestorWalkStart, decideDispatch, type ChainFrom } from '../delegate/chain.js'
+import { TASK_CONTRACT } from '../delegate/texts.js'
+
+/** Desfechos lidos para o corte: folga para as falhas que não contam serem puladas. */
+const RECENT_OUTCOMES = 20
 
 /** O que o orchestrator expõe ao resto do servidor (manager e subida). */
 export interface OrchestratorHooks {
@@ -40,6 +45,12 @@ export function registerOrchestratorRoutes(
      * aviso ao terminal que a encaminhou. Uma falha dele não pode desfazer o fim.
      */
     onTaskEnded?: (taskId: number) => void
+    /**
+     * A tarefa do aviso de resultado que acordou o terminal (a mais antiga do
+     * aviso), enquanto o turno dele não termina. Quem delega nesse turno cria uma
+     * irmã dela. Ausente = nenhum terminal conta como acordado.
+     */
+    wakeChainOf?: (projectId: number, engine: string) => { taskId: number } | undefined
   },
 ): OrchestratorHooks {
   const projects = createProjectsService(deps.db)
@@ -86,12 +97,35 @@ export function registerOrchestratorRoutes(
     const next = tasks.nextQueued(projectId)
     if (!next) return false
     tasks.markInProgress(next.id)
-    const delivered = deps.manager.dispatchTask(next.toProjectId, next.fromProjectName ?? 'unknown', next.description, onTaskEnd(next), undefined, target)
+    // O contrato vai só na mensagem entregue; o banco guarda a descrição como veio.
+    const delivered = deps.manager.dispatchTask(next.toProjectId, next.fromProjectName ?? 'unknown', next.description + TASK_CONTRACT, onTaskEnd(next), undefined, target)
     // A engine que executa só é conhecida na entrega (o dispatch pega a 1ª sessão
     // livre do projeto — pode ser o Claude, o Codex ou o OpenCode dele).
     if (delivered) tasks.setToEngine(next.id, delivered)
     broadcastTask(next.id)
     return !!delivered
+  }
+
+  /**
+   * De onde nasce a tarefa que o terminal (projeto + motor) delega agora:
+   * acordado por um resultado → irmã da tarefa do aviso; executando uma tarefa
+   * recebida → filha dela; senão (operador, agenda, `/goal`) → cadeia nova. Sem
+   * projeto ou motor de origem não há terminal a consultar. Tarefa sem cadeia
+   * gravada (de antes dos freios) vale como raiz dela mesma, no nível 0.
+   */
+  const chainFrom = (fromProjectId: number | null, fromEngine: string | null): ChainFrom => {
+    if (fromProjectId == null || fromEngine == null) return { kind: 'root' }
+    const wokenId = deps.wakeChainOf?.(fromProjectId, fromEngine)?.taskId
+    const woken = wokenId != null ? tasks.get(wokenId) : undefined
+    if (woken) {
+      return { kind: 'sibling', woken: { id: woken.id, parentTaskId: woken.parentTaskId, rootTaskId: woken.rootTaskId ?? woken.id, depth: woken.depth ?? 0 } }
+    }
+    // A mais recente: o turno em andamento é o da última tarefa entregue.
+    const mother = tasks.inProgressFor(fromProjectId, fromEngine).at(-1)
+    if (mother) {
+      return { kind: 'child', mother: { id: mother.id, rootTaskId: mother.rootTaskId ?? mother.id, depth: mother.depth ?? 0 } }
+    }
+    return { kind: 'root' }
   }
 
   app.get('/api/orchestrator/tasks', async (req) => {
@@ -120,7 +154,25 @@ export function registerOrchestratorRoutes(
     // (cobrindo também a janela entre o check de disponibilidade e o insert).
     // fromEngine é auto-declarado pelo MCP (env da sessão); valida contra o registry.
     const fromEngine = typeof body.fromEngine === 'string' && hasEngine(body.fromEngine) ? body.fromEngine : null
-    const { id } = tasks.create(fromProject?.id ?? null, target.id, body.description, 'queued', fromEngine)
+    const fromProjectId = fromProject?.id ?? null
+
+    // Os freios, antes de criar a tarefa: a recusa volta como resposta normal
+    // (200), para o hermes entregá-la ao agente como texto, sem quebrar o turno.
+    const from = chainFrom(fromProjectId, fromEngine)
+    const walkStart = ancestorWalkStart(from)
+    const root = from.kind === 'child' ? from.mother.rootTaskId : from.kind === 'sibling' ? from.woken.rootTaskId : null
+    const decision = decideDispatch({
+      from,
+      targetProjectId: target.id,
+      targetName: target.name,
+      openAncestorOrigins: walkStart != null ? tasks.openAncestorOrigins(walkStart) : [],
+      tasksInRoot: root != null ? tasks.countInRoot(root) : 0,
+      recent: fromProjectId != null ? tasks.recentOutcomes(fromProjectId, fromEngine, target.id, RECENT_OUTCOMES) : [],
+      now: Date.now(),
+    })
+    if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
+
+    const { id } = tasks.create(fromProjectId, target.id, body.description, 'queued', fromEngine, decision.chain)
     broadcastTask(id)
     drain(target.id)
 

@@ -6,6 +6,7 @@ import { createSessionManager, TASK_INTERRUPTED_TEXT } from '../src/claude/manag
 import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
 import { registerOrchestratorRoutes, type OrchestratorHooks } from '../src/routes/orchestrator.js'
 import { createTasksService, type TasksService } from '../src/tasks.js'
+import { TASK_CONTRACT } from '../src/delegate/texts.js'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { mkdtempSync } from 'node:fs'
@@ -231,7 +232,7 @@ describe('turno do destino interrompido pelo operador (R18)', () => {
     await waitUntil(() => tasks.get(id)?.status !== 'in_progress')
     await new Promise((r) => setImmediate(r))
     expect(tasks.get(id)).toMatchObject({ status: 'failed', result: TASK_INTERRUPTED_TEXT })
-    expect(stub.sent).toEqual(['[Task from Origem]: trabalho', 'urgente'])
+    expect(stub.sent).toEqual([`[Task from Origem]: trabalho${TASK_CONTRACT}`, 'urgente'])
     expect(tasks.get(outra)?.status).toBe('queued')
     await m.stopAll()
     await app.close()

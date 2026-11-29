@@ -280,6 +280,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast,
     canTake: (projectId, engine) => !holds(projectId, engine),
     onTaskEnded: (taskId) => taskWake?.onTaskEnded(taskId),
+    // O aviso nasce depois: a cadeia do terminal acordado é lida pela referência.
+    wakeChainOf: (projectId, engine) => taskWake?.wakeChainOf(projectId, engine),
   })
   deps.onOrchestratorReady?.(orchestrator)
   // A fila do operador e o árbitro do próximo envio: depois do orchestrator (o

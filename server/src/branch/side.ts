@@ -330,11 +330,29 @@ export function createSideService(deps: {
       return
     }
     if (event.kind !== 'result') return
+    // Um `result` que não é do turno da pergunta: segue esperando (dentro do prazo).
+    // O texto do assistente visto até aqui era desse outro turno.
+    if (notCopyTurn(event)) { side.copyText = null; return }
     if (event.isError) {
       side.answer?.reject(new Error(event.resultText?.trim() || 'the copy failed to answer'))
       return
     }
     side.answer?.resolve(event.resultText?.trim() ? event.resultText : side.copyText ?? '')
+  }
+
+  /**
+   * O `result` de um turno que a cópia não pediu. Com uma tarefa em segundo
+   * plano na conversa copiada, o Claude reabre sozinho um turno de aviso
+   * (`origin.kind === 'task-notification'`, medido no CLI real, ver
+   * claude/session.ts) e fecha com um `result` vazio de `num_turns: 0` antes do
+   * turno da pergunta; resolver nele devolvia resposta vazia e descartava a
+   * real. Os campos só existem no `raw` do Claude: o Codex e o OpenCode montam
+   * o `result` com `raw: {}` e não abrem turno sozinhos, então seguem como antes.
+   */
+  const notCopyTurn = (event: AgentEvent & { kind: 'result' }): boolean => {
+    const raw = event.raw as { origin?: { kind?: unknown }; num_turns?: unknown } | undefined
+    if (raw?.origin?.kind === 'task-notification') return true
+    return raw?.num_turns === 0 && !event.resultText?.trim()
   }
 
   /** Para a sessão e, fora do encerramento do serviço, limpa os rastros e a anotação. */

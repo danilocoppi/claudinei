@@ -168,6 +168,35 @@ describe('cópia escondida (answerAsCopy)', () => {
     expect((await p).answer).toBe('a resposta')
   })
 
+  it('tarefa em segundo plano na conversa: o result do turno de aviso (vazio) não é a resposta', async () => {
+    const svc = service()
+    const p = svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[0]?.sends.length === 1)
+    const falso = (raw: object, isError = false): AgentEvent =>
+      ({ kind: 'result', subtype: isError ? 'error' : 'success', isError, resultText: '', costUsd: 0, raw: { type: 'result', ...raw } }) as AgentEvent
+    // O turno que o Claude reabre sozinho com o aviso da tarefa (medido no CLI real).
+    fakes[0].ev({ kind: 'system', subtype: 'task_notification', raw: { task_id: 'b1' } } as AgentEvent)
+    fakes[0].ev({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'do aviso' }] }, raw: {} } as AgentEvent)
+    fakes[0].ev(falso({ num_turns: 0, origin: { kind: 'task-notification' } }))
+    // Também um replay vazio sem a origem, e um erro vindo do turno de aviso.
+    fakes[0].ev(falso({ num_turns: 0 }))
+    fakes[0].ev(falso({ num_turns: 1, origin: { kind: 'task-notification' } }, true))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(fakes[0].stopped).toBe(false)
+    fakes[0].ev(resultado('a resposta real'))
+    expect((await p).answer).toBe('a resposta real')
+    await fechou()
+
+    // O texto do turno de aviso não vira a resposta quando o result real vem sem texto.
+    const q = svc.answerAsCopy(project.id, 'claude', 'q2', { packet: null, timeoutMs: 3000 })
+    await waitUntil(() => fakes[1]?.sends.length === 1)
+    fakes[1].ev({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'do aviso' }] }, raw: {} } as AgentEvent)
+    fakes[1].ev(falso({ num_turns: 0, origin: { kind: 'task-notification' } }))
+    fakes[1].ev({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'da pergunta' }] }, raw: {} } as AgentEvent)
+    fakes[1].ev(falso({ num_turns: 2 }))
+    expect((await q).answer).toBe('da pergunta')
+  })
+
   it('abre com a /side do operador aberta, e a /side continua viva', async () => {
     const svc = service()
     const side = await svc.open(project.id, 'claude', 'pergunta do operador')

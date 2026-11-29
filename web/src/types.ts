@@ -215,6 +215,12 @@ type ChatItemBody =
   /** Partida do goal (`[Claudinei: goal start]`), com o critério. */
   | { kind: 'claudinei_message'; reason: 'goal_start'; text: string; criterion: string; fromSubagent?: boolean; parentId?: string }
   /**
+   * Aviso de que uma cópia escondida da conversa respondeu a outro agente
+   * enquanto o terminal trabalhava (`[Claudinei: question answered by a copy]`).
+   * `text`: o corpo sem o primeiro selo; o cartão separa as perguntas.
+   */
+  | { kind: 'claudinei_message'; reason: 'copy_answer'; text: string; fromSubagent?: boolean; parentId?: string }
+  /**
    * Pacote de contexto da troca de motor (`[Claudinei: context handoff]`):
    * `text` são as mensagens trazidas (sem o cabeçalho); `request`, o pedido do
    * operador que foi junto, quando há. `turnKey`: a chave do desfazer calculada

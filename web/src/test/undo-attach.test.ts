@@ -77,6 +77,18 @@ describe('attachTurns', () => {
     expect(placed(items, [a, b, c])).toEqual([[a.id, 0, 1], [b.id, 2, 3], [c.id, 4, 4]])
   })
 
+  it('o aviso da cópia (selo sem dois-pontos) casa com a chave que o servidor calcula do texto inteiro', () => {
+    // `copyNoticeText` de server/src/delegate/texts.ts, duas perguntas numa mensagem.
+    const texto = '[Claudinei: question answered by a copy] Vaexa asked: "qual a porta?". A copy of your conversation answered: "A porta é **8080**.". If this is wrong or out of date given what you are doing now, send the correction to Vaexa with dispatch_task.'
+      + '\n\n[Claudinei: question answered by a copy] NFE asked: "[WIP] e o build?". A copy of your conversation answered: "quebrou". If this is wrong or out of date given what you are doing now, send the correction to NFE with dispatch_task.'
+    const [item] = applyEvent([], { kind: 'user', message: { role: 'user', content: texto }, raw: { type: 'user' } } as never)
+    expect(item).toMatchObject({ kind: 'claudinei_message', reason: 'copy_answer' })
+    const items: ChatItem[] = [item, reply('ok, vou corrigir')]
+    const t = turn(texto, { origin: 'claudinei' })
+    expect(placed(items, [t])).toEqual([[t.id, 0, 1]])
+    expect(occurrenceOf(items, 0).key).toBe(t.key)
+  })
+
   it('corpo de tarefa e agendamento que começa com colchete: a chave é a do servidor com o envelope', () => {
     const items: ChatItem[] = [
       { kind: 'task_message', from: 'X', text: '[WIP] foo' }, reply('ok'),

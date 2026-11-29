@@ -14,6 +14,12 @@ export const TASK_RESULT_PREFIX = '[Claudinei: task result]'
 export const GOAL_PREFIX = '[Claudinei: goal]'
 /** Selo da partida do goal (cópia de `GOAL_START_PREFIX` em server/src/goal/texts.ts). */
 export const GOAL_START_PREFIX = '[Claudinei: goal start]'
+/**
+ * Selo do aviso ao terminal copiado: uma cópia escondida da conversa respondeu
+ * a outro agente (cópia de `COPY_NOTICE_PREFIX` em server/src/delegate/texts.ts).
+ * Sem dois-pontos: o selo abre cada pergunta do aviso.
+ */
+export const COPY_NOTICE_PREFIX = '[Claudinei: question answered by a copy]'
 /** Selo do pacote de contexto da troca de motor (cópia de `HANDOFF_PREFIX` em server/src/branch/handoff.ts). */
 export { HANDOFF_PREFIX }
 
@@ -186,6 +192,11 @@ function classifyUserText(text: string): ChatItem[] {
   const goalStart = afterSeal(cleaned, GOAL_START_PREFIX)
   if (goalStart != null) {
     return [{ kind: 'claudinei_message', reason: 'goal_start', text: goalStart, criterion: goalStart.match(GOAL_START)?.[1] ?? goalStart }]
+  }
+  // Aviso da cópia escondida: o corpo sem o primeiro selo (só um envelope sai,
+  // como na `turnKey` do servidor); o cartão separa as perguntas.
+  if (cleaned.startsWith(`${COPY_NOTICE_PREFIX} `)) {
+    return [{ kind: 'claudinei_message', reason: 'copy_answer', text: cleaned.slice(COPY_NOTICE_PREFIX.length).trim() }]
   }
 
   const scheduled = cleaned.match(/^\[Agendamento: (.+) #(\d+)\]:\s*([\s\S]*)$/)

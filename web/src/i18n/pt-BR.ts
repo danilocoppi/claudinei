@@ -272,6 +272,7 @@ export const ptBR: typeof en = {
     taskResultCut: 'Resultado cortado; o texto inteiro está em list_tasks #{{id}}.',
     goalTurn: 'Objetivo · turno {{turn}}/{{max}}', goalTitle: 'Objetivo', goalContinue: 'Continue rumo ao objetivo:',
     goalStart: 'Objetivo definido',
+    copyAnswerTitle: 'Uma cópia respondeu por você', copyAnswerAsked: '{{from}} perguntou:', copyAnswerReply: 'A cópia respondeu:',
     stopEngine: 'Encerrar {{engine}}', stopEngineTitle: 'Encerrar {{engine}}?',
     stopEngineMsg: 'A sessão é encerrada e o processo liberado. A conversa fica no histórico — dá para reviver depois pelo ▶ da aba.',
     stopEngineWorking: 'Há um turno em andamento; ele será perdido.',

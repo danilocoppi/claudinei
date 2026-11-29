@@ -70,6 +70,29 @@ describe('cartões do Claudinei', () => {
     expect(screen.queryByText(/New goal/)).toBeNull()
   })
 
+  it('aviso da cópia: cartão traduzido com quem perguntou, a pergunta e a resposta', () => {
+    const texto = '[Claudinei: question answered by a copy] Vaexa asked: "qual a porta?". A copy of your conversation answered: "A porta é **8080**.". If this is wrong or out of date given what you are doing now, send the correction to Vaexa with dispatch_task.'
+      + '\n\n[Claudinei: question answered by a copy] NFE asked: "e o build?". A copy of your conversation answered: "quebrou". If this is wrong or out of date given what you are doing now, send the correction to NFE with dispatch_task.'
+    const [item] = applyEvent([], userEvt(texto) as never)
+    const { container } = render(<MessageBlock item={item} />)
+    expect(container.querySelector('.msg-bubble--claudinei')).toBeTruthy()
+    expect(screen.getByText('Uma cópia respondeu por você')).toBeTruthy()
+    expect(screen.getByText('Vaexa perguntou:')).toBeTruthy()
+    expect(screen.getByText('qual a porta?')).toBeTruthy()
+    expect(screen.getByText('8080')).toBeTruthy()
+    expect(screen.getByText('NFE perguntou:')).toBeTruthy()
+    expect(screen.getAllByText('A cópia respondeu:')).toHaveLength(2)
+    expect(screen.queryByText(/question answered by a copy/)).toBeNull()
+    expect(screen.queryByText(/dispatch_task/)).toBeNull()
+  })
+
+  it('aviso da cópia fora do formato: o texto como veio, sob o mesmo título', () => {
+    const [item] = applyEvent([], userEvt('[Claudinei: question answered by a copy] algo diferente') as never)
+    render(<MessageBlock item={item} />)
+    expect(screen.getByText('Uma cópia respondeu por você')).toBeTruthy()
+    expect(screen.getByText('algo diferente')).toBeTruthy()
+  })
+
   it('cartão de resultado: lista com #id, projeto e estado; corpo em markdown dobrável', () => {
     const longo = Array.from({ length: 30 }, (_, i) => `linha ${i + 1}`).join('\n')
     const texto = `[Claudinei: task result]: Task #7 sent to Vaexa - Backend completed.\n**Feito** sem erro.\n\nTask #9 sent to NFE failed.\n${longo}\n(full text: list_tasks #9)`

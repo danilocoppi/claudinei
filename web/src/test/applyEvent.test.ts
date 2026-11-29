@@ -358,6 +358,8 @@ describe('selos do aviso de tarefa e do goal ([Claudinei: task result] / goal / 
   const VARIAS = '[Claudinei: task result]: Task #7 sent to Vaexa - Backend completed.\nFeito.\n\nTask #9 sent to NFE failed.\nQuebrou no build.\n(full text: list_tasks #9)\n\nTask #12 sent to Portaria completed.'
   const GOAL = '[Claudinei: goal]: Continue toward the goal: os testes passam. Turn 3/20. When it is fully met, call goal_done with the evidence.'
   const GOAL_START = '[Claudinei: goal start]: New goal: os testes passam. Work toward it turn after turn. Only when it is entirely met, call goal_done with the evidence.'
+  // `copyNoticeText` de server/src/delegate/texts.ts: o selo vem sem dois-pontos.
+  const COPIA = '[Claudinei: question answered by a copy] Vaexa asked: "qual a porta?". A copy of your conversation answered: "A porta é **8080**.". If this is wrong or out of date given what you are doing now, send the correction to Vaexa with dispatch_task.'
 
   it('selo de resultado vira claudinei_message task_result; no meio da frase segue user_text', () => {
     expect(applyEvent([], comoTexto(UMA) as never)).toEqual([{
@@ -397,8 +399,16 @@ describe('selos do aviso de tarefa e do goal ([Claudinei: task result] / goal / 
   })
 
   it.each(formatos)('forma ao vivo (content em array de blocos) também é reconhecida (%s)', (_nome, evt) => {
-    const reasons = [UMA, GOAL, GOAL_START].map((t) => (applyEvent([], evt(t) as never)[0] as { reason?: string }).reason)
-    expect(reasons).toEqual(['task_result', 'goal', 'goal_start'])
+    const reasons = [UMA, GOAL, GOAL_START, COPIA].map((t) => (applyEvent([], evt(t) as never)[0] as { reason?: string }).reason)
+    expect(reasons).toEqual(['task_result', 'goal', 'goal_start', 'copy_answer'])
+  })
+
+  it('aviso da cópia (selo sem dois-pontos) vira claudinei_message copy_answer; no meio da frase segue user_text', () => {
+    expect(applyEvent([], comoTexto(`${COPIA}<system-reminder>ruído</system-reminder>`) as never)).toEqual([{
+      kind: 'claudinei_message', reason: 'copy_answer', text: COPIA.slice('[Claudinei: question answered by a copy] '.length),
+    }])
+    const meio = `veja: ${COPIA}`
+    expect(applyEvent([], comoTexto(meio) as never)).toEqual([{ kind: 'user_text', text: meio }])
   })
 })
 

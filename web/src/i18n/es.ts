@@ -271,6 +271,7 @@ export const es: typeof en = {
     taskResultCut: 'Resultado recortado; el texto completo está en list_tasks #{{id}}.',
     goalTurn: 'Objetivo · turno {{turn}}/{{max}}', goalTitle: 'Objetivo', goalContinue: 'Continúa hacia el objetivo:',
     goalStart: 'Objetivo definido',
+    copyAnswerTitle: 'Una copia respondió por ti', copyAnswerAsked: '{{from}} preguntó:', copyAnswerReply: 'La copia respondió:',
     stopEngine: 'Finalizar {{engine}}', stopEngineTitle: '¿Finalizar {{engine}}?',
     stopEngineMsg: 'La sesión termina y el proceso se libera. La conversación queda en el historial — puedes reanudarla luego con el ▶ de la pestaña.',
     stopEngineWorking: 'Hay un turno en curso; se perderá.',

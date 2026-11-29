@@ -269,6 +269,7 @@ export const en = {
     taskResultCut: 'Result cut; the full text is in list_tasks #{{id}}.',
     goalTurn: 'Goal · turn {{turn}}/{{max}}', goalTitle: 'Goal', goalContinue: 'Continue toward the goal:',
     goalStart: 'Goal set',
+    copyAnswerTitle: 'A copy answered for you', copyAnswerAsked: '{{from}} asked:', copyAnswerReply: 'The copy answered:',
     stopEngine: 'Shut down {{engine}}', stopEngineTitle: 'Shut down {{engine}}?',
     stopEngineMsg: 'The session ends and the process is released. The conversation stays in the history — you can revive it later with the tab’s ▶.',
     stopEngineWorking: 'A turn is in progress; it will be lost.',

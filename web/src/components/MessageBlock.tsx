@@ -18,6 +18,7 @@ import { COLLAPSE_LINES, useFold } from '../chat/folds'
 import { WsContext } from '../wsContext'
 import { extractCandidatePaths, kindOfPath, resolveFiles, resolvedKey, splitCandidatePaths, type ScopeResult } from '../files'
 import { isInterruptMarker, isToolUseInterrupt } from '../chat/history'
+import { COPY_NOTICE_PREFIX } from '../chat/applyEvent'
 import rehypeFilePaths from '../rehypeFilePaths'
 import { MarkdownPre } from './MarkdownPre'
 import { fmtK } from './ContextMeter'
@@ -363,6 +364,8 @@ function TaskMessageBubble({
  * - `task_result`: o aviso de resultado das tarefas que este terminal delegou,
  *   uma entrada por tarefa (#id, projeto, estado e o resultado dobrável);
  * - `goal`/`goal_start`: o "continue" do goal (com o turno) e a partida, com o critério.
+ * - `copy_answer`: uma cópia escondida da conversa respondeu a outro agente;
+ *   uma entrada por pergunta (quem perguntou, a pergunta e a resposta).
  */
 function ClaudineiMessageBubble({ item, currentLocalId }: {
   item: Extract<ChatItem, { kind: 'claudinei_message' }>
@@ -405,6 +408,27 @@ function ClaudineiMessageBubble({ item, currentLocalId }: {
       title = t('chat.goalStart')
       body = <div className="msg-claudinei__criterion" style={{ lineHeight: 1.6 }}>{item.criterion}</div>
       break
+    case 'copy_answer': {
+      icon = '⧉'
+      title = t('chat.copyAnswerTitle')
+      const answers = parseCopyAnswers(item.text)
+      body = answers.length > 0
+        ? (
+          <ul className="msg-claudinei__tasks">
+            {answers.map((a, i) => (
+              <li key={i} className="msg-claudinei__task">
+                <div className="msg-claudinei__task-head">{t('chat.copyAnswerAsked', { from: a.from })}</div>
+                <div className="msg-claudinei__criterion" style={{ lineHeight: 1.6 }}>{a.question}</div>
+                <div className="msg-claudinei__task-head" style={{ marginTop: 6 }}>{t('chat.copyAnswerReply')}</div>
+                <div className="markdown" style={{ lineHeight: 1.6 }}><AssistantMarkdown text={a.answer} currentLocalId={currentLocalId} /></div>
+              </li>
+            ))}
+          </ul>
+        )
+        // Fora do formato conhecido: o texto como veio, para não sumir nada.
+        : <div className="markdown" style={{ lineHeight: 1.6 }}><AssistantMarkdown text={item.text} currentLocalId={currentLocalId} /></div>
+      break
+    }
   }
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '8px 0' }}>
@@ -418,6 +442,22 @@ function ClaudineiMessageBubble({ item, currentLocalId }: {
       </div>
     </div>
   )
+}
+
+/** O separador entre as perguntas do aviso da cópia (`copyNoticeText` no servidor): o selo de cada uma depois da linha em branco. */
+const COPY_ANSWER_SEP = `\n\n${COPY_NOTICE_PREFIX} `
+/** Uma pergunta do aviso da cópia, no texto fixo do servidor (sem o selo). */
+const COPY_ANSWER = /^(.+?) asked: "([\s\S]*)"\. A copy of your conversation answered: "([\s\S]*)"\. If this is wrong or out of date given what you are doing now, send the correction to \1 with dispatch_task\.$/
+
+/** As perguntas do aviso da cópia; uma fora do formato devolve lista vazia (o cartão mostra o texto cru). */
+function parseCopyAnswers(body: string): Array<{ from: string; question: string; answer: string }> {
+  const out: Array<{ from: string; question: string; answer: string }> = []
+  for (const part of body.split(COPY_ANSWER_SEP)) {
+    const m = part.trim().match(COPY_ANSWER)
+    if (!m) return []
+    out.push({ from: m[1], question: m[2], answer: m[3] })
+  }
+  return out
 }
 
 /** Uma tarefa no cartão do resultado: #id, projeto, estado e o corpo em markdown, dobrado quando longo. */

@@ -77,8 +77,10 @@ export interface SideService {
    * descartada. `packet` é o pacote do turno em andamento (delegate/turn-packet.ts),
    * que o corte deixa de fora. `takenAt` é a hora da pergunta (ISO). Recusa com
    * `copy_busy` (a vaga ocupada) e `copy_unsupported` (motor que pode escrever,
-   * o Kimi); no prazo, lança {@link COPY_TIMEOUT_MESSAGE}. Fecha sempre, também
-   * no erro e no prazo, sem deixar thread.
+   * o Kimi, e o Codex sem turno fechado); no prazo, lança
+   * {@link COPY_TIMEOUT_MESSAGE}. Fecha sempre, também no erro e no prazo, sem
+   * deixar thread: em segundo plano, depois de responder a quem perguntou, com
+   * a vaga ocupada até o fechamento terminar.
    */
   answerAsCopy(projectId: number, engine: string, question: string,
     opts: { packet: string | null; timeoutMs: number }): Promise<{ answer: string; takenAt: string }>
@@ -345,16 +347,21 @@ export function createSideService(deps: {
     const owned = sides.get(side.key) === side
     if (owned) sides.delete(side.key)
     if (owned && !opts.shutdown) publishNull(side.info.projectId, side.info.engine)
-    if (copies.get(side.key) === side) copies.delete(side.key)
     // Quem esperava a resposta da cópia não espera o prazo (a que já respondeu não muda).
     side.answer?.reject(new Error(COPY_CLOSED_MESSAGE))
     side.closing = (async () => {
-      try { await side.session?.stop() } catch (err) { console.error(`[lateral] falha ao parar ${side.info.id}`, err) }
-      if (stopping.delete(side)) setStatus(side, 'stopped')
-      // No encerramento só o processo para: a subida seguinte limpa pelo side_threads.
-      if (opts.shutdown) return
-      await cleanupSideTrace({ id: side.info.id, engine: side.info.engine, threadId: side.threadId }, cleanupDeps)
-      removeSideThread(deps.db, side.info.id)
+      try {
+        try { await side.session?.stop() } catch (err) { console.error(`[lateral] falha ao parar ${side.info.id}`, err) }
+        if (stopping.delete(side)) setStatus(side, 'stopped')
+        // No encerramento só o processo para: a subida seguinte limpa pelo side_threads.
+        if (opts.shutdown) return
+        await cleanupSideTrace({ id: side.info.id, engine: side.info.engine, threadId: side.threadId }, cleanupDeps)
+        removeSideThread(deps.db, side.info.id)
+      } finally {
+        // A vaga da cópia escondida só fica livre quando o fechamento termina:
+        // uma pergunta no meio dele recebe `copy_busy`, não uma segunda cópia viva.
+        if (copies.get(side.key) === side) copies.delete(side.key)
+      }
     })()
     return side.closing
   }
@@ -573,6 +580,12 @@ export function createSideService(deps: {
         // Sem nada fechado (o primeiro turno em curso), em vez do `no_conversation`
         // da `/side`: `seed` sem pacote da conversa; o do turno vai na mensagem.
         const modo = await chooseMode(side, main, vivo)
+        // Codex sem corte: sem o fork efêmero, o `thread/start` gravaria uma
+        // conversa persistente na pasta, que a limpeza não apaga. Recusa antes
+        // de a sessão nascer.
+        if (!modo && engine === 'codex') {
+          throw new UserError('copy_unsupported', 'o Codex sem turno fechado não tem cópia escondida')
+        }
         if (!modo) side.info.mode = 'seed'
         // De novo depois do await: daqui até o envio tudo é síncrono.
         deps.holdInput?.(projectId, engine)
@@ -594,8 +607,10 @@ export function createSideService(deps: {
       } finally {
         clearTimeout(timer)
         side.opening = false
-        // Sempre fecha (resposta, erro ou prazo) antes de devolver: sem thread sobrando.
-        try { await closeSide(side) } catch (err) { console.error(`[lateral] falha ao fechar a cópia ${side.info.id}`, err) }
+        // Sempre fecha (resposta, erro ou prazo), mas em segundo plano: o prazo
+        // de quem perguntou não espera o processo parar. A vaga segue ocupada
+        // até o fechamento terminar (ver `closeSide`).
+        void closeSide(side).catch((err) => console.error(`[lateral] falha ao fechar a cópia ${side.info.id}`, err))
       }
     },
   }

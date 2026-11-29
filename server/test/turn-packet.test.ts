@@ -139,4 +139,23 @@ describe('readTurnPacket', () => {
     expect(await readTurnPacket(fake, '/x', 'id', t0 + 4000))
       .toBe([HEAD, 'Started with: nova', 'Last text from the assistant: agora'].join('\n'))
   })
+
+  it('a parte do operador sem hora entre turnos com hora (OpenCode): entra no turno novo', async () => {
+    const t0 = Date.parse('2026-11-20T10:00:00.000Z')
+    const eventos = [
+      userText('antiga'), say('velha', { time: { start: t0 + 100 } }),
+      userText('[Task from Outro] nova'),
+      tool('t1', 'bash', { command: 'ls' }, { state: { time: { start: t0 + 5000 } } }),
+      toolResult('t1', 'ok', { state: { time: { start: t0 + 5000 } } }),
+      say('agora', { time: { start: t0 + 5100 } }),
+    ]
+    const fake = { readHistory: async () => eventos } as unknown as Engine
+    expect(await readTurnPacket(fake, '/x', 'id', t0 + 4000)).toBe([
+      HEAD, 'Started with: [Task from Outro] nova', 'Tool: bash ls → ok', 'Last text from the assistant: agora',
+    ].join('\n'))
+    // Só a mensagem do operador escrita até agora: já há pacote.
+    const soAbertura = { readHistory: async () => eventos.slice(0, 3) } as unknown as Engine
+    expect(await readTurnPacket(soAbertura, '/x', 'id', t0 + 4000))
+      .toBe([HEAD, 'Started with: [Task from Outro] nova', 'Last text from the assistant: (none yet)'].join('\n'))
+  })
 })

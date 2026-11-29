@@ -127,20 +127,22 @@ function horaDe(evt: AgentEvent): number | undefined {
 }
 
 /**
- * Os eventos do turno em andamento. Com hora nos eventos, do primeiro com hora
- * `>= turnStartedAt` em diante (o mesmo critério do corte, branch/cut.ts); os
- * sem hora que vêm depois dele entram junto. Sem hora em nenhum evento, do
- * último texto do operador em diante (o inverso do `dropOpenTurn`).
+ * Os eventos do turno em andamento. Com hora nos eventos, tudo o que vem depois
+ * do último evento com hora anterior a `turnStartedAt` (o mesmo critério do
+ * corte, branch/cut.ts). Os sem hora entre os dois turnos entram no novo: no
+ * OpenCode o `raw` é a parte, e a parte de texto do operador pode vir sem hora
+ * enquanto as do assistente e das ferramentas têm. Sem hora em nenhum evento,
+ * do último texto do operador em diante (o inverso do `dropOpenTurn`).
  */
 function doTurno(events: AgentEvent[], turnStartedAt: number): AgentEvent[] {
   let temHora = false
-  for (let i = 0; i < events.length; i++) {
+  for (let i = events.length - 1; i >= 0; i--) {
     const h = horaDe(events[i])
     if (h === undefined) continue
     temHora = true
-    if (h >= turnStartedAt) return events.slice(i)
+    if (h < turnStartedAt) return events.slice(i + 1)
   }
-  if (temHora) return []
+  if (temHora) return events
   for (let i = events.length - 1; i >= 0; i--) if (textoDoOperador(events[i])) return events.slice(i)
   return events
 }

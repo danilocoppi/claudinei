@@ -23,6 +23,10 @@ export interface Task {
   status: TaskStatus
   result: string | null
   notify: TaskNotify | null
+  /** Cadeia de delegação (null nas tarefas de antes dos freios): a mãe, a raiz e a profundidade (raiz = 0). */
+  parentTaskId: number | null
+  rootTaskId: number | null
+  depth: number | null
   createdAt: string
   updatedAt: string
 }
@@ -34,6 +38,7 @@ const SELECT_TASK = `SELECT t.id as id,
        t.from_engine as fromEngine, t.to_engine as toEngine,
        t.description as description, t.status as status, t.result as result,
        t.notify as notify,
+       t.parent_task_id as parentTaskId, t.root_task_id as rootTaskId, t.depth as depth,
        t.created_at as createdAt, t.updated_at as updatedAt
   FROM tasks t
   LEFT JOIN projects fp ON fp.id = t.from_project_id
@@ -41,11 +46,54 @@ const SELECT_TASK = `SELECT t.id as id,
 
 export function createTasksService(db: Db) {
   return {
-    create(fromProjectId: number | null, toProjectId: number, description: string, status: TaskStatus = 'queued', fromEngine: string | null = null): { id: number } {
+    /**
+     * Sem `chain`, a tarefa abre uma cadeia: sem mãe, raiz = o próprio id (gravado
+     * logo após o insert, pois o id só existe depois) e profundidade 0.
+     */
+    create(
+      fromProjectId: number | null, toProjectId: number, description: string, status: TaskStatus = 'queued', fromEngine: string | null = null,
+      chain?: { parentTaskId: number | null; rootTaskId: number | null; depth: number },
+    ): { id: number } {
       const info = db
-        .prepare(`INSERT INTO tasks (from_project_id, to_project_id, description, status, from_engine) VALUES (?, ?, ?, ?, ?)`)
-        .run(fromProjectId, toProjectId, description, status, fromEngine)
-      return { id: Number(info.lastInsertRowid) }
+        .prepare(`INSERT INTO tasks (from_project_id, to_project_id, description, status, from_engine, parent_task_id, root_task_id, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(fromProjectId, toProjectId, description, status, fromEngine, chain?.parentTaskId ?? null, chain?.rootTaskId ?? null, chain?.depth ?? 0)
+      const id = Number(info.lastInsertRowid)
+      if (chain?.rootTaskId == null) db.prepare(`UPDATE tasks SET root_task_id=? WHERE id=?`).run(id, id)
+      return { id }
+    },
+
+    /** Quantas tarefas a cadeia já criou (a raiz inclusive). */
+    countInRoot(rootTaskId: number): number {
+      return (db.prepare(`SELECT COUNT(*) as n FROM tasks WHERE root_task_id = ?`).get(rootTaskId) as { n: number }).n
+    },
+
+    /**
+     * Sobe pela cadeia a partir de `taskId` (inclusive) e devolve quem despachou
+     * cada tarefa ainda em andamento: são os projetos que esperam por esta cadeia.
+     */
+    openAncestorOrigins(taskId: number): number[] {
+      const rows = db
+        .prepare(
+          `WITH RECURSIVE up(id, parent, origin, status) AS (
+             SELECT id, parent_task_id, from_project_id, status FROM tasks WHERE id = ?
+             UNION ALL
+             SELECT t.id, t.parent_task_id, t.from_project_id, t.status FROM tasks t JOIN up ON t.id = up.parent
+           )
+           SELECT origin FROM up WHERE status = 'in_progress' AND origin IS NOT NULL`,
+        )
+        .all(taskId) as Array<{ origin: number }>
+      return rows.map((r) => r.origin)
+    },
+
+    /** Desfechos mais recentes do que este terminal mandou a este projeto, da mais nova para a mais antiga. */
+    recentOutcomes(fromProjectId: number, fromEngine: string | null, toProjectId: number, limit: number): Array<{ status: TaskStatus; result: string | null; updatedAt: string }> {
+      return db
+        .prepare(
+          `SELECT status, result, updated_at as updatedAt FROM tasks
+           WHERE from_project_id = ? AND from_engine IS ? AND to_project_id = ? AND status IN ('completed', 'failed')
+           ORDER BY updated_at DESC, id DESC LIMIT ?`,
+        )
+        .all(fromProjectId, fromEngine, toProjectId, limit) as Array<{ status: TaskStatus; result: string | null; updatedAt: string }>
     },
 
     /** Registra a engine que de fato recebeu a task (conhecida só na entrega do drain). */

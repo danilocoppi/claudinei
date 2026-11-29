@@ -218,6 +218,12 @@ export function openDb(path: string): Db {
   // Estado do aviso de resultado ao terminal que delegou: 'pending' | 'delivered' |
   // 'dismissed' | 'none'. NULL nas tarefas antigas e nas que ainda não terminaram.
   try { db.exec(`ALTER TABLE tasks ADD COLUMN notify TEXT`) } catch { /* já migrado */ }
+  // Cadeia de delegação: de qual tarefa esta nasceu, qual é a raiz da cadeia e a
+  // profundidade (raiz = 0). NULL nas tarefas antigas, de antes dos freios.
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN parent_task_id INTEGER`) } catch { /* já migrado */ }
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN root_task_id INTEGER`) } catch { /* já migrado */ }
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN depth INTEGER`) } catch { /* já migrado */ }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id)`)
   try { db.exec(`ALTER TABLE mural RENAME COLUMN titulo TO title`) } catch { /* já migrado */ }
   try { db.exec(`ALTER TABLE mural RENAME COLUMN conteudo TO content`) } catch { /* já migrado */ }
   // Agendamentos por terminal. O resultado NÃO mora aqui: o banco guarda o título e

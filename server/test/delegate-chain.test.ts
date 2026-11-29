@@ -1,39 +1,54 @@
 import { describe, it, expect } from 'vitest'
 import { openDb } from '../src/db.js'
 import { createTasksService } from '../src/tasks.js'
-import { decideDispatch, countsAsFailure, CHAIN_MAX_DEPTH, CHAIN_MAX_TASKS } from '../src/delegate/chain.js'
+import { TASK_INTERRUPTED_TEXT } from '../src/claude/manager.js'
+import { decideDispatch, countsAsFailure, ancestorWalkStart, INTERRUPTED_TEXT, CHAIN_MAX_DEPTH, CHAIN_MAX_TASKS } from '../src/delegate/chain.js'
 
 const NOW = Date.parse('2026-11-29T12:00:00Z')
 const iso = (minAgo: number) => new Date(NOW - minAgo * 60_000).toISOString()
 const failed = (minAgo: number, result: string | null = 'boom') => ({ status: 'failed', result, updatedAt: iso(minAgo) })
 
 function base(over: Partial<Parameters<typeof decideDispatch>[0]> = {}): Parameters<typeof decideDispatch>[0] {
-  return { parent: null, sibling: false, targetProjectId: 2, targetName: 'B', openAncestorOrigins: [], tasksInRoot: 0, recent: [], now: NOW, ...over }
+  return { from: { kind: 'root' }, targetProjectId: 2, targetName: 'B', openAncestorOrigins: [], tasksInRoot: 0, recent: [], now: NOW, ...over }
 }
 
+const child = (id: number, rootTaskId: number, depth: number) => ({ kind: 'child' as const, mother: { id, rootTaskId, depth } })
+
 describe('decideDispatch', () => {
-  it('cadeia nova: ok, depth 0', () => expect(decideDispatch(base({ parent: null }))).toEqual({ ok: true, chain: { parentTaskId: null, rootTaskId: null, depth: 0 } }))
-  it('filha: depth+1 e mãe = parentTaskId', () => {
-    expect(decideDispatch(base({ parent: { parentTaskId: 9, rootTaskId: 9, depth: 0 } }))).toEqual({ ok: true, chain: { parentTaskId: 9, rootTaskId: 9, depth: 1 } })
+  it('irmã de tarefa raiz (sem mãe): parentTaskId nulo, mesmo depth', () => {
+    expect(decideDispatch(base({ from: { kind: 'sibling', woken: { id: 5, parentTaskId: null, rootTaskId: 5, depth: 0 } } }))).toEqual({ ok: true, chain: { parentTaskId: null, rootTaskId: 5, depth: 0 } })
+  })
+  it('ancestorWalkStart: filha = a mãe; irmã = a mãe da tarefa do aviso; raiz = nada', () => {
+    expect(ancestorWalkStart(child(9, 7, 0))).toBe(9)
+    expect(ancestorWalkStart({ kind: 'sibling', woken: { id: 12, parentTaskId: 9, rootTaskId: 7, depth: 1 } })).toBe(9)
+    expect(ancestorWalkStart({ kind: 'sibling', woken: { id: 5, parentTaskId: null, rootTaskId: 5, depth: 0 } })).toBeNull()
+    expect(ancestorWalkStart({ kind: 'root' })).toBeNull()
+  })
+  it('o texto de interrupção da política é o do manager (guarda contra deriva)', () => {
+    expect(INTERRUPTED_TEXT).toBe(TASK_INTERRUPTED_TEXT)
+  })
+  it('cadeia nova: ok, depth 0', () => expect(decideDispatch(base({ from: { kind: 'root' } }))).toEqual({ ok: true, chain: { parentTaskId: null, rootTaskId: null, depth: 0 } }))
+  it('filha: depth+1 e a mãe é a própria tarefa mother', () => {
+    expect(decideDispatch(base({ from: child(9, 7, 0) }))).toEqual({ ok: true, chain: { parentTaskId: 9, rootTaskId: 7, depth: 1 } })
   })
   it('irmã: mesmo depth e mesma mãe', () => {
-    expect(decideDispatch(base({ sibling: true, parent: { parentTaskId: 9, rootTaskId: 9, depth: 1 } }))).toEqual({ ok: true, chain: { parentTaskId: 9, rootTaskId: 9, depth: 1 } })
+    expect(decideDispatch(base({ from: { kind: 'sibling', woken: { id: 12, parentTaskId: 9, rootTaskId: 7, depth: 1 } } }))).toEqual({ ok: true, chain: { parentTaskId: 9, rootTaskId: 7, depth: 1 } })
   })
   it('ancestral em aberto recusa com o texto do design', () => {
-    expect(decideDispatch(base({ parent: { parentTaskId: 9, rootTaskId: 9, depth: 0 }, openAncestorOrigins: [2] }))).toEqual({
+    expect(decideDispatch(base({ from: child(9, 9, 0), openAncestorOrigins: [2] }))).toEqual({
       ok: false, reason: 'ancestor',
       message: 'Refused: B is still working on a task above you in this chain. Finish your part; your result reaches whoever asked you automatically.',
     })
   })
   it('profundidade 5 recusa; 4 passa', () => {
-    const at = (d: number) => decideDispatch(base({ parent: { parentTaskId: 9, rootTaskId: 9, depth: d } }))
+    const at = (d: number) => decideDispatch(base({ from: child(9, 9, d) }))
     expect(at(CHAIN_MAX_DEPTH - 1).ok).toBe(true)
     expect(at(CHAIN_MAX_DEPTH)).toMatchObject({ ok: false, reason: 'depth', message: 'Refused: this chain of tasks is already 4 levels deep. Do the work yourself or report back what is missing.' })
   })
   it('teto: 20 tarefas na raiz recusa; 19 passa', () => {
-    const p = { parentTaskId: 9, rootTaskId: 9, depth: 0 }
-    expect(decideDispatch(base({ parent: p, tasksInRoot: CHAIN_MAX_TASKS - 1 })).ok).toBe(true)
-    expect(decideDispatch(base({ parent: p, tasksInRoot: CHAIN_MAX_TASKS }))).toMatchObject({
+    const p = child(9, 9, 0)
+    expect(decideDispatch(base({ from: p, tasksInRoot: CHAIN_MAX_TASKS - 1 })).ok).toBe(true)
+    expect(decideDispatch(base({ from: p, tasksInRoot: CHAIN_MAX_TASKS }))).toMatchObject({
       ok: false, reason: 'cap', message: 'Refused: this chain of tasks already created 20 tasks. Stop delegating and report back to whoever asked.',
     })
   })
@@ -64,7 +79,7 @@ describe('decideDispatch', () => {
     expect(decideDispatch(base({ recent: [failed(31), failed(32), failed(33)] })).ok).toBe(true)
   })
   it('a ordem: ancestral antes de profundidade e teto', () => {
-    const r = decideDispatch(base({ parent: { parentTaskId: 9, rootTaskId: 9, depth: 9 }, openAncestorOrigins: [2], tasksInRoot: 99 }))
+    const r = decideDispatch(base({ from: child(9, 9, 9), openAncestorOrigins: [2], tasksInRoot: 99 }))
     expect(r).toMatchObject({ ok: false, reason: 'ancestor' })
   })
 })

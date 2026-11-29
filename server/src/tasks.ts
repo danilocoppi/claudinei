@@ -85,7 +85,11 @@ export function createTasksService(db: Db) {
       return rows.map((r) => r.origin)
     },
 
-    /** Desfechos mais recentes do que este terminal mandou a este projeto, da mais nova para a mais antiga. */
+    /**
+     * Desfechos mais recentes do que este terminal mandou a este projeto, da mais nova para a mais antiga.
+     * Quem chama deve passar um `limit` folgado (~20): as falhas que não contam para o corte
+     * só são puladas depois da busca, e um limite curto as deixaria ocupar a janela toda.
+     */
     recentOutcomes(fromProjectId: number, fromEngine: string | null, toProjectId: number, limit: number): Array<{ status: TaskStatus; result: string | null; updatedAt: string }> {
       return db
         .prepare(

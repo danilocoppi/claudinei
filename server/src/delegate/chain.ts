@@ -12,10 +12,32 @@ export const BREAKER_WINDOW_MS = 30 * 60_000
 // Falhas que não dizem nada sobre o alvo. Os textos de interrupção e de ocupado
 // moram em claude/manager.ts, que importa o banco inteiro: repetidos aqui para a
 // política seguir pura e sem ciclo de import.
-const INTERRUPTED_TEXT = 'interrupted by the operator'
+export const INTERRUPTED_TEXT = 'interrupted by the operator'
 const BUSY_TEXT = 'target agent is busy'
 
-export interface ChainParent { parentTaskId: number | null; rootTaskId: number; depth: number }
+/**
+ * De onde a nova tarefa nasce. Cada modo carrega a própria tarefa de referência,
+ * então não há campo que mude de sentido conforme o modo:
+ * - `root`: cadeia nova (operador, ou agente sem tarefa em andamento).
+ * - `child`: o agente delega durante a tarefa `mother`; a nova é filha dela.
+ * - `sibling`: turno acordado pelo resultado da tarefa `woken`; a nova é irmã dela
+ *   (mesma mãe, mesma raiz, mesmo nível).
+ */
+export type ChainFrom =
+  | { kind: 'root' }
+  | { kind: 'child'; mother: { id: number; rootTaskId: number; depth: number } }
+  | { kind: 'sibling'; woken: { id: number; parentTaskId: number | null; rootTaskId: number; depth: number } }
+
+/**
+ * Tarefa de onde o chamador deve subir a cadeia (`tasks.openAncestorOrigins`) e
+ * passar o resultado em `openAncestorOrigins`: a mãe (filha) ou a mãe da tarefa
+ * do aviso (irmã). `null` = não há ancestral a consultar.
+ */
+export function ancestorWalkStart(from: ChainFrom): number | null {
+  if (from.kind === 'child') return from.mother.id
+  if (from.kind === 'sibling') return from.woken.parentTaskId
+  return null
+}
 
 export type DispatchDecision =
   | { ok: true; chain: { parentTaskId: number | null; rootTaskId: number | null; depth: number } }
@@ -37,9 +59,9 @@ function toMs(updatedAt: string): number {
   return Date.parse(updatedAt.includes('T') ? updatedAt : `${updatedAt.replace(' ', 'T')}Z`)
 }
 
+/** `openAncestorOrigins` = `tasks.openAncestorOrigins(ancestorWalkStart(from))` (vazio quando for null). */
 export function decideDispatch(input: {
-  parent: ChainParent | null
-  sibling: boolean
+  from: ChainFrom
   targetProjectId: number
   targetName: string
   openAncestorOrigins: number[]
@@ -47,16 +69,17 @@ export function decideDispatch(input: {
   recent: Array<{ status: string; result: string | null; updatedAt: string }>
   now: number
 }): DispatchDecision {
-  const { parent, sibling, targetProjectId, targetName } = input
-  const depth = parent ? (sibling ? parent.depth : parent.depth + 1) : 0
+  const { from, targetProjectId, targetName } = input
+  const inChain = from.kind !== 'root'
+  const depth = from.kind === 'child' ? from.mother.depth + 1 : from.kind === 'sibling' ? from.woken.depth : 0
 
-  if (parent && input.openAncestorOrigins.includes(targetProjectId)) {
+  if (inChain && input.openAncestorOrigins.includes(targetProjectId)) {
     return { ok: false, reason: 'ancestor', message: `Refused: ${targetName} is still working on a task above you in this chain. Finish your part; your result reaches whoever asked you automatically.` }
   }
   if (depth > CHAIN_MAX_DEPTH) {
     return { ok: false, reason: 'depth', message: `Refused: this chain of tasks is already ${CHAIN_MAX_DEPTH} levels deep. Do the work yourself or report back what is missing.` }
   }
-  if (parent && input.tasksInRoot >= CHAIN_MAX_TASKS) {
+  if (inChain && input.tasksInRoot >= CHAIN_MAX_TASKS) {
     return { ok: false, reason: 'cap', message: `Refused: this chain of tasks already created ${CHAIN_MAX_TASKS} tasks. Stop delegating and report back to whoever asked.` }
   }
 
@@ -71,6 +94,7 @@ export function decideDispatch(input: {
     return { ok: false, reason: 'breaker', message: `Refused: the last ${BREAKER_FAILURES} tasks sent from here to ${targetName} failed in the last 30 minutes. Do not retry; tell the operator what happened.` }
   }
 
-  // Filha e irmã levam a mesma mãe e a mesma raiz; só a profundidade as distingue.
-  return { ok: true, chain: { parentTaskId: parent ? parent.parentTaskId : null, rootTaskId: parent ? parent.rootTaskId : null, depth } }
+  if (from.kind === 'child') return { ok: true, chain: { parentTaskId: from.mother.id, rootTaskId: from.mother.rootTaskId, depth } }
+  if (from.kind === 'sibling') return { ok: true, chain: { parentTaskId: from.woken.parentTaskId, rootTaskId: from.woken.rootTaskId, depth } }
+  return { ok: true, chain: { parentTaskId: null, rootTaskId: null, depth } }
 }

@@ -1,53 +1,53 @@
-# Acesso por dias e horários
+# Access by days and hours
 
-Em **Gestão de usuários**, crie ou edite uma conta e ative **Acesso limitado**.
-Escolha o fuso, os dias da semana e uma ou mais janelas. As permissões de terminais
-continuam sendo configuradas separadamente: estar dentro do horário não concede
-acesso a terminais adicionais nem privilégios de administrador.
+In **Manage users**, create or edit an account and turn on **Limited access**.
+Choose the time zone, the weekdays and one or more windows. Terminal permissions
+are still configured separately: being inside the allowed hours does not grant
+access to additional terminals or admin privileges.
 
-- Cada janela tem seus próprios dias. Por exemplo: segunda a sexta, 09:00–12:00,
-  e outra janela nos mesmos dias, 13:00–18:00.
-- **Todos os dias** seleciona os sete dias; **Dia inteiro** permite as 24 horas
-  dos dias selecionados.
-- Uma janela 22:00–02:00 termina no dia seguinte. Os dias selecionados são os
-  dias de início: sexta-feira 22:00 inclui sábado até 02:00.
-- Basta estar dentro de uma das janelas. Sobreposições são permitidas.
-- O início é inclusivo e o fim é exclusivo: 09:00–18:00 bloqueia às 18:00.
-- O padrão do editor é `America/Sao_Paulo`, alterável por usuário. O relógio do
-  servidor e o fuso escolhido determinam o acesso, independentemente do relógio
-  ou fuso do navegador. Mudanças de horário de verão seguem a base de fusos do
-  runtime: horários locais repetidos correspondem às duas ocorrências; horários
-  locais que não existem naquele dia não criam acesso extra.
-- Desativar **Acesso limitado** remove a restrição. Contas existentes e novas
-  contas sem essa opção mantêm acesso sem restrição de horário.
-- A restrição também se aplica a contas administradoras que a tenham configurada.
+- Each window has its own days. For example: Monday to Friday, 09:00–12:00, and
+  another window on the same days, 13:00–18:00.
+- **Every day** selects all seven days; **All day (24 hours)** allows the full 24
+  hours of the selected days.
+- A 22:00–02:00 window ends on the following day. The selected days are the start
+  days: Friday 22:00 includes Saturday until 02:00.
+- Being inside any one window is enough. Overlaps are allowed.
+- The start is inclusive and the end is exclusive: 09:00–18:00 blocks at 18:00.
+- The editor defaults to `America/Sao_Paulo`, changeable per user. The server clock
+  and the chosen time zone decide access, regardless of the browser's clock or time
+  zone. Daylight-saving changes follow the runtime's time-zone database: repeated
+  local times match both occurrences; local times that do not exist on that day
+  create no extra access.
+- Turning **Limited access** off removes the restriction. Existing accounts and new
+  accounts without this option keep access with no time restriction.
+- The restriction also applies to admin accounts that have it configured.
 
-## Durante o bloqueio
+## While access is blocked
 
-O usuário pode autenticar-se, consultar seus horários e sair da conta. A interface
-mostra uma tela de acesso bloqueado e desmonta chat, terminais, actions e criação
-de terminais. O acesso retorna automaticamente após confirmação do servidor dentro
-de uma janela permitida. Há também um botão para verificar novamente.
+The user can sign in, check their hours and sign out. The interface shows an
+access-blocked screen and unmounts chat, terminals, actions and terminal creation.
+Access comes back automatically once the server confirms the user is inside an
+allowed window. There is also a button to check again.
 
-O bloqueio é imposto no servidor: todas as rotas HTTP protegidas recusam acesso,
-inclusive via token e chamadas diretas. A permissão é verificada ao receber a
-requisição e novamente antes do handler, após a leitura do corpo. Os WebSockets
-de chat, terminal e action verificam a permissão em cada entrada e saída; conexões
-silenciosas são fechadas em até aproximadamente um segundo. A interface verifica
-o acesso no máximo a cada 30 segundos, junto à próxima mudança de minuto para
-contas restritas, ao retornar à aba e ao receber uma recusa do servidor.
+The block is enforced on the server: every protected HTTP route refuses access,
+including through tokens and direct calls. Permission is checked when the request
+is received and again before the handler, after the body is read. The chat,
+terminal and action WebSockets check permission on every inbound and outbound
+message; idle connections are closed within about one second. The interface checks
+access at most every 30 seconds, at the next minute change for restricted accounts,
+when returning to the tab and when the server refuses a request.
 
-As tarefas já aceitas e processos em execução continuam no servidor. O fim da
-janela desconecta os clientes, sem enviar interrupt ou matar processos. Comandos
-pendentes no navegador são descartados, e janelas antigas de actions não são
-relançadas automaticamente no desbloqueio. As actions ainda em execução podem ser
-reencontradas pela interface de ações em andamento. Automações agendadas e o token
-interno de serviço continuam seguindo suas permissões existentes; não representam
-o acesso interativo de uma conta humana.
+Tasks already accepted and running processes continue on the server. The end of
+the window disconnects the clients, without sending an interrupt or killing
+processes. Commands pending in the browser are discarded, and old action windows
+are not relaunched automatically on unblock. Actions still running can be found
+again through the running-actions interface. Scheduled automations and the internal
+service token keep following their existing permissions; they do not represent a
+human account's interactive access.
 
-## API e persistência
+## API and persistence
 
-`POST /api/auth/users` e `PATCH /api/auth/users/:id` aceitam `accessHours`:
+`POST /api/auth/users` and `PATCH /api/auth/users/:id` accept `accessHours`:
 
 ```json
 {
@@ -61,26 +61,26 @@ o acesso interativo de uma conta humana.
 }
 ```
 
-Os dias vão de 0 (domingo) a 6 (sábado). A lista aceita de 1 a 64 janelas, cada uma
-com ao menos um dia e horários diferentes no formato `HH:mm`. `24:00` é aceito
-somente no fim; `00:00`–`24:00` representa um dia inteiro. `accessHours: null`
-remove a política; omitir o campo em um PATCH preserva a política existente.
-Configuração inválida retorna 400 sem aplicar parcialmente a alteração do usuário.
+Days go from 0 (Sunday) to 6 (Saturday). The list accepts 1 to 64 windows, each
+with at least one day and different times in `HH:mm` format. `24:00` is accepted
+only as the end; `00:00`–`24:00` means a full day. `accessHours: null` removes the
+policy; omitting the field in a PATCH keeps the existing policy. An invalid
+configuration returns 400 without partially applying the user change.
 
-Login e `GET /api/auth/me` incluem `accessHours` e
-`access: { allowed, serverNow, checkAt }`, com instantes em milissegundos UTC.
-Uma rota protegida fora da janela retorna
+Login and `GET /api/auth/me` include `accessHours` and
+`access: { allowed, serverNow, checkAt }`, with instants in UTC milliseconds.
+A protected route outside the window returns
 `403 { "error": "access_hours_restricted" }`.
-WebSockets abertos são fechados com código 1008 e motivo `access_hours`.
+Open WebSockets are closed with code 1008 and reason `access_hours`.
 
-Uma migração aditiva e idempotente cria `users.access_hours` (TEXT anulável).
-Valores nulos preservam o comportamento anterior. A política é lida nas
-verificações de acesso, de modo que alterações não exigem um novo login.
+An additive, idempotent migration creates `users.access_hours` (nullable TEXT).
+Null values keep the previous behavior. The policy is read during access checks,
+so changes do not require a new login.
 
-## Validação
+## Validation
 
-Testes cobrem limites de minuto, dias, janelas sobrepostas, virada de semana,
-fusos e horário de verão; migração e persistência; rollback de alterações
-inválidas; chamadas HTTP e WebSockets reais com PTY simulado; sessões já abertas;
-edição e remoção pela interface; bloqueio com falha de rede; descarte de envios
-pendentes; e desbloqueio somente após autorização do servidor.
+Tests cover minute boundaries, days, overlapping windows, week rollover, time zones
+and daylight saving; migration and persistence; rollback of invalid changes; real
+HTTP calls and WebSockets with a simulated PTY; sessions already open; editing and
+removal through the interface; blocking with a network failure; discarding pending
+sends; and unblocking only after server authorization.

@@ -1,0 +1,16 @@
+# Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `EADDRINUSE 127.0.0.1:9105` on startup | a backend is already running (another terminal, systemd, background) | `pkill -f "tsx.*src/index.ts"` (or `systemctl --user stop claudinei-server`) and start again |
+| Embedded terminal errors on open | node-pty without a compiled binary (Linux, old g++) | **Linux → [the compiler gotcha](install.md#2-the-compiler-gotcha-important)** section |
+| 🎤 says "transcription model not installed" | voice setup never ran | `cd server && npm run setup:speech` — see [Voice transcription](install.md#3-voice-transcription-optional-recommended) |
+| 🎤 transcribes nonsense | microphone signal too low (the app warns "signal too low") | raise the mic's physical gain; speak closer |
+| Usage card doesn't show | no `~/.claude/.credentials.json` (Claude Code not logged in) | run `claude` and log in |
+| Embedded terminal: "disconnected" banner | backend crashed/restarted | click **Reconnect** — the session comes back with `--resume` |
+| Emojis as □ | old emoji font (Linux) | `scripts/install-emoji-font.sh` + fully restart the browser |
+| Session stuck "in terminal" after a crash | process killed without cleanup | restart the backend — boot normalizes it to `stopped` |
+| Port 9105/9100 taken | another instance | `CLAUDINEI_PORT=…` and adjust the proxy in `web/vite.config.ts` |
+
+See also: [Installation](install.md) · [Deployment](deployment.md) ·
+[Configuration](configuration.md).

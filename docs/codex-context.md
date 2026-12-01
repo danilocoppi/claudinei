@@ -1,52 +1,60 @@
-# Contexto e compactação do Codex
+# Codex context and compaction
 
-O chat do Codex usa um processo `codex app-server` por sessão. A autenticação,
-configuração, MCP Hermes e histórico continuam sendo os da CLI instalada.
-Conversas anteriores de `codex exec` são retomadas por `thread/resume`; ao abrir
-no terminal, o processo do App Server é encerrado antes de `codex resume`.
+The Codex chat runs one `codex app-server` process per session. Authentication,
+configuration, the Hermes MCP and history remain those of the installed CLI.
+Earlier `codex exec` conversations are resumed through `thread/resume`; when the
+session is opened in the terminal, the App Server process is shut down before
+`codex resume`.
 
-Mensagens enviadas durante o processamento entram pelo `turn/steer`, em ordem,
-com o identificador do turno ativo. Durante o arranque ou uma compactação, ficam
-pendentes até ser possível entregá-las. Se o Codex rejeitar o adendo porque o
-turno já terminou, a mensagem inicia o turno seguinte. Uma confirmação tardia
-não gera reenvio. Interromper ou encerrar cancela os envios ainda pendentes com
-aviso no chat; desconexões e falhas de entrega também são visíveis.
+Messages sent while the agent is working go through `turn/steer`, in order, with
+the identifier of the active turn. During startup or a compaction they stay
+pending until they can be delivered. If Codex rejects the addition because the
+turn has already ended, the message starts the next turn. A late acknowledgement
+does not cause a resend. Interrupting or ending the session cancels the sends
+still pending, with a notice in the chat; disconnections and delivery failures
+are visible too.
 
-Na aba Codex, o medidor usa `thread/tokenUsage/updated`: `last.totalTokens`
-alimenta o numerador e `modelContextWindow` o denominador. É a última medição
-reportada pelo agente, não uma contagem contínua de cada caractere digitado.
-Sem janela informada, o medidor fica oculto; não assume os valores do Claude.
-O consumo acumulado continua separado: a diferença de `total` entre turnos
-alimenta o cartão de uso, sem recontar tokens de uma conversa retomada.
+In the Codex tab, the meter uses `thread/tokenUsage/updated`: `last.totalTokens`
+feeds the numerator and `modelContextWindow` the denominator. It is the latest
+measurement reported by the agent, not a running count of every character typed.
+Without a reported window, the meter stays hidden; it does not assume Claude's
+values. Accumulated consumption stays separate: the difference in `total` between
+turns feeds the usage card, without recounting the tokens of a resumed
+conversation.
 
-A janela exibida é a **janela ativa da sessão**, que pode ser menor que a
-capacidade máxima publicada para o modelo na API. O tooltip do Codex explicita
-essa diferença. A configuração nativa `model_context_window` é respeitada;
-ampliar a janela exige configurar e validar o Codex, não trocar apenas o
-denominador do medidor. A compactação percentual usa a mesma janela ativa.
+The window shown is the **session's active window**, which may be smaller than
+the maximum capacity published for the model in the API. The Codex tooltip makes
+this difference explicit. The native `model_context_window` setting is respected;
+enlarging the window requires configuring and validating Codex, not just changing
+the meter's denominator. Percentage-based compaction uses the same active window.
 
-Em ⚙ → Contexto, **Compactar agora** (ou `/compact` no chat) chama
-`thread/compact/start`. Não envia essa string ao modelo. A operação exige uma
-conversa já iniciada e um turno livre. `contextCompaction` liga o indicador com
-relógio; conclusão, interrupção e falha o desligam. A fronteira aparece no chat
-e no histórico recarregado. A medição pós-compactação pode chegar antes ou depois
-do evento de conclusão; ambas as ordens são aceitas.
+In ⚙ → Context, **Compact now** (or `/compact` in the chat) calls
+`thread/compact/start`. That string is not sent to the model. The operation
+requires a conversation that has already started and a free turn.
+`contextCompaction` turns on the indicator with a timer; completion, interruption
+and failure turn it off. The boundary shows up in the chat and in the reloaded
+history. The post-compaction measurement may arrive before or after the
+completion event; both orders are accepted.
 
-O limiar percentual do Claudinei é global para as engines com essa capacidade
-(atualmente Claude e Codex). É verificado ao fim de cada turno normal, e só
-rearma após a medição voltar abaixo do limiar, evitando compactações em ciclo.
-Desligar esse limiar não desativa a compactação automática nativa do agente,
-que também pode acontecer durante um turno longo. A opção nativa do Codex
-`model_auto_compact_token_limit` continua sendo respeitada.
+Claudinei's percentage threshold is global for the engines with this capability
+(currently Claude and Codex). It is checked at the end of each normal turn, and
+only re-arms once the measurement drops back below the threshold, which avoids
+compaction loops. Turning this threshold off does not disable the agent's native
+automatic compaction, which can also happen during a long turn. Codex's native
+`model_auto_compact_token_limit` option is still respected.
 
-As capacidades são anunciadas por `/api/engines`; novas engines podem implementar
-`EngineSession.compact()` e publicar eventos `context`. O gerenciador não envia
-comandos de texto como substituto para uma operação nativa desconhecida.
+Capabilities are announced by `/api/engines`; new engines can implement
+`EngineSession.compact()` and publish `context` events. The manager does not send
+text commands as a substitute for an unknown native operation.
 
-Validação do protocolo: Codex CLI 0.153.4, conversa real → medição → compactação
-manual → nova mensagem na mesma thread. Testes com App Server simulado cobrem
-retomada, tokens acumulados, ordem das notificações, interrupção, falhas,
-reconexão do navegador e limiar automático.
+Protocol validation: Codex CLI 0.153.4, real conversation → measurement → manual
+compaction → new message in the same thread. Tests with a simulated App Server
+cover resuming, accumulated tokens, notification order, interruption, failures,
+browser reconnection and the automatic threshold.
 
-Referências: [App Server](https://learn.chatgpt.com/docs/app-server) e
-[configuração do Codex](https://learn.chatgpt.com/docs/config-file/config-reference).
+References: [App Server](https://learn.chatgpt.com/docs/app-server) and
+[Codex configuration](https://learn.chatgpt.com/docs/config-file/config-reference).
+
+## Models, account limits and the app-server
+
+Codex metadata comes from the official [app-server protocol](https://learn.chatgpt.com/docs/app-server): `model/list`, `config/read`, and `account/rateLimits/read`. These read-only queries reuse the CLI's login, open no conversation, and are cached for 60 seconds. A built-in catalog remains available if the CLI cannot answer. Account-limit bars require a supported account login (API-key-only authentication does not provide ChatGPT plan quotas); missing limits are omitted. Quota percentages describe the entire account, while the token counter covers only turns observed by Claudinei. Refresh the page to reload the model picker after a CLI/catalog update.

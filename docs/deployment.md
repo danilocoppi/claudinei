@@ -31,7 +31,10 @@ On first launch the binary extracts its bundled native libs to a cache
 (`~/.cache/claudinei/native-<version>/`, or `$XDG_CACHE_HOME`) and — the first time
 you use the 🎤 — downloads the Parakeet voice model (~630 MB) to `~/.claudinei/speech`.
 Later launches reuse both. The Claude Code CLI is still a prerequisite on the target
-(the binary drives it); everything else is in the file.
+(the binary drives it), and so is the built-in browser's Chromium if you use it: the
+binary carries `playwright-core` but no browser (see
+[Built-in browser](install.md#built-in-browser-optional)). Everything else is in the
+file.
 
 **Caveats — read before shipping the binary:**
 - **One binary per platform.** `npm run package` builds for the machine it runs on

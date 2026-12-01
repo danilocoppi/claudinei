@@ -36,7 +36,7 @@ The frontend talks to the backend via REST + WebSocket (`/ws` for session events
 | `CLAUDINEI_PROGRESS` | `~/.claudinei/acompanhamento` | task progress published by the agents |
 | `CLAUDINEI_PAGES` | `pages/` next to the database | visual answers (pages) published by the agents |
 | `CLAUDINEI_SCRATCH` | `~/.claudinei/scratch` | base folder for temporary terminals |
-| `CLAUDINEI_CHROMIUM` | Playwright's headless shell in `~/.cache/ms-playwright` | Chromium executable for the built-in browser |
+| `CLAUDINEI_CHROMIUM` | Playwright's headless shell (revision 1255) in `$PLAYWRIGHT_BROWSERS_PATH`, or `~/.cache/ms-playwright` if unset | Chromium executable for the built-in browser; required on Windows — see [Built-in browser](install.md#built-in-browser-optional) |
 | `CLAUDINEI_CGROUPS` | — | `1` puts each terminal in its own cgroup (needs `Delegate=yes`) — see [Memory per terminal](deployment.md#memory-per-terminal) |
 | `CLAUDINEI_API` | `http://127.0.0.1:<port>` | URL the hermes MCP uses to talk to the backend |
 | `CLAUDINEI_HERMES_SCRIPT` | `server/hermes/hermes-mcp.mjs` | hermes MCP server path |

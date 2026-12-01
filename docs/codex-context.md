@@ -58,3 +58,8 @@ References: [App Server](https://learn.chatgpt.com/docs/app-server) and
 ## Models, account limits and the app-server
 
 Codex metadata comes from the official [app-server protocol](https://learn.chatgpt.com/docs/app-server): `model/list`, `config/read`, and `account/rateLimits/read`. These read-only queries reuse the CLI's login, open no conversation, and are cached for 60 seconds. A built-in catalog remains available if the CLI cannot answer. Account-limit bars require a supported account login (API-key-only authentication does not provide ChatGPT plan quotas); missing limits are omitted. Quota percentages describe the entire account, while the token counter covers only turns observed by Claudinei. Refresh the page to reload the model picker after a CLI/catalog update.
+
+The model picker lists the installed CLI's catalog and, for each model, only the
+reasoning efforts it supports (`max` and `ultra` where the model has them). Switching to
+a model that cannot use the session's saved effort selects that model's default effort,
+both for the next turn and in the saved session.

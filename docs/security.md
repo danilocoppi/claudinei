@@ -124,6 +124,16 @@ For a tool that is effectively *shell as a service*, the calmest option is not a
 public port at all: **Tailscale/WireGuard** gives you remote access without
 exposing anything to the internet.
 
+## Agent permissions
+
+Only Claude Code asks before acting: outside bypass mode its permission requests become
+approval cards in the chat, denied on their own after the timeout. Codex, Kimi and
+OpenCode run with their own approvals turned off (Codex with
+`--dangerously-bypass-approvals-and-sandbox`, OpenCode with `--auto`, Kimi in headless
+mode, which runs tools without asking), so they edit files and run commands with the
+rights of the user who runs Claudinei; the terminal's folder is where they start, not a
+boundary.
+
 ## Rendered HTML previews
 
 Clicking an `.html` file opens the rendered **Page**, with **Source** one click

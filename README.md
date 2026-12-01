@@ -1,3 +1,5 @@
+<p align="center"><img src="web/public/icon-192.png" alt="Claudinei icon" width="96" height="96"></p>
+
 <h1 align="center">Claudinei</h1>
 
 <p align="center">
@@ -8,6 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <a href="docs/install.md#prerequisites-both-platforms"><img src="https://img.shields.io/badge/node-%E2%89%A5%2022-339933?logo=node.js&logoColor=white" alt="Node.js 22 or newer"></a>
   <a href="docs/install.md"><img src="https://img.shields.io/badge/platform-Linux%20%C2%B7%20Windows-informational" alt="Platforms: Linux and Windows"></a>
+  <a href="docs/features.md#everything-built-in"><img src="https://img.shields.io/badge/engines-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Kimi%20%C2%B7%20OpenCode-8a2be2" alt="Engines: Claude Code, Codex, Kimi and OpenCode"></a>
 </p>
 
 <p align="center">
@@ -16,12 +19,13 @@
 
 ## What is Claudinei?
 
-Claudinei is a harness that runs on your machine and wraps the official agent CLIs
-instead of replacing them. Each project gets a terminal with its own agent, and every
-terminal is visible and controllable from one browser tab, on the desktop or on the
-phone. It is built for people who work on several projects and several agents at the
-same time, and want to see what each one is doing, step in when needed, and keep the
-work going without babysitting a dozen terminal windows.
+Claudinei is an open-source (MIT), self-hosted harness: it runs on your machine and
+wraps the official agent CLIs instead of replacing them. Each project gets a terminal
+with its own agent, and every terminal is visible and controllable from one browser
+tab, on the desktop or on the phone. It is built for people who work on several
+projects and several agents at the same time, and want to see what each one is doing,
+step in when needed, and keep the work going without babysitting a dozen terminal
+windows.
 
 What it adds over an agent in a plain terminal comes down to four things:
 [see more](#see-more), [stay in control](#stay-in-control),
@@ -42,7 +46,8 @@ Know what each agent is doing without reading the whole transcript.
   they are doing now, each step with its status, and what they need from you.
 - **Built-in browser.** One browser per terminal and engine that the agent drives
   through tools while you watch it live. Click in to take over, or annotate a capture
-  and send it to the message field.
+  and send it to the message field. Needs a one-time
+  [Chromium install](docs/install.md#built-in-browser-optional) on the server.
 - **Visual answers.** The agent can reply with an HTML page (`show_page`): a chart,
   table, diagram or mockup rendered as a card in the conversation.
 - **Context and usage.** A context meter per engine tab, and account-limit bars for
@@ -64,14 +69,15 @@ Stop, rewind, branch and approve from the browser.
 - **Undo a turn.** In a git folder, each turn snapshots the files in hidden git refs.
   See what a turn really changed, shell commands included, and undo or redo it, with
   or without rewinding the conversation (Claude and Codex).
-- **Approval cards.** Outside bypass mode, permission requests appear in the chat: Allow
-  once, Allow for this session, Always in this project, or Deny. Unanswered requests are
-  denied after a timeout you set.
+- **Approval cards (Claude Code).** Outside bypass mode, permission requests appear in
+  the chat: Allow once, Allow for this session, Always in this project, or Deny.
+  Unanswered requests are denied after a timeout you set. Codex, Kimi and OpenCode run
+  with their own approvals off; see [Security](docs/security.md#agent-permissions).
 - **Branch the conversation.** `/side` for a quick question that leaves the main thread
   untouched, `/fork` for a sibling terminal, or continue in another engine with the
   context carried over.
-- **Per-session settings.** Model, effort and permission mode from ⚙, plus Compact now
-  and a global auto-compact threshold for Claude and Codex.
+- **Per-session settings.** Model, effort and (Claude Code) permission mode from ⚙,
+  plus Compact now and a global auto-compact threshold for Claude and Codex.
 - **The real TUI.** Open the session in an embedded terminal (node-pty and xterm.js) for
   anything the chat does not cover, then go back to the chat with the conversation intact.
 
@@ -130,8 +136,8 @@ restarts.
   [Memory per terminal](docs/deployment.md#memory-per-terminal).
 
 <p align="center">
-  <img src="docs/assets/many-projects.png" alt="The sidebar with a Working section, the Product and Platform sectors and their groups, next to a grid of twelve project cards showing working, waiting-for-you and not-started states" width="720">
-  <br><sub>Twelve projects at once: sectors and groups in the sidebar, active terminals on top.</sub>
+  <img src="docs/assets/many-projects.png" alt="The sidebar with a Working section and the Product sector with its Storefront group, next to a grid of twelve project cards showing working, waiting-for-you and not-started states" width="720">
+  <br><sub>Twelve projects at once: the sector tree in the sidebar, active terminals on top.</sub>
 </p>
 
 All of it: [Many projects, continuously](docs/features.md#many-projects-continuously).
@@ -177,10 +183,12 @@ claude · codex · kimi · opencode
    └─ hermes MCP: board, ask_agent, dispatch_task, update_progress, browser, show_page
 ```
 
-The server also serves the React frontend (`web/`), so the app is one process on one
-port. Data lives in `~/.claudinei/` (SQLite, uploads, voice model). Everything stays on
-`127.0.0.1` unless you expose it, and exposing it on the LAN is refused without login
-unless you force it; see [Security](docs/security.md#exposing-on-the-lan).
+The server also serves the frontend (`web/`: React 18, Vite 6, zustand, xterm.js), so
+the app is one process on one port; `scripts/` includes the packager, the Linux emoji-font
+fix and the Windows autostart. Data lives in `~/.claudinei/` (SQLite, uploads, voice
+model). Everything stays on `127.0.0.1` unless you expose it, and exposing it on the
+LAN is refused without login unless you force it; see
+[Security](docs/security.md#exposing-on-the-lan).
 
 ## Documentation
 

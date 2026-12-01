@@ -6,6 +6,7 @@
 | Embedded terminal errors on open | node-pty without a compiled binary (Linux, old g++) | **Linux → [the compiler gotcha](install.md#2-the-compiler-gotcha-important)** section |
 | 🎤 says "transcription model not installed" | voice setup never ran | `cd server && npm run setup:speech` — see [Voice transcription](install.md#3-voice-transcription-optional-recommended) |
 | 🎤 transcribes nonsense | microphone signal too low (the app warns "signal too low") | raise the mic's physical gain; speak closer |
+| Browser column says "Browser not installed" | Chromium's headless shell was never installed (nothing is downloaded on its own), or on Windows `CLAUDINEI_CHROMIUM` is not set | `npx -y playwright-core@1.65.1 install --no-remove chromium-headless-shell` — see [Built-in browser](install.md#built-in-browser-optional) |
 | Usage card doesn't show | no `~/.claude/.credentials.json` (Claude Code not logged in) | run `claude` and log in |
 | Embedded terminal: "disconnected" banner | backend crashed/restarted | click **Reconnect** — the session comes back with `--resume` |
 | Emojis as □ | old emoji font (Linux) | `scripts/install-emoji-font.sh` + fully restart the browser |

@@ -227,7 +227,7 @@ Inside WSL you get exactly the tested Linux environment:
 wsl --install -d Ubuntu-24.04
 ```
 
-Inside the WSL Ubuntu, follow the [Linux](#-linux) section above (on 24.04 the default g++ compiles node-pty without tweaks; the voice setup works identically). The Windows browser reaches `http://localhost:9100` normally.
+Inside the WSL Ubuntu, follow the [Linux](#-linux) section above (on 24.04 the default g++ compiles node-pty without tweaks; the voice setup works identically). The Windows browser reaches it on `http://localhost:9105` (or `http://localhost:9100` in dev mode).
 
 **Autostart with WSL:** the simple way is a Windows scheduled task that kicks WSL at logon:
 
@@ -323,6 +323,34 @@ Day-to-day:
 - The `.ps1` files are saved as **UTF-8 with BOM** on purpose: Windows PowerShell 5.1 reads BOM-less files as ANSI, and an em dash inside a string then turns into a curly quote that breaks the parser.
 
 (Alternatives: a shortcut in the `shell:startup` folder, or [NSSM](https://nssm.cc) to run it as a real Windows service.)
+
+---
+
+## Built-in browser (optional)
+
+The browser the agents drive (the side column, and `check_page` for visual answers)
+needs Chromium's headless shell on the server. Nothing is downloaded on its own: until
+it is installed, the browser column says "Browser not installed" and shows the command.
+Run it once, from any folder:
+
+```bash
+npx -y playwright-core@1.65.1 install --no-remove chromium-headless-shell
+```
+
+- The version is pinned: Claudinei uses `playwright-core` 1.65.1 and accepts only the
+  revision it expects (`chromium_headless_shell-1255`), looked up in
+  `$PLAYWRIGHT_BROWSERS_PATH` or, by default, `~/.cache/ms-playwright`. `--no-remove`
+  keeps the other revisions in that cache, which other Playwright tools may use.
+- **Linux:** nothing else to do; the server finds it on the next browser open. If you
+  set `XDG_CACHE_HOME`, Playwright installs under it instead of `~/.cache`: give the
+  install and Claudinei the same `PLAYWRIGHT_BROWSERS_PATH`.
+- **Windows:** the automatic lookup only knows the Linux layout
+  (`chrome-headless-shell-linux64`), so point `CLAUDINEI_CHROMIUM` at the installed
+  executable, by default
+  `%LOCALAPPDATA%\ms-playwright\chromium_headless_shell-1255\chrome-headless-shell-win64\chrome-headless-shell.exe`,
+  and restart Claudinei so it sees the variable.
+- `CLAUDINEI_CHROMIUM` accepts any Chromium executable. If it points at a file that does
+  not exist, the browser reports it instead of falling back to the cache.
 
 ---
 

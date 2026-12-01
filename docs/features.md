@@ -42,7 +42,9 @@ To install it, see [Installation](install.md).
   the agent of any of the four engines drives through tools (`browser_open`,
   `browser_snapshot`, `browser_act`, `browser_screenshot`…) while you watch it live.
   Click into it to take control; annotate the screen (rectangle, arrow, text, crop) and
-  send the capture to the message field.
+  send the capture to the message field. Nothing is downloaded on its own: install its
+  Chromium once on the server, see
+  [Built-in browser](install.md#built-in-browser-optional).
 - **This terminal's servers.** Dev servers an agent left running are listed per
   terminal, with Open and Stop, and Claudinei offers to stop them when you shut the
   terminal down.
@@ -62,10 +64,14 @@ To install it, see [Installation](install.md).
 ### Context and usage
 
 - **Context meter.** Each engine tab shows the conversation's context usage against
-  the active model's window, so you compact before the agent starts forgetting.
+  the active model's window, so you compact before the agent starts forgetting. Claude
+  reports usage with each reply of the main conversation (subagents do not count) and
+  the window at the end of the turn; Codex reports usage and the session's active window
+  through its native protocol ([details](codex-context.md)).
 - **Usage card.** Account-limit bars for Claude, Codex and Kimi, with reset times and
   pace coloring: green if your consumption reaches the reset without maxing out, red
-  if you are burning too fast.
+  if you are burning too fast. Codex shows the account's quota windows (typically 5
+  hours and 7 days), alongside the tokens of its sessions in Claudinei.
 
 ## Stay in control
 
@@ -98,17 +104,21 @@ To install it, see [Installation](install.md).
 
 ### Permissions and questions
 
-- **Approval cards.** Outside bypass mode, the agent asks permission in the chat: Allow
-  once, Allow for this session, Always in this project, or deny. Unanswered requests
-  are denied after a timeout you set.
+- **Approval cards (Claude Code).** Outside bypass mode, the agent asks permission in
+  the chat: Allow once, Allow for this session, Always in this project, or deny.
+  Unanswered requests are denied after a timeout you set. Codex, Kimi and OpenCode run
+  with their own approvals turned off (Codex also without its sandbox), so they edit
+  files and run commands without asking; see
+  [Agent permissions](security.md#agent-permissions).
 - **Questions in the chat.** When the agent needs decisions (`AskUserQuestion`), they
   appear as a panel with options and free text, instead of prose you answer in prose.
 
 ### Per session
 
 - **Model, effort and permission mode.** Change them per session from ⚙, with the
-  efforts each model supports. **Compact now** frees context on demand, and admins can
-  set a global auto-compact threshold for Claude and Codex. Codex specifics:
+  efforts each model supports; the permission mode exists only in Claude Code.
+  **Compact now** frees context on demand, and admins can set a global auto-compact
+  threshold for Claude and Codex. Codex specifics:
   [Codex context and compaction](codex-context.md).
 - **The real TUI.** Open the session in an embedded terminal (node-pty and xterm.js) to
   use the engine's own interface for anything the chat does not cover, then go back to
@@ -120,8 +130,9 @@ To install it, see [Installation](install.md).
   terminal checks the engines it uses, and only those get a tab, so the header is not
   crowded with engines you never open there.
 - **Local voice transcription.** The microphone records and transcribes on your server
-  with NVIDIA Parakeet v3; text appears while you speak, and audio never leaves your
-  server.
+  with NVIDIA Parakeet v3 (25 European languages, with punctuation, per the model
+  card; about 30× realtime on CPU in the project's own test); text appears while you
+  speak, and audio never leaves your server.
 - **Attachments and references.** Drag or paste files into the message; pick a project
   file to reference it; type `@@` to name another terminal for the agent to talk to.
 - **Slash commands.** Autocomplete for each engine's commands, plus Claudinei's own:
@@ -188,6 +199,9 @@ coordinate without you copy-pasting between them.
 
 ### Keep running
 
+- **Resume conversations.** A new session can pick up the folder's latest conversation
+  (Claude's `--continue`), and a session that stopped comes back in the same
+  conversation (`--resume`).
 - **Restart without loss.** Terminals can start with Claudinei, and a turn interrupted
   by a service restart resumes on its own (up to three times in a row), instead of
   leaving every session dead.

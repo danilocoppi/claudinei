@@ -29,12 +29,23 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
-const DEMO = process.env.DEMO_DIR ?? '/tmp/readme-demo'
+const DEMO = resolve(process.env.DEMO_DIR ?? '/tmp/readme-demo')
 const PORT = Number(process.env.DEMO_PORT ?? 9197)
+// Travas antes de qualquer rmSync ou servidor: DEMO_DIR é apagado inteiro no
+// --stop e no fim da captura, então só vale uma pasta dentro de /tmp/; e a
+// porta 9105 é a do Claudinei real (e 9100 a do Vite em modo dev).
+if (!DEMO.startsWith('/tmp/') || DEMO === '/tmp/') {
+  console.error(`✘ DEMO_DIR precisa ficar dentro de /tmp/ (recebido: ${DEMO}); o roteiro apaga essa pasta inteira.`)
+  process.exit(1)
+}
+if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65535 || PORT === 9105 || PORT === 9100) {
+  console.error(`✘ DEMO_PORT inválida: ${process.env.DEMO_PORT}. Use uma porta livre de 1024 a 65535, fora de 9105 (o Claudinei real) e 9100 (o Vite).`)
+  process.exit(1)
+}
 const BASE = `http://127.0.0.1:${PORT}`
 const NODE24_BIN = process.env.NODE24_BIN ?? '/usr/local/n/versions/node/24.15.0/bin'
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE ?? 'playwright'
@@ -720,7 +731,8 @@ async function capture() {
     // outras, que abrem terminais e apagam o "waiting for you" deles.
     const page = await fresh()
     await sleep(1_000)
-    await shot(page, 'many-projects.png')
+    // Só a faixa de cima: abaixo dos 12 cartões a tela fica vazia.
+    await shot(page, 'many-projects.png', { x: 0, y: 0, width: 1600, height: 584 })
   }
   if (want('hero')) {
     // Lateral com setores e grupos, chat com tool calls (o diff aberto) e o acompanhamento.

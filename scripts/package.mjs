@@ -103,7 +103,7 @@ function failMissingPrebuilt(pkg, detail) {
   console.error(
     `✘ prebuilt nativo ausente: ${pkg}${detail ? ` (${detail})` : ''}.\n` +
     '  Rode `npm install` na raiz (isso baixa/compila os prebuilts nativos) — ' +
-    'veja o gotcha do node-pty no README antes de tentar de novo.',
+    'veja "2. The compiler gotcha" em docs/install.md antes de tentar de novo.',
   )
   process.exit(1)
 }

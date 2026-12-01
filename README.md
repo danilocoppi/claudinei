@@ -40,8 +40,9 @@ Know what each agent is doing without reading the whole transcript.
   finishes, dies or needs you.
 - **Progress column.** Agents publish the state of a long task (`update_progress`): what
   they are doing now, each step with its status, and what they need from you.
-- **Built-in browser.** One browser per terminal that the agent drives through tools
-  while you watch it live. Click in to take over, or annotate a capture and send it to the message field.
+- **Built-in browser.** One browser per terminal and engine that the agent drives
+  through tools while you watch it live. Click in to take over, or annotate a capture
+  and send it to the message field.
 - **Visual answers.** The agent can reply with an HTML page (`show_page`): a chart,
   table, diagram or mockup rendered as a card in the conversation.
 - **Context and usage.** A context meter per engine tab, and account-limit bars for
@@ -60,9 +61,9 @@ Stop, rewind, branch and approve from the browser.
 
 - **Stop, edit, queue.** Stop the turn (or press Esc), fix one of your latest messages and
   resend it, and line up messages in an editable queue while the agent works.
-- **Undo a turn.** Each turn snapshots the folder in hidden git refs. See what a turn
-  really changed, shell commands included, and undo or redo it, with or without
-  rewinding the conversation.
+- **Undo a turn.** In a git folder, each turn snapshots the files in hidden git refs.
+  See what a turn really changed, shell commands included, and undo or redo it, with
+  or without rewinding the conversation (Claude and Codex).
 - **Approval cards.** Outside bypass mode, permission requests appear in the chat: Allow
   once, Allow for this session, Always in this project, or Deny. Unanswered requests are
   denied after a timeout you set.
@@ -88,7 +89,7 @@ The pieces you would otherwise script around the CLI, in one place.
 - **Four engines, chosen per terminal.** Claude Code, Codex, Kimi and OpenCode; each
   terminal shows tabs only for the engines it uses.
 - **Local voice transcription.** The microphone transcribes on your own server with
-  NVIDIA Parakeet v3; audio never leaves your machine.
+  NVIDIA Parakeet v3; audio never leaves your server.
 - **Schedules.** Recurring tasks per terminal (every N minutes or hours, daily, weekly,
   monthly or cron), each with its own engine, model and effort, and a result history.
 - **Actions and `!` commands.** One-click commands (`npm run deploy`) that run on the
@@ -123,9 +124,10 @@ restarts.
 - **Restart without loss.** Terminals can start with Claudinei, and a turn interrupted
   by a service restart resumes on its own; a terminal that hit the Claude usage limit
   can continue when the window reopens.
-- **Memory per terminal.** Under systemd with cgroup delegation, each terminal gets its
-  own memory ceiling: a job that blows up is killed inside its terminal, and the rest
-  keeps running.
+- **Memory per terminal.** Under systemd with `Delegate=yes` and the opt-in
+  `CLAUDINEI_CGROUPS=1`, each terminal gets its own memory ceiling: a job that blows up
+  is killed inside its terminal, and the rest keeps running; see
+  [Memory per terminal](docs/deployment.md#memory-per-terminal).
 
 <p align="center">
   <img src="docs/assets/many-projects.png" alt="The sidebar with a Working section, the Product and Platform sectors and their groups, next to a grid of twelve project cards showing working, waiting-for-you and not-started states" width="720">
@@ -142,15 +144,19 @@ logged in; Codex, Kimi and OpenCode are optional and used when their CLIs are in
 ```bash
 git clone https://github.com/danilocoppi/claudinei.git
 cd claudinei
-npm install            # Linux with g++ older than 10: CC=gcc-10 CXX=g++-10 npm install
+npm install            # Linux with g++ older than 10: see the compiler note below
 npm run build -w web   # build the frontend
 npm start
 ```
 
-Open **http://127.0.0.1:9105**, add a terminal pointing at one of your project folders
-and start a session. The same commands work in PowerShell on Windows 10 1809+ or under
-WSL2. Voice setup, autostart and the platform details are in
-[Installation](docs/install.md).
+On Linux with g++ older than 10 (Ubuntu 20.04), install `gcc-10 g++-10` and run
+`CC=gcc-10 CXX=g++-10 npm install`; see
+[the compiler gotcha](docs/install.md#2-the-compiler-gotcha-important). The first
+`npm start` downloads the local voice model once (~630 MB; if it fails, the app starts
+without voice). Open **http://127.0.0.1:9105**: the first visit, from localhost, asks you
+to create the master account. Then add a terminal pointing at one of your project
+folders and start a session. The same commands work in PowerShell on Windows 10 1809+
+or under WSL2. Autostart and the platform details are in [Installation](docs/install.md).
 
 **Or ask an agent to install it.** Claudinei is a cockpit for coding agents, so let one
 of them do it: clone the repo, open it with `claude`, `codex`, `kimi` or `opencode`, and

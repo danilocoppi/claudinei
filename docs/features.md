@@ -8,8 +8,10 @@ the four things it adds over an agent in a plain terminal:
 
 - [See more](#see-more): what each agent is doing, without reading the whole chat.
 - [Stay in control](#stay-in-control): stop, rewind, branch and approve from the browser.
-- [Everything built in](#everything-built-in): engines, voice, schedules, actions and the rest, in one place.
-- [Many projects, continuously](#many-projects-continuously): dozens of terminals working in parallel, and surviving restarts.
+- [Everything built in](#everything-built-in): engines, voice, schedules, actions and
+  the rest, in one place.
+- [Many projects, continuously](#many-projects-continuously): dozens of terminals
+  working in parallel, and surviving restarts.
 
 To install it, see [Installation](install.md).
 
@@ -27,20 +29,20 @@ To install it, see [Installation](install.md).
   you, asking permission, awaiting your answer, compacting), and a Working strip lists
   every session in activity. Desktop notifications fire when an agent finishes, dies,
   asks a question or needs permission.
-- **Heads-ups.** An optional parallel agent surfaces "You should know" notes above the
-  input about something important you may have missed; it can be turned off per
-  terminal.
+- **Heads-ups.** In Claude sessions, an optional parallel agent surfaces "You should
+  know" notes above the input about something important you may have missed; it can
+  be turned off per terminal.
 
 ### Progress and visuals
 
 - **Progress column.** Agents publish the state of a long task (`update_progress`):
   what they are doing now, each step with its status, and what they wait for from you.
   A column next to the chat shows it, so you follow the task without scrolling.
-- **Built-in browser.** One browser per terminal, in the side column, that the agent of
-  any of the four engines drives through tools (`browser_open`, `browser_snapshot`,
-  `browser_act`, `browser_screenshot`…) while you watch it live. Click into it to take
-  control; annotate the screen (rectangle, arrow, text, crop) and send the capture to
-  the message field.
+- **Built-in browser.** One browser per terminal and engine, in the side column, that
+  the agent of any of the four engines drives through tools (`browser_open`,
+  `browser_snapshot`, `browser_act`, `browser_screenshot`…) while you watch it live.
+  Click into it to take control; annotate the screen (rectangle, arrow, text, crop) and
+  send the capture to the message field.
 - **This terminal's servers.** Dev servers an agent left running are listed per
   terminal, with Open and Stop, and Claudinei offers to stop them when you shut the
   terminal down.
@@ -72,10 +74,11 @@ To install it, see [Installation](install.md).
 - **Stop the turn.** The stop button (or Esc) interrupts the agent mid-work.
 - **Edit and resend.** Fix one of your latest messages and send it again; ↑ in an
   empty field walks back through your message history.
-- **Undo a turn.** Claudinei takes a snapshot of the folder at each turn, in hidden git
-  refs (`refs/claudinei/…`). View the real changes of a turn, including those made by
-  shell commands, and undo or redo them. Edit an earlier message to rewind the
-  conversation alone or together with the files.
+- **Undo a turn.** In a folder that is a git working tree, Claudinei takes a snapshot
+  at each turn, in hidden git refs (`refs/claudinei/…`). View the real changes of a
+  turn, including those made by shell commands, and undo or redo them. In Claude and
+  Codex sessions, edit an earlier message to rewind the conversation alone or together
+  with the files.
 - **Message queue.** While the agent works, what you send waits in an editable queue:
   reorder, edit, remove, send now, or pause it. Additions can also join the current
   turn.
@@ -118,7 +121,7 @@ To install it, see [Installation](install.md).
   crowded with engines you never open there.
 - **Local voice transcription.** The microphone records and transcribes on your server
   with NVIDIA Parakeet v3; text appears while you speak, and audio never leaves your
-  machine.
+  server.
 - **Attachments and references.** Drag or paste files into the message; pick a project
   file to reference it; type `@@` to name another terminal for the agent to talk to.
 - **Slash commands.** Autocomplete for each engine's commands, plus Claudinei's own:
@@ -154,8 +157,8 @@ To install it, see [Installation](install.md).
   fitting in a flat list. Collapse the sidebar into a rail and the depth still reads.
 - **List triage.** Pin the terminals you work on daily; running ones rise to a Working
   section; snooze a terminal until later or settle it when it is done for now, without
-  touching your organization. Undo a triage change with Ctrl+Z; filter by active or pinned, or
-  search by name.
+  touching your organization. Undo a triage change with Ctrl/Cmd+Z by default (the
+  shortcut is editable); filter by active or pinned, or search by name.
 - **Scratch terminal.** One click creates and opens a terminal in a fresh folder under
   `~/.claudinei/scratch`, for throwaway work.
 - **Two terminals on one folder.** Several terminals can point at the same folder, each
@@ -190,9 +193,11 @@ coordinate without you copy-pasting between them.
   leaving every session dead.
 - **Usage limit.** When Claude hits its usage limit, the terminal can continue on its
   own when the window reopens, or be snoozed until then.
-- **Memory per terminal.** Under systemd with cgroup delegation, each terminal runs in
-  its own cgroup with its own memory ceiling: a job that blows up is killed inside its
-  terminal, and the server and the other terminals keep running. See [Memory per terminal](deployment.md#memory-per-terminal).
+- **Memory per terminal.** Under systemd with cgroup delegation (`Delegate=yes`) and
+  the opt-in `CLAUDINEI_CGROUPS=1`, each terminal runs in its own cgroup with its own
+  memory ceiling: a job that blows up is killed inside its terminal, and the server
+  and the other terminals keep running. See
+  [Memory per terminal](deployment.md#memory-per-terminal).
 - **Usage page.** Where the tokens go (admins): spend per terminal and per model, over
   24 h to 90 days, read from the Claude and Codex histories on disk, including sessions
   outside Claudinei.

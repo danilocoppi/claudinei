@@ -163,3 +163,32 @@ Environment=CLAUDINEI_CGROUPS=1
 - Onde exatamente pôr o `place` em cada motor (logo depois do `spawn`) e o nome do log.
 - Como o Codex `app-server` de metadados (`codex-app-server.ts:24`, curto e sem
   marcador) fica: em `principal`, sem mudança.
+
+## Decisões durante a execução
+
+- **Delegação confirmada pelo systemd.** A árvore sozinha não diz se a unit tem
+  `Delegate=yes` (dentro do user@, uma unit sem delegação ainda tem `memory` e
+  `subtree_control` gravável). O arranque pergunta
+  `systemctl --user show <unit> -p Delegate -p OOMPolicy`: sem `Delegate=yes`, não
+  organiza; consulta que falhou (sem systemctl, sem barramento, presa) avisa que não deu
+  para confirmar, com o motivo; sem `OOMPolicy=continue`, só avisa e segue.
+- **Teto por folha e `oom_score_adj` 500.** No ensaio de ponta a ponta, depois de o
+  kernel matar o job que inchou, um segundo OOM (antes de a memória voltar) matou o
+  servidor. Cada folha `t-*` e `acoes` nasce com `memory.max` = min(`memory.max`,
+  `memory.high`) da raiz − 2 GiB (cada um ignorado se for `max` ou ilegível; nenhum
+  numérico, sem teto), e os processos dos terminais e das ações sobem o `oom_score_adj`
+  para 500. O teto é lido no arranque: mudar o `MemoryMax` pede reinício.
+- **`MemoryHigh` fora da unit recomendada.** Acima dele o kernel freia o serviço inteiro
+  (servidor e outros terminais) e ninguém é morto enquanto o total fica entre o high e o
+  max. A unit recomendada fica com `Delegate=yes`, `OOMPolicy=continue`, `MemoryMax=40G`
+  e `CLAUDINEI_CGROUPS=1`.
+- **`+memory` e `+pids` em escritas separadas.** O `+memory` é obrigatório (falha
+  desliga o módulo); o `+pids` é melhor esforço (falha só avisa).
+- **Ptys das ações na folha `acoes`.** Os comandos das ações (`npm run dev`, builds)
+  ficavam em `principal`, ao lado do servidor; agora têm o mesmo tratamento dos
+  terminais. A limpeza do arranque apaga `acoes` vazia.
+- **"Abrir no terminal" na folha do terminal.** O pty do TUI da CLI leva o marcador do
+  terminal e vai para `t-<projeto>-<motor>`, como o processo do chat.
+- **Raiz que não esvazia desliga o módulo.** Se depois de 5 passadas ainda houver
+  processo na raiz (ou se o `+memory` não ligar), o módulo inteiro vira no-op, com um
+  aviso: organização pela metade não serve.

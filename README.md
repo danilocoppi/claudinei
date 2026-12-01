@@ -439,8 +439,9 @@ Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Delegate=yes
 # when the kernel OOM-kills a process, keep the service running (default: stop it):
 OOMPolicy=continue
-# soft limit (reclaims cache first) and hard ceiling — size them to your RAM:
-MemoryHigh=32G
+# hard ceiling for the whole service — size it to your RAM. No MemoryHigh: above it
+# the kernel throttles the whole service (server and every terminal), not just the
+# terminal that grew, and kills nobody:
 MemoryMax=40G
 # put each terminal in its own cgroup (needs Delegate=yes):
 Environment=CLAUDINEI_CGROUPS=1
@@ -458,11 +459,16 @@ systemctl --user enable --now claudinei
 
 **Memory per terminal.** With `Delegate=yes` and `CLAUDINEI_CGROUPS=1`, each terminal
 (project + engine) runs in its own cgroup inside the service, `t-<id>-<engine>`, with the
-engine CLI, its MCPs and whatever its agents start; the server sits in `principal`, voice
-transcription in `fala` and the built-in browser in `navegador`. When the service hits
-`MemoryMax`, the kernel kills only the biggest process and the service keeps running; if
-systemd-oomd steps in, it picks one terminal instead of the whole service. To see who is
-using memory (`systemd-cgtop` has no `--user`; give it the service's cgroup instead):
+engine CLI, its MCPs and whatever its agents start (an "open in terminal" session goes
+there too); project actions (`npm run dev`, builds) run in `acoes`, the server sits in
+`principal`, voice transcription in `fala` and the built-in browser in `navegador`. Each
+terminal (and `acoes`) has its own ceiling, `MemoryMax` − 2 GiB, so when one of them
+blows up the overflow is settled inside it: the kernel kills a process there, normally
+the job that grew, and the server and the other terminals keep running. Terminal and action
+processes also get `oom_score_adj` 500, so the server is the last candidate. If
+systemd-oomd steps in, it picks one cgroup, normally the terminal under pressure, instead
+of the whole service. To see who is using memory (`systemd-cgtop` has no `--user`; give it
+the service's cgroup instead):
 
 ```bash
 CG=$(systemctl --user show claudinei -p ControlGroup --value)
@@ -470,8 +476,11 @@ systemd-cgtop -m "$CG"                                # live, sorted by memory
 cat /sys/fs/cgroup$CG/t-<id>-<engine>/memory.current  # one terminal, in bytes
 ```
 
-`MemoryHigh=32G`/`MemoryMax=40G` leave ~20 GB for the rest of a 64 GB machine; adjust
-them to your RAM. Without `CLAUDINEI_CGROUPS=1` everything stays in a single cgroup, as before.
+On a 64 GB machine, `MemoryMax=40G` leaves ~24 GB for the rest; adjust it to your RAM.
+After changing `MemoryMax`, restart the service: the terminal ceiling is read at startup.
+Without `CLAUDINEI_CGROUPS=1` everything stays in a single cgroup, as before. The startup
+log says when the unit lacks `Delegate=yes` (or it could not be confirmed) and when it
+lacks `OOMPolicy=continue`.
 
 - **Status/logs:** `systemctl --user status claudinei` · `journalctl --user -u claudinei -f`
 - **After a rebuild** (`npm run package`): `systemctl --user restart claudinei` picks up the new binary.

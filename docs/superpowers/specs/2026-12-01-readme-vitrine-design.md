@@ -118,10 +118,9 @@ funcionar, sem promessa.
 
 ### Licença e contribuição
 
-Sem arquivo `LICENSE`, o README não mostra badge de licença nem convida contribuições
-(sem licença, ninguém tem permissão legal de usar ou contribuir). Assim que o Danilo
-escolher, entram o arquivo, o campo `license` no `package.json`, o badge e a seção
-"Contributing".
+**MIT** (escolha do Danilo, 01/12/2026). Entram o arquivo `LICENSE` (copyright Danilo
+Coppi), o campo `"license": "MIT"` nos três `package.json` (raiz, server, web), o badge
+e uma seção "Contributing" curta (issues e PRs bem-vindos; rodar os testes antes).
 
 ### Imagens
 
@@ -154,7 +153,6 @@ e `LICENSE` dependem de autorização explícita, cada um na sua vez.
   `developer-tools`, `self-hosted`, `opencode`, `kimi`.
 - Imagem de prévia social (o cartão que aparece quando o link é compartilhado), que só
   se configura pela interface do GitHub. Gero o PNG, e o Danilo sobe.
-- Arquivo `LICENSE`: a licença é decisão do Danilo.
 
 ## Verificação
 

@@ -239,6 +239,9 @@ systemctl --user enable --now claudinei-server claudinei-web
 ```
 
 > Adjust `%h/claudinei` if the repo lives elsewhere, and `Environment=PATH=` to include wherever **your** `node`/`claude` live (`which node`, `which claude`).
+>
+> The memory lines (one cgroup per terminal, `MemoryMax`) work in `claudinei-server.service`
+> too — see **Memory per terminal** in [Run the binary as a service](#run-the-binary-as-a-service-systemd).
 
 - **Status/logs:** `systemctl --user status claudinei-server` · `journalctl --user -u claudinei-server -f`
 - **Stop/disable:** `systemctl --user disable --now claudinei-server claudinei-web`
@@ -432,6 +435,15 @@ Restart=on-failure
 RestartSec=3
 # claude/codex/opencode/kimi must be on the service PATH (check with `which claude`):
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# memory: let the service create its own sub-cgroups (one per terminal):
+Delegate=yes
+# when the kernel OOM-kills a process, keep the service running (default: stop it):
+OOMPolicy=continue
+# soft limit (reclaims cache first) and hard ceiling — size them to your RAM:
+MemoryHigh=32G
+MemoryMax=40G
+# put each terminal in its own cgroup (needs Delegate=yes):
+Environment=CLAUDINEI_CGROUPS=1
 
 [Install]
 WantedBy=default.target
@@ -443,6 +455,23 @@ systemctl --user enable --now claudinei
 
 > Adjust `%h/claudinei` if the repo lives elsewhere, and `Environment=PATH=`
 > to include wherever **your** `node`/`claude` live.
+
+**Memory per terminal.** With `Delegate=yes` and `CLAUDINEI_CGROUPS=1`, each terminal
+(project + engine) runs in its own cgroup inside the service, `t-<id>-<engine>`, with the
+engine CLI, its MCPs and whatever its agents start; the server sits in `principal`, voice
+transcription in `fala` and the built-in browser in `navegador`. When the service hits
+`MemoryMax`, the kernel kills only the biggest process and the service keeps running; if
+systemd-oomd steps in, it picks one terminal instead of the whole service. To see who is
+using memory (`systemd-cgtop` has no `--user`; give it the service's cgroup instead):
+
+```bash
+CG=$(systemctl --user show claudinei -p ControlGroup --value)
+systemd-cgtop -m "$CG"                                # live, sorted by memory
+cat /sys/fs/cgroup$CG/t-<id>-<engine>/memory.current  # one terminal, in bytes
+```
+
+`MemoryHigh=32G`/`MemoryMax=40G` leave ~20 GB for the rest of a 64 GB machine; adjust
+them to your RAM. Without `CLAUDINEI_CGROUPS=1` everything stays in a single cgroup, as before.
 
 - **Status/logs:** `systemctl --user status claudinei` · `journalctl --user -u claudinei -f`
 - **After a rebuild** (`npm run package`): `systemctl --user restart claudinei` picks up the new binary.

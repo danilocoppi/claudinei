@@ -1,6 +1,7 @@
 import { spawn as ptySpawn, type IPty } from 'node-pty'
 import { resolveBin } from '../engine/available.js'
-import { withMarker } from '../local-servers/marker.js'
+import { TERMINAL_MARKER_VAR, withMarker } from '../local-servers/marker.js'
+import { placeTerminal } from '../cgroup/terminal-cgroups.js'
 
 export interface PtyProcess {
   onData(cb: (data: string) => void): void
@@ -50,6 +51,9 @@ export const nodePtyFactory: PtyFactory = (file, args, opts) => {
     rows: opts.rows,
     env,
   })
+  // "Abrir no terminal": o TUI da CLI vai para a folha do terminal, como o
+  // processo do chat. O pty das ações não leva marcador e fica onde nasceu.
+  placeTerminal(p.pid, env[TERMINAL_MARKER_VAR])
   return {
     onData: (cb) => { p.onData(cb) },
     onExit: (cb) => { p.onExit(({ exitCode }) => cb({ exitCode })) },

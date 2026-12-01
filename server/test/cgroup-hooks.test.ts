@@ -37,6 +37,16 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...real, spawn, default: { ...real, spawn } }
 })
 
+// O node-pty de mentira: um pty com pid próprio que não abre nada.
+const ptySpawns: Array<{ file: string; pid: number }> = []
+vi.mock('node-pty', () => ({
+  spawn: (file: string) => {
+    const pid = ++nextPid
+    ptySpawns.push({ file, pid })
+    return { pid, onData() {}, onExit() {}, write() {}, resize() {}, kill() {} }
+  },
+}))
+
 // O módulo de cgroups de verdade, com espiões por cima: os testes conferem a
 // chamada e, com uma raiz falsa em memória, o que chegaria ao /sys/fs/cgroup.
 vi.mock('../src/cgroup/terminal-cgroups.js', async (importOriginal) => {
@@ -56,6 +66,8 @@ const { KimiSession } = await import('../src/engine/kimi/kimi-session.js')
 const { OpenCodeSession } = await import('../src/engine/opencode/opencode-session.js')
 const { createSpeechService } = await import('../src/speech/transcriber.js')
 const { placeChromium } = await import('../src/browser/chromium-cgroup.js')
+const { nodePtyFactory } = await import('../src/terminal/pty.js')
+const { readFileSync, readdirSync } = await import('node:fs')
 const { openDb } = await import('../src/db.js')
 const { createProjectsService } = await import('../src/projects.js')
 const { createSessionManager } = await import('../src/claude/manager.js')
@@ -98,6 +110,7 @@ beforeEach(() => {
   process.env.CLAUDINEI_KIMI_HOMES = join(tmp, 'kimi-homes')
   process.env.CODEX_HOME = join(tmp, 'codex')
   spawns.length = 0
+  ptySpawns.length = 0
   vi.mocked(cg.placeTerminal).mockClear()
   vi.mocked(cg.placeInLeaf).mockClear()
   vi.mocked(cg.removeLeafIfEmpty).mockClear()
@@ -188,6 +201,7 @@ describe('ganchos de cgroup nos spawns dos motores', () => {
   })
 
   it('a falha ao gravar no cgroup não impede o spawn', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     cg.initTerminalCgroups(ROOT, {
       readFile: () => '', mkdir: () => {}, rmdir: () => {}, readdir: () => [], access: () => {},
       writeFile: (p) => { if (p.includes('/t-')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }) },
@@ -196,6 +210,27 @@ describe('ganchos de cgroup nos spawns dos motores', () => {
     vivas.push(s)
     expect(() => s.start()).not.toThrow()
     expect(s.status).not.toBe('dead')
+    // Um aviso só, com o motivo; o processo fica onde nasceu.
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toMatch(/^\[cgroups\] .*t-7-claude.*\(EACCES\)/)
+    warn.mockRestore()
+  })
+})
+
+describe('"abrir no terminal" (pty)', () => {
+  it('o pty com o marcador vai para a folha do terminal', () => {
+    const { writes } = fakeRoot()
+    nodePtyFactory('claude', ['--resume', 'x'], { cwd: tmp, cols: 80, rows: 24, env: { CLAUDINEI_TERMINAL: marker('claude', 12) } })
+    expect(ptySpawns).toHaveLength(1)
+    expect(cg.placeTerminal).toHaveBeenCalledWith(ptySpawns[0].pid, marker('claude', 12))
+    expect(writes).toEqual([[`${ROOT}/t-12-claude/cgroup.procs`, String(ptySpawns[0].pid)]])
+  })
+
+  it('o pty das ações (sem marcador) fica onde nasceu', () => {
+    const { writes } = fakeRoot()
+    nodePtyFactory('bash', ['-lic', 'npm run dev'], { cwd: tmp, cols: 80, rows: 24, env: { LD_LIBRARY_PATH: '' } })
+    expect(ptySpawns).toHaveLength(1)
+    expect(writes).toEqual([])
   })
 })
 
@@ -233,6 +268,8 @@ describe('worker de voz e Chromium', () => {
       202: [201, ['/opt/chrome', '--type=renderer']],
       203: [200, ['/opt/chrome', '--type=gpu-process']],
       300: [100, ['claude', '--print']], // outro filho do servidor: fica
+      301: [300, ['/opt/chrome', '--remote-debugging-pipe']], // Chromium que o agente subiu: fica
+      302: [301, ['/opt/chrome', '--type=renderer']],
       400: [1, ['/opt/chrome', '--remote-debugging-pipe']], // Chromium de outro processo: fica
     })
     placeChromium(100, proc)
@@ -241,8 +278,23 @@ describe('worker de voz e Chromium', () => {
   })
 
   it('sem raiz, o Chromium não lê o /proc', () => {
-    placeChromium(100, join(tmp, 'nao-existe'))
+    const proc = fakeProc({
+      100: [1, ['node', 'server']],
+      200: [100, ['/opt/chrome', '--remote-debugging-pipe']],
+    })
+    const lidos: string[] = []
+    const pfs = {
+      readdir: (p: string) => { lidos.push(p); return readdirSync(p) },
+      readFile: (p: string) => { lidos.push(p); return readFileSync(p, 'utf8') },
+    }
+    placeChromium(100, proc, pfs)
+    expect(lidos).toEqual([])
     expect(cg.placeInLeaf).not.toHaveBeenCalled()
+    // A mesma árvore, com a raiz ligada, é lida e movida: o teste não passa por acaso.
+    fakeRoot()
+    placeChromium(100, proc, pfs)
+    expect(lidos.length).toBeGreaterThan(0)
+    expect(cg.placeInLeaf).toHaveBeenCalledWith(200, 'navegador')
   })
 
   it('/proc ilegível não lança', () => {

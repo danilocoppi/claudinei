@@ -8,6 +8,17 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { posix } from 'node:path'
 import { cgroupRoot, placeInLeaf } from '../cgroup/terminal-cgroups.js'
 
+/** O pedaço do fs que a varredura do /proc usa; injetável nos testes. */
+export interface ProcFs {
+  readdir(p: string): string[]
+  readFile(p: string): string
+}
+
+const nodeProcFs: ProcFs = {
+  readdir: (p) => readdirSync(p),
+  readFile: (p) => readFileSync(p, 'utf8'),
+}
+
 const FOLHA = 'navegador'
 /** Duas passadas: pega o filho que o Chromium abriu enquanto a primeira andava. */
 const PASSADAS = 2
@@ -21,14 +32,14 @@ function ppidOf(stat: string): number | undefined {
 }
 
 /** pid → filhos, de todos os processos visíveis no /proc. */
-function filhos(proc: string): Map<number, number[]> {
+function filhos(proc: string, pfs: ProcFs): Map<number, number[]> {
   const mapa = new Map<number, number[]>()
-  for (const nome of readdirSync(proc)) {
+  for (const nome of pfs.readdir(proc)) {
     const pid = Number(nome)
     if (!Number.isInteger(pid) || pid <= 0) continue
     let ppid: number | undefined
     // O processo pode ter saído entre a listagem e a leitura.
-    try { ppid = ppidOf(readFileSync(posix.join(proc, nome, 'stat'), 'utf8')) } catch { continue }
+    try { ppid = ppidOf(pfs.readFile(posix.join(proc, nome, 'stat'))) } catch { continue }
     if (ppid === undefined) continue
     const irmaos = mapa.get(ppid)
     if (irmaos) irmaos.push(pid)
@@ -37,18 +48,18 @@ function filhos(proc: string): Map<number, number[]> {
   return mapa
 }
 
-function doPlaywright(proc: string, pid: number): boolean {
+function doPlaywright(proc: string, pfs: ProcFs, pid: number): boolean {
   try {
-    return readFileSync(posix.join(proc, String(pid), 'cmdline'), 'utf8').split('\0').includes('--remote-debugging-pipe')
+    return pfs.readFile(posix.join(proc, String(pid), 'cmdline')).split('\0').includes('--remote-debugging-pipe')
   } catch {
     return false
   }
 }
 
 /** Os Chromium do Playwright filhos de `parent`, com todos os descendentes. */
-function arvore(parent: number, proc: string): number[] {
-  const mapa = filhos(proc)
-  const fila = (mapa.get(parent) ?? []).filter((pid) => doPlaywright(proc, pid))
+function arvore(parent: number, proc: string, pfs: ProcFs): number[] {
+  const mapa = filhos(proc, pfs)
+  const fila = (mapa.get(parent) ?? []).filter((pid) => doPlaywright(proc, pfs, pid))
   const todos: number[] = []
   while (fila.length > 0) {
     const pid = fila.shift()!
@@ -63,12 +74,12 @@ function arvore(parent: number, proc: string): number[] {
  * folha `navegador`. Chamado logo depois de o launch voltar. Sem a raiz de
  * cgroups não lê o /proc; nunca lança.
  */
-export function placeChromium(parent: number = process.pid, proc = '/proc'): void {
+export function placeChromium(parent: number = process.pid, proc = '/proc', pfs: ProcFs = nodeProcFs): void {
   if (!cgroupRoot()) return
   const movidos = new Set<number>()
   try {
     for (let i = 0; i < PASSADAS; i++) {
-      for (const pid of arvore(parent, proc)) {
+      for (const pid of arvore(parent, proc, pfs)) {
         if (movidos.has(pid)) continue
         movidos.add(pid)
         placeInLeaf(pid, FOLHA)

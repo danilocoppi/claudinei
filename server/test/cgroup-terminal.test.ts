@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import {
@@ -165,19 +165,79 @@ describe('detectDelegation', () => {
 
   it('tudo certo devolve <mount>/<caminho>', () => {
     const fs = arvoreDelegada()
-    expect(detectDelegation({ env: OPT_IN, procSelfCgroup: `0::${CAMINHO}\n`, fs })).toBe(RAIZ)
+    const units: string[] = []
+    const delegated = (unit: string) => { units.push(unit); return true }
+    expect(detectDelegation({ env: OPT_IN, procSelfCgroup: `0::${CAMINHO}\n`, fs, delegated })).toBe(RAIZ)
+    // A unit consultada no systemd é o último trecho do caminho.
+    expect(units).toEqual(['claudinei.service'])
     expect(fs.writes).toEqual([])
   })
 
-  it('com o adaptador padrão, lê a árvore de verdade (aqui, um tmpdir no lugar do mount)', () => {
+  it('unit sem Delegate=yes devolve null e avisa uma vez', () => {
+    // Nesta máquina a subárvore do user@ é do usuário: sem Delegate=yes a pasta
+    // ainda tem memory e subtree_control gravável. Só o systemd sabe a diferença.
+    const fs = arvoreDelegada()
+    const opts = { env: OPT_IN, procSelfCgroup: `0::${CAMINHO}\n`, fs, delegated: () => false }
+    expect(detectDelegation(opts)).toBeNull()
+    expect(detectDelegation(opts)).toBeNull()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0][0]).toBe(
+      '[cgroups] CLAUDINEI_CGROUPS=1, mas a unit claudinei.service não tem Delegate=yes: terminais seguem no mesmo cgroup',
+    )
+    expect(fs.writes).toEqual([])
+  })
+
+  it('não consulta o systemd antes das checagens baratas', () => {
+    let consultas = 0
+    const delegated = () => { consultas++; return true }
+    detectDelegation({ env: {}, procSelfCgroup: `0::${CAMINHO}\n`, fs: arvoreDelegada(), delegated })
+    detectDelegation({ env: OPT_IN, procSelfCgroup: '1:name=systemd:/x.service\n', fs: arvoreDelegada(), delegated })
+    detectDelegation({ env: OPT_IN, procSelfCgroup: '0::/app.slice/x.scope\n', fs: arvoreDelegada(), delegated })
+    expect(consultas).toBe(0)
+  })
+
+  it('erro ao consultar o systemctl devolve null', () => {
+    const fs = arvoreDelegada()
+    const delegated = () => { throw new Error('sem barramento do usuário') }
+    expect(detectDelegation({ env: OPT_IN, procSelfCgroup: `0::${CAMINHO}\n`, fs, delegated })).toBeNull()
+    // A consulta padrão, sem systemctl no PATH (ENOENT), também.
+    const vazio = mkdtempSync(join(tmpdir(), 'cgroup-sem-systemctl-'))
+    const path = process.env.PATH
+    try {
+      process.env.PATH = vazio
+      expect(detectDelegation({ env: OPT_IN, procSelfCgroup: `0::${CAMINHO}\n`, fs })).toBeNull()
+    } finally {
+      process.env.PATH = path
+      rmSync(vazio, { recursive: true, force: true })
+    }
+    expect(fs.writes).toEqual([])
+  })
+
+  it('com o adaptador e a consulta padrão, lê a árvore de verdade (tmpdir no lugar do mount, systemctl falso)', () => {
     const mount = mkdtempSync(join(tmpdir(), 'cgroup-mount-'))
+    const path = process.env.PATH
     try {
       const raiz = join(mount, 'claudinei.service')
       mkdirSync(raiz)
       writeFileSync(join(raiz, 'cgroup.controllers'), 'memory pids\n')
       writeFileSync(join(raiz, 'cgroup.subtree_control'), '')
+      // systemctl falso: responde "yes" só à consulta exata do Delegate desta unit.
+      const bin = join(mount, 'bin')
+      mkdirSync(bin)
+      const systemctl = join(bin, 'systemctl')
+      writeFileSync(systemctl,
+        '#!/bin/sh\n[ "$*" = "--user show claudinei.service -p Delegate --value" ] && echo yes || echo no\n')
+      chmodSync(systemctl, 0o755)
+      process.env.PATH = bin
       expect(detectDelegation({ env: OPT_IN, procSelfCgroup: '0::/claudinei.service\n', cgroupMount: mount })).toBe(raiz)
-    } finally { rmSync(mount, { recursive: true, force: true }) }
+      mkdirSync(join(mount, 'outra.service'))
+      writeFileSync(join(mount, 'outra.service', 'cgroup.controllers'), 'memory pids\n')
+      writeFileSync(join(mount, 'outra.service', 'cgroup.subtree_control'), '')
+      expect(detectDelegation({ env: OPT_IN, procSelfCgroup: '0::/outra.service\n', cgroupMount: mount })).toBeNull()
+    } finally {
+      process.env.PATH = path
+      rmSync(mount, { recursive: true, force: true })
+    }
   })
 })
 

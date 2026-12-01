@@ -14,6 +14,7 @@
 // terminal do usuário, que não é nosso para reorganizar. Fora disso, tudo é
 // no-op. Falha de cgroup nunca lança nem impede um spawn: vira no máximo um
 // aviso por tipo.
+import { execFileSync } from 'node:child_process'
 import { accessSync, constants, mkdirSync, readFileSync, readdirSync, rmdirSync, writeFileSync } from 'node:fs'
 import { posix } from 'node:path'
 
@@ -81,13 +82,33 @@ function avisarRemocao(dir: string, e: unknown): void {
 }
 
 /**
+ * Pergunta ao systemd se a unit tem `Delegate=yes`. A árvore sozinha não
+ * responde: dentro do user@ a subárvore toda é do usuário, e uma unit sem
+ * delegação ainda tem `memory` e `subtree_control` gravável; reorganizá-la
+ * brigaria com o systemd, que acha que é dono dela. O systemd 255 não marca
+ * (xattr) o cgroup delegado. Sem systemctl, sem barramento do usuário ou com
+ * a consulta presa: não delegada.
+ */
+function unitDelegada(unit: string): boolean {
+  try {
+    return execFileSync('systemctl', ['--user', 'show', unit, '-p', 'Delegate', '--value'], {
+      encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim() === 'yes'
+  } catch {
+    return false
+  }
+}
+
+/**
  * O caminho absoluto do cgroup delegado do serviço, ou `null` quando a
  * organização não deve ligar. Sem o opt-in, devolve `null` sem olhar a árvore
  * nem avisar (é o caso normal fora da unit). Com o opt-in e alguma condição
- * faltando, avisa uma vez.
+ * faltando, avisa uma vez. O systemd (`delegated`, injetável nos testes) só é
+ * consultado depois das checagens baratas.
  */
 export function detectDelegation(opts: {
   env: NodeJS.ProcessEnv; procSelfCgroup: string; cgroupMount?: string; fs?: CgroupFs
+  delegated?: (unit: string) => boolean
 }): string | null {
   if (opts.env.CLAUDINEI_CGROUPS !== '1') return null
   const cfs = opts.fs ?? nodeFs
@@ -110,6 +131,13 @@ export function detectDelegation(opts: {
     cfs.access(posix.join(dir, 'cgroup.subtree_control'), constants.W_OK)
   } catch (e) {
     avisar('deteccao', `${dir} sem delegação (${motivo(e)}): terminais sem cgroup próprio`)
+    return null
+  }
+  const unit = posix.basename(caminho)
+  let delegada = false
+  try { delegada = (opts.delegated ?? unitDelegada)(unit) } catch { /* não deu para perguntar: não é */ }
+  if (!delegada) {
+    avisar('deteccao', `CLAUDINEI_CGROUPS=1, mas a unit ${unit} não tem Delegate=yes: terminais seguem no mesmo cgroup`)
     return null
   }
   return dir

@@ -180,7 +180,11 @@ describe('ganchos de cgroup nos spawns dos motores', () => {
     const { writes } = fakeRoot()
     const s = claudeEngine.createSession({ projectPath: tmp, bin: 'claude-falso', terminalMarker: marker('claude', 12) })
     vivas.push(s); s.start()
-    expect(writes).toEqual([[`${ROOT}/t-12-claude/cgroup.procs`, String(spawns[0].child.pid)]])
+    // Depois da folha, o oom_score_adj sobe para 500 (o fs falso só anota: o /proc de verdade fica intacto).
+    expect(writes).toEqual([
+      [`${ROOT}/t-12-claude/cgroup.procs`, String(spawns[0].child.pid)],
+      [`/proc/${spawns[0].child.pid}/oom_score_adj`, '500'],
+    ])
   })
 
   it('spawn que falha (bin inexistente) não lança por causa do cgroup', async () => {
@@ -223,7 +227,10 @@ describe('"abrir no terminal" (pty)', () => {
     nodePtyFactory('claude', ['--resume', 'x'], { cwd: tmp, cols: 80, rows: 24, env: { CLAUDINEI_TERMINAL: marker('claude', 12) } })
     expect(ptySpawns).toHaveLength(1)
     expect(cg.placeTerminal).toHaveBeenCalledWith(ptySpawns[0].pid, marker('claude', 12))
-    expect(writes).toEqual([[`${ROOT}/t-12-claude/cgroup.procs`, String(ptySpawns[0].pid)]])
+    expect(writes).toEqual([
+      [`${ROOT}/t-12-claude/cgroup.procs`, String(ptySpawns[0].pid)],
+      [`/proc/${ptySpawns[0].pid}/oom_score_adj`, '500'],
+    ])
   })
 
   it('o pty das ações (sem marcador) fica onde nasceu', () => {

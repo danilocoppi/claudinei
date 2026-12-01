@@ -49,8 +49,15 @@ const FOLHA = /^[a-z][a-z0-9-]*$/
 /** `<instância (12 hex)>:<projectId (inteiro positivo)>:<motor>`, como em local-servers/marker.ts. */
 const MARCADOR = /^[0-9a-f]{12}:([1-9][0-9]*):([a-z0-9]+)$/
 
+/** Folga entre o teto do serviço e o de cada terminal: o servidor (principal) sempre tem onde alocar. */
+const FOLGA_DO_SERVICO = 2 * 1024 ** 3
+/** `oom_score_adj` dos processos dos terminais: o kernel os mata antes do servidor (que fica em ~200). */
+const OOM_TERMINAL = 500
+
 let root: string | null = null
 let fs: CgroupFs = nodeFs
+/** `memory.max` de cada folha de terminal nova, ou `null` (raiz sem limite ou pequena demais). */
+let limiteTerminal: number | null = null
 const avisados = new Set<string>()
 
 function avisar(tipo: string, msg: string): void {
@@ -197,8 +204,30 @@ function organize(r: string): void {
 export function initTerminalCgroups(r: string | null, cfs: CgroupFs = nodeFs): void {
   root = r
   fs = cfs
+  limiteTerminal = null
   avisados.clear()
   if (r) organize(r)
+  if (root) limiteTerminal = lerLimiteTerminal(root)
+}
+
+/**
+ * O teto de cada terminal: o `memory.max` da raiz menos 2 GiB. Com o limite
+ * só no serviço, o OOM do kernel escolhe a vítima entre todas as folhas: num
+ * ensaio, depois de matar o job que inchou, um segundo OOM (antes de a memória
+ * dele voltar) matou o servidor. Com o teto por terminal, o OOM de um terminal
+ * fica nele. Raiz sem limite (`max`), ilegível ou de até 2 GiB: sem teto.
+ */
+function lerLimiteTerminal(r: string): number | null {
+  let max: number
+  try {
+    const v = fs.readFile(posix.join(r, 'memory.max')).trim()
+    if (!/^[0-9]+$/.test(v)) return null
+    max = Number(v)
+  } catch {
+    return null
+  }
+  const limite = max - FOLGA_DO_SERVICO
+  return Number.isSafeInteger(limite) && limite > 0 ? limite : null
 }
 
 /** A folha do terminal do marcador (`t-<projectId>-<motor>`), ou `null` fora do formato. */
@@ -207,20 +236,58 @@ export function leafForMarker(marker: string | undefined): string | null {
   return m ? `t-${m[1]}-${m[2]}` : null
 }
 
-/** Põe o processo na folha, criando-a se faltar. Síncrono: chamar logo depois do `spawn`. */
+/**
+ * Põe o processo na folha, criando-a se faltar. Síncrono: chamar logo depois
+ * do `spawn`. Folha de terminal (`t-*`) criada agora nasce com o teto de
+ * memória; a que já existia (órfãos de antes, ou criada por outro processo do
+ * mesmo terminal) fica como está.
+ */
 export function placeInLeaf(pid: number | undefined, leaf: string | null): void {
   if (!root || pid === undefined || !leaf || !FOLHA.test(leaf)) return
   const dir = posix.join(root, leaf)
+  let nova = false
+  try { fs.access(dir, constants.F_OK) } catch { nova = true }
   try {
     fs.mkdir(dir)
+  } catch (e) {
+    avisar('place', `não deu para pôr o pid ${pid} em ${dir} (${motivo(e)}): ele fica onde nasceu`)
+    return
+  }
+  if (nova && leaf.startsWith('t-') && limiteTerminal !== null) {
+    try { fs.writeFile(posix.join(dir, 'memory.max'), String(limiteTerminal)) } catch (e) {
+      avisar('limite', `não deu para gravar memory.max em ${dir} (${motivo(e)}): terminal sem teto próprio`)
+    }
+  }
+  try {
     fs.writeFile(posix.join(dir, 'cgroup.procs'), String(pid))
   } catch (e) {
     avisar('place', `não deu para pôr o pid ${pid} em ${dir} (${motivo(e)}): ele fica onde nasceu`)
   }
 }
 
+/**
+ * Sobe o `oom_score_adj` do processo para 500 (nunca baixa). Os filhos herdam:
+ * a CLI, os MCPs e os jobs do agente viram vítimas antes do servidor. Um
+ * processo sem privilégio pode subir o próprio valor. Processo que já saiu
+ * (ENOENT, ESRCH): nada a fazer.
+ */
+function elevarOom(pid: number): void {
+  const p = `/proc/${pid}/oom_score_adj`
+  try {
+    const atual = Number.parseInt(fs.readFile(p).trim(), 10)
+    if (atual >= OOM_TERMINAL) return
+    fs.writeFile(p, String(OOM_TERMINAL))
+  } catch (e) {
+    const c = (e as NodeJS.ErrnoException).code
+    if (c !== 'ENOENT' && c !== 'ESRCH') avisar('oom', `não deu para subir o oom_score_adj do pid ${pid} (${motivo(e)})`)
+  }
+}
+
+/** Processo de terminal: vai para a folha do marcador e vira vítima preferida do OOM. */
 export function placeTerminal(pid: number | undefined, marker: string | undefined): void {
-  placeInLeaf(pid, leafForMarker(marker))
+  const leaf = leafForMarker(marker)
+  placeInLeaf(pid, leaf)
+  if (root && pid !== undefined && leaf) elevarOom(pid)
 }
 
 /**

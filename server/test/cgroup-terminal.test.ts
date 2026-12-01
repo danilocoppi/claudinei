@@ -95,7 +95,8 @@ class FakeCgroupFs implements CgroupFs {
   }
 
   access(p: string, _mode: number): void {
-    if (!this.dirs.has(dirname(p)) || (!this.files.has(p) && basename(p) !== 'cgroup.procs')) throw erro('ENOENT')
+    const existe = this.dirs.has(p) || (this.dirs.has(dirname(p)) && (this.files.has(p) || basename(p) === 'cgroup.procs'))
+    if (!existe) throw erro('ENOENT')
     if (this.readOnly.has(p)) throw erro('EACCES')
   }
 }
@@ -470,5 +471,134 @@ describe('removeLeafIfEmpty', () => {
     expect(fs.dirs.has(`${RAIZ}/t-12-claude`)).toBe(true)
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0][0])).toMatch(/^\[cgroups\] .*EACCES/)
+  })
+})
+
+describe('limite de memória e oom_score_adj dos terminais', () => {
+  const GIB = 1024 ** 3
+
+  /** Raiz organizável com `memory.max` e os processos 300 e 301 com `oom_score_adj` legível. */
+  function arvoreComLimite(max: string | undefined, oom = '200'): FakeCgroupFs {
+    const fs = arvoreDelegada([100])
+    if (max !== undefined) fs.files.set(`${RAIZ}/memory.max`, max)
+    fs.addDir('/proc')
+    for (const pid of [300, 301]) {
+      fs.addDir(`/proc/${pid}`)
+      fs.files.set(`/proc/${pid}/oom_score_adj`, `${oom}\n`)
+    }
+    return fs
+  }
+
+  const escritasEm = (fs: FakeCgroupFs, fim: string) => fs.writes.filter(([p]) => p.endsWith(fim))
+
+  it('folha t-* nasce com memory.max = o da raiz menos 2 GiB, antes de receber o pid', () => {
+    const fs = arvoreComLimite(`${3 * GIB}\n`)
+    initTerminalCgroups(RAIZ, fs)
+    placeTerminal(300, 'abc123def456:12:claude')
+    expect(fs.files.get(`${RAIZ}/t-12-claude/memory.max`)).toBe(String(1 * GIB))
+    expect(fs.procs.get(`${RAIZ}/t-12-claude`)).toEqual([300])
+    const ordem = fs.writes.map(([p]) => p).filter((p) => p.startsWith(`${RAIZ}/t-12-claude/`))
+    expect(ordem).toEqual([`${RAIZ}/t-12-claude/memory.max`, `${RAIZ}/t-12-claude/cgroup.procs`])
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('raiz sem limite (max) ou com memory.max ilegível não põe limite na folha', () => {
+    for (const max of ['max\n', undefined, 'lixo']) {
+      const fs = arvoreComLimite(max)
+      initTerminalCgroups(RAIZ, fs)
+      placeTerminal(300, 'abc123def456:12:claude')
+      expect(escritasEm(fs, '/memory.max'), String(max)).toEqual([])
+      expect(fs.procs.get(`${RAIZ}/t-12-claude`)).toEqual([300])
+    }
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('raiz de até 2 GiB não põe limite na folha', () => {
+    for (const max of [2 * GIB, GIB]) {
+      const fs = arvoreComLimite(String(max))
+      initTerminalCgroups(RAIZ, fs)
+      placeTerminal(300, 'abc123def456:12:claude')
+      expect(escritasEm(fs, '/memory.max'), String(max)).toEqual([])
+    }
+  })
+
+  it('folha que já existe não tem o limite regravado', () => {
+    const fs = arvoreComLimite(String(3 * GIB))
+    // Folha com servidores órfãos de uma execução anterior: fica como está.
+    fs.addDir(`${RAIZ}/t-40-opencode`, [555])
+    initTerminalCgroups(RAIZ, fs)
+    placeTerminal(300, 'abc123def456:40:opencode')
+    expect(escritasEm(fs, '/memory.max')).toEqual([])
+    expect(fs.procs.get(`${RAIZ}/t-40-opencode`)).toEqual([555, 300])
+    // Folha criada agora: o limite sai uma vez só, não a cada processo.
+    placeTerminal(300, 'abc123def456:12:claude')
+    placeTerminal(301, 'abc123def456:12:claude')
+    expect(escritasEm(fs, '/memory.max')).toHaveLength(1)
+  })
+
+  it('fala e navegador não ganham memory.max nem oom_score_adj', () => {
+    const fs = arvoreComLimite(String(3 * GIB))
+    initTerminalCgroups(RAIZ, fs)
+    placeInLeaf(300, 'fala')
+    placeInLeaf(301, 'navegador')
+    expect(fs.procs.get(`${RAIZ}/fala`)).toEqual([300])
+    expect(fs.procs.get(`${RAIZ}/navegador`)).toEqual([301])
+    expect(escritasEm(fs, '/memory.max')).toEqual([])
+    expect(fs.writes.filter(([p]) => p.startsWith('/proc/'))).toEqual([])
+  })
+
+  it('placeTerminal grava 500 no oom_score_adj', () => {
+    const fs = arvoreComLimite('max', '200')
+    initTerminalCgroups(RAIZ, fs)
+    placeTerminal(300, 'abc123def456:12:claude')
+    expect(fs.files.get('/proc/300/oom_score_adj')).toBe('500')
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('oom_score_adj já acima de 500 fica', () => {
+    const fs = arvoreComLimite('max', '800')
+    initTerminalCgroups(RAIZ, fs)
+    placeTerminal(300, 'abc123def456:12:claude')
+    expect(fs.files.get('/proc/300/oom_score_adj')).toBe('800\n')
+    expect(fs.writes.filter(([p]) => p.startsWith('/proc/'))).toEqual([])
+  })
+
+  it('placeTerminal sem raiz ou com marcador inválido não mexe no oom_score_adj', () => {
+    const fs = arvoreComLimite('max')
+    initTerminalCgroups(null, fs)
+    placeTerminal(300, 'abc123def456:12:claude')
+    initTerminalCgroups(RAIZ, fs)
+    placeTerminal(300, 'abc123def456:12:../x')
+    placeTerminal(undefined, 'abc123def456:12:claude')
+    expect(fs.writes.filter(([p]) => p.startsWith('/proc/'))).toEqual([])
+  })
+
+  it('falha ao gravar memory.max avisa uma vez e ainda põe o pid', () => {
+    const fs = arvoreComLimite(String(3 * GIB))
+    initTerminalCgroups(RAIZ, fs)
+    fs.failWrite = (p) => (p.endsWith('/memory.max') ? 'EACCES' : undefined)
+    expect(() => placeTerminal(300, 'abc123def456:12:claude')).not.toThrow()
+    expect(() => placeTerminal(301, 'abc123def456:13:claude')).not.toThrow()
+    expect(fs.procs.get(`${RAIZ}/t-12-claude`)).toEqual([300])
+    expect(fs.procs.get(`${RAIZ}/t-13-claude`)).toEqual([301])
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toMatch(/^\[cgroups\] .*memory\.max.*EACCES/)
+  })
+
+  it('falha ao gravar o oom_score_adj avisa uma vez e ainda põe o pid; processo que já saiu, calado', () => {
+    const fs = arvoreComLimite('max')
+    initTerminalCgroups(RAIZ, fs)
+    fs.failWrite = (p) => (p.endsWith('/oom_score_adj') ? 'EACCES' : undefined)
+    expect(() => placeTerminal(300, 'abc123def456:12:claude')).not.toThrow()
+    expect(() => placeTerminal(301, 'abc123def456:12:claude')).not.toThrow()
+    expect(fs.procs.get(`${RAIZ}/t-12-claude`)).toEqual([300, 301])
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toMatch(/^\[cgroups\] .*oom_score_adj.*EACCES/)
+    // O processo morreu entre o spawn e o place: sem /proc/<pid>, nada a proteger.
+    warn.mockClear()
+    initTerminalCgroups(RAIZ, fs)
+    fs.failWrite = () => undefined
+    placeTerminal(999, 'abc123def456:12:claude')
+    expect(warn).not.toHaveBeenCalled()
   })
 })

@@ -63,6 +63,24 @@ function motivo(e: unknown): string {
 }
 
 /**
+ * Organização pela metade (raiz com processo, sem +memory +pids) não serve:
+ * desliga o módulo inteiro, com um aviso, e tudo vira no-op.
+ */
+function desligar(tipo: string, msg: string): void {
+  avisar(tipo, `${msg}: terminais sem cgroup próprio`)
+  root = null
+}
+
+/**
+ * Folha que sumiu (ENOENT) ou que tem processo (EBUSY/ENOTEMPTY, um servidor
+ * que o agente subiu) fica, calada. Outro erro (EACCES, EPERM) vira aviso.
+ */
+function avisarRemocao(dir: string, e: unknown): void {
+  const c = (e as NodeJS.ErrnoException).code
+  if (c !== 'EBUSY' && c !== 'ENOTEMPTY' && c !== 'ENOENT') avisar('remover', `não deu para apagar ${dir} (${motivo(e)})`)
+}
+
+/**
  * O caminho absoluto do cgroup delegado do serviço, ou `null` quando a
  * organização não deve ligar. Sem o opt-in, devolve `null` sem olhar a árvore
  * nem avisar (é o caso normal fora da unit). Com o opt-in e alguma condição
@@ -112,31 +130,25 @@ function organize(r: string): void {
   try {
     fs.mkdir(principal)
   } catch (e) {
-    avisar('principal', `não deu para criar ${principal} (${motivo(e)}): terminais sem cgroup próprio`)
-    root = null
-    return
+    return desligar('principal', `não deu para criar ${principal} (${motivo(e)})`)
   }
   let restantes: string[] = []
-  for (let i = 0; i < PASSADAS; i++) {
+  for (let i = 0; i <= PASSADAS; i++) {
     try { restantes = pids(r) } catch (e) {
-      avisar('mover', `não deu para ler ${r}/cgroup.procs (${motivo(e)})`)
-      break
+      return desligar('mover', `não deu para ler ${r}/cgroup.procs (${motivo(e)})`)
     }
-    if (restantes.length === 0) break
+    // A leitura depois da última passada só confere se a raiz esvaziou.
+    if (restantes.length === 0 || i === PASSADAS) break
     for (const pid of restantes) {
       // ESRCH: o processo morreu entre a listagem e a mudança. A próxima passada confere.
       try { fs.writeFile(posix.join(principal, 'cgroup.procs'), pid) } catch { /* idem */ }
     }
   }
   if (restantes.length > 0) {
-    try { restantes = pids(r) } catch { /* fica a última listagem */ }
+    return desligar('mover', `a raiz ${r} não esvaziou (pids ${restantes.join(', ')})`)
   }
-  if (restantes.length > 0) {
-    avisar('mover', `a raiz ${r} não esvaziou (pids ${restantes.join(', ')}): memória sem conta por terminal`)
-  } else {
-    try { fs.writeFile(posix.join(r, 'cgroup.subtree_control'), '+memory +pids') } catch (e) {
-      avisar('subtree', `não deu para ligar +memory +pids em ${r} (${motivo(e)}): memória sem conta por terminal`)
-    }
+  try { fs.writeFile(posix.join(r, 'cgroup.subtree_control'), '+memory +pids') } catch (e) {
+    return desligar('subtree', `não deu para ligar +memory +pids em ${r} (${motivo(e)})`)
   }
   let nomes: string[] = []
   try { nomes = fs.readdir(r) } catch { /* nada a limpar */ }
@@ -145,7 +157,7 @@ function organize(r: string): void {
     const folha = posix.join(r, nome)
     try {
       if (pids(folha).length === 0) fs.rmdir(folha)
-    } catch { /* sumiu ou ganhou processo entre a listagem e o rmdir: fica */ }
+    } catch (e) { avisarRemocao(folha, e) }
   }
 }
 
@@ -189,12 +201,8 @@ export function placeTerminal(pid: number | undefined, marker: string | undefine
  */
 export function removeLeafIfEmpty(leaf: string | null): void {
   if (!root || !leaf || !FOLHA.test(leaf)) return
-  try { fs.rmdir(posix.join(root, leaf)) } catch (e) {
-    const c = (e as NodeJS.ErrnoException).code
-    if (c !== 'EBUSY' && c !== 'ENOTEMPTY' && c !== 'ENOENT') {
-      avisar('remover', `não deu para apagar ${posix.join(root, leaf)} (${motivo(e)})`)
-    }
-  }
+  const dir = posix.join(root, leaf)
+  try { fs.rmdir(dir) } catch (e) { avisarRemocao(dir, e) }
 }
 
 export function cgroupRoot(): string | null {

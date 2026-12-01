@@ -210,15 +210,58 @@ describe('initTerminalCgroups', () => {
     expect(fs.files.get(`${RAIZ}/cgroup.subtree_control`)).toBe('+memory +pids')
   })
 
-  it('raiz que não esvazia: desiste depois de 5 passadas, avisa e não liga o subtree', () => {
+  /** Módulo desligado: sem raiz, e daí em diante nada escreve nem cria pasta. */
+  function confereDesligado(fs: FakeCgroupFs): void {
+    expect(cgroupRoot()).toBeNull()
+    const antes = fs.writes.length
+    const pastas = fs.dirs.size
+    placeInLeaf(300, 't-1-claude')
+    placeTerminal(301, 'abc123def456:1:claude')
+    removeLeafIfEmpty('principal')
+    expect(fs.writes.length).toBe(antes)
+    expect(fs.dirs.size).toBe(pastas)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toMatch(/^\[cgroups\] /)
+  }
+
+  it('raiz que não esvazia: desiste depois de 5 passadas, avisa uma vez e desliga', () => {
     const fs = arvoreDelegada([100])
     fs.failWrite = (p) => (p === `${RAIZ}/principal/cgroup.procs` ? 'EPERM' : undefined)
     expect(() => initTerminalCgroups(RAIZ, fs)).not.toThrow()
     const tentativas = fs.writes.filter(([p]) => p === `${RAIZ}/principal/cgroup.procs`)
     expect(tentativas).toHaveLength(5)
     expect(fs.files.get(`${RAIZ}/cgroup.subtree_control`)).toBe('')
-    expect(warn).toHaveBeenCalled()
-    for (const [msg] of warn.mock.calls) expect(String(msg)).toMatch(/^\[cgroups\] /)
+    confereDesligado(fs)
+  })
+
+  it('subtree_control que recusa a escrita: avisa uma vez e desliga', () => {
+    const fs = arvoreDelegada([100])
+    fs.failWrite = (p) => (p === `${RAIZ}/cgroup.subtree_control` ? 'EINVAL' : undefined)
+    expect(() => initTerminalCgroups(RAIZ, fs)).not.toThrow()
+    expect(fs.procs.get(`${RAIZ}/principal`)).toEqual([100])
+    confereDesligado(fs)
+    expect(String(warn.mock.calls[0][0])).toMatch(/EINVAL/)
+  })
+
+  it('cgroup.procs da raiz ilegível: avisa uma vez, desliga e não liga o subtree', () => {
+    const fs = arvoreDelegada([100])
+    fs.onReadProcs = (dir) => { if (dir === RAIZ) throw erro('EACCES') }
+    expect(() => initTerminalCgroups(RAIZ, fs)).not.toThrow()
+    expect(fs.writes.some(([p]) => p.endsWith('/cgroup.subtree_control'))).toBe(false)
+    expect(fs.files.get(`${RAIZ}/cgroup.subtree_control`)).toBe('')
+    confereDesligado(fs)
+  })
+
+  it('folha vazia que não dá para apagar por permissão: avisa uma vez, sem exceção', () => {
+    const fs = arvoreDelegada([100])
+    fs.addDir(`${RAIZ}/t-1-codex`)
+    fs.addDir(`${RAIZ}/fala`)
+    fs.failRmdir = () => 'EACCES'
+    expect(() => initTerminalCgroups(RAIZ, fs)).not.toThrow()
+    expect(cgroupRoot()).toBe(RAIZ)
+    expect(fs.dirs.has(`${RAIZ}/t-1-codex`)).toBe(true)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toMatch(/^\[cgroups\] .*EACCES/)
   })
 
   it('apaga folhas t-* vazias e mantém as com processo', () => {
@@ -355,5 +398,17 @@ describe('removeLeafIfEmpty', () => {
     removeLeafIfEmpty(null)
     removeLeafIfEmpty('t-12-claude') // já foi: ENOENT calado
     expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('rmdir falhando por permissão avisa uma vez, sem exceção', () => {
+    const fs = arvoreDelegada([100])
+    initTerminalCgroups(RAIZ, fs)
+    fs.addDir(`${RAIZ}/t-12-claude`)
+    fs.failRmdir = () => 'EACCES'
+    expect(() => removeLeafIfEmpty('t-12-claude')).not.toThrow()
+    expect(() => removeLeafIfEmpty('t-12-claude')).not.toThrow()
+    expect(fs.dirs.has(`${RAIZ}/t-12-claude`)).toBe(true)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toMatch(/^\[cgroups\] .*EACCES/)
   })
 })

@@ -233,11 +233,15 @@ describe('"abrir no terminal" (pty)', () => {
     ])
   })
 
-  it('o pty das ações (sem marcador) fica onde nasceu', () => {
+  it('o pty das ações (sem marcador) vai para a folha acoes e vira vítima preferida do OOM', () => {
     const { writes } = fakeRoot()
     nodePtyFactory('bash', ['-lic', 'npm run dev'], { cwd: tmp, cols: 80, rows: 24, env: { LD_LIBRARY_PATH: '' } })
     expect(ptySpawns).toHaveLength(1)
-    expect(writes).toEqual([])
+    expect(cg.placeTerminal).not.toHaveBeenCalled()
+    expect(writes).toEqual([
+      [`${ROOT}/acoes/cgroup.procs`, String(ptySpawns[0].pid)],
+      [`/proc/${ptySpawns[0].pid}/oom_score_adj`, '500'],
+    ])
   })
 })
 

@@ -1,6 +1,7 @@
 {
   "name": "claudinei",
   "private": true,
+  "license": "MIT",
   "workspaces": [
     "server",
     "web"

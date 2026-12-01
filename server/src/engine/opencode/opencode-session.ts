@@ -9,6 +9,7 @@ import { createOpenCodeTurnParser } from './opencode-parser.js'
 import { openCodeBranchArgs } from '../../branch/engine-args.js'
 import { withRequest } from '../../branch/handoff.js'
 import { withMarker } from '../../local-servers/marker.js'
+import { placeTerminal } from '../../cgroup/terminal-cgroups.js'
 
 // Margem sob o MAX_ARG_STRLEN do Linux (131071 bytes por argumento do argv).
 const MAX_PROMPT_BYTES = 120_000
@@ -129,6 +130,8 @@ export class OpenCodeSession extends EventEmitter implements EngineSession {
     // O marcador do terminal também (sem ele, a chave do serviço sai).
     const env = withMarker({ ...process.env, PKG_EXECPATH: '', ...hermesConfigEnv(this.opts.hermes) }, this.opts.terminalMarker)
     this.proc = spawn(bin, args, { cwd: this.opts.projectPath, stdio: ['ignore', 'pipe', 'pipe'], env })
+    // Um processo por turno: cada um entra na folha do terminal.
+    placeTerminal(this.proc.pid, this.opts.terminalMarker)
     this.setStatus('working')
     let sawOutput = false
     // No turno da cópia, o id da origem nunca é adotado (nem gravado): os turnos

@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { loadConfig, migrateLegacyDataDir, parseCliArgs, resolveSelfUrl } from './config.js'
 import { assertExposureAllowed, isLoopbackHost } from './expose-guard.js'
@@ -140,6 +140,18 @@ if (process.argv.includes('--hermes')) {
   // qualquer sessão: o manager e as rotas leem o marcador daqui.
   const { markerInstanceId, setMarkerInstance } = await import('./local-servers/marker.js')
   setMarkerInstance(markerInstanceId(config.dbPath))
+  // Memória por terminal: com a unit delegando o cgroup (CLAUDINEI_CGROUPS=1,
+  // Delegate=yes), cada terminal roda na sua folha e o OOM mata só ela. Antes de
+  // qualquer sessão, voz ou navegador. Sem /proc (fora do Linux), fica desligado.
+  const { detectDelegation, initTerminalCgroups, cgroupRoot } = await import('./cgroup/terminal-cgroups.js')
+  try {
+    initTerminalCgroups(detectDelegation({ env: process.env, procSelfCgroup: readFileSync('/proc/self/cgroup', 'utf8') }))
+  } catch (err) {
+    initTerminalCgroups(null)
+    if (process.env.CLAUDINEI_CGROUPS === '1') console.warn(`[cgroups] sem /proc/self/cgroup (${(err as Error).message}): terminais sem cgroup próprio`)
+  }
+  const raizCgroups = cgroupRoot()
+  if (raizCgroups) console.log(`[cgroups] terminais em ${raizCgroups}`)
   const auth = createAuthService({ db, secretPath: join(dirname(config.dbPath), 'jwt-secret') })
   // O guard de exposição roda DEPOIS do openDb: authConfigured depende de já
   // haver usuários cadastrados no banco (auth.configured() consulta a tabela).

@@ -9,6 +9,7 @@ import { createKimiTurnParser } from './kimi-parser.js'
 import { ensureKimiHome, ensureKimiHomeAt } from './kimi-home.js'
 import { readLastTurnTokens, type TurnTokens } from './kimi-history.js'
 import { withMarker } from '../../local-servers/marker.js'
+import { placeTerminal } from '../../cgroup/terminal-cgroups.js'
 
 // O prompt vai por argv (`-p <prompt>`) e o Linux limita um argumento a 131071
 // bytes (MAX_ARG_STRLEN) — mesma restrição do OpenCode. Acima disso o spawn
@@ -81,6 +82,8 @@ export class KimiSession extends EventEmitter implements EngineSession {
         : ensureKimiHome(this.opts.projectPath, this.opts.hermes),
     }, this.opts.terminalMarker)
     this.proc = spawn(bin, args, { cwd: this.opts.projectPath, stdio: ['ignore', 'pipe', 'pipe'], env })
+    // Um processo por turno: cada um entra na folha do terminal.
+    placeTerminal(this.proc.pid, this.opts.terminalMarker)
     this.setStatus('working')
     let sawOutput = false
     let sawTurnEnd = false

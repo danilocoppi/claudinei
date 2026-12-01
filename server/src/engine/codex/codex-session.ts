@@ -11,6 +11,7 @@ import { loadInstructions } from '../../hermes/instructions.js'
 import { codexForkParams } from '../../branch/engine-args.js'
 import type { HermesOptions } from '../../claude/session.js'
 import { withMarker } from '../../local-servers/marker.js'
+import { placeTerminal } from '../../cgroup/terminal-cgroups.js'
 
 /** O token de serviço do Hermes: do arquivo 0600 quando houver (é o que o servidor reescreve no revoke-all). */
 function hermesToken(h: HermesOptions): string | undefined {
@@ -79,6 +80,9 @@ export class CodexSession extends EventEmitter implements EngineSession {
         failure: (err) => this.fail(err),
         stderr: (text) => { this.stderrTail = (this.stderrTail + text).slice(-16_384) },
       })
+      // Ainda síncrono com o spawn (antes do primeiro await): o app-server e os
+      // MCPs dele nascem na folha do terminal.
+      placeTerminal(this.rpc.pid, this.opts.terminalMarker)
       await this.rpc.initialize()
       const config = await this.rpc.request('config/read', { includeLayers: false })
       this.configuredModel = config?.config?.model ?? undefined

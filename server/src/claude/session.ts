@@ -10,6 +10,7 @@ import { PROGRESS_RULE } from '../hermes/instructions.js'
 import { rateLimitWindows } from '../usage.js'
 import { LIMIT_TEXT_RE } from '../limit/texts.js'
 import { withMarker } from '../local-servers/marker.js'
+import { placeTerminal } from '../cgroup/terminal-cgroups.js'
 import { UserError } from '../user-error.js'
 
 export type SessionStatus = 'starting' | 'idle' | 'working' | 'needs_attention' | 'stopped' | 'dead' | 'in_terminal'
@@ -299,6 +300,8 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
       // O marcador do terminal vai junto: o Bash do Claude herda o ambiente da CLI.
       env: withMarker({ ...process.env, PKG_EXECPATH: '' }, this.opts.terminalMarker),
     })
+    // Na folha do terminal antes de a CLI subir os MCPs (que nascem lá dentro).
+    placeTerminal(this.proc.pid, this.opts.terminalMarker)
     const feed = createLineParser((evt) => this.handleEvent(evt))
     this.proc.stdout.on('data', feed)
     this.proc.stderr.on('data', (d) => {

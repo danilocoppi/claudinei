@@ -12,6 +12,8 @@ export class CodexRpc {
   private pending = new Map<number, { resolve: (value: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   private closed = false
   private exited: Promise<void>
+  /** O pid do app-server; `undefined` quando o spawn falhou. */
+  get pid(): number | undefined { return this.proc.pid }
 
   constructor(opts: {
     bin: string; args: string[]; cwd: string

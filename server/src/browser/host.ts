@@ -14,6 +14,7 @@ import { createTerminalTab, DEFAULT_VIEWPORT, type TerminalTab } from './termina
 import { allowedUrl } from './url-policy.js'
 import { BrowserRestartingError, keyOf, TEXTS, TooManyTabsError, type ConsoleEntry, type LaunchFn, type TerminalKey } from './types.js'
 import { withMarker } from '../local-servers/marker.js'
+import { placeChromium } from './chromium-cgroup.js'
 import { CONTENT_HEIGHT_EXPR } from '../pages/height-script.js'
 
 export type { TerminalTab } from './terminal-tab.js'
@@ -95,7 +96,10 @@ function loadPlaywright(): typeof import('playwright-core') {
 /** O launch de verdade: carrega o playwright-core só aqui, depois do desvio do inspector. */
 const defaultLaunch: LaunchFn = async ({ executablePath, chromiumSandbox, env }) => {
   const { chromium } = loadPlaywright()
-  return chromium.launch({ executablePath, headless: true, chromiumSandbox, env, timeout: LAUNCH_TIMEOUT_MS })
+  const browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox, env, timeout: LAUNCH_TIMEOUT_MS })
+  // Fora da folha do servidor: o Chromium e o que ele abrir vão para `navegador`.
+  placeChromium()
+  return browser
 }
 
 function previewOf(page: Page): PreviewPage {

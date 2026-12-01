@@ -16,6 +16,7 @@ import { usageLimitFailText } from '../limit/texts.js'
 import { forkPlanOf, parseForkSource, type ForkSource } from '../branch/fork-source.js'
 import type { TurnObserver, InputOrigin } from '../undo/types.js'
 import { TERMINAL_MARKER_VAR, terminalMarker } from '../local-servers/marker.js'
+import { leafForMarker, removeLeafIfEmpty } from '../cgroup/terminal-cgroups.js'
 
 /** A sessão sabe ser uma superfície remota (só a do Claude). */
 const isHeadsUpSurface = (s: unknown): s is HeadsUpSurface =>
@@ -400,6 +401,9 @@ export function createSessionManager(deps: Deps) {
   const relaunchStopping = new Map<EngineSession, boolean>()
   const announceEnd = (projectId: number, engine: EngineId, localId: string): void => {
     try { deps.onSessionEnded?.(projectId, engine, localId) } catch (err) { console.error('[manager] onSessionEnded falhou', err) }
+    // A folha do terminal sai com ele. Com um servidor que o agente subiu ainda
+    // vivo lá dentro, o rmdir falha e ela fica (o arranque seguinte limpa).
+    removeLeafIfEmpty(leafForMarker(terminalMarker(projectId, engine)))
   }
 
   /**

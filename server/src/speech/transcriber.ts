@@ -5,6 +5,7 @@ import { join, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { speechPaths, speechInstalled } from './paths.js'
 import { moduleDirname, moduleFilename } from '../dirname.js'
+import { placeInLeaf } from '../cgroup/terminal-cgroups.js'
 
 const __dirname = moduleDirname(import.meta.url)
 
@@ -113,6 +114,8 @@ export function createSpeechService(opts: Opts): SpeechService {
         ...(opts.nativeDirOverride ? { NODE_PATH: [opts.nativeDirOverride, process.env.NODE_PATH ?? ''].filter(Boolean).join(':') } : {}),
       },
     })
+    // O modelo carregado ocupa ~1,2 GiB: folha própria, fora do servidor.
+    placeInLeaf(child.pid, 'fala')
     proc = child
     const stderrTail: string[] = []
     child.stderr.on('data', (d: Buffer) => {

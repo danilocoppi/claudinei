@@ -1,4 +1,4 @@
-import type { EngineMeta, HistoryPage, OperatorQueue, QueueVia, SearchSlice, PermissionMode, Progress, Project, SessionInfo, TerminalState, TriageItem } from './types'
+import type { ContextAlertLimits, EngineMeta, HistoryPage, OperatorQueue, QueueVia, SearchSlice, PermissionMode, Progress, Project, SessionInfo, TerminalState, TriageItem } from './types'
 import type { IconBody } from './icons'
 import type { AccessHours, AccessStatus } from '../../shared/access-hours'
 import { localizeServerError } from './serverErrors'
@@ -105,6 +105,10 @@ export const startSession = (
     method: 'POST',
     ...(opts ? { body: JSON.stringify(opts) } : {}),
   })
+/** Limites globais do alerta de contexto (tokens; 0 desliga). PUT é admin-only. */
+export const fetchContextAlert = () => req<ContextAlertLimits>('/api/context-alert')
+export const putContextAlert = (l: ContextAlertLimits) =>
+  req<ContextAlertLimits>('/api/context-alert', { method: 'PUT', body: JSON.stringify(l) })
 /** Limiar global do auto-compact (% da janela; 0 = desligado). PUT é admin-only. */
 export const fetchAutoCompact = () => req<{ pct: number }>('/api/auto-compact')
 export const putAutoCompact = (pct: number) =>

@@ -5,6 +5,9 @@ export type SessionStatus = 'starting' | 'idle' | 'working' | 'needs_attention' 
 
 export type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'bypassPermissions'
 
+/** Limites globais do alerta de contexto, em tokens (0 desliga o degrau). */
+export interface ContextAlertLimits { warn: number; danger: number }
+
 export interface Project {
   id: number; name: string; path: string; color: string; icon: string; favorite?: boolean; headsUp?: boolean; groupId?: number | null; sectorId?: number | null; sortOrder?: number
   /** Motores do terminal (ids, em ordem canônica); só eles ganham aba. Ver terminalEngines.ts. */

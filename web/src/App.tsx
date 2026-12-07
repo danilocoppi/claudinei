@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from './store'
-import { fetchGroups, fetchMe, fetchProjects, fetchSchedules, fetchSectors, fetchSlashCommands } from './api'
+import { fetchGroups, fetchMe, fetchProjects, fetchSchedules, fetchSectors, fetchSlashCommands, fetchContextAlert } from './api'
 import { syncPrefs } from './prefsSync'
 import { applyUndoWsMessage } from './undo/undoStore'
 import { applyPagesWsMessage } from './pages/pagesStore'
@@ -163,6 +163,8 @@ export default function App() {
     // Pré-carrega a lista de slash commands (persistida no backend) para o
     // autocomplete do chat mostrar tudo já no primeiro `/`, sem esperar a 1ª msg.
     fetchSlashCommands().then((cmds) => useStore.getState().setSlashCommands(cmds)).catch(() => {})
+    // Limites do alerta de contexto; sem rede, fica o padrão do store.
+    fetchContextAlert().then((l) => useStore.getState().setContextAlert(l)).catch(() => {})
   }, [authStatus])
 
   useEffect(() => {

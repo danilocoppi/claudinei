@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import { CODEX_FALLBACK_CATALOG } from '../../shared/codex-models'
 import { readRuns, saveRuns, type SavedRun } from './actionRun'
-import type { ChatItem, EngineMeta, HistoryPage, Project, SearchHit, SessionInfo } from './types'
+import type { ChatItem, ContextAlertLimits, EngineMeta, HistoryPage, Project, SearchHit, SessionInfo } from './types'
 import type { BoardPost, Group, Schedule, Sector, Task } from './api'
 import { resolvedKey, type FileKind, type ScopeResult } from './files'
 import { applyEvent, liveKey } from './chat/applyEvent'
@@ -198,6 +198,8 @@ interface State {
   editRequest?: { localId: string; text: string; seq: number }
   /** Comandos slash disponíveis (global), populado pelo evento init; fallback até o 1º init chegar. */
   slashCommands: string[]
+  /** Limites globais do alerta de contexto (tokens), carregados no início; padrão 200k/400k. */
+  contextAlert: ContextAlertLimits
   /** Engines registradas no backend (metadados + capabilities), populado no boot ('ready'). */
   engines: EngineMeta[]
   /**
@@ -256,6 +258,7 @@ interface State {
   setKeybindings(overrides: Overrides): void
   openSchedules(): void
   setSlashCommands(cmds: string[]): void
+  setContextAlert(limits: ContextAlertLimits): void
   setEngines(engines: EngineMeta[]): void
   /**
    * O fim do histórico (1ª carga ou refetch): reconcilia por chave com o que está
@@ -436,6 +439,7 @@ export const useStore = create<State>((set, get) => ({
   activeLocalId: undefined,
   editRequest: undefined,
   slashCommands: BUILTIN_FALLBACK,
+  contextAlert: { warn: 200_000, danger: 400_000 },
   engines: BUILTIN_ENGINES,
   enginesLoaded: false,
   sessionEffort: {},
@@ -482,6 +486,7 @@ export const useStore = create<State>((set, get) => ({
   // chat não pode custar reabrir a sessão.
   openSchedules: () => set({ view: 'schedules' }),
 
+  setContextAlert: (limits) => set({ contextAlert: limits }),
   setSlashCommands: (cmds) => set((s) => (cmds.length ? { slashCommands: cmds } : s)),
 
   setEngines: (engines) => set({ engines, enginesLoaded: true }),

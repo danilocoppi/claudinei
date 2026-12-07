@@ -440,6 +440,26 @@ describe('limite de eventos do histórico (transcripts gigantes não travam o na
   })
 })
 
+describe('context-alert (limites globais)', () => {
+  const put = (payload: unknown) => app.inject({ method: 'PUT', url: '/api/context-alert', payload: payload as object })
+  it('GET devolve o padrão 200k/400k sem nada salvo', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/context-alert' })).json()).toEqual({ warn: 200000, danger: 400000 })
+  })
+  it('PUT persiste e devolve; 0 desliga e persiste', async () => {
+    expect((await put({ warn: 150000, danger: 300000 })).json()).toEqual({ warn: 150000, danger: 300000 })
+    expect((await app.inject({ method: 'GET', url: '/api/context-alert' })).json()).toEqual({ warn: 150000, danger: 300000 })
+    expect((await put({ warn: 0, danger: 0 })).json()).toEqual({ warn: 0, danger: 0 })
+    expect((await app.inject({ method: 'GET', url: '/api/context-alert' })).json()).toEqual({ warn: 0, danger: 0 })
+    expect((await put({ warn: 0, danger: 300000 })).json()).toEqual({ warn: 0, danger: 300000 })
+  })
+  it('valores inválidos → 400', async () => {
+    for (const p of [
+      { warn: 300000, danger: 200000 }, { warn: 200000, danger: 200000 }, { warn: -1, danger: 0 },
+      { warn: 1.5, danger: 0 }, { warn: 'alto', danger: 0 }, { warn: 200000 },
+    ]) expect((await put(p)).statusCode).toBe(400)
+  })
+})
+
 describe('auto-compact (limiar global)', () => {
   it('GET default 0; PUT persiste e devolve o valor; fora da faixa → 400', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/auto-compact' })).json()).toEqual({ pct: 0 })

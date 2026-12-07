@@ -265,6 +265,13 @@ describe('store', () => {
     })
   })
 
+  it('contextAlert começa no padrão 200k/400k e setContextAlert troca', () => {
+    expect(useStore.getState().contextAlert).toEqual({ warn: 200000, danger: 400000 })
+    useStore.getState().setContextAlert({ warn: 0, danger: 300000 })
+    expect(useStore.getState().contextAlert).toEqual({ warn: 0, danger: 300000 })
+    useStore.getState().setContextAlert({ warn: 200000, danger: 400000 })
+  })
+
   it('evento init popula slashCommands (global)', () => {
     useStore.getState().applyWsMessage({ type: 'session_event', localId: 's1', event: { kind: 'init', sessionId: 'x', model: 'opus', slashCommands: ['compact', 'meu-comando'] } })
     expect(useStore.getState().slashCommands).toContain('meu-comando')

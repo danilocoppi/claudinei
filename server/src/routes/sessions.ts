@@ -150,6 +150,28 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     return { pct }
   })
 
+  // Alerta de contexto: limites em tokens absolutos (0 desliga o degrau), globais
+  // da instalação. Só avisam — o front pinta o medidor e mostra a faixa; nada
+  // compacta sozinho. O 0 é salvo como '0' (ausente = padrão). PUT é admin-only.
+  const ctxLimit = (key: string, fallback: number): number => {
+    const raw = settings.get(key)
+    const v = Number(raw)
+    return !raw || !Number.isInteger(v) || v < 0 ? fallback : v
+  }
+  const contextAlert = () => ({ warn: ctxLimit('ctxWarnTokens', 200_000), danger: ctxLimit('ctxDangerTokens', 400_000) })
+  app.get('/api/context-alert', async () => contextAlert())
+  app.put('/api/context-alert', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
+    const { warn, danger } = (req.body ?? {}) as { warn?: unknown; danger?: unknown }
+    const ok = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0
+    if (!ok(warn) || !ok(danger) || (warn > 0 && danger > 0 && danger <= warn)) {
+      return reply.code(400).send(fail('context_alert_invalid', 'warn e danger devem ser inteiros ≥ 0, com danger > warn quando os dois estão ligados'))
+    }
+    settings.set('ctxWarnTokens', String(warn))
+    settings.set('ctxDangerTokens', String(danger))
+    return contextAlert()
+  })
+
   // Prazo dos cartões de permissão: minutos até o pedido sem resposta ser negado
   // sozinho. Global da instalação, como o auto-compact; a sessão o lê a cada
   // pedido novo. PUT é admin-only.

@@ -38,7 +38,9 @@ lê as descrições.
 - Não mexe no `~/.claude/settings.json` global nem no `.claude/settings.json` versionado do
   projeto.
 - Não desliga nada sem confirmação; não reinicia terminal nem serviço.
-- Não instala nem remove plugins (só liga/desliga por projeto).
+- Não instala nem remove plugins, e **não liga** no projeto plugins desligados no global
+  (decisão do Danilo: esta entrega só desliga o que está ligado no global; ligar por projeto
+  fica para o futuro "perfil do projeto"). A tela lista só os plugins ligados no global.
 - Não analisa skills avulsas do usuário (`~/.claude/skills`) nem MCP globais — só plugins.
 - Não roda a opinião do agente dentro da conversa do terminal (incharia o contexto dele).
 - Não usa chave de API: a chamada usa o mesmo login/assinatura dos terminais.
@@ -66,11 +68,11 @@ Como o agente é chamado:
 
 ### 1. Catálogo de plugins (servidor)
 
-- Plugins ligados: `enabledPlugins` efetivo para o projeto = global
-  (`~/.claude/settings.json`) sobreposto por `.claude/settings.json` e
-  `.claude/settings.local.json` do projeto (o mais local vence). Considerar também os
-  plugins que o projeto liga e o global não liga, para exibir, mas a sugestão foca nos
-  ligados no global.
+- Plugins analisados: os ligados no global (`~/.claude/settings.json`, `enabledPlugins`). O
+  estado atual no projeto vem de `.claude/settings.json` e `.claude/settings.local.json` (o
+  mais local vence) e aparece ao lado de cada um (ex.: "já desligado neste projeto").
+- Plugins `@builtin` (ex.: `cc-plugin-you-should-know@builtin`) não estão em
+  `installed_plugins.json`: aparecem como embutidos, sem detalhes de conteúdo, e protegidos.
 - Para cada plugin: `~/.claude/plugins/installed_plugins.json` dá o `installPath`; dali ler
   `.claude-plugin/plugin.json` (nome, descrição), `skills/*/SKILL.md` (frontmatter `name` e
   `description`), `agents/*.md` (frontmatter), `commands/*.md`, `.mcp.json` ou `mcpServers`
@@ -91,8 +93,15 @@ nele, nunca lê os arquivos na hora da análise.
     `mcp__plugin_context7_context7__query-docs`).
 - Mensagens do usuário com `<command-name>/<plugin>:<comando></command-name>` contam como uso
   de comando do plugin.
-- Gravar por (arquivo, dia, cwd, plugin) a contagem e o último horário, numa tabela nova do
-  índice. O projeto casa pelo `cwd` com a mesma regra de `matchProject` (pasta igual ou mais
+- Gravar por (arquivo, dia, cwd, plugin, **origem**) a contagem e o último horário, numa
+  tabela nova do índice. Origem: `user` (comando `/<plugin>:<x>` digitado pela pessoa) ou
+  `model` (skill, agente ou MCP chamado pelo modelo). Cada arquivo de histórico é uma sessão,
+  o que permite contar sessões distintas. (Decisão do Danilo: gravar a origem já agora,
+  porque o backfill relê os 12 GB uma vez só.)
+- Contar cada chamada uma vez pelo id do bloco `tool_use` — não pela chave do índice atual
+  (`message.id`), que se repete em várias linhas e descartaria chamadas.
+- O filtro barato de linhas do leitor (hoje só `"type":"assistant"`) passa a deixar passar
+  também as mensagens de usuário com `<command-name>`. O projeto casa pelo `cwd` com a mesma regra de `matchProject` (pasta igual ou mais
   específica).
 - **Histórico antigo:** os arquivos já indexados precisam ser lidos uma vez para preencher a
   tabela nova (backfill), no mesmo regime fatiado e cooperativo do indexador. Enquanto o
@@ -103,11 +112,17 @@ nele, nunca lê os arquivos na hora da análise.
 
 ### 3. Sugestão por regra
 
-Por plugin ligado no global:
-- usado neste projeto nos últimos 90 dias → **manter**;
-- nunca usado nos últimos 90 dias e com algo mensurável (skills/agentes/comandos/MCP) →
-  **desligar?**;
+Por plugin ligado no global, na janela de 90 dias (decisão do Danilo):
+- usado pela pessoa (origem `user`) ao menos uma vez, **ou** pelo modelo em **3 ou mais
+  sessões distintas** → **manter**;
+- usado pelo modelo em 1 ou 2 sessões → **uso esporádico** (sem sugestão; o agente decide,
+  se pedido) — a regra de "1% de chance" do superpowers faz o modelo carregar skills sem
+  necessidade, e isso não deve bastar para manter;
+- nunca usado e com algo mensurável (skills/agentes/comandos/MCP) → **desligar?**, desde que
+  o projeto tenha **pelo menos 5 sessões** do Claude na janela; com menos, **pouco histórico**
+  (sem sugestão);
 - só hooks, ou backfill incompleto → **sem sugestão** (neutro);
+- os números (90 dias, 3 sessões, 5 sessões) ficam em constantes;
 - plugins essenciais ao Claudinei nunca são sugeridos para desligar: o
   `cc-plugin-you-should-know` (alimenta os avisos "You should know" do Claudinei). A lista
   fica numa constante no servidor.
@@ -124,8 +139,9 @@ Por plugin ligado no global:
 - Roda `claude -p` com: modelo barato (`haiku`), `--effort low`, `--output-format json`,
   `--tools ""`, `--strict-mcp-config` com MCP vazio, `--disable-slash-commands`, cwd numa
   pasta temporária, e configurado para **não carregar plugins nem hooks** do usuário (o
-  construtor confirma a combinação de opções que garante isso — por exemplo
-  `--setting-sources` sem `user`, se o login continuar funcionando; `--bare` não serve, pois
+  construtor confirma a combinação de opções que garante isso — testar primeiro
+  `--safe-mode`, que existe na 2.1.337; depois `--setting-sources` sem `user`, se o login
+  continuar funcionando; `--bare` não serve, pois
   só aceita chave de API). Entrada pelo stdin. Mesmo binário e ambiente dos terminais.
 - Saída pedida em JSON: `{ "plugins": [ { "id": "<plugin>@<marketplace>", "verdict":
   "keep" | "disable", "reason": "<uma frase, no idioma da interface>" } ] }`. O servidor valida;
@@ -148,6 +164,9 @@ Por plugin ligado no global:
   `settings.local.json` do projeto realmente desliga um plugin ligado no global. Verificar com
   uma sessão real (o evento `init` lista skills/plugins carregados). Se não funcionar, parar e
   voltar ao Danilo antes de construir a parte de aplicar.
+
+O agente recebe, por plugin, também a classificação da regra (manter, esporádico, desligar?,
+pouco histórico) e as contagens por origem.
 
 ### 6. Registro da última análise
 

@@ -221,6 +221,7 @@ export const en = {
     sharedPathTitle: 'Another terminal points at this same folder. The conversations are separate; the files are not.',
     ctxTip: 'Conversation context: ~{{used}} of {{window}} tokens. Compact (⚙ → Compact now or /compact) to free space.',
     ctxTipCodex: 'Active context: ~{{used}} of {{window}} tokens. Session window reported by Codex; it may be smaller than the model’s maximum capacity. Compact (⚙ → Compact now or /compact) to free space.',
+    ctxTipCost: 'Context ~{{used}} tokens — every agent call rereads it. Compact (⚙ → Compact now) or start a new conversation.',
     handoffTitle: 'Open in terminal?', handoffWorking: 'The turn in progress will be stopped to open this conversation in the terminal.', handoffUnavailable: 'Available when the session is active.', terminalNoConversation: 'Open in terminal is available after the first message — no conversation to open yet.',
     inTerminalNotice: 'This session is open in the terminal. Close it there to resume on the web.',
     placeholder: 'Message for {{engine}}… (drag or paste files)',

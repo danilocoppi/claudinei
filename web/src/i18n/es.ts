@@ -223,6 +223,7 @@ export const es: typeof en = {
     sharedPathTitle: 'Otro terminal apunta a esta misma carpeta. Las conversaciones son separadas; los archivos, no.',
     ctxTip: 'Contexto de la conversación: ~{{used}} de {{window}} tokens. Compacta (⚙ → Compactar ahora o /compact) para liberar espacio.',
     ctxTipCodex: 'Contexto activo: ~{{used}} de {{window}} tokens. Ventana de esta sesión informada por Codex; puede ser menor que la capacidad máxima del modelo. Compacta (⚙ → Compactar ahora o /compact) para liberar espacio.',
+    ctxTipCost: 'Contexto ~{{used}} tokens — cada llamada del agente lo relee. Compacta (⚙ → Compactar ahora) o empieza una conversación nueva.',
     handoffTitle: '¿Abrir en la terminal?', handoffWorking: 'El turno en curso se detendrá para abrir esta conversación en la terminal.', handoffUnavailable: 'Disponible cuando la sesión esté activa.', terminalNoConversation: 'Abrir en la terminal está disponible tras el primer mensaje — aún no hay conversación para abrir.',
     inTerminalNotice: 'Esta sesión está abierta en la terminal. Ciérrala allí para retomar en la web.',
     placeholder: 'Mensaje para {{engine}}… (arrastra o pega archivos)',

@@ -223,6 +223,7 @@ export const ptBR: typeof en = {
     sharedPathTitle: 'Outro terminal aponta para esta mesma pasta. As conversas são separadas; os arquivos, não.',
     ctxTip: 'Contexto da conversa: ~{{used}} de {{window}} tokens. Compacte (⚙ → Compactar agora ou /compact) para liberar espaço.',
     ctxTipCodex: 'Contexto ativo: ~{{used}} de {{window}} tokens. Janela desta sessão informada pelo Codex; pode ser menor que a capacidade máxima do modelo. Compacte (⚙ → Compactar agora ou /compact) para liberar espaço.',
+    ctxTipCost: 'Contexto ~{{used}} tokens — cada chamada do agente relê isso. Compacte (⚙ → Compactar agora) ou comece uma conversa nova.',
     handoffTitle: 'Abrir no terminal?', handoffWorking: 'O turno em andamento será interrompido para abrir esta conversa no terminal.', handoffUnavailable: 'Disponível quando a sessão estiver ativa.', terminalNoConversation: 'Abrir no terminal fica disponível após a primeira mensagem — ainda não há conversa para abrir.',
     inTerminalNotice: 'Esta sessão está aberta no terminal. Feche a janela do terminal para poder retomar na web.',
     placeholder: 'Mensagem para o {{engine}}… (arraste ou cole arquivos)',

@@ -146,6 +146,7 @@ export const es: typeof en = {
     verdictKeep: 'mantener',
     verdictDisable: 'desactivar',
     toggle: 'Activado en este proyecto',
+    offHere: 'desactivado en este proyecto',
     missing: 'carpeta no encontrada',
     rule_keep: 'mantener',
     rule_sporadic: 'uso esporádico',

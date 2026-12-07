@@ -78,6 +78,20 @@ describe('rotas da análise de plugins', () => {
     expect(JSON.parse(readFileSync(local(), 'utf8'))).toEqual({ permissions: { allow: ['x'] }, enabledPlugins: { 'outro@m': false } })
   })
 
+  it('aplicar não mexe em protegidos nem em plugins fora da análise', async () => {
+    const cfg = join(dir, 'claude-config', 'settings.json')
+    writeFileSync(cfg, JSON.stringify({ enabledPlugins: { ...GLOBAL, 'cc-plugin-you-should-know@builtin': true } }))
+    mkdirSync(join(projDir, '.claude'))
+    writeFileSync(local(), JSON.stringify({ enabledPlugins: { 'cc-plugin-you-should-know@builtin': false, 'novo@m': false } }))
+    await app.inject({ method: 'POST', url: url() })
+    // um plugin ligado no global depois da análise
+    writeFileSync(cfg, JSON.stringify({ enabledPlugins: { ...GLOBAL, 'cc-plugin-you-should-know@builtin': true, 'novo@m': true } }))
+    const r = await app.inject({ method: 'POST', url: url('/apply'), payload: { disabled: [] } })
+    expect(r.statusCode).toBe(200)
+    expect(JSON.parse(readFileSync(local(), 'utf8'))).toEqual({ enabledPlugins: { 'cc-plugin-you-should-know@builtin': false, 'novo@m': false } })
+    expect((await app.inject({ method: 'POST', url: url('/apply'), payload: { disabled: ['cc-plugin-you-should-know@builtin'] } })).statusCode).toBe(400)
+  })
+
   it('enabledPlugins vazio some do arquivo', async () => {
     await app.inject({ method: 'POST', url: url() })
     await app.inject({ method: 'POST', url: url('/apply'), payload: { disabled: ['design-skills@design-skills'] } })

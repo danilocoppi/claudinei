@@ -142,12 +142,17 @@ export function registerPluginRoutes(app: FastifyInstance, deps: PluginRouteDeps
     const analysis = store.get(project.id)
     if (!analysis) return reply.code(409).send(fail('analysis_missing', 'rode a análise antes de aplicar'))
     const disabled = (req.body as { disabled?: unknown } | undefined)?.disabled
+    // Só os plugins desta análise, ainda ligados no global e não protegidos: um override que a
+    // pessoa pôs à mão num protegido, ou num plugin ligado depois da análise, fica como está.
     const global = await globallyEnabled()
-    if (!Array.isArray(disabled) || !disabled.every((id) => typeof id === 'string' && global.includes(id))) {
-      return reply.code(400).send(fail('plugins_invalid', 'disabled deve listar só plugins ligados no global'))
+    const touchable = analysis.items
+      .filter((i) => i.rule !== 'protected' && global.includes(i.plugin.id))
+      .map((i) => i.plugin.id)
+    if (!Array.isArray(disabled) || !disabled.every((id) => typeof id === 'string' && touchable.includes(id))) {
+      return reply.code(400).send(fail('plugins_invalid', 'disabled deve listar só plugins da análise, ligados no global e não protegidos'))
     }
     try {
-      await applyPluginOverrides(project.path, global, disabled as string[])
+      await applyPluginOverrides(project.path, touchable, disabled as string[])
     } catch (e) {
       if (e instanceof UserError) return reply.code(409).send(errorBody(e))
       throw e

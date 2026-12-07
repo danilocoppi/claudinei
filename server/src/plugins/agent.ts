@@ -17,6 +17,8 @@ export const AGENT_TIMEOUT_MS = 90_000
 export const AGENT_ARGS = [
   '-p', '--model', 'haiku', '--effort', 'low', '--output-format', 'json',
   '--tools', '', '--strict-mcp-config', '--safe-mode', '--disable-slash-commands',
+  // Avulso de verdade: sem gravar a conversa em ~/.claude/projects (ela iria para a página Uso).
+  '--no-session-persistence',
 ]
 
 export type AgentLang = 'pt-BR' | 'en' | 'es'

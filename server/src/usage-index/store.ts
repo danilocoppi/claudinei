@@ -121,6 +121,9 @@ export function createUsageIndexStore(db: Db) {
   const deletePlugins = db.prepare('DELETE FROM usage_index_plugins WHERE file = ?')
   const forgetKey = db.prepare('DELETE FROM usage_index_keys WHERE key = ?')
   const countClaude = db.prepare(`SELECT COUNT(*) AS total, SUM(plugin_v >= ?) AS done FROM usage_index_files WHERE engine = 'claude'`)
+  const pendingPlugins = db.prepare(`SELECT path FROM usage_index_files WHERE engine = 'claude' AND plugin_v < ?`)
+  const setPluginV = db.prepare('UPDATE usage_index_files SET plugin_v = ? WHERE path = ?')
+  const closePending = db.transaction((paths: string[]): void => { for (const p of paths) setPluginV.run(PLUGIN_INDEX_VERSION, p) })
   const deleteHourly = db.prepare('DELETE FROM usage_index_hourly WHERE file = ?')
   const deleteSeen = db.prepare('DELETE FROM usage_index_keys WHERE file = ?')
   const deleteFile = db.prepare('DELETE FROM usage_index_files WHERE id = ?')
@@ -180,6 +183,15 @@ export function createUsageIndexStore(db: Db) {
     /** Esquece a chave de um uso de plugin (testes de backfill). */
     forgetPluginKey(key: string): void {
       forgetKey.run(usageKeyHash(`plugin:${key}`))
+    },
+    /**
+     * Fim de uma passada completa: os arquivos do Claude ainda pendentes do backfill que não
+     * podem mais ser lidos (sumiram do disco ou falharam nesta passada) saem da conta. As
+     * linhas de tokens deles ficam, porque sustentam a página Uso.
+     */
+    closePluginBackfill(readable: Set<string>): void {
+      const stale = (pendingPlugins.all(PLUGIN_INDEX_VERSION) as Array<{ path: string }>).map((r) => r.path).filter((p) => !readable.has(p))
+      if (stale.length) closePending(stale)
     },
     /** Arquivos do Claude já com a leitura de plugins completa, sobre o total. */
     pluginBackfill(): { done: number; total: number } {

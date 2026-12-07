@@ -144,6 +144,7 @@ export const en = {
     verdictKeep: 'keep',
     verdictDisable: 'turn off',
     toggle: 'Enabled in this project',
+    offHere: 'off in this project',
     missing: 'folder not found',
     rule_keep: 'keep',
     rule_sporadic: 'sporadic use',

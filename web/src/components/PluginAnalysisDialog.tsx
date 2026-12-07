@@ -11,15 +11,30 @@ export function shortDate(iso: string, lang: string): string {
   return new Date(iso).toLocaleDateString(lang, { day: '2-digit', month: '2-digit' })
 }
 
-/** Estado inicial de cada interruptor: a opinião do agente, senão a regra, senão o estado atual. */
-function suggestedOn(i: PluginAnalysisItem): boolean {
+/** Ligado hoje neste projeto: o que a última aplicação gravou, senão o que a análise leu. */
+function currentOn(a: PluginAnalysis, i: PluginAnalysisItem): boolean {
+  if (i.rule === 'protected') return i.plugin.enabledInProject || i.plugin.builtin
+  if (a.appliedAt && a.applied) return !a.applied.includes(i.plugin.id)
+  return i.plugin.enabledInProject
+}
+
+/** Sugestão para o interruptor: a opinião do agente, senão a regra, senão o estado atual. */
+function suggestedOn(a: PluginAnalysis, i: PluginAnalysisItem): boolean {
   if (i.rule === 'protected') return true
   if (i.agent) return i.agent.verdict === 'keep'
   if (i.rule === 'disable') return false
-  return i.plugin.enabledInProject
+  return currentOn(a, i)
 }
-const togglesOf = (a: PluginAnalysis): Record<string, boolean> =>
-  Object.fromEntries(a.items.map((i) => [i.plugin.id, suggestedOn(i)]))
+
+/**
+ * Valor inicial dos interruptores. Depois de aplicar, eles mostram o que está gravado — partir
+ * da sugestão de novo faria um segundo Aplicar desfazer a escolha. Uma opinião do agente pedida
+ * depois da aplicação volta a valer como sugestão.
+ */
+function togglesOf(a: PluginAnalysis): Record<string, boolean> {
+  const saved = !!a.appliedAt && (!a.agentAskedAt || a.agentAskedAt <= a.appliedAt)
+  return Object.fromEntries(a.items.map((i) => [i.plugin.id, i.rule === 'protected' ? true : saved ? currentOn(a, i) : suggestedOn(a, i)]))
+}
 
 /**
  * "Analisar plugins" (⋯ do terminal): para cada plugin ligado no global, o uso real neste
@@ -124,6 +139,7 @@ export function PluginAnalysisDialog({ project, onClose }: { project: Project; o
                       <div className="plugins-dialog__sub">
                         {i.plugin.missing ? t('plugins.missing') : contents(i)}
                         {!i.plugin.builtin && <> · {usage(i)}</>}
+                        {!currentOn(analysis, i) && <> · <span className="plugins-dialog__off">{t('plugins.offHere')}</span></>}
                       </div>
                       {i.agent && (
                         <div className="plugins-dialog__agent">

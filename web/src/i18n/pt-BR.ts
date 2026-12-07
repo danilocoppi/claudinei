@@ -146,6 +146,7 @@ export const ptBR: typeof en = {
     verdictKeep: 'manter',
     verdictDisable: 'desligar',
     toggle: 'Ligado neste projeto',
+    offHere: 'desligado neste projeto',
     missing: 'pasta não encontrada',
     rule_keep: 'manter',
     rule_sporadic: 'uso esporádico',

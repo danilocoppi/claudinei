@@ -6,12 +6,12 @@ import { UserError } from '../user-error.js'
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /**
- * Grava no `.claude/settings.local.json` do projeto o estado escolhido dos plugins ligados no
+ * Grava no `.claude/settings.local.json` do projeto o estado escolhido dos plugins `managed` (os da análise, ligados no
  * global: `false` para os desligados; para os demais, remove a chave do override (nunca grava
  * `true` — ligar por projeto está fora desta entrega). As outras chaves ficam como estão.
  * Um arquivo com JSON inválido não é sobrescrito.
  */
-export async function applyPluginOverrides(projectPath: string, globallyEnabled: string[], disabled: string[]): Promise<void> {
+export async function applyPluginOverrides(projectPath: string, managed: string[], disabled: string[]): Promise<void> {
   const dir = join(projectPath, '.claude')
   const file = join(dir, 'settings.local.json')
   let data: Record<string, unknown> = {}
@@ -27,7 +27,7 @@ export async function applyPluginOverrides(projectPath: string, globallyEnabled:
   }
   const plugins: Record<string, unknown> = isObject(data.enabledPlugins) ? { ...data.enabledPlugins } : {}
   const off = new Set(disabled)
-  for (const id of globallyEnabled) {
+  for (const id of managed) {
     if (off.has(id)) plugins[id] = false
     else delete plugins[id]
   }

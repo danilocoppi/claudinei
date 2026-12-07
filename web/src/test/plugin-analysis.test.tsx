@@ -138,4 +138,35 @@ describe('PluginAnalysisDialog', () => {
     expect(calls.find((c) => c.url.endsWith('/apply'))?.body).toEqual({ disabled: ['design-skills@d'] })
     expect(screen.getByTestId('plugins-gitignore')).toBeTruthy()
   })
+
+  it('depois de Aplicar os interruptores mostram o que foi gravado e o estado aparece no texto', async () => {
+    stub((url, init) => (init?.method === 'POST' && url.endsWith('/apply')
+      ? { ...ANALYSIS, appliedAt: '2026-12-03T15:02:00.000Z', applied: ['superpowers@o'] }
+      : { analysis: ANALYSIS, backfill: ANALYSIS.backfill }))
+    render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
+    const toggles = (await screen.findAllByTestId('plugin-toggle')) as HTMLInputElement[]
+    fireEvent.click(toggles[0]) // liga o design-skills (a regra sugeria desligar)
+    fireEvent.click(toggles[1]) // desliga o superpowers (a regra sugeria manter)
+    fireEvent.click(screen.getByTestId('plugins-apply'))
+    await vi.waitFor(() => expect(screen.getByTestId('plugins-applied')).toBeTruthy())
+    expect((screen.getAllByTestId('plugin-toggle') as HTMLInputElement[]).map((t) => t.checked)).toEqual([true, false, true])
+    expect(screen.getAllByTestId('plugin-row')[1].textContent).toContain('desligado neste projeto')
+    expect(screen.getAllByTestId('plugin-row')[0].textContent).not.toContain('desligado neste projeto')
+  })
+
+  it('ao reabrir, uma análise já aplicada parte do que foi gravado', async () => {
+    stub(() => ({ analysis: { ...ANALYSIS, appliedAt: '2026-12-03T15:02:00.000Z', applied: ['superpowers@o'] }, backfill: ANALYSIS.backfill }))
+    render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
+    const toggles = (await screen.findAllByTestId('plugin-toggle')) as HTMLInputElement[]
+    expect(toggles.map((t) => t.checked)).toEqual([true, false, true])
+  })
+
+  it('sem aplicar, plugin já desligado no projeto mostra o estado', async () => {
+    const a = { ...ANALYSIS, items: ANALYSIS.items.map((i, k) => (k === 1 ? { ...i, plugin: { ...i.plugin, enabledInProject: false } } : i)) }
+    stub(() => ({ analysis: a, backfill: ANALYSIS.backfill }))
+    render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
+    await screen.findAllByTestId('plugin-row')
+    expect(screen.getAllByTestId('plugin-row')[1].textContent).toContain('desligado neste projeto')
+  })
 })
+

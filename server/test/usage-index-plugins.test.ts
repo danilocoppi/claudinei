@@ -122,6 +122,19 @@ describe('indexador: usos de plugin', () => {
     expect(rows()).toContainEqual({ plugin: 'superpowers', origin: 'model', uses: 3, last: '2026-12-01T11:00:00.000Z' })
   })
 
+  it('arquivo indexado que sumiu do disco não trava o backfill', async () => {
+    const f = write(join(claudeDir, 'p-a', 's1.jsonl'), LINES)
+    write(join(claudeDir, 'p-a', 's2.jsonl'), [assistant('m7', [], { input: 4 })])
+    await indexer().runPass()
+    db.prepare('UPDATE usage_index_files SET plugin_v = 0').run()
+    rmSync(f)
+    const ix = indexer()
+    await ix.runPass()
+    expect(ix.status().pluginBackfill).toEqual({ done: 2, total: 2 })
+    // os tokens do arquivo sumido continuam na página Uso
+    expect(tokens()).toBe(10 + 10 + 4)
+  })
+
   it('arquivo reescrito apaga os usos de plugin que vieram dele', async () => {
     const f = write(join(claudeDir, 'p-a', 's1.jsonl'), LINES)
     await indexer().runPass()

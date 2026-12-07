@@ -57,7 +57,7 @@ describe('askAgent', () => {
     ])
     expect(r.tokens).toBe(1200)
     const { args, cwd } = JSON.parse(readFileSync(join(dir, 'args.json'), 'utf8'))
-    for (const a of ['-p', '--model', 'haiku', '--effort', 'low', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--safe-mode', '--disable-slash-commands']) {
+    for (const a of ['-p', '--model', 'haiku', '--effort', 'low', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--safe-mode', '--disable-slash-commands', '--no-session-persistence']) {
       expect(args).toContain(a)
     }
     expect(cwd.startsWith(tmpdir())).toBe(true)

@@ -2,10 +2,14 @@ import { constants as bufferConstants } from 'node:buffer'
 import { promises as fsp, type Dirent } from 'node:fs'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { createCodexParser, readClaudeLine, type CodexParser } from './readers.js'
-import type { FileState, UsageEngine, UsageIndexStore, UsageRow } from './store.js'
+import { createCodexParser, readClaudeLine, readClaudePluginUses, type CodexParser, type PluginUse } from './readers.js'
+import { PLUGIN_INDEX_VERSION, type FileState, type UsageEngine, type UsageIndexStore, type UsageRow } from './store.js'
 
-export interface IndexStatus { running: boolean; filesDone: number; filesTotal: number; lastPassAt: string | null }
+export interface IndexStatus {
+  running: boolean; filesDone: number; filesTotal: number; lastPassAt: string | null
+  /** Arquivos do Claude com a leitura de usos de plugin completa (o backfill), sobre o total indexado. */
+  pluginBackfill: { done: number; total: number }
+}
 
 export interface UsageIndexerDeps {
   store: UsageIndexStore
@@ -30,6 +34,8 @@ const NEWLINE = 10
 // Os mesmos filtros baratos dos leitores, aplicados nos bytes: uma linha que não
 // os contém nem chega a virar string (as linhas de ferramenta podem ter megabytes).
 const CLAUDE_MARK = Buffer.from('"type":"assistant"')
+// Mensagem da pessoa com comando digitado (`/<plugin>:<comando>`), para os usos de plugin.
+const COMMAND_MARK = Buffer.from('<command-name>')
 const CODEX_MARKS = [Buffer.from('"turn_context"'), Buffer.from('"token_count"')]
 
 interface Target { path: string; engine: UsageEngine }
@@ -73,7 +79,7 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
   const yieldNow = deps.yieldNow ?? (() => new Promise<void>((r) => setImmediate(r)))
   const log = deps.log ?? ((msg: string) => console.log(msg))
 
-  const st: IndexStatus = { running: false, filesDone: 0, filesTotal: 0, lastPassAt: null }
+  const st: Omit<IndexStatus, 'pluginBackfill'> = { running: false, filesDone: 0, filesTotal: 0, lastPassAt: null }
   let current: Promise<void> | null = null
   let currentPass: Pass | null = null
   let timer: NodeJS.Timeout | null = null
@@ -151,7 +157,9 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
     const size = info.size
     const mtimeMs = Math.floor(info.mtimeMs)
     let saved = inStore(() => store.file(t.path))
-    if (saved && saved.size === size && saved.mtimeMs === mtimeMs) return false
+    // Os usos de plugin já foram lidos de tudo antes do offset? (arquivo novo: sim, do zero)
+    const pluginsCurrent = t.engine !== 'claude' || !saved || (saved.pluginV ?? 0) >= PLUGIN_INDEX_VERSION
+    if (saved && pluginsCurrent && saved.size === size && saved.mtimeMs === mtimeMs) return false
     // Arquivo reescrito: o que veio dele só é apagado logo antes do primeiro commit, depois
     // de abrir e ler o arquivo novo. Se ele sumir ou não abrir, os números antigos ficam.
     let resetPending = false
@@ -161,22 +169,30 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
     }
     const codex: CodexParser | null = t.engine === 'codex' ? createCodexParser(saved?.parser ?? null) : null
     let offset = saved?.offset ?? 0 // byte logo depois da última linha completa consumida
+    // Backfill dos usos de plugin: relê do começo; os tokens já contados caem no dedupe por chave.
+    const backfill = !!saved && !pluginsCurrent
+    if (backfill) offset = 0
+    const keptPluginV = backfill ? saved?.pluginV ?? 0 : PLUGIN_INDEX_VERSION
     let hits: Hit[] = []
+    let uses: PluginUse[] = []
     let touched = false // já contado em `updated` nesta passada
     const commit = (final: boolean): void => {
       // Uma fatia intermediária grava `size` = offset: se a passada parar aqui, o arquivo
       // não parece inalterado na próxima e a leitura continua do offset.
       const state: FileState = {
         path: t.path, engine: t.engine, size: final ? size : offset, mtimeMs, offset, parser: codex ? codex.state() : null,
+        pluginV: final ? PLUGIN_INDEX_VERSION : keptPluginV,
       }
       const batch = hits
+      const pluginBatch = uses
       hits = []
+      uses = []
       if (!touched) updated++
       touched = true
       inStore(() => {
         if (resetPending) store.resetFile(t.path)
         resetPending = false
-        store.commitSlice(state, batch)
+        store.commitSlice(state, batch, pluginBatch)
       })
     }
     const handle = (line: Buffer): void => {
@@ -190,13 +206,18 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
         const row = codex.feed(line.toString('utf8'))
         if (row) hits.push({ row })
       } else {
-        if (!line.includes(CLAUDE_MARK)) return
-        const hit = readClaudeLine(line.toString('utf8'))
-        if (hit) hits.push(hit)
+        const isAssistant = line.includes(CLAUDE_MARK)
+        if (!isAssistant && !line.includes(COMMAND_MARK)) return
+        const text = line.toString('utf8')
+        if (isAssistant) {
+          const hit = readClaudeLine(text)
+          if (hit) hits.push(hit)
+        }
+        for (const u of readClaudePluginUses(text)) uses.push(u)
       }
     }
 
-    if (offset < size || resetPending) {
+    if (offset < size || resetPending || backfill) {
       const fh = await fsp.open(t.path, 'r')
       try {
         let pos = offset
@@ -308,7 +329,9 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
       await current.catch(() => {})
     },
     status(): IndexStatus {
-      return { ...st }
+      let pluginBackfill = { done: 0, total: 0 }
+      try { pluginBackfill = store.pluginBackfill() } catch { /* banco indisponível: o status não quebra */ }
+      return { ...st, pluginBackfill }
     },
   }
 }

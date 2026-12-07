@@ -145,3 +145,65 @@ export function createCodexParser(saved?: string | null): CodexParser {
     },
   }
 }
+
+/** Um uso de plugin lido do histórico: só o nome do plugin, a origem, a pasta e a hora. */
+export interface PluginUse {
+  /** Chave de deduplicação: `tool:<id do tool_use>` ou `cmd:<uuid da linha>:<plugin>`. */
+  key: string
+  day: string // UTC, 'YYYY-MM-DD'
+  at: string // ISO
+  cwd: string
+  /** Sessão do Claude (`sessionId`); os subagentes levam a da sessão-mãe. */
+  session: string
+  plugin: string // nome do plugin, sem @marketplace
+  origin: 'user' | 'model'
+}
+
+const PLUGIN_NAME = /^[A-Za-z0-9][\w.-]*$/
+const MCP_PLUGIN = /^mcp__plugin_(.+?)_[^_]+__/
+const COMMAND_NAME = /<command-name>\/([^<\s]+)<\/command-name>/g
+
+/** `plugin:coisa` → `plugin`; sem `:` (skill ou agente embutido) → null. */
+function pluginOf(qualified: unknown): string | null {
+  if (typeof qualified !== 'string') return null
+  const i = qualified.indexOf(':')
+  if (i <= 0) return null
+  const name = qualified.slice(0, i)
+  return PLUGIN_NAME.test(name) ? name : null
+}
+
+/**
+ * Usos de plugin numa linha do histórico do Claude: skills (`Skill`), agentes (`Agent`/`Task`
+ * com `subagent_type` `plugin:agente`) e ferramentas MCP de plugin (`mcp__plugin_<plugin>_…`),
+ * chamados pelo modelo; e comandos `/<plugin>:<comando>` digitados pela pessoa.
+ */
+export function readClaudePluginUses(line: string): PluginUse[] {
+  const isAssistant = line.includes('"type":"assistant"')
+  if (!isAssistant && !line.includes('<command-name>')) return []
+  const o = parse(line)
+  if (!isObject(o)) return []
+  const at = typeof o.timestamp === 'string' && Number.isFinite(Date.parse(o.timestamp)) ? new Date(Date.parse(o.timestamp)).toISOString() : null
+  if (!at) return []
+  const base = { day: at.slice(0, 10), at, cwd: typeof o.cwd === 'string' ? o.cwd : '', session: typeof o.sessionId === 'string' ? o.sessionId : '' }
+  const out: PluginUse[] = []
+  const content = isObject(o.message) ? o.message.content : undefined
+  if (o.type === 'assistant' && Array.isArray(content)) {
+    for (const b of content) {
+      if (!isObject(b) || b.type !== 'tool_use' || typeof b.id !== 'string' || !b.id) continue
+      const input = isObject(b.input) ? b.input : {}
+      let plugin: string | null = null
+      if (b.name === 'Skill') plugin = pluginOf(input.skill)
+      else if (b.name === 'Agent' || b.name === 'Task') plugin = pluginOf(input.subagent_type)
+      else if (typeof b.name === 'string') plugin = MCP_PLUGIN.exec(b.name)?.[1] ?? null
+      if (plugin) out.push({ key: `tool:${b.id}`, ...base, plugin, origin: 'model' })
+    }
+  } else if (o.type === 'user' && typeof o.uuid === 'string') {
+    const text = typeof content === 'string' ? content
+      : Array.isArray(content) ? content.map((b) => (isObject(b) && typeof b.text === 'string' ? b.text : '')).join('\n') : ''
+    for (const m of text.matchAll(COMMAND_NAME)) {
+      const plugin = pluginOf(m[1])
+      if (plugin) out.push({ key: `cmd:${o.uuid}:${plugin}`, ...base, plugin, origin: 'user' })
+    }
+  }
+  return out
+}

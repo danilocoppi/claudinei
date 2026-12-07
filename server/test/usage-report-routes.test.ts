@@ -27,7 +27,7 @@ const cookieOf = (res: any): Record<string, string> => {
 }
 
 const statusFalso = (s: Partial<IndexStatus> = {}) => ({
-  status: (): IndexStatus => ({ running: true, filesDone: 3, filesTotal: 7, lastPassAt: null, ...s }),
+  status: (): IndexStatus => ({ running: true, filesDone: 3, filesTotal: 7, lastPassAt: null, pluginBackfill: { done: 0, total: 0 }, ...s }),
 })
 
 async function montar(usageIndexer?: { status(): IndexStatus }) {
@@ -64,7 +64,7 @@ describe('GET /api/usage/report', () => {
     const res = await app.inject({ method: 'GET', url: '/api/usage/report?period=7d&tz=180', cookies: adminCookie })
     expect(res.statusCode).toBe(200)
     const body = res.json()
-    expect(body.index).toEqual({ running: true, filesDone: 3, filesTotal: 7, lastPassAt: null })
+    expect(body.index).toEqual({ running: true, filesDone: 3, filesTotal: 7, lastPassAt: null, pluginBackfill: { done: 0, total: 0 } })
     expect(body.period).toBe('7d')
     expect(body.terminals.map((t: any) => t.names)).toEqual([['Alfa']])
     expect(body.models.map((m: any) => m.model)).toEqual(['claude-opus-5-5'])
@@ -78,7 +78,7 @@ describe('GET /api/usage/report', () => {
     const app = await montar()
     const res = await app.inject({ method: 'GET', url: '/api/usage/report?period=24h', cookies: adminCookie })
     expect(res.statusCode).toBe(200)
-    expect(res.json().index).toEqual({ running: false, filesDone: 0, filesTotal: 0, lastPassAt: null })
+    expect(res.json().index).toEqual({ running: false, filesDone: 0, filesTotal: 0, lastPassAt: null, pluginBackfill: { done: 0, total: 0 } })
     expect(res.json().terminals).toEqual([])
     await app.close()
   })

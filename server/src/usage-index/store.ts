@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Db } from '../db.js'
+import type { PluginUse } from './readers.js'
 
 export type UsageEngine = 'claude' | 'codex'
 
@@ -23,7 +24,15 @@ export interface FileState {
   mtimeMs: number
   offset: number
   parser: string | null // JSON do estado do leitor do Codex (modelo/cwd/último total); null no Claude
+  /** Versão da leitura de usos de plugin já aplicada ao arquivo inteiro (0 = ainda não). */
+  pluginV?: number
 }
+
+/**
+ * Versão da leitura de usos de plugin. Um arquivo do Claude com `plugin_v` menor é relido do
+ * começo uma vez (backfill): os tokens já contados caem no dedupe por chave, os usos entram.
+ */
+export const PLUGIN_INDEX_VERSION = 1
 
 // Tabelas novas (`usage_index_*`): o formato antigo, com a chave e o caminho em texto em cada
 // linha, ocupava ~400 bytes por pedido; os nomes novos evitam colidir com uma base de teste velha.
@@ -38,12 +47,18 @@ CREATE TABLE IF NOT EXISTS usage_index_hourly (file INTEGER NOT NULL, hour TEXT 
   PRIMARY KEY (file, hour, engine, model, cwd)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_usage_index_hourly_hour ON usage_index_hourly(hour);
 CREATE TABLE IF NOT EXISTS usage_index_keys (key INTEGER PRIMARY KEY, file INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS usage_index_plugins (file INTEGER NOT NULL, day TEXT NOT NULL, cwd TEXT NOT NULL, session TEXT NOT NULL,
+  plugin TEXT NOT NULL, origin TEXT NOT NULL, uses INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL,
+  PRIMARY KEY (file, day, cwd, session, plugin, origin)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_usage_index_plugins_day ON usage_index_plugins(day);
 CREATE INDEX IF NOT EXISTS idx_usage_index_keys_file ON usage_index_keys(file);
 `
 
 /** Cria as tabelas do índice de uso, se faltarem. Barato e idempotente; o relatório chama uma vez ao registrar a rota. */
 export function ensureUsageSchema(db: Db): void {
   db.exec(SCHEMA)
+  // Coluna nova numa base antiga: os arquivos já indexados ficam com 0 e passam pelo backfill.
+  try { db.exec('ALTER TABLE usage_index_files ADD COLUMN plugin_v INTEGER NOT NULL DEFAULT 0') } catch { /* já existe */ }
 }
 
 /**
@@ -63,6 +78,7 @@ interface FileRow {
   mtime_ms: number
   offset: number
   parser: string | null
+  plugin_v: number
 }
 
 /**
@@ -73,16 +89,16 @@ interface FileRow {
 export function createUsageIndexStore(db: Db) {
   ensureUsageSchema(db)
 
-  const selectFile = db.prepare('SELECT path, engine, size, mtime_ms, offset, parser FROM usage_index_files WHERE path = ?')
+  const selectFile = db.prepare('SELECT path, engine, size, mtime_ms, offset, parser, plugin_v FROM usage_index_files WHERE path = ?')
   const selectFileId = db.prepare('SELECT id FROM usage_index_files WHERE path = ?')
   const countFiles = db.prepare('SELECT COUNT(*) AS n FROM usage_index_files')
   // ON CONFLICT ... DO UPDATE mantém o id do arquivo (INSERT OR REPLACE apagaria a linha e daria outro).
   const saveFile = db.prepare(`
-    INSERT INTO usage_index_files (path, engine, size, mtime_ms, offset, parser)
-    VALUES (@path, @engine, @size, @mtimeMs, @offset, @parser)
+    INSERT INTO usage_index_files (path, engine, size, mtime_ms, offset, parser, plugin_v)
+    VALUES (@path, @engine, @size, @mtimeMs, @offset, @parser, @pluginV)
     ON CONFLICT(path) DO UPDATE SET
       engine = excluded.engine, size = excluded.size, mtime_ms = excluded.mtime_ms,
-      offset = excluded.offset, parser = excluded.parser
+      offset = excluded.offset, parser = excluded.parser, plugin_v = excluded.plugin_v
     RETURNING id
   `)
   const markSeen = db.prepare('INSERT OR IGNORE INTO usage_index_keys (key, file) VALUES (?, ?)')
@@ -96,13 +112,27 @@ export function createUsageIndexStore(db: Db) {
       cache_write = cache_write + excluded.cache_write,
       reasoning = reasoning + excluded.reasoning
   `)
+  const addPlugin = db.prepare(`
+    INSERT INTO usage_index_plugins (file, day, cwd, session, plugin, origin, uses, last_at)
+    VALUES (@file, @day, @cwd, @session, @plugin, @origin, 1, @at)
+    ON CONFLICT(file, day, cwd, session, plugin, origin) DO UPDATE SET
+      uses = uses + 1, last_at = MAX(last_at, excluded.last_at)
+  `)
+  const deletePlugins = db.prepare('DELETE FROM usage_index_plugins WHERE file = ?')
+  const forgetKey = db.prepare('DELETE FROM usage_index_keys WHERE key = ?')
+  const countClaude = db.prepare(`SELECT COUNT(*) AS total, SUM(plugin_v >= ?) AS done FROM usage_index_files WHERE engine = 'claude'`)
   const deleteHourly = db.prepare('DELETE FROM usage_index_hourly WHERE file = ?')
   const deleteSeen = db.prepare('DELETE FROM usage_index_keys WHERE file = ?')
   const deleteFile = db.prepare('DELETE FROM usage_index_files WHERE id = ?')
 
-  const commit = db.transaction((state: FileState, hits: Array<{ key?: string; row: UsageRow }>): number => {
+  const commit = db.transaction((state: FileState, hits: Array<{ key?: string; row: UsageRow }>, uses: PluginUse[]): number => {
     // O estado vai primeiro para dar o id do arquivo; a transação desfaz tudo se uma linha falhar.
-    const { id } = saveFile.get(state) as { id: number }
+    const { id } = saveFile.get({ ...state, pluginV: state.pluginV ?? 0 }) as { id: number }
+    // Usos de plugin: a chave (com prefixo próprio) vale entre arquivos e entre releituras.
+    for (const u of uses) {
+      if (markSeen.run(usageKeyHash(`plugin:${u.key}`), id).changes !== 1) continue
+      addPlugin.run({ file: id, day: u.day, cwd: u.cwd, session: u.session, plugin: u.plugin, origin: u.origin, at: u.at })
+    }
     let counted = 0
     for (const { key, row } of hits) {
       // A chave vale entre arquivos: se outro arquivo já a contou, o hit é descartado.
@@ -128,6 +158,7 @@ export function createUsageIndexStore(db: Db) {
     const found = selectFileId.get(path) as { id: number } | undefined
     if (!found) return
     deleteHourly.run(found.id)
+    deletePlugins.run(found.id)
     deleteSeen.run(found.id)
     deleteFile.run(found.id)
   })
@@ -136,15 +167,24 @@ export function createUsageIndexStore(db: Db) {
     file(path: string): FileState | undefined {
       const r = selectFile.get(path) as FileRow | undefined
       if (!r) return undefined
-      return { path: r.path, engine: r.engine, size: r.size, mtimeMs: r.mtime_ms, offset: r.offset, parser: r.parser }
+      return { path: r.path, engine: r.engine, size: r.size, mtimeMs: r.mtime_ms, offset: r.offset, parser: r.parser, pluginV: r.plugin_v }
     },
     /**
      * Numa transação só: grava o novo estado do arquivo e, para cada hit com `key`, registra a
      * chave para esse arquivo e descarta o hit se a chave já tinha sido contada (em qualquer
      * arquivo); soma os hits que sobraram em `usage_index_hourly`. Devolve quantos foram contados.
      */
-    commitSlice(state: FileState, hits: Array<{ key?: string; row: UsageRow }>): number {
-      return commit(state, hits)
+    commitSlice(state: FileState, hits: Array<{ key?: string; row: UsageRow }>, uses: PluginUse[] = []): number {
+      return commit(state, hits, uses)
+    },
+    /** Esquece a chave de um uso de plugin (testes de backfill). */
+    forgetPluginKey(key: string): void {
+      forgetKey.run(usageKeyHash(`plugin:${key}`))
+    },
+    /** Arquivos do Claude já com a leitura de plugins completa, sobre o total. */
+    pluginBackfill(): { done: number; total: number } {
+      const r = countClaude.get(PLUGIN_INDEX_VERSION) as { total: number; done: number | null }
+      return { done: r.done ?? 0, total: r.total }
     },
     /** Arquivo reescrito: apaga as linhas e as chaves que vieram dele e o estado salvo. */
     resetFile(path: string): void {

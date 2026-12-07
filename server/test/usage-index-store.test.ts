@@ -39,7 +39,7 @@ describe('createUsageIndexStore', () => {
     const linhas = db.prepare('SELECT * FROM usage_index_hourly').all() as Array<Record<string, unknown>>
     expect(linhas).toHaveLength(1)
     expect(linhas[0]).toMatchObject({ input: 17, output: 10, cache_read: 6, cache_write: 4, reasoning: 0 })
-    expect(store.file('a.jsonl')).toEqual(state('a.jsonl', 200))
+    expect(store.file('a.jsonl')).toEqual({ ...state('a.jsonl', 200), pluginV: 0 })
     expect(store.fileCount()).toBe(1)
   })
 
@@ -100,7 +100,7 @@ describe('createUsageIndexStore', () => {
     store.commitSlice({ ...state('a.jsonl', 200), parser: '{"x":1}' }, [{ key: 'ka2', row: row({ hour: '2026-11-20T11' }) }])
     store.commitSlice(state('a.jsonl', 300), [])
     expect(fileId('a.jsonl')).toBe(id)
-    expect(store.file('a.jsonl')).toEqual(state('a.jsonl', 300))
+    expect(store.file('a.jsonl')).toEqual({ ...state('a.jsonl', 300), pluginV: 0 })
     // as linhas e as chaves das três fatias continuam presas ao mesmo id
     expect(db.prepare('SELECT DISTINCT file FROM usage_index_hourly WHERE hour = ?').all('2026-11-20T11')).toEqual([{ file: id }])
     expect((db.prepare('SELECT COUNT(*) AS n FROM usage_index_keys WHERE file = ?').get(id) as { n: number }).n).toBe(2)
@@ -130,7 +130,7 @@ describe('createUsageIndexStore', () => {
     ensureUsageSchema(db)
     const nomes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'usage_index_%' ORDER BY name").all() as { name: string }[])
       .map(r => r.name)
-    expect(nomes).toEqual(['usage_index_files', 'usage_index_hourly', 'usage_index_keys'])
+    expect(nomes).toEqual(['usage_index_files', 'usage_index_hourly', 'usage_index_keys', 'usage_index_plugins'])
     createUsageIndexStore(db)
   })
 })

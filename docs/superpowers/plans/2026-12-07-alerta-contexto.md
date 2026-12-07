@@ -135,7 +135,7 @@
 - [ ] **Step 2:** `cd web && npx vitest run src/test/context-alert-banner.test.tsx` → FAIL.
 - [ ] **Step 3: Implementar** o hook, a faixa e o refactor do `SessionControls`. A faixa:
   - só renderiza se `useEngineFor(session)?.contextManagement === true` e `status !== 'in_terminal'`;
-  - nível exibido é `bannerLevel(tokenLevel(...), dismissed)`; quando `tokenLevel` é `none`, chama `writeDismissed(localId, 'none')`;
+  - nível exibido é `bannerLevel(tokenLevel(...), dismissed)`; quando `tokenLevel` é `none` **com `contextTokens` medido (número) e os limites já carregados do servidor** (`contextAlertLoaded`), chama `writeDismissed(localId, 'none')` — contexto desconhecido não zera o visto;
   - "Dispensar" e "Compactar agora" gravam o degrau atual como dispensado (o compactar também chama `compactNow`);
   - botão desabilitado usa o `title` existente `controls.workingHint`;
   - estado local reativo ao `localStorage` (ex.: `useState` inicializado de `readDismissed`, re-lido quando `localId` muda).

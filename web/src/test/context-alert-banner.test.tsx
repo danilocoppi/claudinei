@@ -58,6 +58,23 @@ describe('ContextAlertBanner', () => {
     rerender(ui(sess({ contextTokens: 210_000 })))
     expect(banner()).not.toBeNull()
   })
+  it('contexto desconhecido (processo reiniciado, compactando) não zera o dispensado', () => {
+    const { rerender } = render(ui(sess()))
+    fireEvent.click(screen.getByTestId('ctx-alert-dismiss'))
+    rerender(ui(sess({ contextTokens: undefined })))
+    rerender(ui(sess({ contextTokens: 250_000 })))
+    expect(banner()).toBeNull()
+    expect(localStorage.getItem('claudinei.ctxAlert.s1')).toBe('warn')
+  })
+  it('antes de os limites do servidor chegarem, o padrão não zera o dispensado', () => {
+    localStorage.setItem('claudinei.ctxAlert.s1', 'warn')
+    useStore.setState({ contextAlertLoaded: false })
+    render(ui(sess({ contextTokens: 180_000 })))
+    expect(localStorage.getItem('claudinei.ctxAlert.s1')).toBe('warn')
+    useStore.getState().setContextAlert({ warn: 150_000, danger: 300_000 })
+    expect(useStore.getState().contextAlertLoaded).toBe(true)
+    expect(banner()).toBeNull()
+  })
   it('o dispensado sobrevive a uma recarga', () => {
     render(ui(sess()))
     fireEvent.click(screen.getByTestId('ctx-alert-dismiss'))

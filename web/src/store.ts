@@ -200,6 +200,8 @@ interface State {
   slashCommands: string[]
   /** Limites globais do alerta de contexto (tokens), carregados no início; padrão 200k/400k. */
   contextAlert: ContextAlertLimits
+  /** Os limites já são os do servidor (ou o GET falhou e o padrão vale): só então a faixa zera um dispensado. */
+  contextAlertLoaded: boolean
   /** Engines registradas no backend (metadados + capabilities), populado no boot ('ready'). */
   engines: EngineMeta[]
   /**
@@ -440,6 +442,7 @@ export const useStore = create<State>((set, get) => ({
   editRequest: undefined,
   slashCommands: BUILTIN_FALLBACK,
   contextAlert: { warn: 200_000, danger: 400_000 },
+  contextAlertLoaded: false,
   engines: BUILTIN_ENGINES,
   enginesLoaded: false,
   sessionEffort: {},
@@ -486,7 +489,7 @@ export const useStore = create<State>((set, get) => ({
   // chat não pode custar reabrir a sessão.
   openSchedules: () => set({ view: 'schedules' }),
 
-  setContextAlert: (limits) => set({ contextAlert: limits }),
+  setContextAlert: (limits) => set({ contextAlert: limits, contextAlertLoaded: true }),
   setSlashCommands: (cmds) => set((s) => (cmds.length ? { slashCommands: cmds } : s)),
 
   setEngines: (engines) => set({ engines, enginesLoaded: true }),

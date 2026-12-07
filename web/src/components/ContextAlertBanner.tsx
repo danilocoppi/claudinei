@@ -17,17 +17,22 @@ export function ContextAlertBanner({ session }: { session: SessionInfo }) {
   const { t } = useTranslation()
   const engine = useEngineFor(session)
   const limits = useStore((s) => s.contextAlert)
+  const limitsLoaded = useStore((s) => s.contextAlertLoaded)
   const { canCompact, compactNow } = useCompactNow(session)
   const [dismissed, setDismissed] = useState<AlertLevel>(() => readDismissed(session.localId))
   useEffect(() => setDismissed(readDismissed(session.localId)), [session.localId])
 
   const current = tokenLevel(session.contextTokens, limits)
+  // Zera o visto só com uma medição real abaixo do amarelo e com os limites do
+  // servidor: contexto desconhecido (processo reiniciado, compactando, sessão no
+  // terminal) ou o padrão antes do GET não dizem que a conversa encolheu.
+  const measured = typeof session.contextTokens === 'number'
   useEffect(() => {
-    if (current === 'none' && dismissed !== 'none') {
+    if (measured && limitsLoaded && current === 'none' && dismissed !== 'none') {
       writeDismissed(session.localId, 'none')
       setDismissed('none')
     }
-  }, [current, dismissed, session.localId])
+  }, [measured, limitsLoaded, current, dismissed, session.localId])
 
   if (engine?.contextManagement !== true || session.status === 'in_terminal') return null
   const level = bannerLevel(current, dismissed)

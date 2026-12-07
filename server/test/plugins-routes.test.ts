@@ -7,6 +7,9 @@ import { join } from 'node:path'
 import { openDb, type Db } from '../src/db.js'
 import { createProjectsService } from '../src/projects.js'
 import { registerPluginRoutes } from '../src/routes/plugins.js'
+import { fileURLToPath } from 'node:url'
+
+const FAKE = fileURLToPath(new URL('./fake-claude-plugins.mjs', import.meta.url))
 
 let dir: string, projDir: string, db: Db, app: FastifyInstance, projectId: number
 const GLOBAL = { 'design-skills@design-skills': true, 'superpowers@claude-plugins-official': true, 'off@m': false }
@@ -25,7 +28,7 @@ beforeEach(async () => {
   projectId = createProjectsService(db).create({ name: 'Proj', path: projDir }).id
   app = Fastify()
   registerPluginRoutes(app, {
-    db, claudeBin: 'claude', claudeConfigDir: cfg, now: () => new Date('2026-12-07T12:00:00Z'),
+    db, claudeBin: process.execPath, agentPrefixArgs: [FAKE], agentTimeoutMs: 2000, claudeConfigDir: cfg, now: () => new Date('2026-12-07T12:00:00Z'),
     run: async () => JSON.stringify([
       { id: 'design-skills@design-skills', enabled: true, installPath: plugRoot },
       { id: 'superpowers@claude-plugins-official', enabled: true, installPath: plugRoot },
@@ -119,5 +122,54 @@ describe('rotas da análise de plugins', () => {
       if (saved.g === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = saved.g
       if (saved.x === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = saved.x
     }
+  })
+})
+
+describe('opinião do agente', () => {
+  afterEach(() => { delete process.env.FAKE_MODE })
+
+  it('sem análise → 409 analysis_missing', async () => {
+    const r = await app.inject({ method: 'POST', url: url('/agent'), payload: { lang: 'pt-BR' } })
+    expect(r.statusCode).toBe(409)
+    expect(r.json().code).toBe('analysis_missing')
+  })
+
+  it('grava o veredito por plugin, a hora e os tokens', async () => {
+    await app.inject({ method: 'POST', url: url() })
+    const r = await app.inject({ method: 'POST', url: url('/agent'), payload: { lang: 'pt-BR' } })
+    expect(r.statusCode).toBe(200)
+    const a = r.json()
+    expect(a.agentAskedAt).toBe('2026-12-07T12:00:00.000Z')
+    expect(a.agentTokens).toBe(1200)
+    expect(a.items.map((i: any) => i.agent)).toEqual([
+      { verdict: 'disable', reason: 'motivo de design-skills@design-skills' },
+      { verdict: 'keep', reason: 'motivo de superpowers@claude-plugins-official' },
+    ])
+    expect((await app.inject({ method: 'GET', url: url() })).json().analysis.agentTokens).toBe(1200)
+  })
+
+  it('resposta ruim → 502 agent_failed e nada gravado', async () => {
+    await app.inject({ method: 'POST', url: url() })
+    process.env.FAKE_MODE = 'garbage'
+    const r = await app.inject({ method: 'POST', url: url('/agent'), payload: { lang: 'pt-BR' } })
+    expect(r.statusCode).toBe(502)
+    expect(r.json().code).toBe('agent_failed')
+    expect((await app.inject({ method: 'GET', url: url() })).json().analysis.agentAskedAt).toBeUndefined()
+  })
+
+  it('segunda chamada simultânea → 409 agent_busy', async () => {
+    await app.inject({ method: 'POST', url: url() })
+    process.env.FAKE_MODE = 'sleep'
+    const first = app.inject({ method: 'POST', url: url('/agent'), payload: { lang: 'pt-BR' } })
+    await new Promise((r) => setTimeout(r, 100))
+    const second = await app.inject({ method: 'POST', url: url('/agent'), payload: { lang: 'pt-BR' } })
+    expect(second.statusCode).toBe(409)
+    expect(second.json().code).toBe('agent_busy')
+    expect((await first).statusCode).toBe(502) // estourou o tempo-limite de 2 s do teste
+  })
+
+  it('lang inválido → 400', async () => {
+    await app.inject({ method: 'POST', url: url() })
+    expect((await app.inject({ method: 'POST', url: url('/agent'), payload: { lang: 'fr' } })).statusCode).toBe(400)
   })
 })

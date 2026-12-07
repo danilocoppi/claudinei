@@ -10,6 +10,7 @@ import { listProjectPlugins, type RunFn } from '../plugins/catalog.js'
 import { classifyPlugin, projectPluginUsage } from '../plugins/rules.js'
 import { createPluginAnalysisStore, type PluginAnalysis } from '../plugins/store.js'
 import { applyPluginOverrides, settingsLocalNotIgnored } from '../plugins/apply.js'
+import { askAgent, buildAgentPrompt, type AgentLang } from '../plugins/agent.js'
 
 export interface PluginRouteDeps {
   db: Db
@@ -19,7 +20,12 @@ export interface PluginRouteDeps {
   now?: () => Date
   /** Troca o `execFile` do `claude plugin list` (testes). */
   run?: RunFn
+  /** Args antes dos do `claude -p` (testes: o script do binário falso). */
+  agentPrefixArgs?: string[]
+  agentTimeoutMs?: number
 }
+
+const LANGS: readonly AgentLang[] = ['pt-BR', 'en', 'es']
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -87,6 +93,46 @@ export function registerPluginRoutes(app: FastifyInstance, deps: PluginRouteDeps
     } catch (e) {
       if (e instanceof UserError) return reply.code(502).send(errorBody(e))
       throw e
+    }
+  })
+
+  // Uma opinião por projeto de cada vez: cada uma é um processo `claude -p`.
+  const asking = new Set<number>()
+  app.post('/api/projects/:id/plugin-analysis/agent', async (req, reply) => {
+    const project = projectOf(req, reply)
+    if (!project) return
+    const lang = (req.body as { lang?: unknown } | undefined)?.lang
+    if (!LANGS.includes(lang as AgentLang)) return reply.code(400).send(fail('lang_invalid', 'lang deve ser pt-BR, en ou es'))
+    const analysis = store.get(project.id)
+    if (!analysis) return reply.code(409).send(fail('analysis_missing', 'rode a análise antes de pedir a opinião do agente'))
+    if (asking.has(project.id)) return reply.code(409).send(fail('agent_busy', 'já há uma opinião do agente em andamento para este terminal'))
+    asking.add(project.id)
+    try {
+      const group = project.groupId != null
+        ? (deps.db.prepare('SELECT name FROM project_groups WHERE id = ?').get(project.groupId) as { name: string } | undefined)?.name
+        : undefined
+      const prompt = buildAgentPrompt({ name: project.name, group, path: project.path }, analysis, lang as AgentLang)
+      const ids = analysis.items.filter((i) => i.rule !== 'protected').map((i) => i.plugin.id)
+      const { verdicts, tokens } = await askAgent(prompt, ids, { claudeBin: deps.claudeBin, prefixArgs: deps.agentPrefixArgs, timeoutMs: deps.agentTimeoutMs })
+      const byId = new Map(verdicts.map((v) => [v.id, v]))
+      // A análise pode ter sido refeita enquanto o agente pensava: grava sobre a mais recente.
+      const latest = store.get(project.id) ?? analysis
+      const saved: PluginAnalysis = {
+        ...latest,
+        agentAskedAt: now().toISOString(),
+        agentTokens: tokens,
+        items: latest.items.map((i) => {
+          const v = byId.get(i.plugin.id)
+          return v ? { ...i, agent: { verdict: v.verdict, reason: v.reason } } : i
+        }),
+      }
+      store.save(project.id, saved)
+      return saved
+    } catch (e) {
+      if (e instanceof UserError) return reply.code(502).send(errorBody(e))
+      throw e
+    } finally {
+      asking.delete(project.id)
     }
   })
 

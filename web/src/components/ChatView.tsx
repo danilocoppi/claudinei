@@ -21,6 +21,7 @@ import { QueuePanel } from './QueuePanel'
 import { TaskResultNotice } from './TaskResultNotice'
 import { GoalNotice } from './GoalNotice'
 import { QuestionPanel } from './QuestionPanel'
+import { ContextAlertBanner } from './ContextAlertBanner'
 import { PermissionCard } from './PermissionCard'
 import { groupActions, type ChatNode } from '../chat/grouping'
 import { nodeKey, useFirstItemIndex } from '../chat/nodes'
@@ -693,6 +694,8 @@ export function ChatView() {
       <TaskResultNotice projectId={session.projectId} engine={engine} />
       {/* Goal pausado ou no teto: o motivo, com Retomar/Encerrar (`/goal resume`/`stop`). */}
       <GoalNotice projectId={session.projectId} engine={engine} localId={session.localId} sessionStatus={session.status} />
+      {/* Conversa cara de manter: passou de um limite de contexto em tokens. */}
+      <ContextAlertBanner session={session} />
       {/* Fila do operador do terminal: logo acima do campo, à vista também no Zen. */}
       <QueuePanel projectId={session.projectId} engine={engine} />
       {session.status === 'in_terminal' ? (

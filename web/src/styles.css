@@ -623,6 +623,19 @@ button.engine-tabs__add:hover { background: var(--surface-strong); color: var(--
   color: color-mix(in srgb, var(--engine-teal) 65%, var(--text)); font-size: 13px; line-height: 1.45;
 }
 
+/* Alerta de contexto (faixa acima do campo): estática, sem transição (front sem GPU).
+   flex-wrap: no celular os botões descem de linha em vez de empurrar o campo. */
+.ctx-alert {
+  display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 8px 24px; padding: 9px 13px;
+  border-radius: var(--radius-lg); font-size: 13px; line-height: 1.45;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 9%, transparent);
+}
+.ctx-alert--danger { border-color: color-mix(in srgb, var(--err) 45%, transparent); background: color-mix(in srgb, var(--err) 8%, transparent); }
+.ctx-alert__text { flex: 1 1 16em; min-width: 0; }
+.ctx-alert__actions { display: flex; gap: 6px; flex: none; }
+@media (max-width: 768px) { .ctx-alert { margin: 6px 10px; } }
+
 /* Cursor piscante do preview de streaming token-a-token (item 20) */
 @keyframes blink {
   50% { opacity: 0; }

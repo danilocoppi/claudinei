@@ -5,6 +5,7 @@ import type { SessionInfo } from '../types'
 import { fetchAutoCompact, putAutoCompact, putPermissionTimeout, setProjectHeadsUp, setSessionOptions, setTerminalRestart, type PermissionMode } from '../api'
 import { usePermissionTimeout } from '../usePermissionTimeout'
 import { WsContext } from '../wsContext'
+import { useCompactNow } from './useCompactNow'
 import { useStore, useEngineFor, useSessionSlashCommands, progressKey } from '../store'
 import { MODE_KEY, MODE_COLOR } from '../permissionLabels'
 import { effortsForModel, modelDisplayName } from '../../../shared/engine-options'
@@ -60,7 +61,7 @@ export function SessionControls({ session }: { session: SessionInfo }) {
   // no store). Decisão dirigida pela lista de slash da sessão — SEM hardcode por engine.
   // Capacidade anunciada pela engine: o backend intercepta /compact como operação nativa.
   const supportsContext = engine?.contextManagement === true
-  const canCompact = ['idle', 'needs_attention'].includes(session.status) && (session.engine !== 'codex' || !!session.engineSessionId)
+  const { canCompact, compactNow: sendCompact } = useCompactNow(session)
   const me = useStore((st) => st.me)
   const isAdmin = !me || me.isAdmin !== false
   const [autoCompact, setAutoCompact] = useState<number | null>(null)
@@ -103,9 +104,7 @@ export function SessionControls({ session }: { session: SessionInfo }) {
       .catch((err) => setError((err as Error).message))
   }
   const compactNow = () => {
-    const text = '/compact'
-    ws?.send({ type: 'send_message', localId: session.localId, text })
-    addLocalUserText(session.localId, text)
+    sendCompact()
     setOpen(false)
   }
   const changeAutoCompact = (pct: number) => {

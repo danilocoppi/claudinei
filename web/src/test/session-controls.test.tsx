@@ -353,3 +353,56 @@ describe('licenças: aviso, rótulo e prazo', () => {
     expect(active?.textContent).toContain('Pular permissões')
   })
 })
+
+describe('limites do alerta de contexto no ⚙', () => {
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
+  const calls: Array<[string, RequestInit | undefined]> = []
+  let putReply: () => Response
+  beforeEach(() => {
+    calls.length = 0
+    putReply = () => json({ warn: 150000, danger: 400000 })
+    useStore.getState().setContextAlert({ warn: 200000, danger: 400000 })
+    vi.mocked(globalThis.fetch).mockImplementation((async (u: string, init?: RequestInit) => {
+      calls.push([String(u), init])
+      if (String(u).includes('/api/context-alert') && init?.method === 'PUT') return putReply()
+      return json({ pct: 0, minutes: 15 })
+    }) as never)
+  })
+  afterEach(() => useStore.getState().setContextAlert({ warn: 200000, danger: 400000 }))
+
+  it('admin vê os dois selects com os valores do store', () => {
+    render(<SessionControls session={sess()} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    expect((screen.getByTestId('ctx-warn-select') as HTMLSelectElement).value).toBe('200000')
+    expect((screen.getByTestId('ctx-danger-select') as HTMLSelectElement).value).toBe('400000')
+  })
+
+  it('trocar o amarelo faz PUT e o store fica com a resposta', async () => {
+    render(<SessionControls session={sess()} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    fireEvent.change(screen.getByTestId('ctx-warn-select'), { target: { value: '150000' } })
+    await vi.waitFor(() => {
+      const put = calls.find(([u, i]) => u.includes('/api/context-alert') && i?.method === 'PUT')
+      expect(JSON.parse(String(put![1]!.body))).toEqual({ warn: 150000, danger: 400000 })
+      expect(useStore.getState().contextAlert).toEqual({ warn: 150000, danger: 400000 })
+    })
+  })
+
+  it('PUT recusado mostra o erro e volta ao valor anterior', async () => {
+    putReply = () => json({ error: 'danger deve ser maior que warn', code: 'context_alert_invalid' }, 400)
+    render(<SessionControls session={sess()} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    fireEvent.change(screen.getByTestId('ctx-danger-select'), { target: { value: '200000' } })
+    await screen.findByText(/danger deve ser maior que warn/)
+    expect(useStore.getState().contextAlert).toEqual({ warn: 200000, danger: 400000 })
+  })
+
+  it('não admin não vê os limites', () => {
+    useStore.setState({ me: { isAdmin: false } as never })
+    render(<SessionControls session={sess()} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    expect(screen.queryByTestId('ctx-warn-select')).toBeNull()
+    expect(screen.queryByTestId('ctx-danger-select')).toBeNull()
+    useStore.setState({ me: null as never })
+  })
+})

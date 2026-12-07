@@ -359,6 +359,7 @@ export const en = {
     autoResume: 'Resume interrupted work', autoResumeHint: 'If the service restarts in the middle of a turn, the agent continues on its own where it left off (up to 3 times in a row). When off, a notice with a Continue button appears.',
     autoResumeLimit: 'Continue on its own when the limit reopens', autoResumeLimitHint: 'When Claude hits its usage limit, the turn continues on its own 1 minute after the window reopens (one attempt per window). When off, a notice with the options appears.',
     autoCompact: 'Auto-compact at', autoCompactOff: 'off', autoCompactHint: 'after each turn, compacts Claude and Codex sessions above this percentage (global). Off preserves each agent’s native auto-compaction.',
+    ctxWarn: 'Warn context at', ctxDanger: 'Strong alert at', ctxAlertHint: 'warns (without compacting) when the conversation context passes these tokens (global)',
     permTimeout: 'Permission timeout (min)', permTimeoutSave: 'Save', permTimeoutHint: 'Minutes (1 to 120) to answer a permission request; after that it is denied automatically (global).',
   },
   slash: {

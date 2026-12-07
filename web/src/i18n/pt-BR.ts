@@ -362,6 +362,7 @@ export const ptBR: typeof en = {
     autoResume: 'Retomar trabalho interrompido', autoResumeHint: 'Se o serviço reiniciar no meio de um turno, o agente continua sozinho de onde parou (até 3 vezes seguidas). Desligado, aparece um aviso com o botão Continuar.',
     autoResumeLimit: 'Continuar sozinho quando o limite reabrir', autoResumeLimitHint: 'Quando o Claude bate no limite de uso, o turno continua sozinho 1 minuto depois que a janela reabre (uma tentativa por janela). Desligado, aparece um aviso com as opções.',
     autoCompact: 'Auto-compactar em', autoCompactOff: 'desligado', autoCompactHint: 'ao fim do turno, compacta sessões Claude e Codex acima deste percentual (global). Desligado mantém a compactação nativa de cada agente.',
+    ctxWarn: 'Avisar contexto em', ctxDanger: 'Alerta forte em', ctxAlertHint: 'avisa (sem compactar) quando o contexto da conversa passa destes tokens (global)',
     permTimeout: 'Prazo das licenças (min)', permTimeoutSave: 'Salvar', permTimeoutHint: 'Prazo em minutos (1 a 120) para responder a um pedido de licença; depois disso o agente é negado sozinho (global).',
   },
   slash: {

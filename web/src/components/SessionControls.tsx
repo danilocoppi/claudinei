@@ -1,8 +1,9 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import type { SessionInfo } from '../types'
-import { fetchAutoCompact, putAutoCompact, putPermissionTimeout, setProjectHeadsUp, setSessionOptions, setTerminalRestart, type PermissionMode } from '../api'
+import type { ContextAlertLimits, SessionInfo } from '../types'
+import { fmtK } from './ContextMeter'
+import { fetchAutoCompact, putAutoCompact, putContextAlert, putPermissionTimeout, setProjectHeadsUp, setSessionOptions, setTerminalRestart, type PermissionMode } from '../api'
 import { usePermissionTimeout } from '../usePermissionTimeout'
 import { WsContext } from '../wsContext'
 import { useCompactNow } from './useCompactNow'
@@ -107,6 +108,16 @@ export function SessionControls({ session }: { session: SessionInfo }) {
     sendCompact()
     setOpen(false)
   }
+  // Limites do alerta de contexto (globais): otimista no store, volta ao anterior se o PUT falhar.
+  const ctxAlert = useStore((st) => st.contextAlert)
+  const changeCtxAlert = (next: ContextAlertLimits) => {
+    const prev = useStore.getState().contextAlert
+    setError(null)
+    useStore.getState().setContextAlert(next)
+    void putContextAlert(next)
+      .then((saved) => useStore.getState().setContextAlert(saved))
+      .catch((err: Error) => { useStore.getState().setContextAlert(prev); setError(err.message) })
+  }
   const changeAutoCompact = (pct: number) => {
     setAutoCompact(pct) // otimista; o PUT devolve o saneado
     void putAutoCompact(pct).then((r) => setAutoCompact(r.pct)).catch((err) => setError((err as Error).message))
@@ -201,6 +212,24 @@ export function SessionControls({ session }: { session: SessionInfo }) {
                       {[60, 70, 80, 90].map((p) => <option key={p} value={p}>{p}%</option>)}
                     </select>
                   </div>
+                )}
+                {isAdmin && (
+                  <>
+                    <div className="sess-pop__item sess-pop__item--row" title={t('controls.ctxAlertHint')}>
+                      <span style={{ flex: 1 }}>{t('controls.ctxWarn')}</span>
+                      <select className="sess-pop__select" data-testid="ctx-warn-select" value={ctxAlert.warn}
+                              onChange={(e) => changeCtxAlert({ ...ctxAlert, warn: Number(e.target.value) })}>
+                        {[0, 100_000, 150_000, 200_000, 300_000].map((n) => <option key={n} value={n}>{n ? fmtK(n) : t('controls.autoCompactOff')}</option>)}
+                      </select>
+                    </div>
+                    <div className="sess-pop__item sess-pop__item--row" title={t('controls.ctxAlertHint')}>
+                      <span style={{ flex: 1 }}>{t('controls.ctxDanger')}</span>
+                      <select className="sess-pop__select" data-testid="ctx-danger-select" value={ctxAlert.danger}
+                              onChange={(e) => changeCtxAlert({ ...ctxAlert, danger: Number(e.target.value) })}>
+                        {[0, 200_000, 300_000, 400_000, 600_000].map((n) => <option key={n} value={n}>{n ? fmtK(n) : t('controls.autoCompactOff')}</option>)}
+                      </select>
+                    </div>
+                  </>
                 )}
               </>
             )}

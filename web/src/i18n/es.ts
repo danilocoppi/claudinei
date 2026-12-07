@@ -361,6 +361,7 @@ export const es: typeof en = {
     autoResume: 'Retomar trabajo interrumpido', autoResumeHint: 'Si el servicio se reinicia en medio de un turno, el agente continúa solo donde lo dejó (hasta 3 veces seguidas). Apagado, aparece un aviso con el botón Continuar.',
     autoResumeLimit: 'Continuar solo cuando el límite se reabra', autoResumeLimitHint: 'Cuando Claude alcanza el límite de uso, el turno continúa solo 1 minuto después de que la ventana se reabre (un intento por ventana). Apagado, aparece un aviso con las opciones.',
     autoCompact: 'Auto-compactar al', autoCompactOff: 'apagado', autoCompactHint: 'al terminar el turno, compacta sesiones Claude y Codex por encima de este porcentaje (global). Apagado conserva la compactación nativa de cada agente.',
+    ctxWarn: 'Avisar contexto en', ctxDanger: 'Alerta fuerte en', ctxAlertHint: 'avisa (sin compactar) cuando el contexto de la conversación pasa estos tokens (global)',
     permTimeout: 'Plazo de los permisos (min)', permTimeoutSave: 'Guardar', permTimeoutHint: 'Minutos (1 a 120) para responder a una solicitud de permiso; después se deniega solo (global).',
   },
   slash: {

@@ -1,4 +1,4 @@
-import type { ContextAlertLimits, EngineMeta, HistoryPage, OperatorQueue, QueueVia, SearchSlice, PermissionMode, Progress, Project, SessionInfo, TerminalState, TriageItem } from './types'
+import type { ContextAlertLimits, EngineMeta, PluginAnalysis, HistoryPage, OperatorQueue, QueueVia, SearchSlice, PermissionMode, Progress, Project, SessionInfo, TerminalState, TriageItem } from './types'
 import type { IconBody } from './icons'
 import type { AccessHours, AccessStatus } from '../../shared/access-hours'
 import { localizeServerError } from './serverErrors'
@@ -105,6 +105,15 @@ export const startSession = (
     method: 'POST',
     ...(opts ? { body: JSON.stringify(opts) } : {}),
   })
+/** Análise de plugins do terminal (item do ⋯). */
+export const fetchPluginAnalysis = (projectId: number) =>
+  req<{ analysis: PluginAnalysis | null; backfill: { done: number; total: number } }>(`/api/projects/${projectId}/plugin-analysis`)
+export const runPluginAnalysis = (projectId: number) =>
+  req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis`, { method: 'POST' })
+export const askPluginAgent = (projectId: number, lang: string) =>
+  req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis/agent`, { method: 'POST', body: JSON.stringify({ lang }) })
+export const applyPluginAnalysis = (projectId: number, disabled: string[]) =>
+  req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis/apply`, { method: 'POST', body: JSON.stringify({ disabled }) })
 /** Limites globais do alerta de contexto (tokens; 0 desliga). PUT é admin-only. */
 export const fetchContextAlert = () => req<ContextAlertLimits>('/api/context-alert')
 export const putContextAlert = (l: ContextAlertLimits) =>

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
   createGroup, createSector, deleteAction, fetchActions, fetchGroups,
-  fetchLocalApps, fetchProjects, fetchSectors, openLocalApp, setProjectGroup,
+  fetchLocalApps, fetchPluginAnalysis, fetchProjects, fetchSectors, openLocalApp, setProjectGroup,
   setProjectSector, type Action, type LocalApp,
 } from '../api'
 import { useStore } from '../store'
@@ -13,6 +13,8 @@ import { NewProjectModal } from './NewProjectModal'
 import { ActionEditor } from './ActionEditor'
 import { DeleteProjectDialog } from './DeleteProjectDialog'
 import { PagesListDialog } from './PagesListDialog'
+import { PluginAnalysisDialog, shortDate } from './PluginAnalysisDialog'
+import { listedOf } from '../terminalEngines'
 import { usePagesStore } from '../pages/pagesStore'
 import type { Project } from '../types'
 import { ViewportPopover } from './ViewportPopover'
@@ -56,8 +58,8 @@ export function TerminalMenu({ project, localId, x, y, onDone }: {
   y: number
   onDone: () => void
 }) {
-  const { t } = useTranslation()
-  const [phase, setPhase] = useState<'menu' | 'edit' | 'delete' | 'action' | 'pages'>('menu')
+  const { t, i18n } = useTranslation()
+  const [phase, setPhase] = useState<'menu' | 'edit' | 'delete' | 'action' | 'pages' | 'plugins'>('menu')
   // Todas as páginas da conversa, inclusive as que já têm lugar nela.
   const pageCount = usePagesStore((s) => (localId ? s.byLocal[localId]?.length ?? 0 : 0))
   const [newGroupName, setNewGroupName] = useState('')
@@ -87,6 +89,17 @@ export function TerminalMenu({ project, localId, x, y, onDone }: {
   // Quem decide o que dá para abrir é o SERVIDOR: ele sabe se a requisição é local
   // E se o binário existe. Item morto seria pior que item nenhum.
   useEffect(() => { void fetchLocalApps().then(setLocalApps).catch(() => setLocalApps({})) }, [])
+
+  // Análise de plugins: só terminais com Claude (plugins são do Claude Code). O item mostra
+  // quando foi a última análise deste projeto; `undefined` = ainda carregando.
+  const hasClaude = listedOf(project).includes('claude')
+  const [pluginsAt, setPluginsAt] = useState<string | null | undefined>(undefined)
+  useEffect(() => {
+    if (!hasClaude) return
+    void fetchPluginAnalysis(project.id)
+      .then((r) => setPluginsAt(r.analysis?.analyzedAt ?? null))
+      .catch(() => setPluginsAt(null))
+  }, [project.id, hasClaude])
 
   // Ações aparecem também remoto (decisão 2026-09): elas rodam no SERVIDOR por
   // definição — "disparar o deploy do celular" é o caso de uso — e a régua de
@@ -145,6 +158,7 @@ export function TerminalMenu({ project, localId, x, y, onDone }: {
   if (phase === 'edit') return <NewProjectModal editProject={project} onClose={onDone} />
   if (phase === 'delete') return <DeleteProjectDialog project={project} onDeleted={onDone} onClose={onDone} />
   if (phase === 'pages' && localId) return <PagesListDialog localId={localId} onClose={onDone} />
+  if (phase === 'plugins') return <PluginAnalysisDialog project={project} onClose={onDone} />
 
   return createPortal(
     <div className="sess-pop__overlay" onClick={onDone}>
@@ -152,6 +166,17 @@ export function TerminalMenu({ project, localId, x, y, onDone }: {
         <div className="sess-pop__item" onClick={() => setPhase('edit')}>
           <EditIcon /><span>{t('sidebar.editTerminal')}</span>
         </div>
+        {hasClaude && (
+          <div className="sess-pop__item" data-testid="menu-plugins" onClick={() => setPhase('plugins')}>
+            <CodeIcon />
+            <span>
+              {t('plugins.menuItem')}
+              {pluginsAt !== undefined && (
+                <span className="sess-pop__hint"> · {pluginsAt ? t('plugins.lastAt', { date: shortDate(pluginsAt, i18n.language) }) : t('plugins.never')}</span>
+              )}
+            </span>
+          </div>
+        )}
         {localId && pageCount > 0 && (
           <div className="sess-pop__item" data-testid="menu-pages" onClick={() => setPhase('pages')}>
             <PageIcon /><span>{t('pages.listItem', { n: pageCount })}</span>

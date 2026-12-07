@@ -29,6 +29,7 @@ import { registerUploadRoutes } from './routes/uploads.js'
 import { registerTranscribeRoutes } from './routes/transcribe.js'
 import { registerUsageRoutes } from './routes/usage.js'
 import { registerUsageReportRoutes } from './routes/usage-report.js'
+import { registerPluginRoutes } from './routes/plugins.js'
 import { registerScheduleRoutes } from './routes/schedules.js'
 import { registerPrefsRoutes } from './routes/prefs.js'
 import { registerTriageRoutes } from './routes/triage.js'
@@ -475,6 +476,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.usage) await registerUsageRoutes(app, { usage: deps.usage, extraUsage: deps.extraUsage, engineUsage: deps.engineUsage })
   // Fora do `if (deps.usage)`: o relatório lê só o banco, que todo app tem.
   registerUsageReportRoutes(app, { db: deps.db, usageIndexer: deps.usageIndexer })
+  registerPluginRoutes(app, { db: deps.db, claudeBin: deps.config.claudeBin, claudeConfigDir: deps.config.claudeConfigDir })
   if (deps.terminalManager) registerTerminalRoutes(app, { manager: deps.manager, terminalManager: deps.terminalManager })
   if (deps.wsHub) deps.wsHub.register(app, { manager: deps.manager, db: deps.db })
   // Os servidores locais de cada terminal (16): só /proc, valem com ou sem o navegador.

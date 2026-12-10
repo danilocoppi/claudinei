@@ -180,6 +180,11 @@ export function openDb(path: string): Db {
   try { db.exec(`ALTER TABLE projects ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0`) } catch { /* já existe */ }
   // Avisos do plugin "You should know" do Claude neste terminal (ligados por padrão).
   try { db.exec(`ALTER TABLE projects ADD COLUMN heads_up INTEGER NOT NULL DEFAULT 1`) } catch { /* já existe */ }
+  // Perfil (Claude) do terminal: modelo e effort padrão das conversas novas e o
+  // modelo dos subagentes (CLAUDE_CODE_SUBAGENT_MODEL). Nulo = herdar / padrão do Claude Code.
+  try { db.exec(`ALTER TABLE projects ADD COLUMN claude_model TEXT`) } catch { /* já existe */ }
+  try { db.exec(`ALTER TABLE projects ADD COLUMN claude_effort TEXT`) } catch { /* já existe */ }
+  try { db.exec(`ALTER TABLE projects ADD COLUMN subagent_model TEXT`) } catch { /* já existe */ }
   db.exec(`UPDATE projects SET sort_order = id WHERE sort_order IS NULL`)
   // Nomenclatura em inglês (Hermes): colunas antigas em PT renomeadas para EN,
   // e valores antigos de status migrados. Idempotente — instalação nova já

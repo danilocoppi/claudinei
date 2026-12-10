@@ -17,6 +17,7 @@ import { UserError, errorBody, fail } from '../user-error.js'
 import { getEngine, hasEngine } from '../engine/index.js'
 import { binAvailableCached } from '../engine/available.js'
 import { defaultEngines, validateEnginesInput } from '../terminal-engines.js'
+import { parseProfilePatch } from '../project-profile.js'
 import type { TriageStore } from '../triage/store.js'
 import { SERVICE_TRIAGE_ERROR, triageMessage, triageUserId } from './triage.js'
 
@@ -231,6 +232,21 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
     const engines = validateEnginesInput((req.body as { engines?: unknown } | undefined)?.engines, hasEngine)
     if (!engines) return reply.code(400).send(enginesRequired())
     const project = svc.setEngines(id, engines)
+    return project ?? reply.code(404).send(fail('project_not_found', 'projeto não existe'))
+  })
+
+  /**
+   * Perfil (Claude) do terminal: modelo e effort padrão das conversas novas e modelo dos
+   * subagentes. Mesmo acesso dos motores. Vale para as conversas abertas depois; as abertas
+   * agora não mudam.
+   */
+  app.patch('/api/projects/:id/profile', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id)
+    if (!Number.isSafeInteger(id) || id <= 0) return reply.code(400).send({ error: 'id inválido' })
+    if (!requireProjectAccess(req, reply, id)) return
+    const patch = parseProfilePatch(req.body ?? {})
+    if (!patch) return reply.code(400).send(fail('profile_invalid', 'perfil inválido: use os modelos e efforts do Claude Code'))
+    const project = svc.setProfile(id, patch)
     return project ?? reply.code(404).send(fail('project_not_found', 'projeto não existe'))
   })
 

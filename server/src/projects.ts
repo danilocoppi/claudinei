@@ -24,7 +24,16 @@ export interface Project {
   forkedFrom: number | null
   /** Ramo: momento da última mensagem copiada do original. */
   forkedCutAt: string | null
+  /** Perfil (Claude): modelo das conversas novas que não pedem outro. null = padrão do Claude Code. */
+  claudeModel: string | null
+  /** Perfil (Claude): effort das conversas novas que não pedem outro. null = padrão do Claude Code. */
+  claudeEffort: string | null
+  /** Perfil (Claude): modelo dos subagentes (CLAUDE_CODE_SUBAGENT_MODEL). null = herdar o do chat. */
+  subagentModel: string | null
 }
+
+/** Os campos do perfil (Claude) do terminal. */
+export type ProjectProfile = Pick<Project, 'claudeModel' | 'claudeEffort' | 'subagentModel'>
 
 export type ProjectsService = ReturnType<typeof createProjectsService>
 
@@ -33,6 +42,7 @@ export function createProjectsService(db: Db) {
     id: r.id, name: r.name, path: r.path, color: r.color, icon: r.icon, favorite: !!r.favorite, headsUp: r.heads_up === undefined ? true : !!r.heads_up, groupId: r.group_id ?? null, sectorId: r.sector_id ?? null, sortOrder: r.sort_order ?? 0,
     engines: parseEngines(r.engines) ?? ['claude'],
     forkedFrom: r.forked_from ?? null, forkedCutAt: r.forked_cut_at ?? null,
+    claudeModel: r.claude_model ?? null, claudeEffort: r.claude_effort ?? null, subagentModel: r.subagent_model ?? null,
   })
 
   return {
@@ -68,6 +78,16 @@ export function createProjectsService(db: Db) {
 
     setEngines(id: number, engines: string[]): Project | undefined {
       const updated = db.prepare('UPDATE projects SET engines = ? WHERE id = ?').run(JSON.stringify(sortEngines(engines)), id)
+      return updated.changes ? this.get(id) : undefined
+    },
+
+    /** Grava só as chaves presentes do perfil (null limpa). Os valores já vêm validados pela rota. */
+    setProfile(id: number, patch: Partial<ProjectProfile>): Project | undefined {
+      const cols: Record<keyof ProjectProfile, string> = { claudeModel: 'claude_model', claudeEffort: 'claude_effort', subagentModel: 'subagent_model' }
+      const keys = (Object.keys(cols) as (keyof ProjectProfile)[]).filter((k) => patch[k] !== undefined)
+      if (keys.length === 0) return this.get(id)
+      const updated = db.prepare(`UPDATE projects SET ${keys.map((k) => `${cols[k]} = ?`).join(', ')} WHERE id = ?`)
+        .run(...keys.map((k) => patch[k] ?? null), id)
       return updated.changes ? this.get(id) : undefined
     },
 

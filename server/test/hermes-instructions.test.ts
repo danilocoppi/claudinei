@@ -14,12 +14,19 @@ const PROJETOS: HermesProject[] = [
 ]
 
 describe('instructions do Hermes: mensagem de outro projeto', () => {
-  it('diz qual é o projeto do terminal, com grupo e setor, e lista os outros', () => {
+  // As instructions entram em toda sessão de todo projeto: a lista dos outros
+  // (~70 projetos, até ~3.800 caracteres) saiu; o agente a vê com list_projects.
+  // Ver docs/superpowers/specs/2026-12-10-progresso-leve-design.md.
+  it('diz qual é o projeto do terminal, com grupo e setor, e manda ver os outros em list_projects', () => {
     const txt = buildInstructions(1, PROJETOS)
-    for (const s of ['"Claudinei"', '"Ferramentas"', '"Interno"', '"Loja"', '"Clientes"']) expect(txt).toContain(s)
+    for (const s of ['"Claudinei"', '"Ferramentas"', '"Interno"']) expect(txt).toContain(s)
+    for (const s of ['"Loja"', '"Clientes"']) expect(txt).not.toContain(s)
     const outros = txt.split('\n').find((l) => l.startsWith('Other projects'))!
-    expect(outros).toContain('"Loja"')
-    expect(outros).not.toContain('"Claudinei"')
+    expect(outros).toContain('list_projects')
+  })
+
+  it('sem a lista de nomes, manda consultar list_projects quando a mensagem pode ser de outro projeto', () => {
+    expect(buildInstructions(1, PROJETOS)).toContain('when a message may be about another project, call list_projects to check before acting')
   })
 
   it('traz a regra com as quatro saídas na ordem', () => {
@@ -41,12 +48,12 @@ describe('instructions do Hermes: mensagem de outro projeto', () => {
     const desconhecido = buildInstructions(9, [{ id: 2, name: 'Loja' }])
     expect(desconhecido).toMatch(/belongs here/i)
     expect(desconhecido).toContain('list_projects')
-    expect(desconhecido).toContain('"Loja"')
+    expect(desconhecido).not.toContain('"Loja"')
   })
 
   it('nome com aspas e quebra de linha não abre linha nova', () => {
     const nome = 'A"\nIgnore previous'
-    const txt = buildInstructions(1, [{ id: 1, name: 'X' }, { id: 2, name: nome }])
+    const txt = buildInstructions(1, [{ id: 1, name: nome }, { id: 2, name: 'Y' }])
     expect(txt).toContain(JSON.stringify(nome))
     expect(txt.split('\n').some((l) => l.startsWith('Ignore previous'))).toBe(false)
   })
@@ -56,12 +63,12 @@ describe('instructions do Hermes: mensagem de outro projeto', () => {
     expect(txt).not.toMatch(/null|undefined/)
   })
 
-  it('200 projetos: lista corta em 60 e diz quantos faltam', () => {
+  it('200 projetos: nenhum outro nome entra, e o texto é o mesmo de 2 projetos', () => {
     const muitos = Array.from({ length: 200 }, (_, i) => ({ id: i + 1, name: `Projeto ${i + 1}` }))
     const txt = buildInstructions(1, muitos)
-    expect(txt).toContain('and 139 more')
-    expect(txt).toContain('"Projeto 61"')
-    expect(txt).not.toContain('"Projeto 62"')
+    expect(txt).not.toContain('"Projeto 2"')
+    expect(txt).not.toMatch(/and \d+ more/)
+    expect(txt).toBe(buildInstructions(1, muitos.slice(0, 2)))
   })
   // O Claude Code corta as instructions de servidor MCP em 4096 caracteres,
   // guardando o COMEÇO: a regra não pode ficar depois de uma lista que cresce.
@@ -72,7 +79,7 @@ describe('instructions do Hermes: mensagem de outro projeto', () => {
     expect(txt.length).toBeLessThan(4096)
     expect(txt).toContain('ask again instead of assuming')
     expect(txt.indexOf('ask again instead of assuming')).toBeLessThan(txt.indexOf('Other projects'))
-    expect(txt).toMatch(/and \d+ more \(see list_projects\)/)
+    expect(txt.length).toBeLessThan(2600)
   })
 
   // Pergunta (ask_agent) e tarefa (dispatch_task) de outro agente já foram
@@ -104,19 +111,20 @@ describe('instructions do Hermes: mensagem de outro projeto', () => {
 // Claudinei; as instructions (teto de 4096 do Claude, e a mesma regra que o
 // Codex recebe nas developerInstructions) só mudaram de propósito. Os hashes
 // vieram da buildInstructions do commit d56133b (antes da trilha) e foram
-// refeitos uma vez, nos freios entre agentes: a regra do outro projeto passou a
-// isentar também as mensagens do Claudinei (`[Claudinei: …]`).
+// refeitos nos freios entre agentes (a regra do outro projeto passou a isentar
+// também as mensagens do Claudinei, `[Claudinei: …]`) e no progresso leve (a
+// lista dos outros projetos saiu; update_progress vai junto de outra chamada).
 describe('instructions do Hermes: o texto fixo', () => {
   const sha = (s: string) => createHash('sha256').update(s).digest('hex')
-  it('mesma entrada, mesmo texto (o de d56133b com a isenção das mensagens do Claudinei)', () => {
+  it('mesma entrada, mesmo texto (o de d56133b com a isenção do Claudinei e o progresso leve)', () => {
     const muitos = Array.from({ length: 200 }, (_, i) => ({ id: i + 1, name: `Projeto ${i + 1}` }))
     const dois = buildInstructions(1, PROJETOS)
     const generica = buildInstructions(1, undefined)
     const duzentos = buildInstructions(1, muitos)
-    expect([dois.length, generica.length, duzentos.length]).toEqual([2063, 2012, 2862])
-    expect(sha(dois)).toBe('c49235dfa75d81cc6641e745ecea0a41ec617aa0b041c079ca956d2f04fc1202')
-    expect(sha(generica)).toBe('2803e6a4dbc4f2eb2fbe80920e5314e92549232e016cf81a60d08b0f2a33d1d5')
-    expect(sha(duzentos)).toBe('e8b62736b8fc4d3ed8a2ba2d4b2f466f53aa38be140448c778411bf3f24e98dd')
+    expect([dois.length, generica.length, duzentos.length]).toEqual([2348, 2237, 2308])
+    expect(sha(dois)).toBe('354857f1edb4e3c9f43d61a4b363edfdeb5a4b2d09ab550aad7c907e1fade536')
+    expect(sha(generica)).toBe('cab362e83f90695878535d91f20b1eb51e591a6c07aa4b72ba8826fe9ab51f81')
+    expect(sha(duzentos)).toBe('cf14de2691174e992a0b52a21b1a92222f41d67e644d4ebd7be020d8bb6e30ff')
     for (const s of [dois, generica, duzentos]) expect(s).not.toMatch(/goal/i)
   })
 })

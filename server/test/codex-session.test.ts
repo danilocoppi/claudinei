@@ -228,7 +228,7 @@ describe('mensagens enviadas durante o trabalho', () => {
       s.send('__instructions__'); await waitFor(() => s.status === 'needs_attention')
       return JSON.parse(events.filter((e) => e.kind === 'result').at(-1)!.resultText!) as string | null
     }
-    it('com o Hermes: vai na conversa, com o projeto do terminal e os outros', async () => {
+    it('com o Hermes: vai na conversa, com o projeto do terminal (os outros, em list_projects)', async () => {
       const srv = http.createServer((req, res) => {
         res.setHeader('content-type', 'application/json')
         res.end(JSON.stringify(req.headers.authorization === 'Bearer TK' ? [{ id: 1, name: 'Padaria', sector: 'Vendas' }, { id: 2, name: 'Financeiro' }] : []))
@@ -239,7 +239,8 @@ describe('mensagens enviadas durante o trabalho', () => {
       const txt = await instructionsOf(s, events)
       srv.close()
       expect(txt).toContain('This terminal belongs to project "Padaria"')
-      expect(txt).toContain('"Financeiro"')
+      expect(txt).not.toContain('"Financeiro"')
+      expect(txt).toContain('list_projects')
       expect(txt).toMatch(/belongs here/i)
     })
     it('API fora do ar: vai a regra genérica, e a sessão sobe', async () => {

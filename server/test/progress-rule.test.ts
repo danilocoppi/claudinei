@@ -20,6 +20,18 @@ describe('regra obrigatória do acompanhamento', () => {
     expect(PROGRESS_RULE).toMatch(/questions/)
   })
 
+  // Cada resposta só com update_progress é um pedido a mais, que relê o contexto
+  // inteiro (5,5 mil em 171 mil chamadas numa semana, medido em 10/12/2026): a
+  // chamada vai junto da próxima ação, menos a última, quando não resta nada.
+  // Ver docs/superpowers/specs/2026-12-10-progresso-leve-design.md.
+  it('manda pôr update_progress na mesma resposta de outra chamada, nunca sozinho, exceto a final', () => {
+    expect(PROGRESS_RULE).toContain('in the same response as another tool call')
+    expect(PROGRESS_RULE).toContain('never alone in a response')
+    expect(PROGRESS_RULE).toMatch(/except the final call/)
+    expect(PROGRESS_RULE).toContain('each time a step finishes or changes status')
+    expect(PROGRESS_RULE).toContain('when you are blocked or need the operator')
+  })
+
   it('o Claude recebe a regra no prompt de sistema quando tem o Hermes', () => {
     const args = buildClaudeArgs({ hermes })
     const i = args.indexOf('--append-system-prompt')

@@ -17,14 +17,14 @@ export interface HermesProject {
   hasActiveSession?: boolean
 }
 
-/** Teto da lista de outros projetos: o resto o agente vê com list_projects. */
-const MAX_LISTED = 60
 /**
- * Orçamento do texto inteiro. O Claude Code corta as instructions de servidor
- * MCP em 4096 caracteres guardando o começo (CLI 2.1.323); por isso a regra vem
- * primeiro e a lista, que cresce com os projetos, ocupa só o que sobra.
+ * Os outros projetos não entram no texto: ele vai a toda sessão de todo projeto,
+ * e a lista (~70 projetos) chegava a ~3.800 caracteres. O agente os vê com
+ * list_projects. Ver docs/superpowers/specs/2026-12-10-progresso-leve-design.md.
+ * (O Claude Code corta as instructions de servidor MCP em 4096 caracteres
+ * guardando o começo, CLI 2.1.323: o texto fixo precisa caber nisso.)
  */
-const MAX_CHARS = 3800
+const OTHERS_LINE = 'Other projects: when a message may be about another project, call list_projects to check before acting.'
 
 const RULE = `## Messages that belong to another project
 The operator runs one terminal per project and sometimes sends a message to the wrong one.
@@ -44,9 +44,12 @@ After options 1 or 4, disregard that subject from then on: do not bring it up, a
  * operador. Como sugestão, o Claude pulava tarefas de 40-80 s (medido em sessões
  * reais); por isso o texto é de obrigação, vai nas instructions (todos os
  * motores) e, no Claude, também no prompt de sistema (--append-system-prompt).
+ * Uma resposta só com update_progress é um pedido a mais, que relê o contexto
+ * inteiro (5,5 mil em 171 mil chamadas numa semana, medido em 10/12/2026): a
+ * chamada vai junto da próxima ação, menos a final.
  */
 export const PROGRESS_RULE = `## Progress tracking (required)
-Every request that makes you change files or work through three or more steps must be tracked with update_progress (load it with ToolSearch first if it is deferred): call it before you start, listing every planned step; again each time a step finishes or changes status; when you are blocked or need the operator; and at the end, with every step done. Skip it only for questions, explanations and a single quick command. Subagents never call it.`
+Every request that makes you change files or work through three or more steps must be tracked with update_progress (load it with ToolSearch first if it is deferred): call it before you start, listing every planned step; again each time a step finishes or changes status; when you are blocked or need the operator; and at the end, with every step done. Make each call in the same response as another tool call (your next work action), never alone in a response, except the final call when nothing else is left to do: a response with only update_progress costs an extra request. Skip it only for questions, explanations and a single quick command. Subagents never call it.`
 
 /** Nome entre aspas (JSON): aspas e quebras de linha num nome não viram texto de instrução. */
 function describe(p: HermesProject): string {
@@ -56,7 +59,6 @@ function describe(p: HermesProject): string {
 
 export function buildInstructions(selfId: number, projects: HermesProject[] | undefined): string {
   const self = projects?.find((p) => p.id === selfId)
-  const others = (projects ?? []).filter((p) => p.id !== selfId)
   const head = [
     self
       ? `This terminal belongs to project ${describe(self)}.`
@@ -66,19 +68,8 @@ export function buildInstructions(selfId: number, projects: HermesProject[] | un
     '',
     PROGRESS_RULE,
   ].join('\n')
-  if (others.length === 0) return head
-  // Cabe quem couber no orçamento (e no teto de nomes); o resto vira contagem.
-  const prefix = '\n\nOther projects: '
-  const listed: string[] = []
-  for (const p of others.slice(0, MAX_LISTED)) {
-    const next = [...listed, describe(p)].join('; ')
-    const suffix = `; …and ${others.length - listed.length - 1} more (see list_projects).`
-    if (head.length + prefix.length + next.length + suffix.length > MAX_CHARS) break
-    listed.push(describe(p))
-  }
-  const rest = others.length - listed.length
-  const tail = rest > 0 ? `${listed.length ? '; ' : ''}…and ${rest} more (see list_projects).` : '.'
-  return `${head}${prefix}${listed.join('; ')}${tail}`
+  // Sem o projeto do terminal, a primeira linha já aponta list_projects.
+  return self ? `${head}\n\n${OTHERS_LINE}` : head
 }
 
 /**

@@ -102,7 +102,8 @@ describe('entry multi-modo (--hermes)', () => {
     const { result } = await initialize(`http://127.0.0.1:${port}`, '1')
     srv.close()
     expect(result?.instructions).toContain('This terminal belongs to project "Claudinei"')
-    expect(result?.instructions).toContain('"Loja"')
+    expect(result?.instructions).not.toContain('"Loja"')
+    expect(result?.instructions).toContain('list_projects')
     expect(result?.instructions).toMatch(/belongs here/i)
   }, 15000)
 
@@ -192,6 +193,8 @@ describe('entry multi-modo (--hermes)', () => {
     expect(tool.description).toContain('Required')
     expect(tool.description).toContain('Carry over')
     expect(tool.description).toContain('subagents never')
+    expect(tool.description).toContain('in the same response as another tool call')
+    expect(tool.description).toContain('never alone')
     expect(tool.description.length).toBeLessThanOrEqual(2000)
     // O Claude adia ferramentas de MCP (só o nome): esta sempre carrega, com a
     // descrição — numa sessão real, adiada, ela nunca era usada.

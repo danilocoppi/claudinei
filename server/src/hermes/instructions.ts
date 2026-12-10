@@ -24,7 +24,7 @@ export interface HermesProject {
  * (O Claude Code corta as instructions de servidor MCP em 4096 caracteres
  * guardando o começo, CLI 2.1.323: o texto fixo precisa caber nisso.)
  */
-const OTHERS_LINE = 'Other projects: see list_projects.'
+const OTHERS_LINE = 'Other projects: when a message may be about another project, call list_projects to check before acting.'
 
 const RULE = `## Messages that belong to another project
 The operator runs one terminal per project and sometimes sends a message to the wrong one.

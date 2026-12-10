@@ -25,6 +25,10 @@ describe('instructions do Hermes: mensagem de outro projeto', () => {
     expect(outros).toContain('list_projects')
   })
 
+  it('sem a lista de nomes, manda consultar list_projects quando a mensagem pode ser de outro projeto', () => {
+    expect(buildInstructions(1, PROJETOS)).toContain('when a message may be about another project, call list_projects to check before acting')
+  })
+
   it('traz a regra com as quatro saídas na ordem', () => {
     const txt = buildInstructions(1, PROJETOS)
     const pos = [/forward.*drop/i, /forward.*keep/i, /belongs here, go ahead/i, /mistake/i].map((r) => txt.search(r))
@@ -75,7 +79,7 @@ describe('instructions do Hermes: mensagem de outro projeto', () => {
     expect(txt.length).toBeLessThan(4096)
     expect(txt).toContain('ask again instead of assuming')
     expect(txt.indexOf('ask again instead of assuming')).toBeLessThan(txt.indexOf('Other projects'))
-    expect(txt.length).toBeLessThan(2500)
+    expect(txt.length).toBeLessThan(2600)
   })
 
   // Pergunta (ask_agent) e tarefa (dispatch_task) de outro agente já foram
@@ -117,10 +121,10 @@ describe('instructions do Hermes: o texto fixo', () => {
     const dois = buildInstructions(1, PROJETOS)
     const generica = buildInstructions(1, undefined)
     const duzentos = buildInstructions(1, muitos)
-    expect([dois.length, generica.length, duzentos.length]).toEqual([2279, 2237, 2239])
-    expect(sha(dois)).toBe('765834bd5462d675d5cb277e4b70d34ca51940c43089da8208363d98adfde556')
+    expect([dois.length, generica.length, duzentos.length]).toEqual([2348, 2237, 2308])
+    expect(sha(dois)).toBe('354857f1edb4e3c9f43d61a4b363edfdeb5a4b2d09ab550aad7c907e1fade536')
     expect(sha(generica)).toBe('cab362e83f90695878535d91f20b1eb51e591a6c07aa4b72ba8826fe9ab51f81')
-    expect(sha(duzentos)).toBe('86868a8dddad5120abc139fc36b30ff8c156fa9365964491cdd87fc319f66968')
+    expect(sha(duzentos)).toBe('cf14de2691174e992a0b52a21b1a92222f41d67e644d4ebd7be020d8bb6e30ff')
     for (const s of [dois, generica, duzentos]) expect(s).not.toMatch(/goal/i)
   })
 })

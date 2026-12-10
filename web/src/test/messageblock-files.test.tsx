@@ -403,3 +403,28 @@ describe('cache de resolução — negativo não é definitivo', () => {
     expect(useStore.getState().fileResolved['9:docs/spec.md'].exists).toBe(true)
   })
 })
+
+describe('cache de resolução — mensagem remontada com o pedido em voo', () => {
+  it('a resposta do pedido de uma montagem desfeita ainda vira link na montagem nova', async () => {
+    const path = 'docs/hoanglong/envio-2026-12-10/originix-nbc-manual-sending-en.pdf'
+    useStore.setState({
+      sessions: { s1: { localId: 's1', projectId: 70, status: 'idle', engineSessionId: 'c', updatedAt: 'x', engine: 'claude' } as never },
+    })
+    let answer!: (r: Response) => void
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () => new Promise<Response>((res) => { answer = res }),
+    )
+    const item = { kind: 'assistant_text' as const, text: `Para anexar: \`${path}\` (6 páginas)` }
+
+    // A lista virtual (ou a releitura do fim do turno) desmonta e remonta a
+    // mensagem antes de o servidor responder.
+    const first = render(<MessageBlock item={item} currentLocalId="s1" />)
+    first.unmount()
+    render(<MessageBlock item={item} currentLocalId="s1" />)
+
+    answer(okJson([{ path, exists: true, inScope: true, kind: 'pdf', size: 10 }]))
+    const link = await screen.findByRole('link', { name: path })
+    expect(link.classList.contains('file-link')).toBe(true)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+  })
+})

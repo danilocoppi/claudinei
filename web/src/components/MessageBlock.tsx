@@ -89,12 +89,14 @@ function useResolveFileCandidates(candidates: string[], projectId?: number): voi
     if (pending.length === 0) return
     const keys = pending.map((p) => resolvedKey(p, projectId))
     for (const k of keys) resolveInFlight.add(k)
-    let cancelled = false
+    // A resposta vai para o cache mesmo que esta montagem já tenha saído: o
+    // cache é global e chaveado por projeto + caminho. Descartá-la deixava o
+    // caminho sem link para sempre, porque a montagem nova (lista virtual,
+    // releitura do fim do turno) pula o que está em voo e não pede de novo.
     resolveFiles(pending, projectId)
-      .then((results) => { if (!cancelled) setFilesResolved(results, projectId) })
+      .then((results) => setFilesResolved(results, projectId))
       .catch(() => { /* falha de resolve: paths ficam como texto puro (degrade silencioso) */ })
       .finally(() => { for (const k of keys) resolveInFlight.delete(k) })
-    return () => { cancelled = true }
   }, [key, projectId, setFilesResolved])
 }
 

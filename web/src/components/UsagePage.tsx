@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { fetchUsageReport, type IndexStatus, type UsagePeriod, type UsageReport, type UsageTotals } from '../api'
+import { fetchUsageReport, type IndexStatus, type UsageCost, type UsagePeriod, type UsageReport, type UsageTotals } from '../api'
 import { useStore } from '../store'
 import { byPriorityThenRecency, primarySessionOf } from '../engineSession'
 
@@ -20,6 +20,16 @@ const engineColor = (id: string) => ENGINE_COLOR[id] ?? 'var(--text-dim)'
 
 const bySpent = <T extends { totals: UsageTotals }>(list: T[]): T[] =>
   [...list].sort((a, b) => b.totals.spent - a.totals.spent || b.totals.cacheRead - a.totals.cacheRead)
+
+/** Partes do custo de um terminal, na ordem da barra; cores fixas (sem animação). */
+const COST_PARTS = [
+  { id: 'main', color: 'var(--accent)' },
+  { id: 'sub', color: 'var(--engine-teal)' },
+  { id: 'cold', color: 'var(--warn)' },
+] as const satisfies ReadonlyArray<{ id: keyof Omit<UsageCost, 'total'>; color: string }>
+
+/** Inteiro de 0 a 100; 0 quando o todo é zero (nunca NaN). */
+const share = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0)
 
 const pct = (part: number, whole: number) => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0)
 
@@ -113,26 +123,34 @@ export function UsagePage() {
     return new Intl.DateTimeFormat(i18n.language, { ...opts, timeZone: 'UTC' }).format(d)
   }
 
-  const terminals = report ? bySpent(report.terminals) : []
-  const models = report ? bySpent(report.models) : []
+  // Com o custo (servidor novo), tudo se ordena e se mede em US$; sem ele, em tokens como antes.
+  const cost = report?.cost
+  const usd = (v: number) => new Intl.NumberFormat(i18n.language, { style: 'currency', currency: 'USD', maximumFractionDigits: v > 0 && v < 10 ? 2 : 0 }).format(v)
+  const termCost = (x: Terminal) => x.cost?.total ?? 0
+  const terminals = report ? (cost ? [...report.terminals].sort((a, b) => termCost(b) - termCost(a) || b.totals.spent - a.totals.spent) : bySpent(report.terminals)) : []
+  const models = report ? (cost ? [...report.models].sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.totals.spent - a.totals.spent) : bySpent(report.models)) : []
   const maxTerm = terminals[0]?.totals.spent ?? 0
+  const maxTermCost = terminals.length ? termCost(terminals[0]) : 0
   const maxModel = models[0]?.totals.spent ?? 0
   const series = report?.series ?? []
-  const maxPoint = series.reduce((m, p) => Math.max(m, p.spent), 0)
+  const pointValue = (p: UsageReport['series'][number]) => (cost ? p.cost ?? 0 : p.spent)
+  const maxPoint = series.reduce((m, p) => Math.max(m, pointValue(p)), 0)
+  const detail = report?.index?.claudeDetail
+  const detailPending = !!cost && !!detail && detail.total > 0 && detail.done < detail.total
 
-  const row = (key: string, name: string, total: number, bar: ReactNode, sub: string, onClick?: () => void) => {
+  const row = (key: string, name: string, total: number | string, bar: ReactNode, sub: string, onClick?: () => void, testId?: string) => {
     const body = (
       <>
         <span className="usage-page__row-head">
           <span className="usage-page__row-name">{name}</span>
-          <span className="usage-page__row-num">{num.format(total)}</span>
+          <span className="usage-page__row-num">{typeof total === 'number' ? num.format(total) : total}</span>
         </span>
         <span className="usage-page__bar">{bar}</span>
         {sub && <span className="usage-page__row-sub">{sub}</span>}
       </>
     )
     return (
-      <li key={key}>
+      <li key={key} data-testid={testId}>
         {onClick
           ? <button type="button" className="usage-page__row usage-page__row--link" title={t('usagePage.openTerminal')} onClick={onClick}>{body}</button>
           : <div className="usage-page__row">{body}</div>}
@@ -157,6 +175,9 @@ export function UsagePage() {
       {report?.index?.running && (
         <p className="usage-page__notice">{t('usagePage.indexing', { done: report.index.filesDone, total: report.index.filesTotal })}</p>
       )}
+      {detailPending && detail && (
+        <p className="usage-page__notice" data-testid="usage-detail-progress">{t('usagePage.detailProgress', { pct: Math.floor((detail.done / detail.total) * 100) })}</p>
+      )}
       {report && needsRetentionNotice(report, Date.now()) && (
         <p className="usage-page__notice">{t('usagePage.claudeRetention')}</p>
       )}
@@ -166,10 +187,18 @@ export function UsagePage() {
       {report && (
         <>
           <section className="usage-page__block usage-page__totals">
-            <div className="usage-page__stat usage-page__stat--main" title={t('usagePage.spentTip')}>
-              <span className="eyebrow">{t('usagePage.spent')}</span>
-              <span className="usage-page__big" data-testid="usage-total-spent">{num.format(report.totals.spent)}</span>
-            </div>
+            {cost ? (
+              <div className="usage-page__stat usage-page__stat--main" title={t('usagePage.costNote')}>
+                <span className="eyebrow">{t('usagePage.costTitle')}</span>
+                <span className="usage-page__big" data-testid="usage-total-cost">≈ {usd(cost.total)}</span>
+                <span className="usage-page__dim">{t('usagePage.costNote')}</span>
+              </div>
+            ) : (
+              <div className="usage-page__stat usage-page__stat--main" title={t('usagePage.spentTip')}>
+                <span className="eyebrow">{t('usagePage.spent')}</span>
+                <span className="usage-page__big" data-testid="usage-total-spent">{num.format(report.totals.spent)}</span>
+              </div>
+            )}
             <div className="usage-page__stat"><span className="eyebrow">{t('usagePage.input')}</span><span>{num.format(report.totals.input)}</span></div>
             <div className="usage-page__stat">
               <span className="eyebrow">{t('usagePage.output')}</span>
@@ -181,6 +210,22 @@ export function UsagePage() {
             <div className="usage-page__stat"><span className="eyebrow">{t('usagePage.cacheWrite')}</span><span>{num.format(report.totals.cacheWrite)}</span></div>
             <div className="usage-page__stat"><span className="eyebrow">{t('usagePage.cacheRead')}</span><span>{num.format(report.totals.cacheRead)}</span></div>
             <p className="usage-page__cache">{t('usagePage.cacheShare', { pct: pctFmt.format(report.cachePct) })}</p>
+            {cost && (
+              <>
+                <p className="usage-page__cache" data-testid="usage-cost-split">
+                  {t('usagePage.costSplit', { main: share(cost.main, cost.total), sub: share(cost.sub, cost.total), cold: share(cost.cold, cost.total) })}
+                </p>
+                <p className="usage-page__cache" data-testid="usage-cost-types">
+                  {t('usagePage.costTypes', {
+                    read: share(cost.byType.read, cost.total), write: share(cost.byType.write, cost.total),
+                    output: share(cost.byType.output, cost.total), input: share(cost.byType.input, cost.total),
+                  })}
+                </p>
+              </>
+            )}
+            {cost && report.unpriced && report.unpriced.tokens > 0 && (
+              <p className="usage-page__dim" data-testid="usage-unpriced">{t('usagePage.unpriced', { n: num.format(report.unpriced.tokens) })}</p>
+            )}
           </section>
 
           <div className="usage-page__grid">
@@ -191,6 +236,21 @@ export function UsagePage() {
                 : (
                   <ul className="usage-page__list">
                     {terminals.map((term) => {
+                      const tc = term.cost
+                      if (cost && tc && tc.total > 0) {
+                        return row(
+                          term.path ?? '\u0000outside',
+                          terminalName(term),
+                          usd(tc.total),
+                          COST_PARTS.map((part) => (
+                            <span key={part.id} data-testid={`usage-seg-${part.id}`} className="usage-page__seg"
+                                  style={{ width: `${pct(tc[part.id], maxTermCost)}%`, background: part.color }} />
+                          )),
+                          t('usagePage.termParts', { main: usd(tc.main), sub: usd(tc.sub), cold: usd(tc.cold) }),
+                          term.projectIds.length ? () => openTerminal(term) : undefined,
+                          'usage-term-row',
+                        )
+                      }
                       const parts = Object.entries(term.byEngine).sort(([, a], [, b]) => b.spent - a.spent)
                       return row(
                         term.path ?? '\u0000outside',
@@ -201,6 +261,7 @@ export function UsagePage() {
                         )),
                         parts.map(([id, v]) => `${engineLabel(id)} ${num.format(v.spent)}`).join(' · '),
                         term.projectIds.length ? () => openTerminal(term) : undefined,
+                        'usage-term-row',
                       )
                     })}
                   </ul>
@@ -216,7 +277,7 @@ export function UsagePage() {
                     {models.map((m) => row(
                       `${m.engine}\u0000${m.model}`,
                       m.model,
-                      m.totals.spent,
+                      cost && m.cost != null ? usd(m.cost) : m.totals.spent,
                       <span className="usage-page__seg" style={{ width: `${pct(m.totals.spent, maxModel)}%`, background: engineColor(m.engine) }} />,
                       engineLabel(m.engine),
                     ))}
@@ -230,8 +291,8 @@ export function UsagePage() {
               <h3 className="eyebrow">{t(hourly ? 'usagePage.seriesHourly' : 'usagePage.seriesDaily')}</h3>
               <div className="usage-page__series">
                 {series.map((p) => (
-                  <span key={p.bucket} className="usage-page__col" style={{ height: `${pct(p.spent, maxPoint)}%` }}
-                        title={`${bucketLabel(p.bucket, true)} · ${num.format(p.spent)}`} />
+                  <span key={p.bucket} className="usage-page__col" style={{ height: `${pct(pointValue(p), maxPoint)}%` }}
+                        title={`${bucketLabel(p.bucket, true)} · ${cost ? usd(pointValue(p)) : num.format(p.spent)}`} />
                 ))}
               </div>
               <div className="usage-page__axis">

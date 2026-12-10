@@ -465,6 +465,13 @@ export const ptBR: typeof en = {
     resets: 'reseta {{when}}', updatedAt: 'atualizado às {{time}}', idle: 'Nenhum motor usado nas últimas 24 h', pace: '{{percent}}% usado · ritmo {{ratio}}× do sustentável',
   },
   usagePage: {
+    costTitle: 'Custo estimado',
+    costNote: 'estimativa pelo preço de API; com assinatura, vale como proporção',
+    costSplit: 'Conversa principal {{main}}% · Subagentes {{sub}}% · Regravação após pausa {{cold}}%',
+    costTypes: 'Leitura de cache {{read}}% · Gravação de cache {{write}}% · Saída {{output}}% · Entrada {{input}}%',
+    unpriced: 'Sem preço (Codex e outros): {{n}} tokens',
+    detailProgress: 'Índice sendo completado ({{pct}}%): o custo é provisório.',
+    termParts: 'Conversa {{main}} · Subagentes {{sub}} · Regravação {{cold}}',
     title: 'Uso de tokens', viewDetails: 'Ver detalhes', period: 'Período',
     periods: { '24h': '24 h', '7d': '7 d', '30d': '30 d', '90d': '90 d' },
     spent: 'Gasto', spentTip: 'Entrada + saída + escrito no cache',

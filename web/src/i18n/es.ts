@@ -464,6 +464,13 @@ export const es: typeof en = {
     resets: 'reinicia {{when}}', updatedAt: 'actualizado a las {{time}}', idle: 'Ningún motor usado en las últimas 24 h', pace: '{{percent}}% usado · ritmo {{ratio}}× sostenible',
   },
   usagePage: {
+    costTitle: 'Costo estimado',
+    costNote: 'estimación a precio de API; con suscripción, léelo como proporción',
+    costSplit: 'Conversación principal {{main}}% · Subagentes {{sub}}% · Reescritura tras pausa {{cold}}%',
+    costTypes: 'Lectura de caché {{read}}% · Escritura de caché {{write}}% · Salida {{output}}% · Entrada {{input}}%',
+    unpriced: 'Sin precio (Codex y otros): {{n}} tokens',
+    detailProgress: 'Índice completándose ({{pct}}%): el costo es provisional.',
+    termParts: 'Conversación {{main}} · Subagentes {{sub}} · Reescritura {{cold}}',
     title: 'Uso de tokens', viewDetails: 'Ver detalles', period: 'Período',
     periods: { '24h': '24 h', '7d': '7 d', '30d': '30 d', '90d': '90 d' },
     spent: 'Gasto', spentTip: 'Entrada + salida + escrito en caché',

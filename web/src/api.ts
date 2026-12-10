@@ -343,10 +343,20 @@ export const fetchUsage = () =>
 export type UsagePeriod = '24h' | '7d' | '30d' | '90d'
 /** `spent` = entrada + saída + escrito no cache; no Codex o raciocínio já está dentro da saída. */
 export interface UsageTotals { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number; spent: number }
-export interface IndexStatus { running: boolean; filesDone: number; filesTotal: number; lastPassAt: string | null }
+export interface IndexStatus {
+  running: boolean; filesDone: number; filesTotal: number; lastPassAt: string | null
+  pluginBackfill?: { done: number; total: number }
+  /** Arquivos do Claude com o detalhe (principal/subagente/regravação) completo; menor que total = custo provisório. */
+  claudeDetail?: { done: number; total: number }
+}
+/** Custo equivalente em US$ pelo preço de API; `cold` = só a gravação dos pedidos regravados após pausa. */
+export interface UsageCost { total: number; main: number; sub: number; cold: number }
 export interface UsageReport {
   period: UsagePeriod
   totals: UsageTotals
+  /** Ausentes num servidor antigo: a página volta a mostrar só tokens. */
+  cost?: UsageCost & { byType: { read: number; write: number; output: number; input: number } }
+  unpriced?: { tokens: number; models: string[] }
   /** 0..100, uma casa decimal; 0 sem entrada. */
   cachePct: number
   terminals: Array<{
@@ -356,10 +366,11 @@ export interface UsageReport {
     path: string | null
     byEngine: Record<string, UsageTotals>
     totals: UsageTotals
+    cost?: UsageCost
   }>
-  models: Array<{ model: string; engine: string; totals: UsageTotals }>
+  models: Array<{ model: string; engine: string; totals: UsageTotals; cost?: number | null }>
   /** Crescente e preenchida com zero; rótulo LOCAL ('YYYY-MM-DDTHH' em 24h, 'YYYY-MM-DD' nos outros). */
-  series: Array<{ bucket: string; spent: number; cacheRead: number }>
+  series: Array<{ bucket: string; spent: number; cacheRead: number; cost?: number }>
   /** Hora UTC mais antiga indexada ('YYYY-MM-DDTHH'). */
   oldestHour: string | null
 }

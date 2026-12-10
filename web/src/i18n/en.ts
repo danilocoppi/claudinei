@@ -462,6 +462,13 @@ export const en = {
     resets: 'resets {{when}}', updatedAt: 'updated at {{time}}', idle: 'No engine used in the last 24 h', pace: '{{percent}}% used · pace {{ratio}}× sustainable',
   },
   usagePage: {
+    costTitle: 'Estimated cost',
+    costNote: 'estimate at API prices; with a subscription, read it as a proportion',
+    costSplit: 'Main conversation {{main}}% · Subagents {{sub}}% · Rewritten after pause {{cold}}%',
+    costTypes: 'Cache reads {{read}}% · Cache writes {{write}}% · Output {{output}}% · Input {{input}}%',
+    unpriced: 'No price (Codex and others): {{n}} tokens',
+    detailProgress: 'Index being completed ({{pct}}%): the cost is provisional.',
+    termParts: 'Conversation {{main}} · Subagents {{sub}} · Rewrite {{cold}}',
     title: 'Token usage', viewDetails: 'View details', period: 'Period',
     periods: { '24h': '24 h', '7d': '7 d', '30d': '30 d', '90d': '90 d' },
     spent: 'Spent', spentTip: 'Input + output + cache writes',

@@ -80,6 +80,11 @@ function pluginsBlock(a: PluginAnalysis, desc: number, withSkillDesc: boolean): 
     if (p.commands.length) parts.push(`Commands: ${p.commands.join(', ')}`)
     if (p.mcpServers.length) parts.push(`MCP servers: ${p.mcpServers.join(', ')}`)
     if (p.hooks.length) parts.push(`Hooks: ${p.hooks.join(', ')}`)
+    if (rule === 'globally_off') {
+      // Sem histórico (nunca rodou ligado): o veredito aqui é ligar ou não neste projeto.
+      parts.push('Disabled globally (installed, never enabled here, so no usage history): "keep" = enable it in this project, "disable" = leave it off.')
+      return parts.join('\n')
+    }
     parts.push(`Usage in this project (last 90 days): typed by the user ${u?.userUses ?? 0}x; loaded by the model ${u?.modelUses ?? 0}x in ${u?.modelSessions ?? 0} sessions; rule suggestion: ${rule}`)
     return parts.join('\n')
   }).join('\n\n')
@@ -89,7 +94,7 @@ function pluginsBlock(a: PluginAnalysis, desc: number, withSkillDesc: boolean): 
 export function buildAgentPrompt(project: { name: string; group?: string; path: string }, a: PluginAnalysis, lang: AgentLang): string {
   const head = [
     'You review which Claude Code plugins should stay enabled in ONE project. Every enabled plugin adds its skill/agent list to every session prompt, and unneeded skills get loaded and waste tokens. Disable plugins this project does not need; keep the ones it plausibly uses.',
-    `The project has ${a.projectSessions} Claude sessions in the last 90 days. Rule suggestions: keep, sporadic (model loaded it in 1-2 sessions, maybe by mistake), disable (never used), little_history (too few sessions to tell), unmeasurable (acts only through hooks), pending (usage still being indexed).`,
+    `The project has ${a.projectSessions} Claude sessions in the last 90 days. Rule suggestions: keep, sporadic (model loaded it in 1-2 sessions, maybe by mistake), disable (never used), little_history (too few sessions to tell), unmeasurable (acts only through hooks), pending (usage still being indexed). Plugins marked "Disabled globally" are installed but off: say "keep" only if this project clearly benefits from enabling them.`,
     `Answer ONLY with JSON: {"plugins":[{"id":"<plugin id>","verdict":"keep"|"disable","reason":"<one short sentence in ${LANG_NAME[lang]}>"}]} with exactly one entry for every plugin listed below.`,
   ].join('\n\n')
   for (const [desc, withSkillDesc, readme] of [[200, true, 60], [80, true, 20], [60, false, 10], [0, false, 0]] as const) {

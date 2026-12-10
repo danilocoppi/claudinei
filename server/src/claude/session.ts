@@ -10,6 +10,7 @@ import { PROGRESS_RULE } from '../hermes/instructions.js'
 import { rateLimitWindows } from '../usage.js'
 import { LIMIT_TEXT_RE } from '../limit/texts.js'
 import { withMarker } from '../local-servers/marker.js'
+import { withSubagentModel } from '../subagent-model.js'
 import { placeTerminal } from '../cgroup/terminal-cgroups.js'
 import { UserError } from '../user-error.js'
 
@@ -104,6 +105,8 @@ export interface SessionOptions {
   readOnly?: boolean
   /** Sem transcript no disco (`--no-session-persistence`). */
   ephemeral?: boolean
+  /** Modelo dos subagentes (perfil do terminal): vai como CLAUDE_CODE_SUBAGENT_MODEL no ambiente. Ausente = herda o do chat. */
+  subagentModel?: string
 }
 
 /** True quando o modo faz a CLI perguntar antes de agir: existe e não é bypassPermissions. */
@@ -298,7 +301,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
       // `env.PKG_EXECPATH === undefined`). Fora do binário (dev/testes), isto
       // não tem efeito nenhum (var ignorada).
       // O marcador do terminal vai junto: o Bash do Claude herda o ambiente da CLI.
-      env: withMarker({ ...process.env, PKG_EXECPATH: '' }, this.opts.terminalMarker),
+      env: withSubagentModel(withMarker({ ...process.env, PKG_EXECPATH: '' }, this.opts.terminalMarker), this.opts.subagentModel),
     })
     // Na folha do terminal antes de a CLI subir os MCPs (que nascem lá dentro).
     placeTerminal(this.proc.pid, this.opts.terminalMarker)

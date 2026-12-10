@@ -1,4 +1,4 @@
-import type { ContextAlertLimits, EngineMeta, PluginAnalysis, HistoryPage, OperatorQueue, QueueVia, SearchSlice, PermissionMode, Progress, Project, SessionInfo, TerminalState, TriageItem } from './types'
+import type { ContextAlertLimits, EngineMeta, PluginAnalysis, HistoryPage, OperatorQueue, QueueVia, SearchSlice, PermissionMode, Progress, Project, ProjectProfile, SessionInfo, TerminalState, TriageItem } from './types'
 import type { IconBody } from './icons'
 import type { AccessHours, AccessStatus } from '../../shared/access-hours'
 import { localizeServerError } from './serverErrors'
@@ -112,8 +112,9 @@ export const runPluginAnalysis = (projectId: number) =>
   req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis`, { method: 'POST' })
 export const askPluginAgent = (projectId: number, lang: string) =>
   req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis/agent`, { method: 'POST', body: JSON.stringify({ lang }) })
-export const applyPluginAnalysis = (projectId: number, disabled: string[]) =>
-  req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis/apply`, { method: 'POST', body: JSON.stringify({ disabled }) })
+/** `disabled`: ligados no global a desligar aqui; `enabled`: desligados no global a ligar aqui. */
+export const applyPluginAnalysis = (projectId: number, disabled: string[], enabled: string[]) =>
+  req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis/apply`, { method: 'POST', body: JSON.stringify({ disabled, enabled }) })
 /** Faixas globais do aviso de contexto (tokens, em ordem; lista vazia desliga). PUT é admin-only. */
 export const fetchContextAlert = () => req<ContextAlertLimits>('/api/context-alert')
 export const putContextAlert = (l: ContextAlertLimits) =>
@@ -179,6 +180,9 @@ export const setProjectHeadsUp = (id: number, headsUp: boolean) =>
 /** Grava a lista de motores do terminal. O servidor ordena e devolve o terminal atualizado; não avisa os outros clientes. */
 export const setProjectEngines = (id: number, engines: string[]) =>
   req<Project>(`/api/projects/${id}/engines`, { method: 'PATCH', body: JSON.stringify({ engines }) })
+/** Perfil (Claude) do terminal: vale para as conversas abertas depois. Devolve o terminal atualizado; não avisa os outros clientes. */
+export const setProjectProfile = (id: number, profile: Partial<ProjectProfile>) =>
+  req<Project>(`/api/projects/${id}/profile`, { method: 'PATCH', body: JSON.stringify(profile) })
 /**
  * Fila do operador do terminal (projeto + motor). Toda chamada devolve a fila
  * inteira, que o servidor também transmite (`operator_queue`) às outras telas.

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import type { Project } from '../types'
-import { createProject, updateProject, setProjectEngines, fetchProjects, fetchDefaultFolder, fetchGroups, fetchSectors } from '../api'
+import type { Project, ProjectProfile } from '../types'
+import { createProject, updateProject, setProjectEngines, setProjectProfile, fetchProjects, fetchDefaultFolder, fetchGroups, fetchSectors } from '../api'
 import { applyPlacement, type Placement, type PlacementMemo } from '../placement'
 import { folderSlug } from '../folderName'
 import { useStore } from '../store'
@@ -13,6 +13,12 @@ import { ColorField } from './ColorField'
 import { ProjectPreviewCard } from './ProjectPreviewCard'
 import { Icon } from './Icon'
 import { EngineIcon } from './EngineIcon'
+import { modelDisplayName } from '../../../shared/engine-options'
+
+/** Rótulos dos modelos do Claude (os mesmos do seletor da sessão). */
+const MODEL_KEY: Record<string, string> = { fable: 'session.modelFable', opus: 'session.modelOpus', sonnet: 'session.modelSonnet', haiku: 'session.modelHaiku' }
+/** Modelos dos subagentes no perfil; '' = herdar o do chat. */
+const SUBAGENT_MODELS = ['', 'sonnet', 'haiku', 'opus']
 
 export function NewProjectModal({ onClose, editProject }: { onClose: () => void; editProject?: Project }) {
   const { t } = useTranslation()
@@ -72,6 +78,19 @@ export function NewProjectModal({ onClose, editProject }: { onClose: () => void;
   const enginesChanged = !!savedEngines
     && (enginesToSave.length !== savedEngines.length || enginesToSave.some((id) => !savedEngines.includes(id)))
 
+  // Perfil (Claude), só na edição: '' nos selects = padrão do Claude Code / herdar (null no servidor).
+  const claudeMeta = engines.find((e) => e.id === 'claude')
+  const savedProfile = {
+    claudeModel: editProject?.claudeModel ?? '', claudeEffort: editProject?.claudeEffort ?? '', subagentModel: editProject?.subagentModel ?? '',
+  }
+  const [profile, setProfile] = useState(savedProfile)
+  const profileChanged = (Object.keys(savedProfile) as (keyof typeof savedProfile)[]).some((k) => profile[k] !== savedProfile[k])
+  const showProfile = !!editProject && !!claudeMeta && checked.includes('claude')
+  const profileModels = (claudeMeta?.models ?? []).filter((m) => m !== '')
+  // O ultracode vale só por sessão (a flag do launch não o aceita); 'auto' é o padrão.
+  const profileEfforts = (claudeMeta?.efforts ?? []).filter((e) => e !== 'auto' && e !== 'ultracode')
+  const modelLabel = (m: string) => (MODEL_KEY[m] ? t(MODEL_KEY[m] as 'session.modelOpus') : modelDisplayName(claudeMeta, m))
+
   const changeName = (value: string) => {
     setName(value)
     if (!folderTouched.current) setFolderName(folderSlug(value))
@@ -119,6 +138,13 @@ export function NewProjectModal({ onClose, editProject }: { onClose: () => void;
           const updated = await setProjectEngines(editProject.id, enginesToSave)
           setProjects(useStore.getState().projects.map((p) => (p.id === updated.id ? updated : p)))
         }
+        if (showProfile && profileChanged) {
+          const body: ProjectProfile = {
+            claudeModel: profile.claudeModel || null, claudeEffort: profile.claudeEffort || null, subagentModel: profile.subagentModel || null,
+          }
+          const updated = await setProjectProfile(editProject.id, body)
+          setProjects(useStore.getState().projects.map((p) => (p.id === updated.id ? updated : p)))
+        }
         await refetchTree()
         onClose()
         return
@@ -150,7 +176,7 @@ export function NewProjectModal({ onClose, editProject }: { onClose: () => void;
   // position:fixed) — sem portal o overlay fica preso dentro dela.
   return createPortal(
     <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) close() }}>
-      <div className="glass" style={{ width: 460, borderRadius: 16, padding: 20, cursor: 'default' }} onClick={(e) => e.stopPropagation()}>
+      <div className="glass project-modal" style={{ width: 460, borderRadius: 16, padding: 20, cursor: 'default' }} onClick={(e) => e.stopPropagation()}>
         <h3 style={{ marginTop: 0 }}>{editProject ? t('modal.editTerminal') : t('modal.newProject')}</h3>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <input placeholder={t('modal.namePlaceholder')} value={name} disabled={createdId !== null} onChange={(e) => changeName(e.target.value)} />
@@ -243,6 +269,36 @@ export function NewProjectModal({ onClose, editProject }: { onClose: () => void;
                 </label>
               ))}
               {noEngine && <span style={{ color: 'var(--err)', fontSize: 13 }}>{t('project.enginesRequired')}</span>}
+            </div>
+          )}
+
+          {showProfile && (
+            <div className="project-profile" role="group" aria-label={t('project.profile')}>
+              <div className="project-engines__title">{t('project.profile')}</div>
+              <div className="project-engines__hint">{t('project.profileHint')}</div>
+              <label className="placement__row">
+                <span>{t('project.profileModel')}</span>
+                <select value={profile.claudeModel} onChange={(e) => setProfile((p) => ({ ...p, claudeModel: e.target.value }))}>
+                  <option value="">{t('project.profileClaudeDefault')}</option>
+                  {profileModels.map((m) => <option key={m} value={m}>{modelLabel(m)}</option>)}
+                </select>
+              </label>
+              <label className="placement__row">
+                <span>{t('project.profileEffort')}</span>
+                <select value={profile.claudeEffort} onChange={(e) => setProfile((p) => ({ ...p, claudeEffort: e.target.value }))}>
+                  <option value="">{t('project.profileClaudeDefault')}</option>
+                  {profileEfforts.map((lvl) => <option key={lvl} value={lvl}>{lvl}</option>)}
+                </select>
+              </label>
+              <label className="placement__row">
+                <span>{t('project.profileSubagents')}</span>
+                <select value={profile.subagentModel} onChange={(e) => setProfile((p) => ({ ...p, subagentModel: e.target.value }))}>
+                  {SUBAGENT_MODELS.map((m) => <option key={m || 'inherit'} value={m}>{m ? modelLabel(m) : t('project.profileInherit')}</option>)}
+                </select>
+              </label>
+              {profile.subagentModel && (
+                <span className="project-profile__warn" data-testid="profile-subagent-warning">{t('project.profileSubagentWarning')}</span>
+              )}
             </div>
           )}
 

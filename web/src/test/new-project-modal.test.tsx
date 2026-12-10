@@ -427,3 +427,97 @@ describe('NewProjectModal — motores do terminal', () => {
     expect(caixa(/Codex/).checked).toBe(true)
   })
 })
+
+describe('NewProjectModal — perfil (Claude)', () => {
+  const CLAUDE: EngineMeta = {
+    id: 'claude', label: 'Claude Code', icon: 'claude', models: ['', 'fable', 'opus', 'sonnet', 'haiku'],
+    efforts: ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'], permissions: [], slashSource: 'protocol', slashCommands: [],
+  }
+  const CODEX: EngineMeta = { id: 'codex', label: 'Codex', icon: 'codex', models: [''], efforts: [], permissions: [], slashSource: 'none', slashCommands: [] }
+  type Call = { url: string; method: string; body: any }
+  let calls: Call[]
+  const json = (b: unknown, status = 200) =>
+    Promise.resolve(new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } }))
+  const base: Project = { id: 7, name: 'Velho', path: '/tmp/x', color: '#222222', icon: '📁', engines: ['claude'] }
+
+  beforeEach(() => {
+    calls = []
+    useStore.setState({ engines: [CLAUDE, CODEX], projects: [base], groups: [], sectors: [] })
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url: any, init: any) => {
+      const u = String(url)
+      const method = init?.method ?? 'GET'
+      const body = init?.body ? JSON.parse(init.body) : undefined
+      calls.push({ url: u, method, body })
+      if (u === '/api/projects/7/profile' && method === 'PATCH') return json({ ...base, claudeModel: null, claudeEffort: null, subagentModel: null, ...body })
+      if (u === '/api/projects/7' && method === 'PATCH') return json(base)
+      if (u === '/api/projects') return json([base])
+      return json([])
+    })
+  })
+
+  const select = (name: RegExp) => screen.getByRole('combobox', { name }) as HTMLSelectElement
+  const profilePatches = () => calls.filter((c) => c.url === '/api/projects/7/profile')
+
+  it('criação não mostra a seção', () => {
+    render(<NewProjectModal onClose={() => {}} />)
+    expect(screen.queryByText('Perfil (Claude)')).toBeNull()
+  })
+
+  it('edição mostra a seção com o que está gravado; as opções são as do motor (sem ultracode)', () => {
+    render(<NewProjectModal onClose={() => {}} editProject={{ ...base, claudeModel: 'sonnet', claudeEffort: 'medium', subagentModel: 'haiku' }} />)
+    expect(screen.getByText('Perfil (Claude)')).toBeTruthy()
+    expect(select(/Modelo padrão/).value).toBe('sonnet')
+    expect(select(/Effort padrão/).value).toBe('medium')
+    expect(select(/Modelo dos subagentes/).value).toBe('haiku')
+    const models = [...select(/Modelo padrão/).options].map((o) => o.value)
+    expect(models).toEqual(['', 'fable', 'opus', 'sonnet', 'haiku'])
+    expect(select(/Modelo padrão/).options[0].textContent).toBe('Padrão do Claude Code')
+    const efforts = [...select(/Effort padrão/).options].map((o) => o.value)
+    expect(efforts).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max'])
+    expect([...select(/Modelo dos subagentes/).options].map((o) => o.value)).toEqual(['', 'sonnet', 'haiku', 'opus'])
+  })
+
+  it('o aviso da regra dos subagentes só aparece fora de "herdar"', () => {
+    render(<NewProjectModal onClose={() => {}} editProject={base} />)
+    expect(select(/Modelo dos subagentes/).value).toBe('')
+    expect(screen.queryByTestId('profile-subagent-warning')).toBeNull()
+    fireEvent.change(select(/Modelo dos subagentes/), { target: { value: 'sonnet' } })
+    expect(screen.getByTestId('profile-subagent-warning').textContent).toContain('subagentes no modelo do chat')
+  })
+
+  it('Salvar grava o perfil quando mudou', async () => {
+    const onClose = vi.fn()
+    render(<NewProjectModal onClose={onClose} editProject={base} />)
+    fireEvent.change(select(/Modelo padrão/), { target: { value: 'sonnet' } })
+    fireEvent.change(select(/Effort padrão/), { target: { value: 'low' } })
+    fireEvent.change(select(/Modelo dos subagentes/), { target: { value: 'haiku' } })
+    fireEvent.click(screen.getByText('Salvar'))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(profilePatches().map((c) => c.body)).toEqual([{ claudeModel: 'sonnet', claudeEffort: 'low', subagentModel: 'haiku' }])
+  })
+
+  it('voltar ao padrão manda null', async () => {
+    const onClose = vi.fn()
+    render(<NewProjectModal onClose={onClose} editProject={{ ...base, claudeModel: 'opus', claudeEffort: 'high', subagentModel: 'sonnet' }} />)
+    fireEvent.change(select(/Modelo padrão/), { target: { value: '' } })
+    fireEvent.change(select(/Effort padrão/), { target: { value: '' } })
+    fireEvent.change(select(/Modelo dos subagentes/), { target: { value: '' } })
+    fireEvent.click(screen.getByText('Salvar'))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(profilePatches().map((c) => c.body)).toEqual([{ claudeModel: null, claudeEffort: null, subagentModel: null }])
+  })
+
+  it('sem mexer no perfil, Salvar não o grava', async () => {
+    const onClose = vi.fn()
+    render(<NewProjectModal onClose={onClose} editProject={base} />)
+    fireEvent.change(screen.getByPlaceholderText('Nome do projeto'), { target: { value: 'Novo' } })
+    fireEvent.click(screen.getByText('Salvar'))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(profilePatches()).toEqual([])
+  })
+
+  it('terminal sem o Claude marcado não mostra a seção', () => {
+    render(<NewProjectModal onClose={() => {}} editProject={{ ...base, engines: ['codex'] }} />)
+    expect(screen.queryByText('Perfil (Claude)')).toBeNull()
+  })
+})

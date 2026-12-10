@@ -36,6 +36,19 @@ describe('buildAgentPrompt', () => {
     expect(p).toContain('### design-skills@d')
     expect(p).not.toContain('### cc-plugin-you-should-know@builtin')
   })
+  it('inclui os desligados no global, dizendo que o veredito é ligar ou deixar desligado', () => {
+    const a: PluginAnalysis = {
+      ...analysis([info('design-skills@d')]),
+      items: [
+        { plugin: info('design-skills@d'), usage: null, rule: 'disable' },
+        { plugin: info('figma@m', { enabledGlobally: false, enabledInProject: false }), usage: null, rule: 'globally_off' },
+      ],
+    }
+    const p = buildAgentPrompt({ name: 'Loja', path: dir }, a, 'pt-BR')
+    expect(p).toContain('### figma@m')
+    expect(p).toMatch(/figma@m[\s\S]*Disabled globally[^\n]*"keep" = enable it in this project/)
+    expect(p).not.toMatch(/design-skills@d\n[^#]*Disabled globally/)
+  })
   it('não passa do limite com muitos plugins de descrições longas', () => {
     const many = Array.from({ length: 20 }, (_, i) => info(`p${i}@m`, {
       description: 'x'.repeat(5000), skills: Array.from({ length: 15 }, (_, j) => ({ name: `s${j}`, description: 'y'.repeat(3000) })),

@@ -1,4 +1,4 @@
-import type { ContextAlertLimits, EngineMeta, PluginAnalysis, HistoryPage, OperatorQueue, QueueVia, SearchSlice, PermissionMode, Progress, Project, SessionInfo, TerminalState, TriageItem } from './types'
+import type { ContextAlertLimits, EngineMeta, PluginAnalysis, HistoryPage, OperatorQueue, QueueVia, SearchSlice, PermissionMode, Progress, Project, ProjectProfile, SessionInfo, TerminalState, TriageItem } from './types'
 import type { IconBody } from './icons'
 import type { AccessHours, AccessStatus } from '../../shared/access-hours'
 import { localizeServerError } from './serverErrors'
@@ -179,6 +179,9 @@ export const setProjectHeadsUp = (id: number, headsUp: boolean) =>
 /** Grava a lista de motores do terminal. O servidor ordena e devolve o terminal atualizado; não avisa os outros clientes. */
 export const setProjectEngines = (id: number, engines: string[]) =>
   req<Project>(`/api/projects/${id}/engines`, { method: 'PATCH', body: JSON.stringify({ engines }) })
+/** Perfil (Claude) do terminal: vale para as conversas abertas depois. Devolve o terminal atualizado; não avisa os outros clientes. */
+export const setProjectProfile = (id: number, profile: Partial<ProjectProfile>) =>
+  req<Project>(`/api/projects/${id}/profile`, { method: 'PATCH', body: JSON.stringify(profile) })
 /**
  * Fila do operador do terminal (projeto + motor). Toda chamada devolve a fila
  * inteira, que o servidor também transmite (`operator_queue`) às outras telas.

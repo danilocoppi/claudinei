@@ -237,7 +237,14 @@ export const ptBR: typeof en = {
     placementNewSector: '＋ Novo setor…', placementNewGroup: '＋ Novo grupo…', placementGroupSector: 'Dentro do setor',
     placementFailed: 'O terminal foi criado, mas não deu para colocá-lo no lugar escolhido: {{msg}}. Tente de novo ou feche — ele fica solto na lateral.', retry: 'Tentar de novo',
   },
-  project: { engines: 'Engines', enginesHint: 'Só as marcadas ganham aba e aparecem nas listas de escolha deste terminal.', enginesRequired: 'Marque pelo menos uma engine.' },
+  project: {
+    engines: 'Engines', enginesHint: 'Só as marcadas ganham aba e aparecem nas listas de escolha deste terminal.', enginesRequired: 'Marque pelo menos uma engine.',
+    profile: 'Perfil (Claude)',
+    profileHint: 'Vale para as conversas novas deste terminal que não pedem outro; as já abertas não mudam.',
+    profileModel: 'Modelo padrão', profileEffort: 'Effort padrão', profileSubagents: 'Modelo dos subagentes',
+    profileClaudeDefault: 'Padrão do Claude Code', profileInherit: 'Herdar do chat (padrão)',
+    profileSubagentWarning: 'Com os subagentes fora de “herdar”, a regra “subagentes no modelo do chat” deixa de valer neste terminal.',
+  },
   folder: { title: 'Escolher pasta', empty: 'Nenhuma subpasta.', select: 'Selecionar esta pasta', up: 'Subir' },
   session: {
     title: 'Nova sessão',

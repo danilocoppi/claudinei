@@ -30,7 +30,16 @@ export interface Project {
   forkedFrom?: number | null
   /** ISO do corte da cópia do ramo ("cópia até HH:MM"); null quando o motor não diz. */
   forkedCutAt?: string | null
+  /** Perfil (Claude): modelo das conversas novas que não pedem outro; null = padrão do Claude Code. */
+  claudeModel?: string | null
+  /** Perfil (Claude): effort das conversas novas que não pedem outro; null = padrão do Claude Code. */
+  claudeEffort?: string | null
+  /** Perfil (Claude): modelo dos subagentes (sonnet/haiku/opus); null = herdar o do chat. */
+  subagentModel?: string | null
 }
+
+/** Os campos do perfil (Claude) do terminal, como o PATCH /profile os recebe. */
+export type ProjectProfile = { claudeModel: string | null; claudeEffort: string | null; subagentModel: string | null }
 
 export interface SessionInfo {
   localId: string

@@ -237,7 +237,14 @@ export const es: typeof en = {
     placementNewSector: '＋ Nuevo sector…', placementNewGroup: '＋ Nuevo grupo…', placementGroupSector: 'Dentro del sector',
     placementFailed: 'El terminal fue creado, pero no se pudo colocar donde elegiste: {{msg}}. Intenta de nuevo o cierra — queda suelto en la barra lateral.', retry: 'Intentar de nuevo',
   },
-  project: { engines: 'Motores', enginesHint: 'Solo los marcados tienen pestaña y aparecen en las listas de elección de este terminal.', enginesRequired: 'Marca al menos un motor.' },
+  project: {
+    engines: 'Motores', enginesHint: 'Solo los marcados tienen pestaña y aparecen en las listas de elección de este terminal.', enginesRequired: 'Marca al menos un motor.',
+    profile: 'Perfil (Claude)',
+    profileHint: 'Vale para las conversaciones nuevas de este terminal que no piden otro; las ya abiertas no cambian.',
+    profileModel: 'Modelo predeterminado', profileEffort: 'Effort predeterminado', profileSubagents: 'Modelo de los subagentes',
+    profileClaudeDefault: 'Predeterminado de Claude Code', profileInherit: 'Heredar del chat (predeterminado)',
+    profileSubagentWarning: 'Con los subagentes fuera de “heredar”, la regla “subagentes en el modelo del chat” deja de valer en este terminal.',
+  },
   folder: { title: 'Elegir carpeta', empty: 'Sin subcarpetas.', select: 'Seleccionar esta carpeta', up: 'Subir' },
   session: {
     title: 'Nueva sesión',

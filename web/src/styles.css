@@ -3586,6 +3586,17 @@ html[data-page-hidden="true"] *::after { animation-play-state: paused !important
 .project-engines__title { font-size: 13px; color: var(--text-dim); }
 .project-engines__hint { font-size: 12px; color: var(--text-dim); opacity: .8; }
 
+/* Modal de terminal: com o perfil (Claude) ele cresce; no celular cabe na tela e rola. */
+.project-modal { max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; box-sizing: border-box; }
+/* Perfil (Claude) na edição do terminal: um select por linha, o aviso dos subagentes embaixo. */
+.project-profile { display: flex; flex-direction: column; gap: 8px; }
+.project-profile .placement__row > span { min-width: 150px; }
+.project-profile__warn { font-size: 12px; color: var(--warn); }
+@media (max-width: 520px) {
+  .project-profile .placement__row { flex-direction: column; align-items: stretch; gap: 4px; }
+  .project-profile .placement__row > span { min-width: 0; }
+}
+
 /* Avisos do plugin "You should know" do Claude, acima do campo (HeadsUpBand).
    Destacados com o âmbar do aviso; vários empilham, o mais novo embaixo, perto
    do campo. O antigo fica mais apagado: só para ler, até o X. */

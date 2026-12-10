@@ -19,13 +19,16 @@ evidência.
   **subagentes** e **regravação após pausa** (contexto regravado depois de expirar o cache).
 - No total do período, também a divisão por tipo: leitura de cache, gravação de cache,
   saída, entrada.
-- Modelos sem preço conhecido (Codex, Kimi, OpenCode, modelos desconhecidos) aparecem em
-  tokens, marcados "sem preço", fora do total em US$ (com a contagem de tokens à parte).
+- Modelos sem preço conhecido (Codex e modelos Claude desconhecidos) aparecem em tokens,
+  marcados "sem preço", fora do total em US$ (com a contagem de tokens à parte).
 
 ## Não objetivos e antiobjetivos
 
 - Não cobra nem limita nada; só mostra.
 - Sem preço inventado para modelos de outros fornecedores.
+- **Kimi e OpenCode continuam fora do índice** (decisão minha, a conferir: hoje o indexador
+  só lê Claude e Codex, não há uso deles nos últimos 30 dias, e ler o JSONL do Kimi e o SQLite
+  do OpenCode seria a maior parte do trabalho).
 - Não muda os outros cartões que já usam o índice além do necessário (a página Uso é o alvo).
 - Antiobjetivo: reler os históricos na hora do relatório (são ~13 GB) — tudo vem do índice.
 - Antiobjetivo: um número em US$ sem dizer que é estimativa.
@@ -66,7 +69,27 @@ evidência.
   (Os valores de leitura de cache sem fonte explícita seguem a regra de 0,1 × entrada; o
   construtor confere com a documentação de preços e anota.)
 - Casamento pelo id do modelo gravado no histórico (ex.: `claude-opus-5-5`, com ou sem
-  sufixo de data/contexto). Sem casamento → "sem preço".
+  sufixo de data/contexto), testando **o id mais longo primeiro**: `claude-opus-5` é prefixo
+  de `claude-opus-5-5`. Sem casamento → "sem preço". Hoje o índice tem opus-5-5, opus-5,
+  opus-4-8, fable-5, fable-5-1, fable-5-2, sonnet-5, sonnet-5-5, haiku-4-5-20251001 e
+  haiku-5-5 — todos precisam casar.
+
+### Contas (decisões minhas, a conferir)
+
+- **Todo percentual da tela é sobre o custo estimado total do período** (não sobre tokens de
+  gravação). Os números do "Por quê" eram de tokens de gravação; no custo, subagentes ficaram
+  em ~77% (medido pelo revisor).
+- **Num pedido frio, só a gravação vai para "regravação após pausa"**; leitura, saída e
+  entrada desse pedido ficam em "conversa principal". A regravação é o desperdício evitável;
+  o resto aconteceria de qualquer jeito.
+- **Os tokens e custos do Claude na página vêm só da tabela nova**, para os totais baterem
+  entre si (por tipo, por modelo, `cachePct`, série). Codex continua vindo da tabela atual.
+- **Enquanto a releitura não termina**, a página mostra "índice sendo completado (X%)" e
+  marca o custo como provisório. Históricos que o Claude já apagou (177 arquivos hoje, só
+  pesam no período de 90 dias) não entram na tabela nova; a página diz, no período de 90 dias,
+  que conversas apagadas pelo Claude Code não contam.
+- A generalização da versão de releitura não pode fazer a tela de plugins voltar a mostrar
+  "indexando": a conta de andamento dos plugins passa a usar a mesma versão generalizada.
 
 ### Relatório e tela
 

@@ -16,7 +16,8 @@ export const PROTECTED_PLUGINS = ['cc-plugin-you-should-know']
 
 export interface PluginUsage { userUses: number; modelUses: number; modelSessions: number; lastAt: string | null }
 
-export type RuleVerdict = 'keep' | 'sporadic' | 'disable' | 'little_history' | 'unmeasurable' | 'protected' | 'pending'
+/** `globally_off`: instalado e desligado no global — sem histórico, as regras de uso não se aplicam. */
+export type RuleVerdict = 'keep' | 'sporadic' | 'disable' | 'little_history' | 'unmeasurable' | 'protected' | 'pending' | 'globally_off'
 
 interface ProjectRef { id: number; name: string; path: string }
 
@@ -71,6 +72,7 @@ export function projectPluginUsage(db: Db, project: ProjectRef, all: ProjectRef[
 /** Sugestão por regra; a ordem dos testes é a ordem de precedência. */
 export function classifyPlugin(p: PluginInfo, u: PluginUsage | undefined, projectSessions: number, backfillDone: boolean): RuleVerdict {
   if (p.builtin || PROTECTED_PLUGINS.includes(p.name)) return 'protected'
+  if (p.enabledGlobally === false) return 'globally_off'
   if (!backfillDone) return 'pending'
   const measurable = p.skills.length + p.agents.length + p.commands.length + p.mcpServers.length > 0
   if (!measurable) return 'unmeasurable'

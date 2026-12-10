@@ -18,6 +18,15 @@ describe('constantes', () => {
 })
 
 describe('classifyPlugin', () => {
+  it('desligado no global: rótulo próprio, sem regra de uso (nem a do índice pendente)', () => {
+    expect(classifyPlugin(plugin({ enabledGlobally: false }), use({ userUses: 5 }), 10, true)).toBe('globally_off')
+    expect(classifyPlugin(plugin({ enabledGlobally: false }), undefined, 10, false)).toBe('globally_off')
+    expect(classifyPlugin(plugin({ enabledGlobally: false, skills: [], hooks: ['Stop'] }), undefined, 10, true)).toBe('globally_off')
+    // Protegido continua protegido.
+    expect(classifyPlugin(plugin({ enabledGlobally: false, builtin: true }), undefined, 10, true)).toBe('protected')
+    // Análise antiga, sem o campo: era só dos ligados no global.
+    expect(classifyPlugin(plugin(), undefined, 5, true)).toBe('disable')
+  })
   it('embutido e you-should-know são protegidos', () => {
     expect(classifyPlugin(plugin({ builtin: true }), undefined, 10, true)).toBe('protected')
     expect(classifyPlugin(plugin({ name: 'cc-plugin-you-should-know' }), undefined, 10, true)).toBe('protected')

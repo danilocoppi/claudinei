@@ -38,16 +38,41 @@ describe('listProjectPlugins', () => {
     const { settings, run, calls } = setup()
     const out = await listProjectPlugins('/proj', { claudeBin: 'claude', globalSettingsPath: settings, run })
     expect(calls).toEqual([{ args: ['plugin', 'list', '--json'], cwd: '/proj' }])
-    expect(out.map((p) => p.id)).toEqual(['full@m', 'off-here@m', 'gone@m', 'cc-plugin-you-should-know@builtin'])
+    expect(out.map((p) => p.id)).toEqual(['full@m', 'off-here@m', 'gone@m', 'cc-plugin-you-should-know@builtin', 'globally-off@m'])
     const full = out[0]
     expect(full).toMatchObject({
-      name: 'full', marketplace: 'm', builtin: false, enabledInProject: true, description: 'Plugin completo', missing: false,
+      name: 'full', marketplace: 'm', builtin: false, enabledInProject: true, enabledGlobally: true, description: 'Plugin completo', missing: false,
       skills: [{ name: 'a', description: 'Skill A faz coisas' }], agents: [{ name: 'b', description: 'Agente B' }],
       commands: ['c'], mcpServers: ['x'], hooks: ['PreToolUse', 'SessionStart'],
     })
     expect(out[1].enabledInProject).toBe(false)
     expect(out[2]).toMatchObject({ missing: true, skills: [], agents: [], commands: [], hooks: [] })
     expect(out[3]).toMatchObject({ builtin: true, name: 'cc-plugin-you-should-know', marketplace: 'builtin', missing: false })
+  })
+
+  it('os instalados e desligados no global vêm depois, com o conteúdo e o estado no projeto', async () => {
+    const { settings, run } = setup()
+    const out = await listProjectPlugins('/proj', { claudeBin: 'claude', globalSettingsPath: settings, run })
+    const off = out.find((p) => p.id === 'globally-off@m')!
+    expect(off).toMatchObject({ enabledGlobally: false, enabledInProject: false, description: 'Plugin completo', commands: ['c'] })
+    expect(out.filter((p) => p.id !== 'globally-off@m').every((p) => p.enabledGlobally === true)).toBe(true)
+  })
+
+  it('instalado sem chave no global também conta como desligado no global', async () => {
+    const { settings } = setup()
+    const run = async () => JSON.stringify([
+      { id: 'full@m', enabled: true, installPath: null },
+      { id: 'zeta@m', enabled: true, installPath: null },
+      { id: 'alfa@m', enabled: false, installPath: null },
+    ])
+    const out = await listProjectPlugins('/proj', { claudeBin: 'claude', globalSettingsPath: settings, run })
+    // Os ligados no global primeiro (na ordem do settings); os desligados em ordem alfabética.
+    expect(out.map((p) => [p.id, p.enabledGlobally])).toEqual([
+      ['full@m', true], ['off-here@m', true], ['gone@m', true], ['cc-plugin-you-should-know@builtin', true],
+      ['alfa@m', false], ['zeta@m', false],
+    ])
+    // Ligado no projeto (settings do projeto) mesmo desligado no global.
+    expect(out.find((p) => p.id === 'zeta@m')?.enabledInProject).toBe(true)
   })
 
   it('falha do plugin list vira erro plugin_list_failed', async () => {
@@ -57,8 +82,10 @@ describe('listProjectPlugins', () => {
       .rejects.toMatchObject({ code: 'plugin_list_failed' })
   })
 
-  it('settings global ausente: nenhum plugin ligado', async () => {
+  it('settings global ausente: todos os instalados aparecem como desligados no global', async () => {
     const { run } = setup()
-    expect(await listProjectPlugins('/proj', { claudeBin: 'claude', globalSettingsPath: join(dir, 'nada.json'), run })).toEqual([])
+    const out = await listProjectPlugins('/proj', { claudeBin: 'claude', globalSettingsPath: join(dir, 'nada.json'), run })
+    expect(out).toHaveLength(5)
+    expect(out.every((p) => p.enabledGlobally === false)).toBe(true)
   })
 })

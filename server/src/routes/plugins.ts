@@ -32,7 +32,8 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /**
  * Análise de plugins por projeto (item "Analisar plugins" do ⋯ do terminal): o uso real de
  * cada plugin ligado no global, a sugestão por regra e a gravação do desligamento no
- * `.claude/settings.local.json` do projeto. Ver docs/superpowers/specs/2026-12-07-analise-plugins-design.md.
+ * `.claude/settings.local.json` do projeto; e os instalados e desligados no global, que podem
+ * ser ligados só neste projeto (docs/superpowers/specs/2026-12-10-perfil-projeto-design.md). Ver docs/superpowers/specs/2026-12-07-analise-plugins-design.md.
  */
 export function registerPluginRoutes(app: FastifyInstance, deps: PluginRouteDeps): void {
   const projects = createProjectsService(deps.db)
@@ -141,18 +142,29 @@ export function registerPluginRoutes(app: FastifyInstance, deps: PluginRouteDeps
     if (!project) return
     const analysis = store.get(project.id)
     if (!analysis) return reply.code(409).send(fail('analysis_missing', 'rode a análise antes de aplicar'))
-    const disabled = (req.body as { disabled?: unknown } | undefined)?.disabled
+    const body = req.body as { disabled?: unknown; enabled?: unknown } | undefined
+    const disabled = body?.disabled
+    const enabled = body?.enabled
     // Só os plugins desta análise, ainda ligados no global e não protegidos: um override que a
     // pessoa pôs à mão num protegido, ou num plugin ligado depois da análise, fica como está.
     const global = await globallyEnabled()
     const touchable = analysis.items
-      .filter((i) => i.rule !== 'protected' && global.includes(i.plugin.id))
+      .filter((i) => i.rule !== 'protected' && i.rule !== 'globally_off' && global.includes(i.plugin.id))
       .map((i) => i.plugin.id)
     if (!Array.isArray(disabled) || !disabled.every((id) => typeof id === 'string' && touchable.includes(id))) {
       return reply.code(400).send(fail('plugins_invalid', 'disabled deve listar só plugins da análise, ligados no global e não protegidos'))
     }
+    // Os desligados no global que esta análise listou e que o global ainda não ligou. Sem
+    // `enabled` no corpo (cliente antigo), as chaves deles ficam como estão.
+    const offTouchable = analysis.items
+      .filter((i) => i.rule === 'globally_off' && !global.includes(i.plugin.id))
+      .map((i) => i.plugin.id)
+    if (enabled !== undefined && (!Array.isArray(enabled) || !enabled.every((id) => typeof id === 'string' && offTouchable.includes(id)))) {
+      return reply.code(400).send(fail('plugins_invalid', 'enabled deve listar só plugins da análise desligados no global'))
+    }
     try {
-      await applyPluginOverrides(project.path, touchable, disabled as string[])
+      await applyPluginOverrides(project.path, touchable, disabled as string[],
+        enabled === undefined ? undefined : { managed: offTouchable, enabled: enabled as string[] })
     } catch (e) {
       if (e instanceof UserError) return reply.code(409).send(errorBody(e))
       throw e
@@ -161,6 +173,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: PluginRouteDeps
       ...analysis,
       appliedAt: now().toISOString(),
       applied: disabled as string[],
+      ...(enabled !== undefined ? { appliedEnabled: enabled as string[] } : {}),
       gitignoreWarning: await settingsLocalNotIgnored(project.path),
     }
     store.save(project.id, saved)

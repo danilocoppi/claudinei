@@ -187,3 +187,75 @@ describe('opinião do agente', () => {
     expect((await app.inject({ method: 'POST', url: url('/agent'), payload: { lang: 'fr' } })).statusCode).toBe(400)
   })
 })
+
+describe('ligar neste projeto os desligados no global', () => {
+  beforeEach(async () => {
+    await app.close()
+    const plugRoot = join(dir, 'plug')
+    app = Fastify()
+    registerPluginRoutes(app, {
+      db, claudeBin: process.execPath, agentPrefixArgs: [FAKE], agentTimeoutMs: 2000, claudeConfigDir: join(dir, 'claude-config'), now: () => new Date('2026-12-07T12:00:00Z'),
+      run: async () => JSON.stringify([
+        { id: 'design-skills@design-skills', enabled: true, installPath: plugRoot },
+        { id: 'superpowers@claude-plugins-official', enabled: true, installPath: plugRoot },
+        { id: 'off@m', enabled: false, installPath: plugRoot },
+        { id: 'semchave@m', enabled: false, installPath: plugRoot },
+      ]),
+    })
+    await app.ready()
+  })
+
+  it('a análise lista os instalados e desligados no global com o rótulo próprio', async () => {
+    const a = (await app.inject({ method: 'POST', url: url() })).json()
+    expect(a.items.map((i: any) => [i.plugin.id, i.rule, i.plugin.enabledGlobally])).toEqual([
+      ['design-skills@design-skills', 'little_history', true],
+      ['superpowers@claude-plugins-official', 'little_history', true],
+      ['off@m', 'globally_off', false],
+      ['semchave@m', 'globally_off', false],
+    ])
+  })
+
+  it('Aplicar grava true para os ligados e remove a chave quando desligados de novo', async () => {
+    await app.inject({ method: 'POST', url: url() })
+    let r = await app.inject({ method: 'POST', url: url('/apply'), payload: { disabled: ['design-skills@design-skills'], enabled: ['off@m'] } })
+    expect(r.statusCode).toBe(200)
+    expect(r.json()).toMatchObject({ applied: ['design-skills@design-skills'], appliedEnabled: ['off@m'] })
+    expect(JSON.parse(readFileSync(local(), 'utf8'))).toEqual({ enabledPlugins: { 'design-skills@design-skills': false, 'off@m': true } })
+    r = await app.inject({ method: 'POST', url: url('/apply'), payload: { disabled: [], enabled: [] } })
+    expect(r.statusCode).toBe(200)
+    expect(JSON.parse(readFileSync(local(), 'utf8'))).toEqual({})
+  })
+
+  it('sem `enabled` no corpo (cliente antigo), as chaves dos desligados no global ficam como estão', async () => {
+    mkdirSync(join(projDir, '.claude'))
+    writeFileSync(local(), JSON.stringify({ enabledPlugins: { 'off@m': true } }))
+    await app.inject({ method: 'POST', url: url() })
+    expect((await app.inject({ method: 'POST', url: url('/apply'), payload: { disabled: ['design-skills@design-skills'] } })).statusCode).toBe(200)
+    expect(JSON.parse(readFileSync(local(), 'utf8'))).toEqual({ enabledPlugins: { 'off@m': true, 'design-skills@design-skills': false } })
+  })
+
+  it('enabled só aceita os desligados no global desta análise; disabled não aceita eles', async () => {
+    await app.inject({ method: 'POST', url: url() })
+    for (const payload of [
+      { disabled: [], enabled: ['design-skills@design-skills'] },
+      { disabled: [], enabled: ['nada@x'] },
+      { disabled: [], enabled: 'off@m' },
+      { disabled: ['off@m'] },
+    ]) {
+      expect((await app.inject({ method: 'POST', url: url('/apply'), payload })).statusCode).toBe(400)
+    }
+    expect(existsSync(local())).toBe(false)
+  })
+
+  it('ligado no global depois da análise: não é mais mexido por aqui', async () => {
+    await app.inject({ method: 'POST', url: url() })
+    writeFileSync(join(dir, 'claude-config', 'settings.json'), JSON.stringify({ enabledPlugins: { ...GLOBAL, 'off@m': true } }))
+    expect((await app.inject({ method: 'POST', url: url('/apply'), payload: { disabled: [], enabled: ['off@m'] } })).statusCode).toBe(400)
+  })
+
+  it('a opinião do agente inclui os desligados no global', async () => {
+    await app.inject({ method: 'POST', url: url() })
+    const a = (await app.inject({ method: 'POST', url: url('/agent'), payload: { lang: 'pt-BR' } })).json()
+    expect(a.items.find((i: any) => i.plugin.id === 'off@m').agent).toEqual({ verdict: 'keep', reason: 'motivo de off@m' })
+  })
+})

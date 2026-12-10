@@ -19,6 +19,7 @@ export interface PluginAnalysis {
   agentTokens?: number
   appliedAt?: string
   applied?: string[] // ids desligados na última aplicação
+  appliedEnabled?: string[] // ids desligados no global e ligados neste projeto na última aplicação
   gitignoreWarning?: boolean
 }
 

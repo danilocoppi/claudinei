@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { UserError } from '../user-error.js'
 
 /**
- * Catálogo dos plugins do Claude Code ligados no global, com o que cada um traz e o estado
+ * Catálogo dos plugins do Claude Code ligados no global, e depois dos instalados e desligados no
+ * global (que podem ser ligados só num projeto), com o que cada um traz e o estado
  * efetivo num projeto. O estado vem do próprio `claude plugin list --json` rodado na pasta do
  * projeto (ele já aplica a precedência user < project < local); o conteúdo, dos manifestos na
  * pasta de instalação. Só lê: nunca muda configuração.
@@ -16,6 +17,8 @@ export interface PluginInfo {
   marketplace: string
   builtin: boolean
   enabledInProject: boolean
+  /** false = instalado e desligado no global (só pode ser ligado por projeto). Ausente (análise antiga) = ligado no global. */
+  enabledGlobally?: boolean
   description: string
   skills: Array<{ name: string; description: string }>
   agents: Array<{ name: string; description: string }>
@@ -90,7 +93,6 @@ export async function listProjectPlugins(projectPath: string, deps: CatalogDeps)
   const settings = await readJson(deps.globalSettingsPath)
   const enabled = isObject(settings) && isObject(settings.enabledPlugins) ? settings.enabledPlugins : {}
   const globalIds = Object.keys(enabled).filter((id) => enabled[id] === true)
-  if (globalIds.length === 0) return []
 
   let raw: string
   try {
@@ -104,14 +106,18 @@ export async function listProjectPlugins(projectPath: string, deps: CatalogDeps)
   const byId = new Map<string, Record<string, unknown>>()
   for (const p of listed) if (isObject(p) && typeof p.id === 'string') byId.set(p.id, p)
 
+  // Os instalados que o global não liga (chave false ou ausente), em ordem alfabética.
+  const offIds = [...byId.keys()].filter((id) => !globalIds.includes(id)).sort()
+
   const out: PluginInfo[] = []
-  for (const id of globalIds) {
+  for (const id of [...globalIds, ...offIds]) {
     const { name, marketplace } = splitId(id)
     const entry = byId.get(id)
     const builtin = marketplace === 'builtin'
     const info: PluginInfo = {
       id, name, marketplace, builtin,
       enabledInProject: entry ? entry.enabled === true : false,
+      enabledGlobally: globalIds.includes(id),
       description: '', skills: [], agents: [], commands: [],
       mcpServers: entry && isObject(entry.mcpServers) ? Object.keys(entry.mcpServers).sort() : [],
       hooks: [], missing: false,

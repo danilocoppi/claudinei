@@ -265,6 +265,10 @@ export const ptBR: typeof en = {
     ctxAlertTitle: 'Esta conversa passou de {{limit}} tokens de contexto.',
     ctxAlertBody: 'Cada chamada do agente relê tudo isso.',
     ctxAlertDismiss: 'Dispensar',
+    // Aviso de cache frio: o Enviar pergunta antes de regravar o contexto inteiro.
+    coldAlert: 'Esta conversa ficou parada {{time}}; o cache expirou e esta mensagem vai regravar ~{{tokens}} tokens.',
+    coldSendAnyway: 'Enviar assim', coldCompactFirst: 'Compactar antes', coldCancel: 'Cancelar',
+    coldIdleH: '{{h}} h', coldIdleHM: '{{h}} h {{m}} min', coldIdleDays_one: '{{count}} dia', coldIdleDays_other: '{{count}} dias',
     handoffTitle: 'Abrir no terminal?', handoffWorking: 'O turno em andamento será interrompido para abrir esta conversa no terminal.', handoffUnavailable: 'Disponível quando a sessão estiver ativa.', terminalNoConversation: 'Abrir no terminal fica disponível após a primeira mensagem — ainda não há conversa para abrir.',
     inTerminalNotice: 'Esta sessão está aberta no terminal. Feche a janela do terminal para poder retomar na web.',
     placeholder: 'Mensagem para o {{engine}}… (arraste ou cole arquivos)',

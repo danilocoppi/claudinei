@@ -377,6 +377,8 @@ interface State {
   /** Editar a partir daqui: tira do chat local o item `index` e os seguintes (o histórico recarrega depois). */
   truncateFrom(localId: string, index: number): void
   applyWsMessage(msg: any): void
+  /** Aviso de cache frio respondido: a sessão conta como ativa agora (ver coldCache.ts). */
+  markActive(localId: string): void
   openSession(localId: string): void
   openTerminal(localId: string): void
   openDashboard(): void
@@ -490,6 +492,9 @@ export const useStore = create<State>((set, get) => ({
   openSchedules: () => set({ view: 'schedules' }),
 
   setContextAlert: (limits) => set({ contextAlert: limits, contextAlertLoaded: true }),
+  markActive: (localId) => set((s) => (s.sessions[localId]
+    ? { sessions: { ...s.sessions, [localId]: { ...s.sessions[localId], activeAt: Date.now() } } }
+    : s)),
   setSlashCommands: (cmds) => set((s) => (cmds.length ? { slashCommands: cmds } : s)),
 
   setEngines: (engines) => set({ engines, enginesLoaded: true }),
@@ -745,7 +750,12 @@ export const useStore = create<State>((set, get) => ({
       applyHeadsUp(msg.localId, (msg.tree ?? null) as HeadsUpNode | null)
     } else if (msg.type === 'sessions_snapshot') {
       const sessions: Record<string, SessionInfo> = {}
-      for (const info of msg.sessions as SessionInfo[]) sessions[info.localId] = info
+      const antes = get().sessions
+      // A resposta ao aviso de cache frio é só do navegador: atravessa a reconexão.
+      for (const info of msg.sessions as SessionInfo[]) {
+        const activeAt = antes[info.localId]?.activeAt
+        sessions[info.localId] = activeAt === undefined ? info : { ...info, activeAt }
+      }
       for (const info of msg.sessions as SessionInfo[]) applyHeadsUp(info.localId, info.headsUp ?? null)
       // Sessão que sumiu do snapshot foi deletada: leva junto as entradas dela nos
       // mapas por-sessão — sem esta poda, chat/unread/etc. crescem para sempre.
@@ -824,6 +834,12 @@ export const useStore = create<State>((set, get) => ({
             pendingPermissions: msg.pendingPermissions,
             // Compactação em curso: mesma regra — o servidor manda enquanto dura.
             compactingSince: msg.compactingSince,
+            // Aviso de cache frio: o relógio (fim do último turno) e o último
+            // contexto gravado vêm do servidor; os broadcasts que não os trazem
+            // mantêm os anteriores. A resposta ao aviso (activeAt) é só daqui.
+            turnEndedAt: msg.turnEndedAt !== undefined ? msg.turnEndedAt : s.sessions[msg.localId]?.turnEndedAt,
+            lastContextTokens: msg.lastContextTokens !== undefined ? msg.lastContextTokens : s.sessions[msg.localId]?.lastContextTokens,
+            activeAt: s.sessions[msg.localId]?.activeAt,
             // Atividade do TUI só sobrevive à PERMANÊNCIA em in_terminal; na entrada
             // (status anterior não era in_terminal) zera — senão dois in_terminal
             // consecutivos mostrariam atividade velha do terminal anterior.

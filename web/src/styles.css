@@ -634,6 +634,8 @@ button.engine-tabs__add:hover { background: var(--surface-strong); color: var(--
 .ctx-alert--danger { border-color: color-mix(in srgb, var(--err) 45%, transparent); background: color-mix(in srgb, var(--err) 8%, transparent); }
 .ctx-alert__text { flex: 1 1 16em; min-width: 0; }
 .ctx-alert__actions { display: flex; gap: 6px; flex: none; }
+/* Aviso de cache frio: mesma faixa, dentro do rodapé de digitação (logo acima do campo). */
+.ctx-alert.cold-alert { margin: 0 0 10px; }
 
 /* Cursor piscante do preview de streaming token-a-token (item 20) */
 @keyframes blink {
@@ -1928,6 +1930,10 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 
 @media (max-width: 768px) {
   .ctx-alert { margin: 6px 10px; }
+  /* Aviso de cache frio, dentro do rodapé: teto de altura e botões que quebram
+     linha, para o campo não sair da tela com o teclado aberto. */
+  .ctx-alert.cold-alert { margin: 0 0 8px; max-height: 35vh; max-height: 35dvh; overflow-y: auto; }
+  .cold-alert .ctx-alert__actions { flex-wrap: wrap; }
   /* Busca da lateral em 16px: abaixo disso o iPhone dá zoom na página ao focar. */
   .term-search input { font-size: 16px; }
   .app { flex-direction: column; }

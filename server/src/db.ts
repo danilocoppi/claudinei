@@ -352,6 +352,16 @@ export function openDb(path: string): Db {
   // que sobra dela depois de uma queda brusca, quando não há encerramento para
   // registrar nada.
   try { db.exec(`ALTER TABLE sessions ADD COLUMN pending_question TEXT`) } catch { /* já existe */ }
+  // Aviso de cache frio (web/src/coldCache.ts): o fim do último turno, que só
+  // anda quando o status sai de `working` (abrir a conversa, reviver ou trocar
+  // opções mexem no updated_at, não nele), e o último contexto medido da conversa
+  // principal, que sobrevive ao reinício. Na coluna nova, o updated_at é a melhor
+  // aproximação que existe do fim do turno.
+  try {
+    db.exec(`ALTER TABLE sessions ADD COLUMN turn_ended_at TEXT`)
+    db.exec(`UPDATE sessions SET turn_ended_at = updated_at`)
+  } catch { /* já existe */ }
+  try { db.exec(`ALTER TABLE sessions ADD COLUMN context_tokens INTEGER`) } catch { /* já existe */ }
 
   // Motores de cada terminal (terminal-engines.ts). Depois de project_threads,
   // que o preenchimento lê, e antes de migrarPathNaoUnico, que recria projects.

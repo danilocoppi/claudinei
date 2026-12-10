@@ -100,6 +100,48 @@ describe('store', () => {
     expect(useStore.getState().sessions['novo']).toMatchObject({ projectId: 7, status: 'starting' })
   })
 
+  // Aviso de cache frio: o relógio é o fim do último turno, que vem do servidor.
+  // Abrir a conversa (needs_attention → idle) não pode zerá-lo.
+  it('session_status traz turnEndedAt e lastContextTokens; ausentes, ficam os anteriores', () => {
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'needs_attention', engineSessionId: 'c1', turnEndedAt: '2026-12-10 08:00:00', lastContextTokens: 300_000 })
+    expect(useStore.getState().sessions['l1']).toMatchObject({ turnEndedAt: '2026-12-10 08:00:00', lastContextTokens: 300_000 })
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'stopped', engineSessionId: 'c1' })
+    expect(useStore.getState().sessions['l1']).toMatchObject({ turnEndedAt: '2026-12-10 08:00:00', lastContextTokens: 300_000 })
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'idle', engineSessionId: 'c1', turnEndedAt: '2026-12-10 08:00:00', lastContextTokens: null })
+    expect(useStore.getState().sessions['l1'].lastContextTokens).toBeNull()
+  })
+
+  it('mudança de status não carimba activeAt (mark_read: needs_attention → idle não é atividade)', () => {
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'needs_attention', engineSessionId: 'c1' })
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'idle', engineSessionId: 'c1' })
+    expect(useStore.getState().sessions['l1'].activeAt).toBeUndefined()
+    useStore.getState().markActive('l1')
+    const carimbo = useStore.getState().sessions['l1'].activeAt
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'working', engineSessionId: 'c1' })
+    expect(useStore.getState().sessions['l1'].activeAt).toBe(carimbo)
+  })
+
+  it('o snapshot da reconexão traz o fim do turno e mantém a resposta ao aviso', () => {
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'idle', engineSessionId: 'c1' })
+    useStore.getState().markActive('l1')
+    const carimbo = useStore.getState().sessions['l1'].activeAt
+    useStore.getState().applyWsMessage({
+      type: 'sessions_snapshot',
+      sessions: [{ localId: 'l1', projectId: 1, status: 'idle', engineSessionId: 'c1', updatedAt: 'x', turnEndedAt: '2026-12-10 08:00:00' }],
+    })
+    expect(useStore.getState().sessions['l1']).toMatchObject({ turnEndedAt: '2026-12-10 08:00:00', activeAt: carimbo })
+  })
+
+  it('markActive carimba a sessão agora', () => {
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'idle', engineSessionId: 'c1' })
+    useStore.setState((s) => ({ sessions: { ...s.sessions, l1: { ...s.sessions.l1, activeAt: 5 } } }))
+    const antes = Date.now()
+    useStore.getState().markActive('l1')
+    expect(useStore.getState().sessions['l1'].activeAt).toBeGreaterThanOrEqual(antes)
+    useStore.getState().markActive('nenhuma') // sessão desconhecida: nada
+    expect(useStore.getState().sessions['nenhuma']).toBeUndefined()
+  })
+
   it('sessions_snapshot popula sessões', () => {
     useStore.getState().applyWsMessage({
       type: 'sessions_snapshot',

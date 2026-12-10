@@ -69,6 +69,17 @@ export interface SessionInfo {
   headsUp?: HeadsUpNode
   /** Compactação de contexto em curso: epoch ms do início. Vem no session_status/snapshot só enquanto dura; ausente = não está compactando. */
   compactingSince?: number
+  /**
+   * Fim do último turno, do servidor (SQLite UTC, "AAAA-MM-DD HH:MM:SS"): só anda
+   * quando o status sai de `working` ou volta do terminal — abrir a conversa,
+   * reviver ou trocar opções movem o `updatedAt`, não este. null = nenhum turno.
+   * É o relógio do aviso de cache frio.
+   */
+  turnEndedAt?: string | null
+  /** Último contexto medido da conversa principal, gravado no servidor: sobrevive ao reinício (o `contextTokens` vivo não). null = desconhecido. */
+  lastContextTokens?: number | null
+  /** Só do navegador (epoch ms, relógio local): a resposta ao aviso de cache frio ("Enviar assim", "Compactar antes"). */
+  activeAt?: number
 }
 
 /** Metadados + capabilities de uma engine, devolvidos por GET /api/engines. */

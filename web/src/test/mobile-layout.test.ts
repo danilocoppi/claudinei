@@ -69,3 +69,19 @@ describe('cabeçalho do chat cabe em UMA linha no celular', () => {
     expect(mobile).toMatch(/\.engine-tab__status \{\s*display:\s*none/)
   })
 })
+
+describe('aviso de cache frio no celular', () => {
+  it('a faixa tem teto de altura e os botões quebram linha: o campo não sai da tela', () => {
+    // A faixa mora dentro do rodapé de digitação, acima do campo: sem teto, um
+    // texto longo numa tela estreita (com o teclado aberto) empurraria o campo.
+    expect(mobile).toMatch(/\.cold-alert \{[^}]*max-height:\s*\d+dvh/)
+    expect(mobile).toMatch(/\.cold-alert \{[^}]*overflow-y:\s*auto/)
+    expect(mobile).toMatch(/\.cold-alert \.ctx-alert__actions \{[^}]*flex-wrap:\s*wrap/)
+  })
+
+  it('sem animação nem transição', () => {
+    const regras = css.match(/[^}]*\.cold-alert[^{]*\{[^}]*\}/g) ?? []
+    expect(regras.length).toBeGreaterThan(0)
+    for (const r of regras) expect(r).not.toMatch(/animation|transition/)
+  })
+})

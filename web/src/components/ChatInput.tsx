@@ -21,6 +21,8 @@ import { modalOpen } from '../keyboard'
 import { isLargePaste, pasteFileName } from '../paste'
 import { mergeTranscript } from '../speech/insert'
 import { lastUserTexts, historyStep } from '../chat/history'
+import { coldCacheIdleMs } from '../coldCache'
+import { ColdCacheBanner } from './ColdCacheBanner'
 
 /**
  * Tela estreita (o mesmo limiar do @media do CSS).
@@ -219,6 +221,25 @@ export function ChatInput({
   const addLocalItem = useStore((s) => s.addLocalItem)
 
   /**
+   * Aviso de cache frio (ver coldCache.ts): o envio segurado, esperando a
+   * resposta na faixa acima do campo. `viaQueue`: foi a combinação da fila, e
+   * o "Enviar assim" repete o mesmo caminho.
+   */
+  const [coldAsk, setColdAsk] = useState<{ viaQueue: boolean } | null>(null)
+  const alertSteps = useStore((s) => s.contextAlert.steps)
+  const alertLoaded = useStore((s) => s.contextAlertLoaded)
+  /** Lido do store na hora: o "Enviar assim" acabou de marcar a sessão como ativa e o `session` deste render ainda não sabe. */
+  const frioAgora = () => {
+    const st = useStore.getState()
+    const atual = st.sessions[localId]
+    return atual && st.contextAlertLoaded ? coldCacheIdleMs(atual, st.contextAlert.steps, Date.now()) : null
+  }
+  const coldIdle = coldAsk && session && alertLoaded ? coldCacheIdleMs(session, alertSteps, Date.now()) : null
+  // A sessão saiu do frio com a faixa aberta (outro turno começou, compactou, o
+  // contexto encolheu): a pergunta já não vale.
+  useEffect(() => { if (coldAsk && coldIdle === null) setColdAsk(null) }, [coldAsk, coldIdle])
+
+  /**
    * Grava o rascunho a cada mudança — de qualquer origem: digitação, ditado,
    * anexo, histórico, slash. São sete caminhos que mexem no texto, e pendurar a
    * gravação em cada um deles seria esquecer um.
@@ -305,6 +326,10 @@ export function ChatInput({
       attachments.current.clear()
       return
     }
+    // Cache frio: segura o envio (texto e anexos ficam) e pergunta na faixa.
+    // Comando de barra (`/compact`, `/clear`…) nunca é segurado. Olha o texto
+    // digitado: no enviado, um anexo no começo também começa com "/".
+    if (!text.trim().startsWith('/') && frioAgora() !== null) { setColdAsk({ viaQueue }); return }
     if (viaQueue || enterQueues) { enqueue(trimmed, viaQueue ? 'alt-enter' : 'enter-busy'); return }
     ws?.send({ type: 'send_message', localId, text: trimmed })
     // O `/goal` é do Claudinei: o servidor o intercepta antes do agente, e nada
@@ -585,6 +610,22 @@ export function ChatInput({
 
   return (
     <div ref={footRef} className="chat-foot">
+      {coldAsk && coldIdle !== null && session && (
+        <ColdCacheBanner
+          session={session}
+          idleMs={coldIdle}
+          onSendAnyway={() => {
+            const { viaQueue } = coldAsk
+            setColdAsk(null)
+            areaRef.current?.focus()
+            // Só conta como resposta se algo vai sair: campo vazio ou anexo subindo, nada.
+            if (!text.trim() || uploading > 0) return
+            useStore.getState().markActive(localId)
+            submit(viaQueue)
+          }}
+          onClose={() => { setColdAsk(null); areaRef.current?.focus() }}
+        />
+      )}
       {/* Classe, não `style` inline: no celular esta linha precisa QUEBRAR (campo
           em cima, botões embaixo), e regra inline vence media query — com o
           estilo aqui dentro o mobile não tinha como reorganizar nada. */}

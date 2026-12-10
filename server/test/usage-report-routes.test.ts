@@ -59,6 +59,8 @@ describe('GET /api/usage/report', () => {
     createUsageIndexStore(db).commitSlice(
       { path: '/f/a.jsonl', engine: 'claude', size: 1, mtimeMs: 1, offset: 1, parser: null },
       [{ row: { hour, engine: 'claude', model: 'claude-opus-5-5', cwd: projPath, input: 10, output: 5, cacheRead: 30, cacheWrite: 2, reasoning: 0 } }],
+      [],
+      [{ key: 'a', hour, cwd: projPath, model: 'claude-opus-5-5', kind: 'main', cold: false, input: 10, output: 5, cacheRead: 30, write5m: 2, write1h: 0 }],
     )
     const app = await montar(statusFalso())
     const res = await app.inject({ method: 'GET', url: '/api/usage/report?period=7d&tz=180', cookies: adminCookie })
@@ -69,6 +71,8 @@ describe('GET /api/usage/report', () => {
     expect(body.terminals.map((t: any) => t.names)).toEqual([['Alfa']])
     expect(body.models.map((m: any) => m.model)).toEqual(['claude-opus-5-5'])
     expect(body.totals.spent).toBe(17)
+    expect(body.cost.total).toBeCloseTo((10 * 4 + 5 * 20 + 30 * 0.2 + 2 * 5) / 1e6, 12)
+    expect(body.unpriced).toEqual({ tokens: 0, models: [] })
     expect(Array.isArray(body.series)).toBe(true)
     expect(body.series.length).toBeGreaterThanOrEqual(7)
     await app.close()

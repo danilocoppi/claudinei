@@ -198,9 +198,9 @@ interface State {
   editRequest?: { localId: string; text: string; seq: number }
   /** Comandos slash disponíveis (global), populado pelo evento init; fallback até o 1º init chegar. */
   slashCommands: string[]
-  /** Limites globais do alerta de contexto (tokens), carregados no início; padrão 200k/400k. */
+  /** Faixas globais do aviso de contexto (tokens), carregadas no início; padrão 200k/400k/600k. */
   contextAlert: ContextAlertLimits
-  /** Os limites já são os do servidor (ou o GET falhou e o padrão vale): só então a faixa zera um dispensado. */
+  /** As faixas já são as do servidor (ou o GET falhou e o padrão vale): só então a faixa zera um dispensado. */
   contextAlertLoaded: boolean
   /** Engines registradas no backend (metadados + capabilities), populado no boot ('ready'). */
   engines: EngineMeta[]
@@ -441,7 +441,7 @@ export const useStore = create<State>((set, get) => ({
   activeLocalId: undefined,
   editRequest: undefined,
   slashCommands: BUILTIN_FALLBACK,
-  contextAlert: { warn: 200_000, danger: 400_000 },
+  contextAlert: { steps: [200_000, 400_000, 600_000] },
   contextAlertLoaded: false,
   engines: BUILTIN_ENGINES,
   enginesLoaded: false,

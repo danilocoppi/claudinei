@@ -25,8 +25,8 @@ export function ContextMeter({ session }: { session: SessionInfo }) {
   const janela = session.contextWindow ?? (session.engine === 'claude' ? CLAUDE_CONTEXT_WINDOW : undefined)
   if (!Number.isFinite(used) || used < 0 || !janela || !Number.isFinite(janela) || janela <= 0) return null
   const pct = Math.min(100, Math.round((used / janela) * 100))
-  // Os degraus do card de uso (aviso aos 60%, alerta aos 85% da janela) ou os
-  // limites em tokens absolutos, o que for mais grave: numa janela de 1M o % só
+  // Os degraus do card de uso (aviso aos 60%, alerta aos 85% da janela) ou as
+  // faixas em tokens absolutos, o que for mais grave: numa janela de 1M o % só
   // avisaria tarde, e cada chamada do agente relê o contexto inteiro.
   const tone = meterTone(pct, used, limits)
   const caro = tokenLevel(used, limits) !== 'none'

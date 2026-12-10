@@ -397,7 +397,8 @@ export const en = {
     autoResume: 'Resume interrupted work', autoResumeHint: 'If the service restarts in the middle of a turn, the agent continues on its own where it left off (up to 3 times in a row). When off, a notice with a Continue button appears.',
     autoResumeLimit: 'Continue on its own when the limit reopens', autoResumeLimitHint: 'When Claude hits its usage limit, the turn continues on its own 1 minute after the window reopens (one attempt per window). When off, a notice with the options appears.',
     autoCompact: 'Auto-compact at', autoCompactOff: 'off', autoCompactHint: 'after each turn, compacts Claude and Codex sessions above this percentage (global). Off preserves each agent’s native auto-compaction.',
-    ctxWarn: 'Warn context at', ctxDanger: 'Strong alert at', ctxAlertHint: 'warns (without compacting) when the conversation context passes these tokens (global)',
+    ctxSteps: 'Warn every', ctxStepsOff: 'off', ctxStepsHint: 'warns (without compacting) when the conversation context passes each of these token values; k = thousand, M = million; empty turns it off (global)',
+    ctxStepsInvalid: 'Use up to 6 values above zero, without repeats, like 200k, 400k, 1M.',
     permTimeout: 'Permission timeout (min)', permTimeoutSave: 'Save', permTimeoutHint: 'Minutes (1 to 120) to answer a permission request; after that it is denied automatically (global).',
   },
   slash: {
@@ -872,6 +873,7 @@ export const en = {
     invalid_permission_answer: 'Invalid answer to the permission request.',
     engine_no_permissions: "This engine doesn't ask permission per tool.",
     permission_timeout_invalid: 'The time limit must be a whole number from 1 to 120 minutes.',
+    context_alert_invalid: 'Use up to 6 values above zero, without repeats, like 200k, 400k, 1M.',
     permission_not_pending: 'This permission request is no longer pending.',
     already_in_terminal: 'This session is already open in the terminal.',
     project_has_open_sessions: 'This terminal has open sessions; end them before deleting it.',

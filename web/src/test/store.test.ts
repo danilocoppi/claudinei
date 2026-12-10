@@ -265,11 +265,11 @@ describe('store', () => {
     })
   })
 
-  it('contextAlert começa no padrão 200k/400k e setContextAlert troca', () => {
-    expect(useStore.getState().contextAlert).toEqual({ warn: 200000, danger: 400000 })
-    useStore.getState().setContextAlert({ warn: 0, danger: 300000 })
-    expect(useStore.getState().contextAlert).toEqual({ warn: 0, danger: 300000 })
-    useStore.getState().setContextAlert({ warn: 200000, danger: 400000 })
+  it('contextAlert começa no padrão 200k/400k/600k e setContextAlert troca', () => {
+    expect(useStore.getState().contextAlert).toEqual({ steps: [200000, 400000, 600000] })
+    useStore.getState().setContextAlert({ steps: [300000] })
+    expect(useStore.getState().contextAlert).toEqual({ steps: [300000] })
+    useStore.getState().setContextAlert({ steps: [200000, 400000, 600000] })
   })
 
   it('evento init popula slashCommands (global)', () => {

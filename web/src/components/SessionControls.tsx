@@ -1,8 +1,8 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import type { ContextAlertLimits, SessionInfo } from '../types'
-import { fmtK } from './ContextMeter'
+import type { SessionInfo } from '../types'
+import { formatSteps, parseSteps } from '../contextAlert'
 import { fetchAutoCompact, putAutoCompact, putContextAlert, putPermissionTimeout, setProjectHeadsUp, setSessionOptions, setTerminalRestart, type PermissionMode } from '../api'
 import { usePermissionTimeout } from '../usePermissionTimeout'
 import { WsContext } from '../wsContext'
@@ -108,15 +108,20 @@ export function SessionControls({ session }: { session: SessionInfo }) {
     sendCompact()
     setOpen(false)
   }
-  // Limites do alerta de contexto (globais): otimista no store, volta ao anterior se o PUT falhar.
+  // Faixas do aviso de contexto (globais): texto livre ("200k, 400k, 1M") salvo ao
+  // confirmar (Enter ou Salvar), como o prazo das licenças. O store só muda com a
+  // resposta do servidor; formato inválido mostra o erro ao lado e não salva.
   const ctxAlert = useStore((st) => st.contextAlert)
-  const changeCtxAlert = (next: ContextAlertLimits) => {
-    const prev = useStore.getState().contextAlert
+  const [stepsDraft, setStepsDraft] = useState<string | null>(null)
+  const [stepsInvalid, setStepsInvalid] = useState(false)
+  const stepsText = stepsDraft ?? formatSteps(ctxAlert.steps)
+  const saveSteps = () => {
+    const steps = parseSteps(stepsText)
+    if (!steps) { setStepsInvalid(true); return }
     setError(null)
-    useStore.getState().setContextAlert(next)
-    void putContextAlert(next)
-      .then((saved) => useStore.getState().setContextAlert(saved))
-      .catch((err: Error) => { useStore.getState().setContextAlert(prev); setError(err.message) })
+    void putContextAlert({ steps })
+      .then((saved) => { useStore.getState().setContextAlert(saved); setStepsDraft(null) })
+      .catch((err: Error) => setError(err.message))
   }
   const changeAutoCompact = (pct: number) => {
     setAutoCompact(pct) // otimista; o PUT devolve o saneado
@@ -215,20 +220,18 @@ export function SessionControls({ session }: { session: SessionInfo }) {
                 )}
                 {isAdmin && (
                   <>
-                    <div className="sess-pop__item sess-pop__item--row" title={t('controls.ctxAlertHint')}>
-                      <span style={{ flex: 1 }}>{t('controls.ctxWarn')}</span>
-                      <select className="sess-pop__select" data-testid="ctx-warn-select" value={ctxAlert.warn}
-                              onChange={(e) => changeCtxAlert({ ...ctxAlert, warn: Number(e.target.value) })}>
-                        {[0, 100_000, 150_000, 200_000, 300_000].map((n) => <option key={n} value={n}>{n ? fmtK(n) : t('controls.autoCompactOff')}</option>)}
-                      </select>
+                    <div className="sess-pop__item sess-pop__item--row" title={t('controls.ctxStepsHint')}>
+                      <span style={{ flex: 1 }}>{t('controls.ctxSteps')}</span>
+                      <input className="sess-pop__select" data-testid="ctx-steps-input" type="text" spellCheck={false}
+                             style={{ width: '9em' }} value={stepsText} placeholder={t('controls.ctxStepsOff')}
+                             aria-label={t('controls.ctxSteps')} aria-invalid={stepsInvalid}
+                             onChange={(e) => { setStepsDraft(e.target.value); setStepsInvalid(false) }}
+                             onKeyDown={(e) => { if (e.key === 'Enter') saveSteps() }} />
+                      <button type="button" className="sess-pop__select" data-testid="ctx-steps-save"
+                              disabled={stepsDraft === null || stepsText.trim() === formatSteps(ctxAlert.steps)}
+                              onClick={saveSteps}>{t('common.save')}</button>
                     </div>
-                    <div className="sess-pop__item sess-pop__item--row" title={t('controls.ctxAlertHint')}>
-                      <span style={{ flex: 1 }}>{t('controls.ctxDanger')}</span>
-                      <select className="sess-pop__select" data-testid="ctx-danger-select" value={ctxAlert.danger}
-                              onChange={(e) => changeCtxAlert({ ...ctxAlert, danger: Number(e.target.value) })}>
-                        {[0, 200_000, 300_000, 400_000, 600_000].map((n) => <option key={n} value={n}>{n ? fmtK(n) : t('controls.autoCompactOff')}</option>)}
-                      </select>
-                    </div>
+                    {stepsInvalid && <div className="sess-pop__error" data-testid="ctx-steps-error">⚠ {t('controls.ctxStepsInvalid')}</div>}
                   </>
                 )}
               </>

@@ -114,7 +114,7 @@ export const askPluginAgent = (projectId: number, lang: string) =>
   req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis/agent`, { method: 'POST', body: JSON.stringify({ lang }) })
 export const applyPluginAnalysis = (projectId: number, disabled: string[]) =>
   req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis/apply`, { method: 'POST', body: JSON.stringify({ disabled }) })
-/** Limites globais do alerta de contexto (tokens; 0 desliga). PUT é admin-only. */
+/** Faixas globais do aviso de contexto (tokens, em ordem; lista vazia desliga). PUT é admin-only. */
 export const fetchContextAlert = () => req<ContextAlertLimits>('/api/context-alert')
 export const putContextAlert = (l: ContextAlertLimits) =>
   req<ContextAlertLimits>('/api/context-alert', { method: 'PUT', body: JSON.stringify(l) })

@@ -400,7 +400,8 @@ export const ptBR: typeof en = {
     autoResume: 'Retomar trabalho interrompido', autoResumeHint: 'Se o serviço reiniciar no meio de um turno, o agente continua sozinho de onde parou (até 3 vezes seguidas). Desligado, aparece um aviso com o botão Continuar.',
     autoResumeLimit: 'Continuar sozinho quando o limite reabrir', autoResumeLimitHint: 'Quando o Claude bate no limite de uso, o turno continua sozinho 1 minuto depois que a janela reabre (uma tentativa por janela). Desligado, aparece um aviso com as opções.',
     autoCompact: 'Auto-compactar em', autoCompactOff: 'desligado', autoCompactHint: 'ao fim do turno, compacta sessões Claude e Codex acima deste percentual (global). Desligado mantém a compactação nativa de cada agente.',
-    ctxWarn: 'Avisar contexto em', ctxDanger: 'Alerta forte em', ctxAlertHint: 'avisa (sem compactar) quando o contexto da conversa passa destes tokens (global)',
+    ctxSteps: 'Avisar a cada', ctxStepsOff: 'desligado', ctxStepsHint: 'avisa (sem compactar) quando o contexto da conversa passa de cada um destes valores em tokens; k = mil, M = milhão; vazio desliga (global)',
+    ctxStepsInvalid: 'Use até 6 valores maiores que zero, sem repetir, como 200k, 400k, 1M.',
     permTimeout: 'Prazo das licenças (min)', permTimeoutSave: 'Salvar', permTimeoutHint: 'Prazo em minutos (1 a 120) para responder a um pedido de licença; depois disso o agente é negado sozinho (global).',
   },
   slash: {
@@ -875,6 +876,7 @@ export const ptBR: typeof en = {
     invalid_permission_answer: 'Resposta inválida ao pedido de licença.',
     engine_no_permissions: 'Esta engine não pede licença por ferramenta.',
     permission_timeout_invalid: 'O prazo deve ser um número inteiro de 1 a 120 minutos.',
+    context_alert_invalid: 'Use até 6 valores maiores que zero, sem repetir, como 200k, 400k, 1M.',
     permission_not_pending: 'Este pedido de licença já não está pendente.',
     already_in_terminal: 'Esta sessão já está aberta no terminal.',
     project_has_open_sessions: 'Este terminal tem sessões abertas; finalize-as antes de excluir.',

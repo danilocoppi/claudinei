@@ -22,33 +22,48 @@ beforeEach(() => {
   localStorage.clear()
   send = vi.fn()
   useStore.setState({ engines: [CLAUDE, CODEX, KIMI], chat: {} })
-  useStore.getState().setContextAlert({ warn: 200_000, danger: 400_000 })
+  useStore.getState().setContextAlert({ steps: [200_000, 400_000, 600_000] })
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const banner = () => screen.queryByTestId('ctx-alert')
 
 describe('ContextAlertBanner', () => {
-  it('acima de 200k mostra a faixa com o limite', () => {
+  it('acima de 200k mostra a faixa amarela com a faixa cruzada', () => {
     render(ui(sess()))
     expect(banner()?.textContent).toContain('200k')
+    expect(banner()?.className).toContain('ctx-alert--warn')
   })
   it('abaixo do limite não mostra nada', () => {
     render(ui(sess({ contextTokens: 150_000 })))
     expect(banner()).toBeNull()
   })
-  it('acima de 400k fala do limite forte', () => {
+  it('acima de 400k fala de 400k, em vermelho', () => {
     render(ui(sess({ contextTokens: 450_000 })))
     expect(banner()?.textContent).toContain('400k')
+    expect(banner()?.className).toContain('ctx-alert--danger')
   })
-  it('Dispensar esconde o degrau; o degrau seguinte volta a avisar', () => {
+  it('acima da terceira faixa fala dela, ainda vermelho', () => {
+    render(ui(sess({ contextTokens: 650_000 })))
+    expect(banner()?.textContent).toContain('600k')
+    expect(banner()?.className).toContain('ctx-alert--danger')
+  })
+  it('Dispensar esconde só a faixa cruzada; cada faixa seguinte volta a avisar', () => {
     const { rerender } = render(ui(sess()))
     fireEvent.click(screen.getByTestId('ctx-alert-dismiss'))
     expect(banner()).toBeNull()
+    expect(localStorage.getItem('claudinei.ctxAlert.s1')).toBe('200000')
     rerender(ui(sess({ contextTokens: 260_000 })))
     expect(banner()).toBeNull()
     rerender(ui(sess({ contextTokens: 410_000 })))
     expect(banner()?.textContent).toContain('400k')
+    fireEvent.click(screen.getByTestId('ctx-alert-dismiss'))
+    expect(banner()).toBeNull()
+    expect(localStorage.getItem('claudinei.ctxAlert.s1')).toBe('400000')
+    rerender(ui(sess({ contextTokens: 590_000 })))
+    expect(banner()).toBeNull()
+    rerender(ui(sess({ contextTokens: 610_000 })))
+    expect(banner()?.textContent).toContain('600k')
   })
   it('depois de compactar (abaixo do limite) o dispensado zera e pode avisar de novo', () => {
     const { rerender } = render(ui(sess()))
@@ -64,14 +79,14 @@ describe('ContextAlertBanner', () => {
     rerender(ui(sess({ contextTokens: undefined })))
     rerender(ui(sess({ contextTokens: 250_000 })))
     expect(banner()).toBeNull()
-    expect(localStorage.getItem('claudinei.ctxAlert.s1')).toBe('warn')
+    expect(localStorage.getItem('claudinei.ctxAlert.s1')).toBe('200000')
   })
   it('antes de os limites do servidor chegarem, o padrão não zera o dispensado', () => {
-    localStorage.setItem('claudinei.ctxAlert.s1', 'warn')
+    localStorage.setItem('claudinei.ctxAlert.s1', '200000')
     useStore.setState({ contextAlertLoaded: false })
     render(ui(sess({ contextTokens: 180_000 })))
-    expect(localStorage.getItem('claudinei.ctxAlert.s1')).toBe('warn')
-    useStore.getState().setContextAlert({ warn: 150_000, danger: 300_000 })
+    expect(localStorage.getItem('claudinei.ctxAlert.s1')).toBe('200000')
+    useStore.getState().setContextAlert({ steps: [150_000, 300_000] })
     expect(useStore.getState().contextAlertLoaded).toBe(true)
     expect(banner()).toBeNull()
   })
@@ -82,11 +97,14 @@ describe('ContextAlertBanner', () => {
     render(ui(sess()))
     expect(banner()).toBeNull()
   })
-  it('Compactar agora envia /compact e esconde a faixa', () => {
-    render(ui(sess()))
+  it('Compactar agora envia /compact e esconde só a faixa cruzada', () => {
+    const { rerender } = render(ui(sess({ contextTokens: 450_000 })))
     fireEvent.click(screen.getByTestId('ctx-alert-compact'))
     expect(send).toHaveBeenCalledWith({ type: 'send_message', localId: 's1', text: '/compact' })
     expect(banner()).toBeNull()
+    expect(localStorage.getItem('claudinei.ctxAlert.s1')).toBe('400000')
+    rerender(ui(sess({ contextTokens: 620_000 })))
+    expect(banner()?.textContent).toContain('600k')
   })
   it('sessão trabalhando: botão desabilitado e nada enviado', () => {
     render(ui(sess({ status: 'working' })))
@@ -106,8 +124,8 @@ describe('ContextAlertBanner', () => {
     render(ui(sess({ status: 'in_terminal' })))
     expect(banner()).toBeNull()
   })
-  it('limites desligados: nada, mesmo com 500k', () => {
-    useStore.getState().setContextAlert({ warn: 0, danger: 0 })
+  it('faixas desligadas (lista vazia): nada, mesmo com 500k', () => {
+    useStore.getState().setContextAlert({ steps: [] })
     render(ui(sess({ contextTokens: 500_000 })))
     expect(banner()).toBeNull()
   })

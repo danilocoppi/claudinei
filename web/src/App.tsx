@@ -163,9 +163,9 @@ export default function App() {
     // Pré-carrega a lista de slash commands (persistida no backend) para o
     // autocomplete do chat mostrar tudo já no primeiro `/`, sem esperar a 1ª msg.
     fetchSlashCommands().then((cmds) => useStore.getState().setSlashCommands(cmds)).catch(() => {})
-    // Limites do alerta de contexto; sem rede, o padrão do store passa a valer.
+    // Faixas do aviso de contexto; sem rede (ou resposta sem `steps`), o padrão do store passa a valer.
     fetchContextAlert()
-      .then((l) => useStore.getState().setContextAlert(l))
+      .then((l) => useStore.getState().setContextAlert(Array.isArray(l?.steps) ? l : useStore.getState().contextAlert))
       .catch(() => useStore.getState().setContextAlert(useStore.getState().contextAlert))
   }, [authStatus])
 

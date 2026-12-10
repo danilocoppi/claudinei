@@ -68,7 +68,7 @@ describe('ContextMeter Codex', () => {
 })
 
 describe('ContextMeter por tokens absolutos', () => {
-  afterEach(() => useStore.getState().setContextAlert({ warn: 200_000, danger: 400_000 }))
+  afterEach(() => useStore.getState().setContextAlert({ steps: [200_000, 400_000, 600_000] }))
 
   it('450k num modelo de 1M é vermelho (45%)', () => {
     render(<ContextMeter session={sess(450_000, 1_000_000)} />)
@@ -89,8 +89,16 @@ describe('ContextMeter por tokens absolutos', () => {
     expect(el.title).toContain('312k')
     expect(el.title).toContain('cada chamada do agente relê isso')
   })
-  it('limites desligados: volta a valer só o %', () => {
-    useStore.getState().setContextAlert({ warn: 0, danger: 0 })
+  it('290k: passou só da primeira faixa, amarelo', () => {
+    render(<ContextMeter session={sess(290_000, 1_000_000)} />)
+    expect(screen.getByTestId('ctx-meter').className).toContain('ctx-meter--warn')
+  })
+  it('70% da janela sem faixa cruzada: amarelo pelo %', () => {
+    render(<ContextMeter session={sess(140_000, 200_000)} />)
+    expect(screen.getByTestId('ctx-meter').className).toContain('ctx-meter--warn')
+  })
+  it('faixas desligadas (lista vazia): volta a valer só o %', () => {
+    useStore.getState().setContextAlert({ steps: [] })
     render(<ContextMeter session={sess(450_000, 1_000_000)} />)
     expect(screen.getByTestId('ctx-meter').className).toContain('ctx-meter--ok')
   })

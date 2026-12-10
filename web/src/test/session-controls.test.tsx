@@ -354,55 +354,86 @@ describe('licenças: aviso, rótulo e prazo', () => {
   })
 })
 
-describe('limites do alerta de contexto no ⚙', () => {
+describe('faixas do aviso de contexto no ⚙', () => {
+  const PADRAO = { steps: [200000, 400000, 600000] }
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
   const calls: Array<[string, RequestInit | undefined]> = []
-  let putReply: () => Response
+  let putReply: (body: { steps: number[] }) => Response
+  const puts = () => calls.filter(([u, i]) => u.includes('/api/context-alert') && i?.method === 'PUT')
+  const abrir = () => {
+    render(<SessionControls session={sess()} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    return screen.getByTestId('ctx-steps-input') as HTMLInputElement
+  }
   beforeEach(() => {
     calls.length = 0
-    putReply = () => json({ warn: 150000, danger: 400000 })
-    useStore.getState().setContextAlert({ warn: 200000, danger: 400000 })
+    putReply = (body) => json(body)
+    useStore.getState().setContextAlert(PADRAO)
     vi.mocked(globalThis.fetch).mockImplementation((async (u: string, init?: RequestInit) => {
       calls.push([String(u), init])
-      if (String(u).includes('/api/context-alert') && init?.method === 'PUT') return putReply()
+      if (String(u).includes('/api/context-alert') && init?.method === 'PUT') return putReply(JSON.parse(String(init.body)))
       return json({ pct: 0, minutes: 15 })
     }) as never)
   })
-  afterEach(() => useStore.getState().setContextAlert({ warn: 200000, danger: 400000 }))
+  afterEach(() => useStore.getState().setContextAlert(PADRAO))
 
-  it('admin vê os dois selects com os valores do store', () => {
-    render(<SessionControls session={sess()} />)
-    fireEvent.click(screen.getByTestId('session-controls-pill'))
-    expect((screen.getByTestId('ctx-warn-select') as HTMLSelectElement).value).toBe('200000')
-    expect((screen.getByTestId('ctx-danger-select') as HTMLSelectElement).value).toBe('400000')
+  it('admin vê o campo "Avisar a cada" com as faixas do store', () => {
+    const input = abrir()
+    expect(screen.getByText('Avisar a cada')).toBeTruthy()
+    expect(input.value).toBe('200k, 400k, 600k')
+    expect((screen.getByTestId('ctx-steps-save') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('trocar o amarelo faz PUT e o store fica com a resposta', async () => {
-    render(<SessionControls session={sess()} />)
-    fireEvent.click(screen.getByTestId('session-controls-pill'))
-    fireEvent.change(screen.getByTestId('ctx-warn-select'), { target: { value: '150000' } })
+  it('Enter salva: PUT com as faixas lidas e o store fica com a resposta', async () => {
+    putReply = () => json({ steps: [150000, 300000, 1000000] })
+    const input = abrir()
+    fireEvent.change(input, { target: { value: '1M, 150k, 300k' } })
+    expect(puts()).toHaveLength(0)
+    fireEvent.keyDown(input, { key: 'Enter' })
     await vi.waitFor(() => {
-      const put = calls.find(([u, i]) => u.includes('/api/context-alert') && i?.method === 'PUT')
-      expect(JSON.parse(String(put![1]!.body))).toEqual({ warn: 150000, danger: 400000 })
-      expect(useStore.getState().contextAlert).toEqual({ warn: 150000, danger: 400000 })
+      expect(JSON.parse(String(puts()[0]![1]!.body))).toEqual({ steps: [150000, 300000, 1000000] })
+      expect(useStore.getState().contextAlert).toEqual({ steps: [150000, 300000, 1000000] })
+    })
+    expect(input.value).toBe('150k, 300k, 1M')
+  })
+
+  it('o botão Salvar também salva; vazio desliga', async () => {
+    const input = abrir()
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.click(screen.getByTestId('ctx-steps-save'))
+    await vi.waitFor(() => {
+      expect(JSON.parse(String(puts()[0]![1]!.body))).toEqual({ steps: [] })
+      expect(useStore.getState().contextAlert).toEqual({ steps: [] })
     })
   })
 
-  it('PUT recusado mostra o erro e volta ao valor anterior', async () => {
-    putReply = () => json({ error: 'danger deve ser maior que warn', code: 'context_alert_invalid' }, 400)
-    render(<SessionControls session={sess()} />)
-    fireEvent.click(screen.getByTestId('session-controls-pill'))
-    fireEvent.change(screen.getByTestId('ctx-danger-select'), { target: { value: '200000' } })
-    await screen.findByText(/danger deve ser maior que warn/)
-    expect(useStore.getState().contextAlert).toEqual({ warn: 200000, danger: 400000 })
+  it('formato inválido mostra o erro ali e não faz PUT; editar apaga o erro', async () => {
+    const input = abrir()
+    fireEvent.change(input, { target: { value: '200x, 400k' } })
+    expect(screen.queryByTestId('ctx-steps-error')).toBeNull()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByTestId('ctx-steps-error').textContent).toContain('200k, 400k, 1M')
+    fireEvent.click(screen.getByTestId('ctx-steps-save'))
+    expect(puts()).toHaveLength(0)
+    fireEvent.change(input, { target: { value: '200k, 400k' } })
+    expect(screen.queryByTestId('ctx-steps-error')).toBeNull()
+    expect(useStore.getState().contextAlert).toEqual(PADRAO)
   })
 
-  it('não admin não vê os limites', () => {
+  it('PUT recusado mostra o erro e mantém as faixas', async () => {
+    putReply = () => json({ error: 'steps inválido', code: 'context_alert_invalid' }, 400)
+    const input = abrir()
+    fireEvent.change(input, { target: { value: '100k' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByText(/Use até 6 valores/)
+    expect(useStore.getState().contextAlert).toEqual(PADRAO)
+  })
+
+  it('não admin não vê o campo', () => {
     useStore.setState({ me: { isAdmin: false } as never })
     render(<SessionControls session={sess()} />)
     fireEvent.click(screen.getByTestId('session-controls-pill'))
-    expect(screen.queryByTestId('ctx-warn-select')).toBeNull()
-    expect(screen.queryByTestId('ctx-danger-select')).toBeNull()
+    expect(screen.queryByTestId('ctx-steps-input')).toBeNull()
     useStore.setState({ me: null as never })
   })
 })

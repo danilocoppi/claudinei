@@ -399,7 +399,8 @@ export const es: typeof en = {
     autoResume: 'Retomar trabajo interrumpido', autoResumeHint: 'Si el servicio se reinicia en medio de un turno, el agente continúa solo donde lo dejó (hasta 3 veces seguidas). Apagado, aparece un aviso con el botón Continuar.',
     autoResumeLimit: 'Continuar solo cuando el límite se reabra', autoResumeLimitHint: 'Cuando Claude alcanza el límite de uso, el turno continúa solo 1 minuto después de que la ventana se reabre (un intento por ventana). Apagado, aparece un aviso con las opciones.',
     autoCompact: 'Auto-compactar al', autoCompactOff: 'apagado', autoCompactHint: 'al terminar el turno, compacta sesiones Claude y Codex por encima de este porcentaje (global). Apagado conserva la compactación nativa de cada agente.',
-    ctxWarn: 'Avisar contexto en', ctxDanger: 'Alerta fuerte en', ctxAlertHint: 'avisa (sin compactar) cuando el contexto de la conversación pasa estos tokens (global)',
+    ctxSteps: 'Avisar en', ctxStepsOff: 'desactivado', ctxStepsHint: 'avisa (sin compactar) cuando el contexto de la conversación pasa cada uno de estos valores en tokens; k = mil, M = millón; vacío lo desactiva (global)',
+    ctxStepsInvalid: 'Usa hasta 6 valores mayores que cero, sin repetir, como 200k, 400k, 1M.',
     permTimeout: 'Plazo de los permisos (min)', permTimeoutSave: 'Guardar', permTimeoutHint: 'Minutos (1 a 120) para responder a una solicitud de permiso; después se deniega solo (global).',
   },
   slash: {
@@ -874,6 +875,7 @@ export const es: typeof en = {
     invalid_permission_answer: 'Respuesta inválida a la solicitud de permiso.',
     engine_no_permissions: 'Este motor no pide permiso por herramienta.',
     permission_timeout_invalid: 'El plazo debe ser un número entero de 1 a 120 minutos.',
+    context_alert_invalid: 'Usa hasta 6 valores mayores que cero, sin repetir, como 200k, 400k, 1M.',
     permission_not_pending: 'Esta solicitud de permiso ya no está pendiente.',
     already_in_terminal: 'Esta sesión ya está abierta en la terminal.',
     project_has_open_sessions: 'Este terminal tiene sesiones abiertas; finalízalas antes de eliminarlo.',

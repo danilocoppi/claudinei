@@ -5,8 +5,8 @@ export type SessionStatus = 'starting' | 'idle' | 'working' | 'needs_attention' 
 
 export type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'bypassPermissions'
 
-/** Limites globais do alerta de contexto, em tokens (0 desliga o degrau). */
-export interface ContextAlertLimits { warn: number; danger: number }
+/** Faixas globais do aviso de contexto, em tokens, em ordem crescente (lista vazia desliga). */
+export interface ContextAlertLimits { steps: number[] }
 
 /** Análise de plugins por projeto (espelha server/src/plugins/{catalog,rules,store}.ts). */
 export interface PluginInfo {

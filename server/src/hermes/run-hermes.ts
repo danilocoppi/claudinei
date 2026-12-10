@@ -214,7 +214,8 @@ export async function runHermes(opts: { api: string; projectId: number; serviceT
         "Publishes the progress of a long task to the operator's progress column in Claudinei, so they can follow it without reading the chat. "
         + 'Required for every request that makes you change files or work through three or more steps; skip it only for questions, explanations and a single quick command. '
         + 'Call it before you start (with all planned tasks), each time a task finishes or changes status, when you get blocked or need the operator, and when the whole task ends (every task done). '
-        + 'Do not call it on every tool use. Each call replaces the whole state, so always send the full list. '
+        + 'Do not call it on every tool use. Make each call in the same response as another tool call (your next work action), never alone in a response, except the final call when nothing else is left to do. '
+        + 'Each call replaces the whole state, so always send the full list. '
         + 'Carry over into `waiting` every item from the previous state that still depends on the operator, unless they answered it. '
         + 'A newer long task (yours, a scheduled routine or a task dispatched by another project) replaces the previous one. '
         + 'Only the main agent calls this; subagents never do. Write the texts in the operator\'s language. '

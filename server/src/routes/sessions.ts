@@ -150,25 +150,43 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     return { pct }
   })
 
-  // Alerta de contexto: limites em tokens absolutos (0 desliga o degrau), globais
-  // da instalação. Só avisam — o front pinta o medidor e mostra a faixa; nada
-  // compacta sozinho. O 0 é salvo como '0' (ausente = padrão). PUT é admin-only.
+  // Alerta de contexto: faixas em tokens absolutos, globais da instalação. Cada
+  // faixa cruzada avisa uma vez — o front pinta o medidor e mostra a faixa; nada
+  // compacta sozinho. Lista vazia desliga. Salvas como JSON em `ctxAlertSteps`;
+  // sem ela, migra os dois limites antigos (warn/danger, 0 = desligado). PUT é
+  // admin-only.
+  const DEFAULT_STEPS = [200_000, 400_000, 600_000]
+  const MAX_STEPS = 6
+  const validSteps = (v: unknown): v is number[] =>
+    Array.isArray(v) && v.length <= MAX_STEPS && new Set(v).size === v.length &&
+    v.every((n) => typeof n === 'number' && Number.isInteger(n) && n > 0)
   const ctxLimit = (key: string, fallback: number): number => {
     const raw = settings.get(key)
     const v = Number(raw)
     return !raw || !Number.isInteger(v) || v < 0 ? fallback : v
   }
-  const contextAlert = () => ({ warn: ctxLimit('ctxWarnTokens', 200_000), danger: ctxLimit('ctxDangerTokens', 400_000) })
+  const contextAlert = (): { steps: number[] } => {
+    const raw = settings.get('ctxAlertSteps')
+    if (raw) {
+      try {
+        const v: unknown = JSON.parse(raw)
+        if (validSteps(v)) return { steps: [...v].sort((a, b) => a - b) }
+      } catch { /* salvo corrompido: cai na migração/padrão */ }
+    }
+    if (settings.get('ctxWarnTokens') || settings.get('ctxDangerTokens')) {
+      const old = [ctxLimit('ctxWarnTokens', 200_000), ctxLimit('ctxDangerTokens', 400_000)]
+      return { steps: [...new Set(old.filter((n) => n > 0))].sort((a, b) => a - b) }
+    }
+    return { steps: DEFAULT_STEPS }
+  }
   app.get('/api/context-alert', async () => contextAlert())
   app.put('/api/context-alert', async (req, reply) => {
     if (!requireAdmin(req, reply)) return
-    const { warn, danger } = (req.body ?? {}) as { warn?: unknown; danger?: unknown }
-    const ok = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0
-    if (!ok(warn) || !ok(danger) || (warn > 0 && danger > 0 && danger <= warn)) {
-      return reply.code(400).send(fail('context_alert_invalid', 'warn e danger devem ser inteiros ≥ 0, com danger > warn quando os dois estão ligados'))
+    const { steps } = (req.body ?? {}) as { steps?: unknown }
+    if (!validSteps(steps)) {
+      return reply.code(400).send(fail('context_alert_invalid', `steps deve ser uma lista de até ${MAX_STEPS} inteiros > 0, sem repetidos`))
     }
-    settings.set('ctxWarnTokens', String(warn))
-    settings.set('ctxDangerTokens', String(danger))
+    settings.set('ctxAlertSteps', JSON.stringify([...steps].sort((a, b) => a - b)))
     return contextAlert()
   })
 

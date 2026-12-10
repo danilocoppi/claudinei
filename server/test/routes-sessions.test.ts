@@ -440,23 +440,45 @@ describe('limite de eventos do histórico (transcripts gigantes não travam o na
   })
 })
 
-describe('context-alert (limites globais)', () => {
+describe('context-alert (faixas globais)', () => {
   const put = (payload: unknown) => app.inject({ method: 'PUT', url: '/api/context-alert', payload: payload as object })
-  it('GET devolve o padrão 200k/400k sem nada salvo', async () => {
-    expect((await app.inject({ method: 'GET', url: '/api/context-alert' })).json()).toEqual({ warn: 200000, danger: 400000 })
+  const get = async () => (await app.inject({ method: 'GET', url: '/api/context-alert' })).json()
+  const setKv = (key: string, value: string) =>
+    db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value)
+  it('GET devolve o padrão 200k/400k/600k sem nada salvo', async () => {
+    expect(await get()).toEqual({ steps: [200000, 400000, 600000] })
   })
-  it('PUT persiste e devolve; 0 desliga e persiste', async () => {
-    expect((await put({ warn: 150000, danger: 300000 })).json()).toEqual({ warn: 150000, danger: 300000 })
-    expect((await app.inject({ method: 'GET', url: '/api/context-alert' })).json()).toEqual({ warn: 150000, danger: 300000 })
-    expect((await put({ warn: 0, danger: 0 })).json()).toEqual({ warn: 0, danger: 0 })
-    expect((await app.inject({ method: 'GET', url: '/api/context-alert' })).json()).toEqual({ warn: 0, danger: 0 })
-    expect((await put({ warn: 0, danger: 300000 })).json()).toEqual({ warn: 0, danger: 300000 })
+  it('PUT persiste, ordena e devolve; lista vazia desliga e persiste', async () => {
+    expect((await put({ steps: [300000, 150000] })).json()).toEqual({ steps: [150000, 300000] })
+    expect(await get()).toEqual({ steps: [150000, 300000] })
+    expect((await put({ steps: [] })).json()).toEqual({ steps: [] })
+    expect(await get()).toEqual({ steps: [] })
+    const seis = [100000, 200000, 300000, 400000, 500000, 1000000]
+    expect((await put({ steps: seis })).json()).toEqual({ steps: seis })
   })
-  it('valores inválidos → 400', async () => {
+  it('valores inválidos → 400 com context_alert_invalid', async () => {
     for (const p of [
-      { warn: 300000, danger: 200000 }, { warn: 200000, danger: 200000 }, { warn: -1, danger: 0 },
-      { warn: 1.5, danger: 0 }, { warn: 'alto', danger: 0 }, { warn: 200000 },
-    ]) expect((await put(p)).statusCode).toBe(400)
+      { steps: [0] }, { steps: [-1] }, { steps: [1.5] }, { steps: ['alto'] }, { steps: [200000, 200000] },
+      { steps: [1, 2, 3, 4, 5, 6, 7] }, { steps: 200000 }, {}, { warn: 200000, danger: 400000 },
+    ]) {
+      const res = await put(p)
+      expect(res.statusCode).toBe(400)
+      expect(res.json().code).toBe('context_alert_invalid')
+    }
+    expect(await get()).toEqual({ steps: [200000, 400000, 600000] })
+  })
+  it('migra os limites antigos quando não há faixas salvas', async () => {
+    setKv('ctxWarnTokens', '150000'); setKv('ctxDangerTokens', '300000')
+    expect(await get()).toEqual({ steps: [150000, 300000] })
+    setKv('ctxWarnTokens', '0')
+    expect(await get()).toEqual({ steps: [300000] })
+    setKv('ctxDangerTokens', '0')
+    expect(await get()).toEqual({ steps: [] })
+  })
+  it('faixas salvas prevalecem sobre os limites antigos', async () => {
+    setKv('ctxWarnTokens', '150000'); setKv('ctxDangerTokens', '300000')
+    await put({ steps: [500000] })
+    expect(await get()).toEqual({ steps: [500000] })
   })
 })
 

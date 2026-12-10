@@ -328,6 +328,14 @@ describe('o terminal do ramo', () => {
     expect(projects.get(d.id)!.sortOrder).toBeGreaterThan(r2.sortOrder)
   })
 
+  it('o ramo copia o perfil (Claude) do original', async () => {
+    projects.setProfile(p1.id, { claudeModel: 'sonnet', claudeEffort: 'low', subagentModel: 'haiku' })
+    doisTurnos(p1.path)
+    startMain(projects.get(p1.id)!, 'claude', SRC)
+    const { project } = await forkOk(p1.id, { engine: 'claude' })
+    expect(projects.get(project.id)).toMatchObject({ claudeModel: 'sonnet', claudeEffort: 'low', subagentModel: 'haiku' })
+  })
+
   it('motor do ramo garantido na lista de motores', async () => {
     projects.setEngines(p1.id, ['codex'])
     doisTurnos(p1.path)

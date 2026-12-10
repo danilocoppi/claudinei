@@ -203,10 +203,12 @@ function createBranchProject(db: Db, projectId: number, engine: string, name: st
     }
     const engines = sortEngines([...(parseEngines(orig.engines) ?? ['claude']), engine])
     const info = db.prepare(
-      `INSERT INTO projects (name, path, color, icon, sort_order, engines, group_id, sector_id, heads_up, forked_from, forked_cut_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO projects (name, path, color, icon, sort_order, engines, group_id, sector_id, heads_up, forked_from, forked_cut_at,
+         claude_model, claude_effort, subagent_model)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(branchName(orig.name, nomes, name), orig.path, orig.color, orig.icon, ordem + 1, JSON.stringify(engines),
-      orig.group_id ?? null, orig.sector_id ?? null, orig.heads_up ?? 1, projectId, cutAt)
+      orig.group_id ?? null, orig.sector_id ?? null, orig.heads_up ?? 1, projectId, cutAt,
+      orig.claude_model ?? null, orig.claude_effort ?? null, orig.subagent_model ?? null)
     const id = Number(info.lastInsertRowid)
     db.prepare('INSERT INTO user_projects (user_id, project_id) SELECT user_id, ? FROM user_projects WHERE project_id=?').run(id, projectId)
     return id

@@ -83,6 +83,13 @@ describe('ambiente do processo claude', () => {
     expect(VAR in spawns[0].env).toBe(false)
   })
 
+  it('herdar: a variável que o serviço tenha no ambiente não passa para o claude', () => {
+    process.env[VAR] = 'opus'
+    const s = new ClaudeSession({ projectPath: tmp, claudeBin: 'claude-falso' })
+    vivas.push(s); s.start()
+    expect(VAR in spawns[0].env).toBe(false)
+  })
+
   it('a engine repassa subagentModel à sessão', () => {
     const s = claudeEngine.createSession({ projectPath: tmp, bin: 'claude-falso', subagentModel: 'sonnet' })
     vivas.push(s); s.start()
@@ -133,6 +140,26 @@ describe('modelo e effort padrão nas conversas novas', () => {
     const row = db.prepare('SELECT model, effort FROM sessions WHERE local_id=?').get(info.localId) as any
     expect(row).toEqual({ model: 'sonnet', effort: 'low' })
     expect(info).toMatchObject({ model: 'sonnet', effort: 'low' })
+    await mgr.stop(info.localId)
+  })
+
+  it('continuar a conversa da pasta (continueLatest) não é conversa nova: não usa o perfil', async () => {
+    const { db, projects, project, fakes, mgr } = montar()
+    const p = projects.setProfile(project.id, { claudeModel: 'haiku', claudeEffort: 'low' })!
+    const info = mgr.start(p, { continueLatest: true })
+    expect(fakes[0].opts.continueLatest).toBe(true)
+    expect(fakes[0].opts.model).toBeUndefined()
+    expect(fakes[0].opts.effort).toBeUndefined()
+    const row = db.prepare('SELECT model, effort FROM sessions WHERE local_id=?').get(info.localId) as any
+    expect(row).toEqual({ model: null, effort: null })
+    await mgr.stop(info.localId)
+  })
+
+  it('conversa nova explícita (continueLatest false) usa o perfil', async () => {
+    const { projects, project, fakes, mgr } = montar()
+    const p = projects.setProfile(project.id, { claudeModel: 'haiku', claudeEffort: 'low' })!
+    const info = mgr.start(p, { continueLatest: false })
+    expect(fakes[0].opts).toMatchObject({ model: 'haiku', effort: 'low' })
     await mgr.stop(info.localId)
   })
 

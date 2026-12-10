@@ -20,3 +20,14 @@ export function subagentModelOf(db: Db, projectId: number): string | undefined {
   const m = r?.m
   return m && (SUBAGENT_MODELS as readonly string[]).includes(m) ? m : undefined
 }
+
+/**
+ * O ambiente do `claude` com o modelo dos subagentes do perfil. Sem modelo (herdar), a chave
+ * sai: uma variável que o serviço tenha no ambiente não pode valer no lugar do "herdar".
+ */
+export function withSubagentModel(env: NodeJS.ProcessEnv, model: string | undefined): NodeJS.ProcessEnv {
+  const out = { ...env }
+  if (model) out[SUBAGENT_MODEL_VAR] = model
+  else delete out[SUBAGENT_MODEL_VAR]
+  return out
+}

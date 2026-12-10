@@ -1042,8 +1042,12 @@ export function createSessionManager(deps: Deps) {
         ? ownResume(project.id, engine, project.path)
         : undefined
       const permissionMode = opts?.permissionMode ?? 'bypassPermissions'
-      // Perfil do terminal: modelo e effort das conversas Claude novas que não pedem outro.
-      const profile = engine === 'claude' ? project : undefined
+      // Perfil do terminal: modelo e effort só das conversas Claude NOVAS que não pedem outro.
+      // Continuar (--continue), retomar a própria da pasta compartilhada ou copiar um ramo
+      // abre uma conversa que já existe: trocar o modelo dela (Opus de 400k para Haiku, por
+      // exemplo) estouraria a janela e regravaria o cache inteiro.
+      const freshConversation = !continueLatest && !sharedResume && !forkSource
+      const profile = engine === 'claude' && freshConversation ? project : undefined
       const model = opts?.model || profile?.claudeModel || undefined
       const effort = opts?.effort || profile?.claudeEffort || undefined
       const localId = randomUUID()

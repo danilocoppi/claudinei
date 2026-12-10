@@ -285,12 +285,13 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
       const targets = await discover(p)
       if (!targets) return
       st.filesTotal = targets.length
-      // Arquivos do Claude lidos sem erro nesta passada; os demais pendentes do backfill saem da conta no fim.
-      const readable = new Set<string>()
+      // Arquivos do Claude ainda no disco nesta passada. No fim, só os pendentes da releitura que
+      // SUMIRAM saem da conta; um erro passageiro (EACCES, EMFILE) deixa o arquivo para a próxima.
+      const present = new Set<string>()
+      for (const t of targets) if (t.engine === 'claude') present.add(t.path)
       for (const t of targets) {
         try {
           if (await indexFile(t, p)) return
-          if (t.engine === 'claude') readable.add(t.path)
         } catch (e) {
           if (e instanceof StoreFailure) throw e.original
           // Só o caminho e o código (ou o nome) do erro: a mensagem pode trazer texto da linha.
@@ -300,7 +301,7 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
         st.filesDone++
         if (spent() && (await cede(p))) return
       }
-      inStore(() => store.closePluginBackfill(readable))
+      inStore(() => store.closePluginBackfill(present))
       st.lastPassAt = new Date().toISOString()
       // Passada sem nada novo e rápida (a de quase todo relógio de 10 min) não vai para o log.
       const ms = Math.round(performance.now() - t0)

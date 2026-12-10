@@ -465,6 +465,11 @@ export const ptBR: typeof en = {
     resets: 'reseta {{when}}', updatedAt: 'atualizado às {{time}}', idle: 'Nenhum motor usado nas últimas 24 h', pace: '{{percent}}% usado · ritmo {{ratio}}× do sustentável',
   },
   usagePage: {
+    deletedNote: 'Conversas que o Claude Code já apagou não entram no custo nem nos tokens do Claude.',
+    noPrice: 'sem preço',
+    partMain: 'Conversa principal',
+    partSub: 'Subagentes',
+    partCold: 'Regravação após pausa',
     costTitle: 'Custo estimado',
     costNote: 'estimativa pelo preço de API; com assinatura, vale como proporção',
     costSplit: 'Conversa principal {{main}}% · Subagentes {{sub}}% · Regravação após pausa {{cold}}%',

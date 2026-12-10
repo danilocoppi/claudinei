@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { openDb, type Db } from '../src/db.js'
@@ -116,4 +116,22 @@ describe('índice: detalhe do Claude', () => {
     expect(store.claudeDetailProgress()).toEqual({ done: 0, total: 1 })
     expect(store.pluginBackfill()).toEqual({ done: 1, total: 1 })
   })
+
+  it('erro passageiro de leitura não fecha a releitura do arquivo (só sumido do disco fecha)', async () => {
+    const f = write(join(claudeDir, 'p-a', 's1.jsonl'), THREE)
+    await indexer().runPass()
+    db.prepare('DELETE FROM usage_index_claude').run()
+    for (const k of ['m1:req_m1', 'm2:req_m2', 'm3:req_m3']) db.prepare('DELETE FROM usage_index_keys WHERE key = ?').run(usageKeyHash(`claude:${k}`))
+    db.prepare('UPDATE usage_index_files SET plugin_v = 1 WHERE path = ?').run(f)
+    chmodSync(f, 0o000) // EACCES nesta passada
+    try {
+      await indexer().runPass()
+    } finally {
+      chmodSync(f, 0o644)
+    }
+    expect((db.prepare('SELECT plugin_v v FROM usage_index_files WHERE path = ?').get(f) as { v: number }).v).toBe(1)
+    await indexer().runPass()
+    expect(rows()).toHaveLength(2)
+  })
 })
+

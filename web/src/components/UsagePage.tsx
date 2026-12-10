@@ -22,11 +22,13 @@ const bySpent = <T extends { totals: UsageTotals }>(list: T[]): T[] =>
   [...list].sort((a, b) => b.totals.spent - a.totals.spent || b.totals.cacheRead - a.totals.cacheRead)
 
 /** Partes do custo de um terminal, na ordem da barra; cores fixas (sem animação). */
+// Cores próprias, diferentes das dos motores (Claude = --accent, Codex = --engine-teal), que
+// aparecem na mesma lista quando um terminal volta a ser medido em tokens.
 const COST_PARTS = [
-  { id: 'main', color: 'var(--accent)' },
-  { id: 'sub', color: 'var(--engine-teal)' },
-  { id: 'cold', color: 'var(--warn)' },
-] as const satisfies ReadonlyArray<{ id: keyof Omit<UsageCost, 'total'>; color: string }>
+  { id: 'main', color: 'var(--usage-low)', label: 'usagePage.partMain' },
+  { id: 'sub', color: 'var(--subagent-violet)', label: 'usagePage.partSub' },
+  { id: 'cold', color: 'var(--warn)', label: 'usagePage.partCold' },
+] as const satisfies ReadonlyArray<{ id: keyof Omit<UsageCost, 'total'>; color: string; label: string }>
 
 /** Inteiro de 0 a 100; 0 quando o todo é zero (nunca NaN). */
 const share = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0)
@@ -132,6 +134,7 @@ export function UsagePage() {
   const maxTerm = terminals[0]?.totals.spent ?? 0
   const maxTermCost = terminals.length ? termCost(terminals[0]) : 0
   const maxModel = models[0]?.totals.spent ?? 0
+  const maxModelCost = models.reduce((m, x) => Math.max(m, x.cost ?? 0), 0)
   const series = report?.series ?? []
   const pointValue = (p: UsageReport['series'][number]) => (cost ? p.cost ?? 0 : p.spent)
   const maxPoint = series.reduce((m, p) => Math.max(m, pointValue(p)), 0)
@@ -178,9 +181,9 @@ export function UsagePage() {
       {detailPending && detail && (
         <p className="usage-page__notice" data-testid="usage-detail-progress">{t('usagePage.detailProgress', { pct: Math.floor((detail.done / detail.total) * 100) })}</p>
       )}
-      {report && needsRetentionNotice(report, Date.now()) && (
-        <p className="usage-page__notice">{t('usagePage.claudeRetention')}</p>
-      )}
+      {report && needsRetentionNotice(report, Date.now()) && (cost
+        ? <p className="usage-page__notice" data-testid="usage-deleted-note">{t('usagePage.deletedNote')}</p>
+        : <p className="usage-page__notice">{t('usagePage.claudeRetention')}</p>)}
       {error && <p className="usage-page__error">{error}</p>}
       {!report && !error && <p className="usage-page__dim">{t('common.loading')}</p>}
 
@@ -231,6 +234,16 @@ export function UsagePage() {
           <div className="usage-page__grid">
             <section className="usage-page__block usage-page__terminals">
               <h3 className="eyebrow">{t('usagePage.terminals')}</h3>
+              {cost && (
+                <div className="usage-page__legend" data-testid="usage-cost-legend">
+                  {COST_PARTS.map((part) => (
+                    <span key={part.id} className="usage-page__legend-item" data-testid={`usage-legend-${part.id}`}>
+                      <span className="usage-page__swatch" style={{ background: part.color }} aria-hidden="true" />
+                      {t(part.label)}
+                    </span>
+                  ))}
+                </div>
+              )}
               {terminals.length === 0
                 ? <p className="usage-page__dim">{t('usagePage.empty')}</p>
                 : (
@@ -259,7 +272,7 @@ export function UsagePage() {
                         parts.map(([id, v]) => (
                           <span key={id} className="usage-page__seg" style={{ width: `${pct(v.spent, maxTerm)}%`, background: engineColor(id) }} />
                         )),
-                        parts.map(([id, v]) => `${engineLabel(id)} ${num.format(v.spent)}`).join(' · '),
+                        parts.map(([id, v]) => `${engineLabel(id)} ${num.format(v.spent)}`).join(' · ') + (cost ? ` · ${t('usagePage.noPrice')}` : ''),
                         term.projectIds.length ? () => openTerminal(term) : undefined,
                         'usage-term-row',
                       )
@@ -278,8 +291,10 @@ export function UsagePage() {
                       `${m.engine}\u0000${m.model}`,
                       m.model,
                       cost && m.cost != null ? usd(m.cost) : m.totals.spent,
-                      <span className="usage-page__seg" style={{ width: `${pct(m.totals.spent, maxModel)}%`, background: engineColor(m.engine) }} />,
-                      engineLabel(m.engine),
+                      <span className="usage-page__seg" style={{ width: `${cost ? pct(m.cost ?? 0, maxModelCost) : pct(m.totals.spent, maxModel)}%`, background: engineColor(m.engine) }} />,
+                      engineLabel(m.engine) + (cost && m.cost == null ? ` · ${t('usagePage.noPrice')}` : ''),
+                      undefined,
+                      'usage-model-row',
                     ))}
                   </ul>
                 )}

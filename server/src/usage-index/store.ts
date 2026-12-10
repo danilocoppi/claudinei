@@ -223,12 +223,12 @@ export function createUsageIndexStore(db: Db) {
       forgetKey.run(usageKeyHash(`plugin:${key}`))
     },
     /**
-     * Fim de uma passada completa: os arquivos do Claude ainda pendentes do backfill que não
-     * podem mais ser lidos (sumiram do disco ou falharam nesta passada) saem da conta. As
-     * linhas de tokens deles ficam, porque sustentam a página Uso.
+     * Fim de uma passada completa: os arquivos do Claude ainda pendentes da releitura que
+     * sumiram do disco (fora de `present`) saem da conta. As linhas de tokens deles ficam
+     * na tabela por hora. Arquivo presente que falhou nesta passada continua pendente.
      */
-    closePluginBackfill(readable: Set<string>): void {
-      const stale = (pendingPlugins.all(INDEX_EXTRAS_VERSION) as Array<{ path: string }>).map((r) => r.path).filter((p) => !readable.has(p))
+    closePluginBackfill(present: Set<string>): void {
+      const stale = (pendingPlugins.all(INDEX_EXTRAS_VERSION) as Array<{ path: string }>).map((r) => r.path).filter((p) => !present.has(p))
       if (stale.length) closePending(stale)
     },
     /** Arquivos do Claude já com a leitura de plugins completa, sobre o total. */

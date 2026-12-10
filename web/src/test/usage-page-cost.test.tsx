@@ -78,4 +78,46 @@ describe('UsagePage com custo', () => {
     await screen.findByTestId('usage-total-cost')
     expect(document.body.textContent).not.toContain('NaN')
   })
+
+  it('com custo, a nota de retenção diz que as conversas apagadas não entram', async () => {
+    body = () => report({ period: '90d' })
+    render(<UsagePage />)
+    expect((await screen.findByTestId('usage-deleted-note')).textContent).toContain('Conversas que o Claude Code já apagou não entram')
+    expect(document.body.textContent).not.toContain('os números mais antigos são os que o Claudinei já tinha indexado')
+  })
+
+  it('modelos e terminais sem preço aparecem marcados; barras dos modelos medidas pelo custo', async () => {
+    body = () => report({
+      terminals: [
+        { projectIds: [1], names: ['Alfa'], path: '/a/alfa', byEngine: { claude: T(1, 1, 1, 1) }, totals: T(1, 1, 1, 1), cost: C(100, 100, 0, 0) },
+        { projectIds: [2], names: ['Só Codex'], path: '/a/codex', byEngine: { codex: T(500, 500, 0, 0) }, totals: T(500, 500, 0, 0), cost: C(0, 0, 0, 0) },
+      ],
+      models: [
+        { model: 'claude-opus-5-5', engine: 'claude', totals: T(10, 10, 0, 0), cost: 100 },
+        { model: 'claude-haiku-5-5', engine: 'claude', totals: T(9000, 9000, 0, 0), cost: 10 },
+        { model: 'gpt-6', engine: 'codex', totals: T(500, 500, 0, 0), cost: null },
+      ],
+    })
+    render(<UsagePage />)
+    await screen.findByTestId('usage-total-cost')
+    const modelRows = screen.getAllByTestId('usage-model-row')
+    expect(modelRows[2].textContent).toContain('sem preço')
+    expect(modelRows[0].textContent).not.toContain('sem preço')
+    const width = (row: HTMLElement) => parseFloat((row.querySelector('.usage-page__seg') as HTMLElement).style.width)
+    expect(width(modelRows[0])).toBe(100)
+    expect(width(modelRows[1])).toBe(10)
+    const codexRow = screen.getAllByTestId('usage-term-row').find((r) => r.textContent?.includes('Só Codex'))!
+    expect(codexRow.textContent).toContain('sem preço')
+  })
+
+  it('legenda das três partes com cores próprias, diferentes das dos motores', async () => {
+    render(<UsagePage />)
+    const legend = await screen.findByTestId('usage-cost-legend')
+    const swatches = within(legend).getAllByTestId(/usage-legend-/)
+    expect(swatches).toHaveLength(3)
+    const colors = swatches.map((s) => (s.querySelector('.usage-page__swatch') as HTMLElement).style.background)
+    expect(new Set(colors).size).toBe(3)
+    for (const c of colors) expect(['var(--accent)', 'var(--engine-teal)']).not.toContain(c)
+  })
 })
+

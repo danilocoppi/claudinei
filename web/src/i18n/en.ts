@@ -462,6 +462,11 @@ export const en = {
     resets: 'resets {{when}}', updatedAt: 'updated at {{time}}', idle: 'No engine used in the last 24 h', pace: '{{percent}}% used · pace {{ratio}}× sustainable',
   },
   usagePage: {
+    deletedNote: 'Conversations Claude Code already deleted are not in the cost or the Claude tokens.',
+    noPrice: 'no price',
+    partMain: 'Main conversation',
+    partSub: 'Subagents',
+    partCold: 'Rewritten after pause',
     costTitle: 'Estimated cost',
     costNote: 'estimate at API prices; with a subscription, read it as a proportion',
     costSplit: 'Main conversation {{main}}% · Subagents {{sub}}% · Rewritten after pause {{cold}}%',

@@ -464,6 +464,11 @@ export const es: typeof en = {
     resets: 'reinicia {{when}}', updatedAt: 'actualizado a las {{time}}', idle: 'Ningún motor usado en las últimas 24 h', pace: '{{percent}}% usado · ritmo {{ratio}}× sostenible',
   },
   usagePage: {
+    deletedNote: 'Las conversaciones que Claude Code ya borró no entran en el costo ni en los tokens de Claude.',
+    noPrice: 'sin precio',
+    partMain: 'Conversación principal',
+    partSub: 'Subagentes',
+    partCold: 'Reescritura tras pausa',
     costTitle: 'Costo estimado',
     costNote: 'estimación a precio de API; con suscripción, léelo como proporción',
     costSplit: 'Conversación principal {{main}}% · Subagentes {{sub}}% · Reescritura tras pausa {{cold}}%',

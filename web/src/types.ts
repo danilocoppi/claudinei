@@ -10,16 +10,21 @@ export interface ContextAlertLimits { steps: number[] }
 
 /** Análise de plugins por projeto (espelha server/src/plugins/{catalog,rules,store}.ts). */
 export interface PluginInfo {
-  id: string; name: string; marketplace: string; builtin: boolean; enabledInProject: boolean; description: string
+  id: string; name: string; marketplace: string; builtin: boolean; enabledInProject: boolean
+  /** false = instalado e desligado no global (pode ser ligado só neste projeto). Ausente = ligado no global. */
+  enabledGlobally?: boolean
+  description: string
   skills: Array<{ name: string; description: string }>; agents: Array<{ name: string; description: string }>
   commands: string[]; mcpServers: string[]; hooks: string[]; missing: boolean
 }
 export interface PluginUsage { userUses: number; modelUses: number; modelSessions: number; lastAt: string | null }
-export type PluginRule = 'keep' | 'sporadic' | 'disable' | 'little_history' | 'unmeasurable' | 'protected' | 'pending'
+export type PluginRule = 'keep' | 'sporadic' | 'disable' | 'little_history' | 'unmeasurable' | 'protected' | 'pending' | 'globally_off'
 export interface PluginAnalysisItem { plugin: PluginInfo; usage: PluginUsage | null; rule: PluginRule; agent?: { verdict: 'keep' | 'disable'; reason: string } }
 export interface PluginAnalysis {
   analyzedAt: string; projectSessions: number; backfill: { done: number; total: number }; items: PluginAnalysisItem[]
   agentAskedAt?: string; agentTokens?: number; appliedAt?: string; applied?: string[]; gitignoreWarning?: boolean
+  /** Desligados no global e ligados neste projeto na última aplicação. */
+  appliedEnabled?: string[]
 }
 
 export interface Project {

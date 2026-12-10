@@ -135,7 +135,7 @@ describe('PluginAnalysisDialog', () => {
     render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
     fireEvent.click(await screen.findByTestId('plugins-apply'))
     await vi.waitFor(() => expect(screen.getByTestId('plugins-applied').textContent).toContain('próxima conversa'))
-    expect(calls.find((c) => c.url.endsWith('/apply'))?.body).toEqual({ disabled: ['design-skills@d'] })
+    expect(calls.find((c) => c.url.endsWith('/apply'))?.body).toEqual({ disabled: ['design-skills@d'], enabled: [] })
     expect(screen.getByTestId('plugins-gitignore')).toBeTruthy()
   })
 
@@ -170,3 +170,55 @@ describe('PluginAnalysisDialog', () => {
   })
 })
 
+describe('PluginAnalysisDialog — desligados no global', () => {
+  const OFF = { plugin: info('figma@m', { enabledGlobally: false, enabledInProject: false }), usage: null, rule: 'globally_off' as const }
+  const WITH_OFF: PluginAnalysis = { ...ANALYSIS, items: [...ANALYSIS.items, OFF] }
+
+  it('aparece com o rótulo próprio, sem uso, e o interruptor "ligar neste projeto" começa desligado', async () => {
+    stub(() => ({ analysis: WITH_OFF, backfill: ANALYSIS.backfill }))
+    render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
+    const rows = await screen.findAllByTestId('plugin-row')
+    expect(rows[3].textContent).toContain('figma')
+    expect(rows[3].textContent).toContain('desligado no global')
+    expect(rows[3].textContent).not.toContain('nunca usado aqui')
+    expect(rows[3].textContent).not.toContain('desligado neste projeto')
+    const toggle = screen.getAllByTestId('plugin-toggle')[3] as HTMLInputElement
+    expect(toggle.checked).toBe(false)
+    expect(toggle.disabled).toBe(false)
+    expect(toggle.closest('label')?.getAttribute('title')).toBe('Ligar neste projeto')
+  })
+
+  it('Aplicar manda os ligados neste projeto em `enabled`', async () => {
+    stub((url, init) => (init?.method === 'POST' && url.endsWith('/apply')
+      ? { ...WITH_OFF, appliedAt: '2026-12-03T15:02:00.000Z', applied: ['design-skills@d'], appliedEnabled: ['figma@m'] }
+      : { analysis: WITH_OFF, backfill: ANALYSIS.backfill }))
+    render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
+    const toggles = (await screen.findAllByTestId('plugin-toggle')) as HTMLInputElement[]
+    fireEvent.click(toggles[3])
+    fireEvent.click(screen.getByTestId('plugins-apply'))
+    await vi.waitFor(() => expect(screen.getByTestId('plugins-applied')).toBeTruthy())
+    expect(calls.find((c) => c.url.endsWith('/apply'))?.body).toEqual({ disabled: ['design-skills@d'], enabled: ['figma@m'] })
+    // Depois de aplicar, o interruptor mostra o que foi gravado; o texto diz que está ligado aqui.
+    expect((screen.getAllByTestId('plugin-toggle')[3] as HTMLInputElement).checked).toBe(true)
+    expect(screen.getAllByTestId('plugin-row')[3].textContent).toContain('ligado neste projeto')
+  })
+
+  it('ao reabrir, parte do que foi gravado', async () => {
+    stub(() => ({ analysis: { ...WITH_OFF, appliedAt: '2026-12-03T15:02:00.000Z', applied: [], appliedEnabled: ['figma@m'] }, backfill: ANALYSIS.backfill }))
+    render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
+    const toggles = (await screen.findAllByTestId('plugin-toggle')) as HTMLInputElement[]
+    expect(toggles[3].checked).toBe(true)
+  })
+
+  it('a opinião do agente diz "ligar" e posiciona o interruptor', async () => {
+    const withAgent: PluginAnalysis = {
+      ...WITH_OFF, agentAskedAt: '2026-12-03T15:01:00.000Z', agentTokens: 100,
+      items: WITH_OFF.items.map((i) => i.rule === 'globally_off' ? { ...i, agent: { verdict: 'keep' as const, reason: 'o projeto tem telas' } } : i),
+    }
+    stub(() => ({ analysis: withAgent, backfill: ANALYSIS.backfill }))
+    render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
+    const rows = await screen.findAllByTestId('plugin-row')
+    expect(rows[3].textContent).toContain('Agente: ligar — o projeto tem telas')
+    expect((screen.getAllByTestId('plugin-toggle')[3] as HTMLInputElement).checked).toBe(true)
+  })
+})

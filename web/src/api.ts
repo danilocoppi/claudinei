@@ -112,8 +112,9 @@ export const runPluginAnalysis = (projectId: number) =>
   req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis`, { method: 'POST' })
 export const askPluginAgent = (projectId: number, lang: string) =>
   req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis/agent`, { method: 'POST', body: JSON.stringify({ lang }) })
-export const applyPluginAnalysis = (projectId: number, disabled: string[]) =>
-  req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis/apply`, { method: 'POST', body: JSON.stringify({ disabled }) })
+/** `disabled`: ligados no global a desligar aqui; `enabled`: desligados no global a ligar aqui. */
+export const applyPluginAnalysis = (projectId: number, disabled: string[], enabled: string[]) =>
+  req<PluginAnalysis>(`/api/projects/${projectId}/plugin-analysis/apply`, { method: 'POST', body: JSON.stringify({ disabled, enabled }) })
 /** Faixas globais do aviso de contexto (tokens, em ordem; lista vazia desliga). PUT é admin-only. */
 export const fetchContextAlert = () => req<ContextAlertLimits>('/api/context-alert')
 export const putContextAlert = (l: ContextAlertLimits) =>

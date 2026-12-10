@@ -14,6 +14,8 @@ export function shortDate(iso: string, lang: string): string {
 /** Ligado hoje neste projeto: o que a última aplicação gravou, senão o que a análise leu. */
 function currentOn(a: PluginAnalysis, i: PluginAnalysisItem): boolean {
   if (i.rule === 'protected') return i.plugin.enabledInProject || i.plugin.builtin
+  // Desligado no global: ligado aqui só se a última aplicação o ligou (ou se já estava ligado).
+  if (i.rule === 'globally_off') return a.appliedAt && a.appliedEnabled ? a.appliedEnabled.includes(i.plugin.id) : i.plugin.enabledInProject
   if (a.appliedAt && a.applied) return !a.applied.includes(i.plugin.id)
   return i.plugin.enabledInProject
 }
@@ -38,7 +40,8 @@ function togglesOf(a: PluginAnalysis): Record<string, boolean> {
 
 /**
  * "Analisar plugins" (⋯ do terminal): para cada plugin ligado no global, o uso real neste
- * projeto, a sugestão por regra e, se pedida, a opinião de um agente avulso e barato; o
+ * projeto, a sugestão por regra e, se pedida, a opinião de um agente avulso e barato; os
+ * instalados e desligados no global vêm depois, com "ligar neste projeto"; o
  * operador escolhe e aplica (grava no `.claude/settings.local.json` do projeto, vale na
  * próxima conversa). Estático, sem animação (front sem GPU); foco e Esc pelo `useDialogKeys`.
  */
@@ -75,8 +78,9 @@ export function PluginAnalysisDialog({ project, onClose }: { project: Project; o
   const ask = () => run('agent', () => askPluginAgent(project.id, lang))
   const apply = () => {
     if (!analysis) return
-    const disabled = analysis.items.filter((i) => i.rule !== 'protected' && on[i.plugin.id] === false).map((i) => i.plugin.id)
-    run('apply', () => applyPluginAnalysis(project.id, disabled), () => setAppliedNow(true))
+    const disabled = analysis.items.filter((i) => i.rule !== 'protected' && i.rule !== 'globally_off' && on[i.plugin.id] === false).map((i) => i.plugin.id)
+    const enabled = analysis.items.filter((i) => i.rule === 'globally_off' && on[i.plugin.id] === true).map((i) => i.plugin.id)
+    run('apply', () => applyPluginAnalysis(project.id, disabled, enabled), () => setAppliedNow(true))
   }
 
   const pending = analysis && analysis.backfill.total > 0 && analysis.backfill.done < analysis.backfill.total
@@ -124,34 +128,41 @@ export function PluginAnalysisDialog({ project, onClose }: { project: Project; o
               </div>
               {pending !== null && <div className="plugins-dialog__warn" data-testid="plugins-pending">{t('plugins.pending', { pct: pending })}</div>}
               <ul className="plugins-dialog__list">
-                {analysis.items.map((i) => (
-                  <li key={i.plugin.id} className="plugins-dialog__row" data-testid="plugin-row">
-                    <label className="plugins-dialog__toggle" title={t('plugins.toggle')}>
-                      <input type="checkbox" data-testid="plugin-toggle" checked={on[i.plugin.id] ?? true}
-                             disabled={i.rule === 'protected' || busy !== null}
-                             onChange={(e) => setOn((o) => ({ ...o, [i.plugin.id]: e.target.checked }))} />
-                    </label>
-                    <div className="plugins-dialog__info">
-                      <div className="plugins-dialog__name">
-                        <strong>{i.plugin.name}</strong>
-                        <span className={`plugins-dialog__rule plugins-dialog__rule--${i.rule}`}>{t(`plugins.rule_${i.rule}` as 'plugins.rule_keep')}</span>
-                      </div>
-                      <div className="plugins-dialog__sub">
-                        {i.plugin.missing ? t('plugins.missing') : contents(i)}
-                        {!i.plugin.builtin && <> · {usage(i)}</>}
-                        {!currentOn(analysis, i) && <> · <span className="plugins-dialog__off">{t('plugins.offHere')}</span></>}
-                      </div>
-                      {i.agent && (
-                        <div className="plugins-dialog__agent">
-                          {t('plugins.agentSays', {
-                            verdict: t(i.agent.verdict === 'keep' ? 'plugins.verdictKeep' : 'plugins.verdictDisable'),
-                            reason: i.agent.reason,
-                          })}
+                {analysis.items.map((i) => {
+                  // Desligado no global: o interruptor liga só aqui; sem histórico, sem uso.
+                  const off = i.rule === 'globally_off'
+                  return (
+                    <li key={i.plugin.id} className="plugins-dialog__row" data-testid="plugin-row">
+                      <label className="plugins-dialog__toggle" title={t(off ? 'plugins.toggleEnableHere' : 'plugins.toggle')}>
+                        <input type="checkbox" data-testid="plugin-toggle" checked={on[i.plugin.id] ?? true}
+                               disabled={i.rule === 'protected' || busy !== null}
+                               onChange={(e) => setOn((o) => ({ ...o, [i.plugin.id]: e.target.checked }))} />
+                      </label>
+                      <div className="plugins-dialog__info">
+                        <div className="plugins-dialog__name">
+                          <strong>{i.plugin.name}</strong>
+                          <span className={`plugins-dialog__rule plugins-dialog__rule--${i.rule}`}>{t(`plugins.rule_${i.rule}` as 'plugins.rule_keep')}</span>
                         </div>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                        <div className="plugins-dialog__sub">
+                          {i.plugin.missing ? t('plugins.missing') : contents(i)}
+                          {!i.plugin.builtin && !off && <> · {usage(i)}</>}
+                          {!off && !currentOn(analysis, i) && <> · <span className="plugins-dialog__off">{t('plugins.offHere')}</span></>}
+                          {off && currentOn(analysis, i) && <> · <span className="plugins-dialog__on">{t('plugins.onHere')}</span></>}
+                        </div>
+                        {i.agent && (
+                          <div className="plugins-dialog__agent">
+                            {t('plugins.agentSays', {
+                              verdict: t(off
+                                ? (i.agent.verdict === 'keep' ? 'plugins.verdictEnable' : 'plugins.verdictLeaveOff')
+                                : (i.agent.verdict === 'keep' ? 'plugins.verdictKeep' : 'plugins.verdictDisable')),
+                              reason: i.agent.reason,
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
               </ul>
               {analysis.agentTokens !== undefined && (
                 <div className="plugins-dialog__meta" data-testid="plugins-tokens">{t('plugins.tokens', { n: analysis.agentTokens })}</div>

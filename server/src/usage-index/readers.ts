@@ -6,7 +6,13 @@ import type { UsageRow } from './store.js'
  * números, modelo, pasta e hora — o texto das mensagens nunca sai daqui.
  */
 
-export interface ClaudeHit { key: string; row: UsageRow }
+export interface ClaudeHit {
+  key: string
+  row: UsageRow
+  /** Gravação de cache dividida pela validade (`usage.cache_creation`); sem a divisão, tudo em 5 min. */
+  write5m: number
+  write1h: number
+}
 
 export interface CodexParser {
   /** Linha de uso de um `token_count` que conta; null para o resto. */
@@ -49,8 +55,13 @@ export function readClaudeLine(line: string): ClaudeHit | null {
   if (!hour) return null
   const u = msg.usage
   const key = typeof o.requestId === 'string' && o.requestId ? `${msg.id}:${o.requestId}` : msg.id
+  const total = count(u.cache_creation_input_tokens)
+  const split = isObject(u.cache_creation) ? u.cache_creation : null
+  const w1h = split ? Math.min(total, count(split.ephemeral_1h_input_tokens)) : 0
   return {
     key,
+    write5m: total - w1h,
+    write1h: w1h,
     row: {
       hour,
       engine: 'claude',

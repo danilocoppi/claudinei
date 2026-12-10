@@ -29,10 +29,29 @@ export interface FileState {
 }
 
 /**
- * Versão da leitura de usos de plugin. Um arquivo do Claude com `plugin_v` menor é relido do
- * começo uma vez (backfill): os tokens já contados caem no dedupe por chave, os usos entram.
+ * Versão dos "extras" do índice, guardada por arquivo na coluna `plugin_v` (o nome ficou da
+ * primeira versão). Um arquivo do Claude com versão menor é relido do começo uma vez: os
+ * tokens e os usos já contados caem no dedupe por chave; o que é novo entra.
+ * 1 = usos de plugin (07/12/2026); 2 = detalhe do Claude em `usage_index_claude` (10/12/2026).
  */
-export const PLUGIN_INDEX_VERSION = 1
+export const INDEX_EXTRAS_VERSION = 2
+/** Desde que versão os usos de plugin estão completos num arquivo (a análise de plugins usa esta). */
+export const PLUGIN_USES_SINCE = 1
+
+/** Um pedido do Claude para `usage_index_claude`: sessão principal ou subagente, frio, gravação por validade. */
+export interface ClaudeDetail {
+  key: string
+  hour: string
+  cwd: string
+  model: string
+  kind: 'main' | 'sub'
+  cold: boolean
+  input: number
+  output: number
+  cacheRead: number
+  write5m: number
+  write1h: number
+}
 
 // Tabelas novas (`usage_index_*`): o formato antigo, com a chave e o caminho em texto em cada
 // linha, ocupava ~400 bytes por pedido; os nomes novos evitam colidir com uma base de teste velha.
@@ -51,6 +70,11 @@ CREATE TABLE IF NOT EXISTS usage_index_plugins (file INTEGER NOT NULL, day TEXT 
   plugin TEXT NOT NULL, origin TEXT NOT NULL, uses INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL,
   PRIMARY KEY (file, day, cwd, session, plugin, origin)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_usage_index_plugins_day ON usage_index_plugins(day);
+CREATE TABLE IF NOT EXISTS usage_index_claude (file INTEGER NOT NULL, hour TEXT NOT NULL, cwd TEXT NOT NULL, model TEXT NOT NULL,
+  kind TEXT NOT NULL, cold INTEGER NOT NULL, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
+  cache_read INTEGER NOT NULL DEFAULT 0, write_5m INTEGER NOT NULL DEFAULT 0, write_1h INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (file, hour, cwd, model, kind, cold)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_usage_index_claude_hour ON usage_index_claude(hour);
 CREATE INDEX IF NOT EXISTS idx_usage_index_keys_file ON usage_index_keys(file);
 `
 
@@ -119,22 +143,35 @@ export function createUsageIndexStore(db: Db) {
       uses = uses + 1, last_at = MAX(last_at, excluded.last_at)
   `)
   const deletePlugins = db.prepare('DELETE FROM usage_index_plugins WHERE file = ?')
+  const addClaude = db.prepare(`
+    INSERT INTO usage_index_claude (file, hour, cwd, model, kind, cold, input, output, cache_read, write_5m, write_1h)
+    VALUES (@file, @hour, @cwd, @model, @kind, @cold, @input, @output, @cacheRead, @write5m, @write1h)
+    ON CONFLICT(file, hour, cwd, model, kind, cold) DO UPDATE SET
+      input = input + excluded.input, output = output + excluded.output, cache_read = cache_read + excluded.cache_read,
+      write_5m = write_5m + excluded.write_5m, write_1h = write_1h + excluded.write_1h
+  `)
+  const deleteClaude = db.prepare('DELETE FROM usage_index_claude WHERE file = ?')
   const forgetKey = db.prepare('DELETE FROM usage_index_keys WHERE key = ?')
   const countClaude = db.prepare(`SELECT COUNT(*) AS total, SUM(plugin_v >= ?) AS done FROM usage_index_files WHERE engine = 'claude'`)
   const pendingPlugins = db.prepare(`SELECT path FROM usage_index_files WHERE engine = 'claude' AND plugin_v < ?`)
   const setPluginV = db.prepare('UPDATE usage_index_files SET plugin_v = ? WHERE path = ?')
-  const closePending = db.transaction((paths: string[]): void => { for (const p of paths) setPluginV.run(PLUGIN_INDEX_VERSION, p) })
+  const closePending = db.transaction((paths: string[]): void => { for (const p of paths) setPluginV.run(INDEX_EXTRAS_VERSION, p) })
   const deleteHourly = db.prepare('DELETE FROM usage_index_hourly WHERE file = ?')
   const deleteSeen = db.prepare('DELETE FROM usage_index_keys WHERE file = ?')
   const deleteFile = db.prepare('DELETE FROM usage_index_files WHERE id = ?')
 
-  const commit = db.transaction((state: FileState, hits: Array<{ key?: string; row: UsageRow }>, uses: PluginUse[]): number => {
+  const commit = db.transaction((state: FileState, hits: Array<{ key?: string; row: UsageRow }>, uses: PluginUse[], details: ClaudeDetail[]): number => {
     // O estado vai primeiro para dar o id do arquivo; a transação desfaz tudo se uma linha falhar.
     const { id } = saveFile.get({ ...state, pluginV: state.pluginV ?? 0 }) as { id: number }
     // Usos de plugin: a chave (com prefixo próprio) vale entre arquivos e entre releituras.
     for (const u of uses) {
       if (markSeen.run(usageKeyHash(`plugin:${u.key}`), id).changes !== 1) continue
       addPlugin.run({ file: id, day: u.day, cwd: u.cwd, session: u.session, plugin: u.plugin, origin: u.origin, at: u.at })
+    }
+    for (const d of details) {
+      if (markSeen.run(usageKeyHash(`claude:${d.key}`), id).changes !== 1) continue
+      addClaude.run({ file: id, hour: d.hour, cwd: d.cwd, model: d.model, kind: d.kind, cold: d.cold ? 1 : 0,
+        input: d.input, output: d.output, cacheRead: d.cacheRead, write5m: d.write5m, write1h: d.write1h })
     }
     let counted = 0
     for (const { key, row } of hits) {
@@ -162,6 +199,7 @@ export function createUsageIndexStore(db: Db) {
     if (!found) return
     deleteHourly.run(found.id)
     deletePlugins.run(found.id)
+    deleteClaude.run(found.id)
     deleteSeen.run(found.id)
     deleteFile.run(found.id)
   })
@@ -177,8 +215,8 @@ export function createUsageIndexStore(db: Db) {
      * chave para esse arquivo e descarta o hit se a chave já tinha sido contada (em qualquer
      * arquivo); soma os hits que sobraram em `usage_index_hourly`. Devolve quantos foram contados.
      */
-    commitSlice(state: FileState, hits: Array<{ key?: string; row: UsageRow }>, uses: PluginUse[] = []): number {
-      return commit(state, hits, uses)
+    commitSlice(state: FileState, hits: Array<{ key?: string; row: UsageRow }>, uses: PluginUse[] = [], details: ClaudeDetail[] = []): number {
+      return commit(state, hits, uses, details)
     },
     /** Esquece a chave de um uso de plugin (testes de backfill). */
     forgetPluginKey(key: string): void {
@@ -190,12 +228,17 @@ export function createUsageIndexStore(db: Db) {
      * linhas de tokens deles ficam, porque sustentam a página Uso.
      */
     closePluginBackfill(readable: Set<string>): void {
-      const stale = (pendingPlugins.all(PLUGIN_INDEX_VERSION) as Array<{ path: string }>).map((r) => r.path).filter((p) => !readable.has(p))
+      const stale = (pendingPlugins.all(INDEX_EXTRAS_VERSION) as Array<{ path: string }>).map((r) => r.path).filter((p) => !readable.has(p))
       if (stale.length) closePending(stale)
     },
     /** Arquivos do Claude já com a leitura de plugins completa, sobre o total. */
     pluginBackfill(): { done: number; total: number } {
-      const r = countClaude.get(PLUGIN_INDEX_VERSION) as { total: number; done: number | null }
+      const r = countClaude.get(PLUGIN_USES_SINCE) as { total: number; done: number | null }
+      return { done: r.done ?? 0, total: r.total }
+    },
+    /** Arquivos do Claude já com o detalhe (`usage_index_claude`) completo, sobre o total. */
+    claudeDetailProgress(): { done: number; total: number } {
+      const r = countClaude.get(INDEX_EXTRAS_VERSION) as { total: number; done: number | null }
       return { done: r.done ?? 0, total: r.total }
     },
     /** Arquivo reescrito: apaga as linhas e as chaves que vieram dele e o estado salvo. */

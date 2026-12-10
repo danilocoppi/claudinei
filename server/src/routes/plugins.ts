@@ -5,7 +5,7 @@ import type { Db } from '../db.js'
 import { createProjectsService } from '../projects.js'
 import { requireProjectAccess } from '../auth/guards.js'
 import { errorBody, fail, UserError } from '../user-error.js'
-import { ensureUsageSchema, PLUGIN_INDEX_VERSION } from '../usage-index/store.js'
+import { ensureUsageSchema, PLUGIN_USES_SINCE } from '../usage-index/store.js'
 import { listProjectPlugins, type RunFn } from '../plugins/catalog.js'
 import { classifyPlugin, projectPluginUsage } from '../plugins/rules.js'
 import { createPluginAnalysisStore, type PluginAnalysis } from '../plugins/store.js'
@@ -42,7 +42,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: PluginRouteDeps
   const globalSettingsPath = join(deps.claudeConfigDir, 'settings.json')
   const backfillStmt = deps.db.prepare(`SELECT COUNT(*) AS total, SUM(plugin_v >= ?) AS done FROM usage_index_files WHERE engine = 'claude'`)
   const backfill = () => {
-    const r = backfillStmt.get(PLUGIN_INDEX_VERSION) as { total: number; done: number | null }
+    const r = backfillStmt.get(PLUGIN_USES_SINCE) as { total: number; done: number | null }
     return { done: r.done ?? 0, total: r.total }
   }
 

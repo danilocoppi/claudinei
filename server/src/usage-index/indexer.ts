@@ -3,12 +3,14 @@ import { promises as fsp, type Dirent } from 'node:fs'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { createCodexParser, readClaudeLine, readClaudePluginUses, type CodexParser, type PluginUse } from './readers.js'
-import { PLUGIN_INDEX_VERSION, type FileState, type UsageEngine, type UsageIndexStore, type UsageRow } from './store.js'
+import { INDEX_EXTRAS_VERSION, type ClaudeDetail, type FileState, type UsageEngine, type UsageIndexStore, type UsageRow } from './store.js'
 
 export interface IndexStatus {
   running: boolean; filesDone: number; filesTotal: number; lastPassAt: string | null
   /** Arquivos do Claude com a leitura de usos de plugin completa (o backfill), sobre o total indexado. */
   pluginBackfill: { done: number; total: number }
+  /** Arquivos do Claude com o detalhe (principal/subagente, frio, gravação por validade) completo. */
+  claudeDetail: { done: number; total: number }
 }
 
 export interface UsageIndexerDeps {
@@ -36,6 +38,8 @@ const NEWLINE = 10
 const CLAUDE_MARK = Buffer.from('"type":"assistant"')
 // Mensagem da pessoa com comando digitado (`/<plugin>:<comando>`), para os usos de plugin.
 const COMMAND_MARK = Buffer.from('<command-name>')
+/** Gravação mínima para um pedido contar como regravação do contexto (cache expirado). */
+const COLD_MIN_WRITE = 30_000
 const CODEX_MARKS = [Buffer.from('"turn_context"'), Buffer.from('"token_count"')]
 
 interface Target { path: string; engine: UsageEngine }
@@ -79,7 +83,7 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
   const yieldNow = deps.yieldNow ?? (() => new Promise<void>((r) => setImmediate(r)))
   const log = deps.log ?? ((msg: string) => console.log(msg))
 
-  const st: Omit<IndexStatus, 'pluginBackfill'> = { running: false, filesDone: 0, filesTotal: 0, lastPassAt: null }
+  const st: Omit<IndexStatus, 'pluginBackfill' | 'claudeDetail'> = { running: false, filesDone: 0, filesTotal: 0, lastPassAt: null }
   let current: Promise<void> | null = null
   let currentPass: Pass | null = null
   let timer: NodeJS.Timeout | null = null
@@ -158,7 +162,7 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
     const mtimeMs = Math.floor(info.mtimeMs)
     let saved = inStore(() => store.file(t.path))
     // Os usos de plugin já foram lidos de tudo antes do offset? (arquivo novo: sim, do zero)
-    const pluginsCurrent = t.engine !== 'claude' || !saved || (saved.pluginV ?? 0) >= PLUGIN_INDEX_VERSION
+    const pluginsCurrent = t.engine !== 'claude' || !saved || (saved.pluginV ?? 0) >= INDEX_EXTRAS_VERSION
     if (saved && pluginsCurrent && saved.size === size && saved.mtimeMs === mtimeMs) return false
     // Arquivo reescrito: o que veio dele só é apagado logo antes do primeiro commit, depois
     // de abrir e ler o arquivo novo. Se ele sumir ou não abrir, os números antigos ficam.
@@ -172,27 +176,34 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
     // Backfill dos usos de plugin: relê do começo; os tokens já contados caem no dedupe por chave.
     const backfill = !!saved && !pluginsCurrent
     if (backfill) offset = 0
-    const keptPluginV = backfill ? saved?.pluginV ?? 0 : PLUGIN_INDEX_VERSION
+    const keptPluginV = backfill ? saved?.pluginV ?? 0 : INDEX_EXTRAS_VERSION
     let hits: Hit[] = []
     let uses: PluginUse[] = []
+    let details: ClaudeDetail[] = []
+    // Detalhe do Claude: subagente pelo caminho; "frio" só em sessão principal e nunca no
+    // primeiro pedido do arquivo (numa continuação sem releitura, o primeiro já ficou para trás).
+    const kind: 'main' | 'sub' = t.path.includes('/subagents/') ? 'sub' : 'main'
+    let hadRequest = offset > 0
     let touched = false // já contado em `updated` nesta passada
     const commit = (final: boolean): void => {
       // Uma fatia intermediária grava `size` = offset: se a passada parar aqui, o arquivo
       // não parece inalterado na próxima e a leitura continua do offset.
       const state: FileState = {
         path: t.path, engine: t.engine, size: final ? size : offset, mtimeMs, offset, parser: codex ? codex.state() : null,
-        pluginV: final ? PLUGIN_INDEX_VERSION : keptPluginV,
+        pluginV: final ? INDEX_EXTRAS_VERSION : keptPluginV,
       }
       const batch = hits
       const pluginBatch = uses
+      const detailBatch = details
       hits = []
       uses = []
+      details = []
       if (!touched) updated++
       touched = true
       inStore(() => {
         if (resetPending) store.resetFile(t.path)
         resetPending = false
-        store.commitSlice(state, batch, pluginBatch)
+        store.commitSlice(state, batch, pluginBatch, detailBatch)
       })
     }
     const handle = (line: Buffer): void => {
@@ -211,7 +222,17 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
         const text = line.toString('utf8')
         if (isAssistant) {
           const hit = readClaudeLine(text)
-          if (hit) hits.push(hit)
+          if (hit) {
+            hits.push(hit)
+            const r = hit.row
+            const write = hit.write5m + hit.write1h
+            details.push({
+              key: hit.key, hour: r.hour, cwd: r.cwd, model: r.model, kind,
+              cold: kind === 'main' && hadRequest && write >= COLD_MIN_WRITE && write > r.cacheRead,
+              input: r.input, output: r.output, cacheRead: r.cacheRead, write5m: hit.write5m, write1h: hit.write1h,
+            })
+            hadRequest = true
+          }
         }
         for (const u of readClaudePluginUses(text)) uses.push(u)
       }
@@ -334,8 +355,12 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
     },
     status(): IndexStatus {
       let pluginBackfill = { done: 0, total: 0 }
-      try { pluginBackfill = store.pluginBackfill() } catch { /* banco indisponível: o status não quebra */ }
-      return { ...st, pluginBackfill }
+      let claudeDetail = { done: 0, total: 0 }
+      try {
+        pluginBackfill = store.pluginBackfill()
+        claudeDetail = store.claudeDetailProgress()
+      } catch { /* banco indisponível: o status não quebra */ }
+      return { ...st, pluginBackfill, claudeDetail }
     },
   }
 }

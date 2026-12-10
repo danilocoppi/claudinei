@@ -128,7 +128,7 @@ describe('createUsageIndexer', () => {
     write(join(claudeDir, 'proj-a', 's1.jsonl'), claudeLine('m1', 10) + userLine('olá') + claudeLine('m2', 20))
     write(join(codexDir, '2026', '11', '20', 'rollout-1.jsonl'), turnContext() + tokenCount(40, 40) + tokenCount(40, 80))
     const ix = indexer()
-    expect(ix.status()).toEqual({ running: false, filesDone: 0, filesTotal: 0, lastPassAt: null, pluginBackfill: { done: 0, total: 0 } })
+    expect(ix.status()).toEqual({ running: false, filesDone: 0, filesTotal: 0, lastPassAt: null, pluginBackfill: { done: 0, total: 0 }, claudeDetail: { done: 0, total: 0 } })
     await ix.runPass()
     expect(soma('claude')).toBe(30)
     expect(soma('codex')).toBe(80)

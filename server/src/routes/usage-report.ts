@@ -13,7 +13,7 @@ export interface UsageReportRouteDeps {
 }
 
 const PERIODS: readonly UsagePeriod[] = ['24h', '7d', '30d', '90d']
-const IDLE: IndexStatus = { running: false, filesDone: 0, filesTotal: 0, lastPassAt: null, pluginBackfill: { done: 0, total: 0 } }
+const IDLE: IndexStatus = { running: false, filesDone: 0, filesTotal: 0, lastPassAt: null, pluginBackfill: { done: 0, total: 0 }, claudeDetail: { done: 0, total: 0 } }
 
 /** Minutos do `Date.getTimezoneOffset()` do navegador; ausente, inválido ou fora de −840..840 vale 0. */
 function parseTz(raw: unknown): number {

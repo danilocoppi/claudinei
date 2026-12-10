@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from 'n
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { openDb, type Db } from '../src/db.js'
-import { createUsageIndexStore, PLUGIN_INDEX_VERSION, type UsageIndexStore } from '../src/usage-index/store.js'
+import { createUsageIndexStore, INDEX_EXTRAS_VERSION, type UsageIndexStore } from '../src/usage-index/store.js'
 import { createUsageIndexer } from '../src/usage-index/indexer.js'
 import { readClaudePluginUses } from '../src/usage-index/readers.js'
 
@@ -102,7 +102,7 @@ describe('indexador: usos de plugin', () => {
     expect(tokens()).toBe(antes)
     expect(rows()).toHaveLength(2)
     expect(ix.status().pluginBackfill).toEqual({ done: 1, total: 1 })
-    expect((db.prepare('SELECT plugin_v FROM usage_index_files WHERE path = ?').get(f) as { plugin_v: number }).plugin_v).toBe(PLUGIN_INDEX_VERSION)
+    expect((db.prepare('SELECT plugin_v FROM usage_index_files WHERE path = ?').get(f) as { plugin_v: number }).plugin_v).toBe(INDEX_EXTRAS_VERSION)
   })
 
   it('passada fatiada e retomada conta o mesmo que uma passada única', async () => {

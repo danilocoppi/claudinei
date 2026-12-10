@@ -130,7 +130,7 @@ describe('createUsageIndexStore', () => {
     ensureUsageSchema(db)
     const nomes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'usage_index_%' ORDER BY name").all() as { name: string }[])
       .map(r => r.name)
-    expect(nomes).toEqual(['usage_index_files', 'usage_index_hourly', 'usage_index_keys', 'usage_index_plugins'])
+    expect(nomes).toEqual(['usage_index_claude', 'usage_index_files', 'usage_index_hourly', 'usage_index_keys', 'usage_index_plugins'])
     createUsageIndexStore(db)
   })
 })

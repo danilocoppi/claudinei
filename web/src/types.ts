@@ -69,6 +69,12 @@ export interface SessionInfo {
   headsUp?: HeadsUpNode
   /** Compactação de contexto em curso: epoch ms do início. Vem no session_status/snapshot só enquanto dura; ausente = não está compactando. */
   compactingSince?: number
+  /**
+   * Só do navegador (epoch ms, relógio local): a última mudança de status vista
+   * ao vivo, ou a resposta ao aviso de cache frio. O `updatedAt` do banco só
+   * chega no snapshot; este acompanha o fim de cada turno sem recarregar.
+   */
+  activeAt?: number
 }
 
 /** Metadados + capabilities de uma engine, devolvidos por GET /api/engines. */

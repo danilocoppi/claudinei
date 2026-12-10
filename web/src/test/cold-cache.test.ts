@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { COLD_AFTER_MS, coldCacheIdleMs, lastActiveAt, parseStamp } from '../coldCache'
+import { COLD_AFTER_MS, coldCacheIdleMs, coldTokens, lastActiveAt, parseStamp } from '../coldCache'
 import type { SessionInfo } from '../types'
 
 const AGORA = Date.parse('2026-12-10T15:00:00Z')
@@ -10,7 +10,7 @@ const STEPS = [200_000, 400_000, 600_000]
 
 const sess = (o: Partial<SessionInfo> = {}): SessionInfo => ({
   localId: 's1', projectId: 1, status: 'idle', engineSessionId: 'c', engine: 'claude',
-  updatedAt: sql(AGORA - 90 * MIN), contextTokens: 250_000, ...o,
+  updatedAt: sql(AGORA - 2 * MIN), turnEndedAt: sql(AGORA - 90 * MIN), contextTokens: 250_000, ...o,
 })
 
 describe('parseStamp', () => {
@@ -27,13 +27,17 @@ describe('parseStamp', () => {
 })
 
 describe('lastActiveAt', () => {
-  it('o mais recente entre o banco e o carimbo local', () => {
+  it('o relógio é o fim do último turno, não o updatedAt (abrir a conversa ou reviver o movem)', () => {
+    expect(lastActiveAt(sess({ updatedAt: sql(AGORA) }))).toBe(AGORA - 90 * MIN)
+  })
+  it('o mais recente entre o fim do turno e o carimbo local', () => {
     expect(lastActiveAt(sess())).toBe(AGORA - 90 * MIN)
     expect(lastActiveAt(sess({ activeAt: AGORA - 10 * MIN }))).toBe(AGORA - 10 * MIN)
     expect(lastActiveAt(sess({ activeAt: AGORA - 200 * MIN }))).toBe(AGORA - 90 * MIN)
   })
   it('sem nenhum dos dois: NaN', () => {
-    expect(lastActiveAt(sess({ updatedAt: '' }))).toBeNaN()
+    expect(lastActiveAt(sess({ turnEndedAt: null }))).toBeNaN()
+    expect(lastActiveAt(sess({ turnEndedAt: undefined }))).toBeNaN()
   })
 })
 
@@ -43,8 +47,8 @@ describe('coldCacheIdleMs', () => {
     expect(coldCacheIdleMs(sess({ status: 'needs_attention' }), STEPS, AGORA)).toBe(90 * MIN)
   })
   it('exatamente 60 min ainda não conta; um segundo a mais conta', () => {
-    expect(coldCacheIdleMs(sess({ updatedAt: sql(AGORA - COLD_AFTER_MS) }), STEPS, AGORA)).toBeNull()
-    expect(coldCacheIdleMs(sess({ updatedAt: sql(AGORA - COLD_AFTER_MS - 1000) }), STEPS, AGORA)).toBe(COLD_AFTER_MS + 1000)
+    expect(coldCacheIdleMs(sess({ turnEndedAt: sql(AGORA - COLD_AFTER_MS) }), STEPS, AGORA)).toBeNull()
+    expect(coldCacheIdleMs(sess({ turnEndedAt: sql(AGORA - COLD_AFTER_MS - 1000) }), STEPS, AGORA)).toBe(COLD_AFTER_MS + 1000)
   })
   it('carimbo local recente (status visto, ou já respondeu ao aviso) vence o banco', () => {
     expect(coldCacheIdleMs(sess({ activeAt: AGORA - 5 * MIN }), STEPS, AGORA)).toBeNull()
@@ -66,6 +70,16 @@ describe('coldCacheIdleMs', () => {
     }
   })
   it('carimbo ilegível: não avisa', () => {
-    expect(coldCacheIdleMs(sess({ updatedAt: 'x' }), STEPS, AGORA)).toBeNull()
+    expect(coldCacheIdleMs(sess({ turnEndedAt: 'x' }), STEPS, AGORA)).toBeNull()
+  })
+  it('depois do reinício (sem medição viva), vale o último contexto gravado no servidor', () => {
+    const revivida = sess({ contextTokens: undefined, lastContextTokens: 300_000, updatedAt: sql(AGORA) })
+    expect(coldCacheIdleMs(revivida, STEPS, AGORA)).toBe(90 * MIN)
+    expect(coldTokens(revivida)).toBe(300_000)
+    expect(coldCacheIdleMs(sess({ contextTokens: undefined, lastContextTokens: null }), STEPS, AGORA)).toBeNull()
+  })
+  it('a medição viva vence a gravada', () => {
+    expect(coldTokens(sess({ contextTokens: 150_000, lastContextTokens: 300_000 }))).toBe(150_000)
+    expect(coldCacheIdleMs(sess({ contextTokens: 150_000, lastContextTokens: 300_000 }), STEPS, AGORA)).toBeNull()
   })
 })

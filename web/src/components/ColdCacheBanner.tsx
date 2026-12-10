@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { useStore } from '../store'
 import type { SessionInfo } from '../types'
+import { coldTokens } from '../coldCache'
 import { fmtK } from './ContextMeter'
 import { useCompactNow } from './useCompactNow'
 
@@ -25,7 +26,7 @@ function tempoParado(t: TFunction, ms: number): string {
 export function ColdCacheBanner({ session, idleMs, onSendAnyway, onClose }: {
   session: SessionInfo
   idleMs: number
-  /** Envia a mensagem do campo como está (já com a sessão marcada como ativa). */
+  /** Envia a mensagem do campo como está; quem envia marca a sessão como ativa, se algo sair. */
   onSendAnyway: () => void
   /** Fecha a faixa sem enviar (Cancelar, e depois do Compactar antes). */
   onClose: () => void
@@ -37,11 +38,11 @@ export function ColdCacheBanner({ session, idleMs, onSendAnyway, onClose }: {
     <div className="ctx-alert cold-alert" data-testid="cold-alert" role="alert">
       <span aria-hidden="true">⚠</span>
       <span className="ctx-alert__text">
-        {t('chat.coldAlert', { time: tempoParado(t, idleMs), tokens: fmtK(session.contextTokens ?? 0) })}
+        {t('chat.coldAlert', { time: tempoParado(t, idleMs), tokens: fmtK(coldTokens(session) ?? 0) })}
       </span>
       <span className="ctx-alert__actions">
         <button type="button" className="ghost" data-testid="cold-send"
-                onClick={() => { markActive(session.localId); onSendAnyway() }}>
+                onClick={onSendAnyway}>
           {t('chat.coldSendAnyway')}
         </button>
         <button type="button" className="ghost" data-testid="cold-compact" disabled={!canCompact}

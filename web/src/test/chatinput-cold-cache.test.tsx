@@ -32,7 +32,7 @@ const MIN = 60_000
 const haMin = (min: number) => new Date(Date.now() - min * MIN).toISOString().slice(0, 19).replace('T', ' ')
 const sess = (o: Partial<SessionInfo> = {}): SessionInfo => ({
   localId: 'c1', projectId: 1, status: 'idle', engineSessionId: 'c', engine: 'claude',
-  updatedAt: haMin(90), contextTokens: 250_000, contextWindow: 1_000_000, ...o,
+  updatedAt: haMin(1), turnEndedAt: haMin(90), contextTokens: 250_000, contextWindow: 1_000_000, ...o,
 })
 
 let enviadas: unknown[]
@@ -132,7 +132,7 @@ describe('aviso de cache frio no Enviar', () => {
     enter()
     fireEvent.click(screen.getByTestId('cold-send'))
     // O "agora" do Enviar assim virou passado: mais 2 h parada (o banco também).
-    act(() => useStore.setState((s) => ({ sessions: { c1: { ...s.sessions.c1, updatedAt: haMin(121), activeAt: Date.now() - 120 * MIN } } })))
+    act(() => useStore.setState((s) => ({ sessions: { c1: { ...s.sessions.c1, turnEndedAt: haMin(121), activeAt: Date.now() - 120 * MIN } } })))
     digitar('b')
     enter()
     expect(enviadas).toHaveLength(1)
@@ -179,7 +179,7 @@ describe('aviso de cache frio no Enviar', () => {
   })
 
   it('parada há mais de um dia fala em dias', () => {
-    comSessao({ updatedAt: haMin(26 * 60) })
+    comSessao({ turnEndedAt: haMin(26 * 60) })
     abrir()
     digitar('oi')
     enter()
@@ -197,7 +197,7 @@ describe('aviso de cache frio no Enviar', () => {
 
   it('não pergunta: parada há menos de 1 h, contexto abaixo da primeira faixa, Codex, sem faixas, faixas ainda não lidas', () => {
     const casos: Array<() => void> = [
-      () => comSessao({ updatedAt: haMin(30) }),
+      () => comSessao({ turnEndedAt: haMin(30) }),
       () => comSessao({ contextTokens: 150_000 }),
       () => comSessao({ contextTokens: undefined }),
       () => comSessao({ engine: 'codex' }),
@@ -216,6 +216,40 @@ describe('aviso de cache frio no Enviar', () => {
       expect(faixa(), `caso ${i}`).toBeNull()
       cleanup()
     }
+  })
+
+  it('abrir a conversa (needs_attention → idle) não zera o relógio: ainda pergunta', () => {
+    comSessao({ status: 'needs_attention' })
+    abrir()
+    act(() => useStore.getState().applyWsMessage({
+      type: 'session_status', localId: 'c1', projectId: 1, engine: 'claude', status: 'idle', engineSessionId: 'c',
+      contextTokens: 250_000, turnEndedAt: haMin(90), lastContextTokens: 250_000,
+    }))
+    digitar('voltei')
+    enter()
+    expect(enviadas).toEqual([])
+    expect(faixa()).not.toBeNull()
+  })
+
+  it('sessão revivida depois do reinício (sem medição viva) pergunta no primeiro envio', () => {
+    comSessao({ contextTokens: undefined, lastContextTokens: 300_000, turnEndedAt: haMin(180), updatedAt: haMin(0) })
+    abrir()
+    digitar('voltei')
+    enter()
+    expect(enviadas).toEqual([])
+    expect(faixa()?.textContent).toContain('~300k tokens')
+    expect(faixa()?.textContent).toContain('3 h')
+  })
+
+  it('Enviar assim com o campo vazio não envia nem conta como resposta', () => {
+    abrir()
+    digitar('oi')
+    enter()
+    digitar('   ')
+    fireEvent.click(screen.getByTestId('cold-send'))
+    expect(enviadas).toEqual([])
+    expect(faixa()).toBeNull()
+    expect(useStore.getState().sessions.c1.activeAt).toBeUndefined()
   })
 
   it('a faixa some se a sessão sair do estado parado (outro turno começou)', () => {

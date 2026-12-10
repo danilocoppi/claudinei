@@ -24,17 +24,22 @@ export function parseStamp(s: string): number {
 }
 
 /**
- * Última atividade conhecida: o `updatedAt` do banco (sobrevive a reinícios e
- * recargas, mas o navegador só o recebe no snapshot) ou o carimbo local
- * `activeAt` (mudança de status vista ao vivo, ou resposta ao aviso), o mais
- * recente. NaN se não houver nenhum.
+ * Última atividade conhecida: o fim do último turno, do servidor (sobrevive a
+ * reinícios; abrir a conversa ou reviver não o movem, ao contrário do
+ * `updatedAt`), ou a resposta ao aviso (`activeAt`, local), o mais recente.
+ * NaN se não houver nenhum.
  */
 export function lastActiveAt(session: SessionInfo): number {
-  const banco = parseStamp(session.updatedAt)
+  const banco = parseStamp(session.turnEndedAt ?? '')
   const local = session.activeAt ?? Number.NaN
   if (Number.isNaN(banco)) return local
   if (Number.isNaN(local)) return banco
   return Math.max(banco, local)
+}
+
+/** Contexto que o envio regravaria: a medição viva ou, sem ela (reinício), a última gravada no servidor. */
+export function coldTokens(session: SessionInfo): number | undefined {
+  return session.contextTokens ?? session.lastContextTokens ?? undefined
 }
 
 /**
@@ -46,7 +51,7 @@ export function lastActiveAt(session: SessionInfo): number {
 export function coldCacheIdleMs(session: SessionInfo, steps: number[], now: number): number | null {
   if (session.engine !== 'claude' || !PARADA.has(session.status)) return null
   const primeira = Math.min(...steps.filter((s) => s > 0))
-  const tokens = session.contextTokens
+  const tokens = coldTokens(session)
   if (!Number.isFinite(primeira) || typeof tokens !== 'number' || !(tokens >= primeira)) return null
   const desde = lastActiveAt(session)
   if (Number.isNaN(desde)) return null

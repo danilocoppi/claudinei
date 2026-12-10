@@ -614,7 +614,15 @@ export function ChatInput({
         <ColdCacheBanner
           session={session}
           idleMs={coldIdle}
-          onSendAnyway={() => { const { viaQueue } = coldAsk; setColdAsk(null); submit(viaQueue); areaRef.current?.focus() }}
+          onSendAnyway={() => {
+            const { viaQueue } = coldAsk
+            setColdAsk(null)
+            areaRef.current?.focus()
+            // Só conta como resposta se algo vai sair: campo vazio ou anexo subindo, nada.
+            if (!text.trim() || uploading > 0) return
+            useStore.getState().markActive(localId)
+            submit(viaQueue)
+          }}
           onClose={() => { setColdAsk(null); areaRef.current?.focus() }}
         />
       )}

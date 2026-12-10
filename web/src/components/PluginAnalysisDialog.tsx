@@ -23,6 +23,9 @@ function currentOn(a: PluginAnalysis, i: PluginAnalysisItem): boolean {
 /** Sugestão para o interruptor: a opinião do agente, senão a regra, senão o estado atual. */
 function suggestedOn(a: PluginAnalysis, i: PluginAnalysisItem): boolean {
   if (i.rule === 'protected') return true
+  // Desligado no global: só a pessoa liga. A opinião do agente fica no texto; partir dela
+  // faria um Aplicar para desligar plugins ligar outros sem ninguém marcar.
+  if (i.rule === 'globally_off') return currentOn(a, i)
   if (i.agent) return i.agent.verdict === 'keep'
   if (i.rule === 'disable') return false
   return currentOn(a, i)

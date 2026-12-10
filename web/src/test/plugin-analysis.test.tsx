@@ -210,7 +210,7 @@ describe('PluginAnalysisDialog — desligados no global', () => {
     expect(toggles[3].checked).toBe(true)
   })
 
-  it('a opinião do agente diz "ligar" e posiciona o interruptor', async () => {
+  it('a opinião do agente diz "ligar" só no texto: o interruptor parte do estado atual', async () => {
     const withAgent: PluginAnalysis = {
       ...WITH_OFF, agentAskedAt: '2026-12-03T15:01:00.000Z', agentTokens: 100,
       items: WITH_OFF.items.map((i) => i.rule === 'globally_off' ? { ...i, agent: { verdict: 'keep' as const, reason: 'o projeto tem telas' } } : i),
@@ -219,6 +219,31 @@ describe('PluginAnalysisDialog — desligados no global', () => {
     render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
     const rows = await screen.findAllByTestId('plugin-row')
     expect(rows[3].textContent).toContain('Agente: ligar — o projeto tem telas')
+    // Aplicar para desligar os ligados no global não pode ligar este sem a pessoa marcar.
+    expect((screen.getAllByTestId('plugin-toggle')[3] as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('com a opinião do agente, Aplicar sem tocar no desligado no global não o liga', async () => {
+    const withAgent: PluginAnalysis = {
+      ...WITH_OFF, agentAskedAt: '2026-12-03T15:01:00.000Z', agentTokens: 100,
+      items: WITH_OFF.items.map((i) => i.rule === 'protected' ? i : { ...i, agent: { verdict: i.rule === 'disable' ? 'disable' as const : 'keep' as const, reason: 'r' } }),
+    }
+    stub((url, init) => (init?.method === 'POST' && url.endsWith('/apply')
+      ? { ...withAgent, appliedAt: '2026-12-03T15:02:00.000Z', applied: ['design-skills@d'], appliedEnabled: [] }
+      : { analysis: withAgent, backfill: ANALYSIS.backfill }))
+    render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
+    await screen.findAllByTestId('plugin-toggle')
+    fireEvent.click(screen.getByTestId('plugins-apply'))
+    await vi.waitFor(() => expect(screen.getByTestId('plugins-applied')).toBeTruthy())
+    expect(calls.find((c) => c.url.endsWith('/apply'))?.body).toEqual({ disabled: ['design-skills@d'], enabled: [] })
+  })
+
+  it('já ligado no projeto (settings do projeto) começa ligado, mesmo com o agente dizendo deixar desligado', async () => {
+    const on = { ...OFF, plugin: { ...OFF.plugin, enabledInProject: true }, agent: { verdict: 'disable' as const, reason: 'não precisa' } }
+    stub(() => ({ analysis: { ...WITH_OFF, agentAskedAt: '2026-12-03T15:01:00.000Z', items: [...ANALYSIS.items, on] }, backfill: ANALYSIS.backfill }))
+    render(<PluginAnalysisDialog project={PROJECT} onClose={() => {}} />)
+    const rows = await screen.findAllByTestId('plugin-row')
+    expect(rows[3].textContent).toContain('Agente: deixar desligado — não precisa')
     expect((screen.getAllByTestId('plugin-toggle')[3] as HTMLInputElement).checked).toBe(true)
   })
 })

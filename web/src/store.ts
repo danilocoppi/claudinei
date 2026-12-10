@@ -377,6 +377,8 @@ interface State {
   /** Editar a partir daqui: tira do chat local o item `index` e os seguintes (o histórico recarrega depois). */
   truncateFrom(localId: string, index: number): void
   applyWsMessage(msg: any): void
+  /** Aviso de cache frio respondido: a sessão conta como ativa agora (ver coldCache.ts). */
+  markActive(localId: string): void
   openSession(localId: string): void
   openTerminal(localId: string): void
   openDashboard(): void
@@ -490,6 +492,9 @@ export const useStore = create<State>((set, get) => ({
   openSchedules: () => set({ view: 'schedules' }),
 
   setContextAlert: (limits) => set({ contextAlert: limits, contextAlertLoaded: true }),
+  markActive: (localId) => set((s) => (s.sessions[localId]
+    ? { sessions: { ...s.sessions, [localId]: { ...s.sessions[localId], activeAt: Date.now() } } }
+    : s)),
   setSlashCommands: (cmds) => set((s) => (cmds.length ? { slashCommands: cmds } : s)),
 
   setEngines: (engines) => set({ engines, enginesLoaded: true }),
@@ -824,6 +829,9 @@ export const useStore = create<State>((set, get) => ({
             pendingPermissions: msg.pendingPermissions,
             // Compactação em curso: mesma regra — o servidor manda enquanto dura.
             compactingSince: msg.compactingSince,
+            // Aviso de cache frio: o fim (e o início) de cada turno visto ao vivo.
+            // Status republicado igual (contexto, tarefas de fundo) não é atividade.
+            activeAt: msg.status !== prev ? Date.now() : s.sessions[msg.localId]?.activeAt,
             // Atividade do TUI só sobrevive à PERMANÊNCIA em in_terminal; na entrada
             // (status anterior não era in_terminal) zera — senão dois in_terminal
             // consecutivos mostrariam atividade velha do terminal anterior.

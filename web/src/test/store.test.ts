@@ -100,6 +100,29 @@ describe('store', () => {
     expect(useStore.getState().sessions['novo']).toMatchObject({ projectId: 7, status: 'starting' })
   })
 
+  // Aviso de cache frio: o `updatedAt` do banco só chega no snapshot; o fim de
+  // cada turno visto ao vivo fica carimbado no navegador.
+  it('session_status que muda o status carimba activeAt; o mesmo status republicado não', () => {
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'working', engineSessionId: 'c1' })
+    const antes = Date.now()
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'idle', engineSessionId: 'c1' })
+    const carimbo = useStore.getState().sessions['l1'].activeAt!
+    expect(carimbo).toBeGreaterThanOrEqual(antes)
+    useStore.setState((s) => ({ sessions: { ...s.sessions, l1: { ...s.sessions.l1, activeAt: 5 } } }))
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'idle', engineSessionId: 'c1', contextTokens: 9 })
+    expect(useStore.getState().sessions['l1'].activeAt).toBe(5)
+  })
+
+  it('markActive carimba a sessão agora', () => {
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'idle', engineSessionId: 'c1' })
+    useStore.setState((s) => ({ sessions: { ...s.sessions, l1: { ...s.sessions.l1, activeAt: 5 } } }))
+    const antes = Date.now()
+    useStore.getState().markActive('l1')
+    expect(useStore.getState().sessions['l1'].activeAt).toBeGreaterThanOrEqual(antes)
+    useStore.getState().markActive('nenhuma') // sessão desconhecida: nada
+    expect(useStore.getState().sessions['nenhuma']).toBeUndefined()
+  })
+
   it('sessions_snapshot popula sessões', () => {
     useStore.getState().applyWsMessage({
       type: 'sessions_snapshot',

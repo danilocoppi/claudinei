@@ -265,6 +265,10 @@ export const es: typeof en = {
     ctxAlertTitle: 'Esta conversación pasó de {{limit}} tokens de contexto.',
     ctxAlertBody: 'Cada llamada del agente lo relee todo.',
     ctxAlertDismiss: 'Descartar',
+    // Aviso de caché fría: Enviar pregunta antes de volver a grabar todo el contexto.
+    coldAlert: 'Esta conversación estuvo parada {{time}}; la caché expiró y este mensaje volverá a grabar ~{{tokens}} tokens.',
+    coldSendAnyway: 'Enviar así', coldCompactFirst: 'Compactar antes', coldCancel: 'Cancelar',
+    coldIdleH: '{{h}} h', coldIdleHM: '{{h}} h {{m}} min', coldIdleDays_one: '{{count}} día', coldIdleDays_other: '{{count}} días',
     handoffTitle: '¿Abrir en la terminal?', handoffWorking: 'El turno en curso se detendrá para abrir esta conversación en la terminal.', handoffUnavailable: 'Disponible cuando la sesión esté activa.', terminalNoConversation: 'Abrir en la terminal está disponible tras el primer mensaje — aún no hay conversación para abrir.',
     inTerminalNotice: 'Esta sesión está abierta en la terminal. Ciérrala allí para retomar en la web.',
     placeholder: 'Mensaje para {{engine}}… (arrastra o pega archivos)',

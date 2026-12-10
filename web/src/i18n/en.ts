@@ -263,6 +263,10 @@ export const en = {
     ctxAlertTitle: 'This conversation is over {{limit}} tokens of context.',
     ctxAlertBody: 'Every agent call rereads all of it.',
     ctxAlertDismiss: 'Dismiss',
+    // Cold cache warning: Send asks before rewriting the whole context.
+    coldAlert: 'This conversation sat idle for {{time}}; the cache expired and this message will rewrite ~{{tokens}} tokens.',
+    coldSendAnyway: 'Send anyway', coldCompactFirst: 'Compact first', coldCancel: 'Cancel',
+    coldIdleH: '{{h}} h', coldIdleHM: '{{h}} h {{m}} min', coldIdleDays_one: '{{count}} day', coldIdleDays_other: '{{count}} days',
     handoffTitle: 'Open in terminal?', handoffWorking: 'The turn in progress will be stopped to open this conversation in the terminal.', handoffUnavailable: 'Available when the session is active.', terminalNoConversation: 'Open in terminal is available after the first message — no conversation to open yet.',
     inTerminalNotice: 'This session is open in the terminal. Close it there to resume on the web.',
     placeholder: 'Message for {{engine}}… (drag or paste files)',

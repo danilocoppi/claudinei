@@ -28,6 +28,20 @@ describe('i18n', () => {
     expect(document.documentElement.lang).toBe('es')
   })
 
+  it('tem as chaves do aviso de cache frio nas 3 línguas, com o plural dos dias', async () => {
+    const esperado = { en: ['1 day', '2 days'], es: ['1 día', '2 días'], 'pt-BR': ['1 dia', '2 dias'] } as const
+    for (const lng of ['en', 'es', 'pt-BR'] as const) {
+      await i18n.changeLanguage(lng)
+      for (const k of ['chat.coldAlert', 'chat.coldSendAnyway', 'chat.coldCompactFirst', 'chat.coldCancel', 'chat.coldIdleH', 'chat.coldIdleHM'] as const) {
+        expect(i18n.t(k), `${k} em ${lng}`).not.toBe(k)
+      }
+      expect(i18n.t('chat.coldIdleDays', { count: 1 })).toBe(esperado[lng][0])
+      expect(i18n.t('chat.coldIdleDays', { count: 2 })).toBe(esperado[lng][1])
+      expect(i18n.t('chat.coldAlert', { time: '2 h', tokens: '250k' })).toContain('~250k')
+    }
+    await i18n.changeLanguage('pt-BR')
+  })
+
   it('tem as chaves do microfone nas 3 línguas', async () => {
     for (const lng of ['en', 'es', 'pt-BR'] as const) {
       await i18n.changeLanguage(lng)

@@ -614,7 +614,7 @@ export function ChatInput({
         <ColdCacheBanner
           session={session}
           idleMs={coldIdle}
-          onSendAnyway={() => { const { viaQueue } = coldAsk; setColdAsk(null); submit(viaQueue) }}
+          onSendAnyway={() => { const { viaQueue } = coldAsk; setColdAsk(null); submit(viaQueue); areaRef.current?.focus() }}
           onClose={() => { setColdAsk(null); areaRef.current?.focus() }}
         />
       )}

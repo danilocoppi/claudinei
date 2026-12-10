@@ -1,16 +1,11 @@
 import { getEngine } from './engine/index.js'
 import type { ProjectProfile } from './projects.js'
+import { SUBAGENT_MODELS } from './subagent-model.js'
 
 /**
  * Perfil (Claude) do terminal (docs/superpowers/specs/2026-12-10-perfil-projeto-design.md):
  * modelo e effort das conversas Claude novas que não pedem outro, e o modelo dos subagentes.
  */
-
-/** Modelos aceitos para os subagentes; fora deles (ou ausente) = herdar o do chat. */
-export const SUBAGENT_MODELS = ['sonnet', 'haiku', 'opus'] as const
-
-/** Variável que o `claude` lê para escolher o modelo dos subagentes. */
-export const SUBAGENT_MODEL_VAR = 'CLAUDE_CODE_SUBAGENT_MODEL'
 
 /**
  * Valida o corpo do PATCH do perfil contra as opções do motor Claude (as mesmas do seletor da

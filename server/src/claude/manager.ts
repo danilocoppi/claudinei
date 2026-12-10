@@ -16,6 +16,7 @@ import { usageLimitFailText } from '../limit/texts.js'
 import { forkPlanOf, parseForkSource, type ForkSource } from '../branch/fork-source.js'
 import type { TurnObserver, InputOrigin } from '../undo/types.js'
 import { TERMINAL_MARKER_VAR, terminalMarker } from '../local-servers/marker.js'
+import { SUBAGENT_MODEL_VAR, subagentModelOf } from '../subagent-model.js'
 import { leafForMarker, removeLeafIfEmpty } from '../cgroup/terminal-cgroups.js'
 
 /** A sessão sabe ser uma superfície remota (só a do Claude). */
@@ -361,9 +362,13 @@ export function createSessionManager(deps: Deps) {
   // Resolve a sessão pela engine (registry) — ou, em teste, pelo override sessionFactory.
   // O prazo dos cartões entra aqui, uma vez para as três subidas (start, revive e
   // relaunch), como função: a sessão o lê a cada pedido.
-  const makeSession = (engineId: EngineId, base: EngineSessionOptions): EngineSession => {
+  // O modelo dos subagentes do perfil do terminal também entra aqui (só no Claude), lido do
+  // banco a cada subida: a mudança vale para o processo aberto depois.
+  const makeSession = (engineId: EngineId, base: EngineSessionOptions, projectId: number): EngineSession => {
     const min = deps.permissionTimeoutMin
-    const opts = min ? { ...base, permissionTimeoutMs: () => min() * 60_000 } : base
+    let opts = min ? { ...base, permissionTimeoutMs: () => min() * 60_000 } : base
+    const subagentModel = engineId === 'claude' ? subagentModelOf(deps.db, projectId) : undefined
+    if (subagentModel) opts = { ...opts, subagentModel }
     return deps.sessionFactory ? deps.sessionFactory(opts) : getEngine(engineId).createSession(opts)
   }
   /** Todo envio (menos o /compact) passa pelo observador, que pode pôr uma nota na frente; o que ele lança sobe. */
@@ -1037,7 +1042,10 @@ export function createSessionManager(deps: Deps) {
         ? ownResume(project.id, engine, project.path)
         : undefined
       const permissionMode = opts?.permissionMode ?? 'bypassPermissions'
-      const model = opts?.model || undefined
+      // Perfil do terminal: modelo e effort das conversas Claude novas que não pedem outro.
+      const profile = engine === 'claude' ? project : undefined
+      const model = opts?.model || profile?.claudeModel || undefined
+      const effort = opts?.effort || profile?.claudeEffort || undefined
       const localId = randomUUID()
       // Cria a sessão ANTES do INSERT: makeSession resolve a engine pelo registry
       // (lança 'unknown_engine' se não registrada). Falhar aqui não deixa linha
@@ -1048,17 +1056,17 @@ export function createSessionManager(deps: Deps) {
         continueLatest: shared || forkSource ? false : opts?.continueLatest,
         permissionMode,
         model,
-        effort: opts?.effort,
+        effort,
         hermes: deps.hermes ? { ...deps.hermes, projectId: project.id, engine } : undefined,
         terminalMarker: terminalMarker(project.id, engine),
         ...forkPlan,
-      })
+      }, project.id)
       // O id vai no INSERT (e não só quando a engine anunciar): é o que faz o
       // effectiveEngineSessionId conhecê-lo de imediato, e com ele a prévia do
       // chat mostra a conversa retomada antes da primeira mensagem.
       deps.db.prepare(
         `INSERT INTO sessions (local_id, project_id, engine, status, permission_mode, model, continue_latest, effort, claude_session_id, fork_source) VALUES (?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?)`,
-      ).run(localId, project.id, engine, permissionMode, model ?? null, continueLatest ? 1 : 0, opts?.effort ?? null,
+      ).run(localId, project.id, engine, permissionMode, model ?? null, continueLatest ? 1 : 0, effort ?? null,
         forkSource?.sessionId ?? sharedResume ?? null, forkSource ? JSON.stringify(forkSource) : null)
       wire(localId, project.id, engine, session)
       return infoOf(localId)!
@@ -1249,7 +1257,7 @@ export function createSessionManager(deps: Deps) {
       }
       const project = deps.db.prepare('SELECT * FROM projects WHERE id=?').get(row.project_id) as any
       if (!project) throw new UserError('session_project_gone', 'projeto da sessão não existe mais')
-      wire(localId, row.project_id, engine, makeSession(engine, resumeOptionsOf(localId, row, project.path, engine)))
+      wire(localId, row.project_id, engine, makeSession(engine, resumeOptionsOf(localId, row, project.path, engine), row.project_id))
       return infoOf(localId)!
     },
 
@@ -1296,7 +1304,7 @@ export function createSessionManager(deps: Deps) {
         hermes: deps.hermes ? { ...deps.hermes, projectId: row.project_id, engine } : undefined,
         terminalMarker: terminalMarker(row.project_id, engine),
         extraArgs: opts.extraArgs,
-      }), { holdEngineId: opts.holdEngineId, awaitInit: opts.awaitInit })
+      }, row.project_id), { holdEngineId: opts.holdEngineId, awaitInit: opts.awaitInit })
       await swapProcess(localId, row.project_id, launch)
       return infoOf(localId)!
     },
@@ -1381,7 +1389,7 @@ export function createSessionManager(deps: Deps) {
         // DEPOIS do stop: o 'stopped' grava no banco o id que o processo conhecia.
         await swapProcess(localId, row.project_id, () => {
           const fresh = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
-          wire(localId, fresh.project_id, entry.engine, makeSession(entry.engine, resumeOptionsOf(localId, fresh, project.path, entry.engine)))
+          wire(localId, fresh.project_id, entry.engine, makeSession(entry.engine, resumeOptionsOf(localId, fresh, project.path, entry.engine), fresh.project_id))
         })
       }
       const info = infoOf(localId)!
@@ -1471,6 +1479,7 @@ export function createSessionManager(deps: Deps) {
         engineSessionId: resumeId,
       })
 
+      const subagentModel = engineId === 'claude' ? subagentModelOf(deps.db, row.project_id) : undefined
       let token: string
       try {
         token = deps.terminalLauncher({
@@ -1479,7 +1488,12 @@ export function createSessionManager(deps: Deps) {
           file,
           args,
           // O env do pty é aditivo: o marcador do terminal sobrepõe o do serviço.
-          env: { ...env, [TERMINAL_MARKER_VAR]: terminalMarker(row.project_id, engineId) },
+          // O modelo dos subagentes do perfil vai junto, como no chat (só o Claude).
+          env: {
+            ...env,
+            ...(subagentModel ? { [SUBAGENT_MODEL_VAR]: subagentModel } : {}),
+            [TERMINAL_MARKER_VAR]: terminalMarker(row.project_id, engineId),
+          },
           // Heurística de atividade do TUI: broadcast efêmero (não persiste) — a
           // sidebar mostra "no terminal · processando/esperando você" ao vivo.
           onActivity: (activity) => {

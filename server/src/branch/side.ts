@@ -10,6 +10,7 @@ import { cutFor, type ExecLike } from './cut.js'
 import { collectHandoff, withRequest } from './handoff.js'
 import { kimiSideHome } from './engine-args.js'
 import { terminalMarker } from '../local-servers/marker.js'
+import { subagentModelOf } from '../subagent-model.js'
 import { COPY_PREAMBLE } from '../delegate/texts.js'
 import {
   cleanupSideTrace, isTerminalConversationId, listSideThreads, recordSideThread, removeSideThread, setSideThreadId,
@@ -484,6 +485,9 @@ export function createSideService(deps: {
       // A lateral leva o marcador do terminal: o que ela subir é dele.
       terminalMarker: terminalMarker(projectId, engine),
     }
+    // E o modelo dos subagentes do perfil do terminal (só o Claude), como o chat.
+    const subagentModel = engine === 'claude' ? subagentModelOf(deps.db, projectId) : undefined
+    if (subagentModel) side.base.subagentModel = subagentModel
     // A limpeza só apaga caminho absoluto: um data root relativo ficaria para trás.
     if (side.base.dataRoot !== undefined && !isAbsolute(side.base.dataRoot)) {
       throw new Error(`data root da lateral não é absoluto: ${JSON.stringify(side.base.dataRoot)}`)

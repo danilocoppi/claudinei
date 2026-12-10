@@ -53,6 +53,8 @@ export interface EngineSessionOptions {
   extraArgs?: string[] // Acrescentados ao argv montado (só o Claude; o desfazer volta a conversa com eles).
   /** Só o Claude: prazo (ms) de um cartão de permissão, lido a cada pedido novo. */
   permissionTimeoutMs?: () => number
+  /** Só o Claude: modelo dos subagentes do perfil do terminal (CLAUDE_CODE_SUBAGENT_MODEL). Ausente = herdar. */
+  subagentModel?: string
 }
 
 /** Uma sessão viva. EventEmitter: o manager assina 'status' e 'event' e chama start(). */

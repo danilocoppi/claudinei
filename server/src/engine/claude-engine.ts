@@ -51,6 +51,7 @@ export const claudeEngine: Engine = {
       extraArgs: opts.extraArgs,
       terminalMarker: opts.terminalMarker,
       permissionTimeoutMs: opts.permissionTimeoutMs,
+      subagentModel: opts.subagentModel,
     })
   },
 

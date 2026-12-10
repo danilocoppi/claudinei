@@ -51,6 +51,15 @@ export interface SessionInfo {
   pendingPermissions?: PendingPermission[]
   /** Compactação de contexto em curso: epoch ms do início — só sessão VIVA, só memória. Ausente = não está compactando. */
   compactingSince?: number
+  /**
+   * Fim do último turno (SQLite UTC, "AAAA-MM-DD HH:MM:SS"): só anda quando o
+   * status sai de `working` ou volta do terminal. Abrir a conversa, reviver ou
+   * trocar opções mexem no `updatedAt`, não aqui. null = nenhum turno ainda.
+   * É o relógio do aviso de cache frio.
+   */
+  turnEndedAt: string | null
+  /** Último contexto medido da conversa principal, persistido: sobrevive ao reinício (o `contextTokens` vivo não). null = desconhecido (nunca medido, ou compactou desde então). */
+  lastContextTokens: number | null
   /** Aviso do plugin "You should know" desenhado agora (árvore do plugin) — só sessão VIVA do Claude. Ausente = nenhum. */
   headsUp?: HeadsUpNode
 }
@@ -341,6 +350,8 @@ function watchTask(
 export function createSessionManager(deps: Deps) {
   const live = new Map<string, {
     session: EngineSession; projectId: number; engine: EngineId; contextTokens?: number; contextWindow?: number; autoCompacting?: boolean; initModel?: string
+    /** O último contexto gravado em `sessions.context_tokens` (evita reescrever o mesmo número a cada mensagem). */
+    savedContext?: number | null
     /**
      * A auto-compactação foi decidida neste result e ainda não abriu o turno
      * dela. O "livre" desta transição espera: a compactação (lugar 1) vem antes
@@ -584,9 +595,13 @@ export function createSessionManager(deps: Deps) {
 
   const persist = (localId: string, status: SessionStatus, engineSessionId: string | null) => {
     if (heldEngineId.has(localId)) engineSessionId = null // o COALESCE mantém o antigo
+    // O fim do turno: o status (o de antes, lido na própria linha) sai de
+    // `working` ou volta do terminal. Nenhuma outra mudança mexe nele.
     deps.db.prepare(
-      `UPDATE sessions SET status=?, claude_session_id=COALESCE(?, claude_session_id), updated_at=datetime('now') WHERE local_id=?`,
-    ).run(status, engineSessionId, localId)
+      `UPDATE sessions SET
+         turn_ended_at = CASE WHEN status IN ('working', 'in_terminal') AND status <> ? THEN datetime('now') ELSE turn_ended_at END,
+         status=?, claude_session_id=COALESCE(?, claude_session_id), updated_at=datetime('now') WHERE local_id=?`,
+    ).run(status, status, engineSessionId, localId)
     // Único lugar que grava um id de conversa em `sessions` (o UPDATE ... = NULL
     // de resolveResume só descarta id fantasma), e por isso o único lugar de onde
     // a posse do thread precisa sair. Vai para project_threads porque a linha da
@@ -594,6 +609,17 @@ export function createSessionManager(deps: Deps) {
     if (!engineSessionId) return
     const row = deps.db.prepare('SELECT project_id, engine FROM sessions WHERE local_id=?').get(localId) as any
     if (row) recordThread(deps.db, row.project_id, row.engine ?? DEFAULT_ENGINE_ID, engineSessionId)
+  }
+
+  /**
+   * Grava o último contexto medido da conversa principal (null: a compactação o
+   * invalidou). Só escreve quando muda: chega a cada mensagem do agente.
+   */
+  const saveContext = (localId: string, tokens: number | null) => {
+    const entry = live.get(localId)
+    if (!entry || entry.savedContext === tokens) return
+    entry.savedContext = tokens
+    deps.db.prepare('UPDATE sessions SET context_tokens=? WHERE local_id=?').run(tokens, localId)
   }
 
   // O id efetivo: o do processo vivo, ou — enquanto ele ainda não emitiu o
@@ -693,6 +719,8 @@ export function createSessionManager(deps: Deps) {
         pendingQuestion: info?.pendingQuestion,
         pendingPermissions: info?.pendingPermissions,
         compactingSince: info?.compactingSince,
+        turnEndedAt: info?.turnEndedAt ?? null,
+        lastContextTokens: info?.lastContextTokens ?? null,
       }
     }
     const wired = live.get(localId)
@@ -863,6 +891,7 @@ export function createSessionManager(deps: Deps) {
       if (event.kind === 'system' && event.subtype === 'compact_boundary') {
         const entry = live.get(localId)
         if (entry) entry.contextTokens = undefined
+        saveContext(localId, null)
       }
       // Quem sabe o tamanho do contexto é a mensagem `assistant`: o usage dela é o
       // que entrou naquela requisição — a conversa inteira até ali. O usage do
@@ -875,13 +904,14 @@ export function createSessionManager(deps: Deps) {
       if (event.kind === 'assistant' && typeof event.contextTokens === 'number') {
         const deSubagente = !!(event.raw as { parent_tool_use_id?: string } | undefined)?.parent_tool_use_id
         const entry = live.get(localId)
-        if (entry && !deSubagente) entry.contextTokens = event.contextTokens
+        if (entry && !deSubagente) { entry.contextTokens = event.contextTokens; saveContext(localId, event.contextTokens) }
       }
       if (event.kind === 'context') {
         const entry = live.get(localId)
         if (entry) {
           entry.contextTokens = event.contextTokens
           entry.contextWindow = event.contextWindow
+          saveContext(localId, event.contextTokens)
         }
       }
       if (event.kind === 'result') {
@@ -978,13 +1008,18 @@ export function createSessionManager(deps: Deps) {
       pendingPermissions: nonEmpty(liveEntry?.session.pendingPermissions),
       compactingSince: liveEntry?.session.compactingSince,
       headsUp: liveEntry?.headsUp ?? undefined,
+      turnEndedAt: row.turn_ended_at ?? null,
+      lastContextTokens: row.context_tokens ?? null,
     }
   }
 
   // Nenhum processo pode estar vivo no momento em que o manager é construído,
   // então quaisquer status ATIVOS persistidos são órfãos de uma execução anterior.
   deps.db.prepare(
-    `UPDATE sessions SET status='dead', updated_at=datetime('now') WHERE status IN ('starting','idle','working','needs_attention')`,
+    // Turno em curso que o reinício cortou: acabou agora (o processo morreu com ele).
+    `UPDATE sessions SET status='dead', updated_at=datetime('now'),
+       turn_ended_at = CASE WHEN status='working' THEN datetime('now') ELSE turn_ended_at END
+     WHERE status IN ('starting','idle','working','needs_attention')`,
   ).run()
 
   // Handoffs de terminal órfãos: o PTY da execução anterior pode
@@ -992,7 +1027,7 @@ export function createSessionManager(deps: Deps) {
   // Normaliza para 'stopped' para não travar o projeto (o operador pode Reviver,
   // trazendo o histórico atualizado pelo transcript — consistente com D3).
   deps.db.prepare(
-    `UPDATE sessions SET status='stopped', updated_at=datetime('now') WHERE status='in_terminal'`,
+    `UPDATE sessions SET status='stopped', updated_at=datetime('now'), turn_ended_at=datetime('now') WHERE status='in_terminal'`,
   ).run()
 
   // Prune: mantém apenas as N sessões terminais mais recentes por projeto
@@ -1397,6 +1432,7 @@ export function createSessionManager(deps: Deps) {
         engineSessionId: info.engineSessionId, model: info.model, permissionMode: info.permissionMode, effort: info.effort,
         backgroundTasks: info.backgroundTasks, authExpired: info.authExpired, contextTokens: info.contextTokens, contextWindow: info.contextWindow,
         pendingQuestion: info.pendingQuestion, pendingPermissions: info.pendingPermissions, compactingSince: info.compactingSince,
+        turnEndedAt: info.turnEndedAt, lastContextTokens: info.lastContextTokens,
       })
       return info
     },
@@ -1522,6 +1558,9 @@ export function createSessionManager(deps: Deps) {
                 engine: row.engine ?? DEFAULT_ENGINE_ID,
                 status: 'stopped',
                 engineSessionId: nextId,
+                // A volta do terminal fechou o turno (persist acima): o relógio do cache anda.
+                turnEndedAt: infoOf(localId)?.turnEndedAt ?? null,
+                lastContextTokens: infoOf(localId)?.lastContextTokens ?? null,
               })
             }
           },
@@ -1538,6 +1577,8 @@ export function createSessionManager(deps: Deps) {
           engine: row.engine ?? DEFAULT_ENGINE_ID,
           status: 'stopped',
           engineSessionId: resumeId,
+          turnEndedAt: infoOf(localId)?.turnEndedAt ?? null,
+          lastContextTokens: infoOf(localId)?.lastContextTokens ?? null,
         })
         throw err
       }

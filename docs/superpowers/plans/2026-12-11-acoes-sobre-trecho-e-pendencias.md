@@ -129,9 +129,9 @@
   ```
 - Persistência em `localStorage` na chave `claudinei.refChips`, gravada a cada mudança e lida na carga (mesmo tempo de vida do rascunho).
 - `expandRefs`: citações (`toQuote`) na ordem de adição, separadas por `\n\n`, depois `\n\n` + texto digitado (sem o texto: só as citações).
-- No `ChatInput`: etiquetas acima do campo, com as primeiras palavras (até 40 caracteres + `…`), um × e o trecho inteiro no `title`. Enviar com etiquetas e campo vazio é permitido. Enviar (Enter, botão, fila) expande e limpa as etiquetas. Comando `!` e `/side`/`/fork` ignoram as etiquetas e as mantêm.
+- No `ChatInput`: etiquetas acima do campo, com as primeiras palavras (até 40 caracteres + `…`), um × e o trecho inteiro no `title`; clique (ou toque) na etiqueta abre um balão com o trecho inteiro, porque no celular não há `title`. Enviar com etiquetas e campo vazio é permitido. Enviar (Enter, botão, fila) expande e limpa as etiquetas. Comando `!` e `/side`/`/fork` ignoram as etiquetas e as mantêm.
 
-- [ ] **Step 1: Testes que falham:** `expandRefs` com 0, 1 e 2 etiquetas, com e sem texto; add + reload (novo módulo lendo o localStorage) mantém; × remove; Enter com uma etiqueta e "e isto?" manda `'> a\n\ne isto?'` e limpa as etiquetas; Enter com etiqueta e campo vazio manda só a citação; trocar de terminal e voltar mantém as etiquetas do primeiro.
+- [ ] **Step 1: Testes que falham:** `expandRefs` com 0, 1 e 2 etiquetas, com e sem texto; add + reload (novo módulo lendo o localStorage) mantém; × remove; Enter com uma etiqueta e "e isto?" manda `'> a\n\ne isto?'` e limpa as etiquetas; Enter com etiqueta e campo vazio manda só a citação; trocar de terminal e voltar mantém as etiquetas do primeiro; clique na etiqueta mostra o trecho inteiro.
 - [ ] **Step 2:** Rodar → FAIL.
 - [ ] **Step 3:** Implementar.
 - [ ] **Step 4:** Rodar o arquivo e `src/test/chatinput-*.test.tsx` → PASS.

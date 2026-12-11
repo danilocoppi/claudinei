@@ -1043,6 +1043,10 @@ export const en = {
     saveFailed: "Didn't save: {{message}}",
   },
   selection: {
+    chips: {
+      list: 'References for the next message',
+      remove: 'Remove reference',
+    },
     msg: {
       explain: '{{quote}}\n\nExplain this passage more clearly.',
       detail: '{{quote}}\n\nGo into more detail on this passage.',

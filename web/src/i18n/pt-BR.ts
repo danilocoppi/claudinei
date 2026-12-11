@@ -1049,6 +1049,10 @@ export const ptBR: typeof en = {
     saveFailed: 'Não salvou: {{message}}',
   },
   selection: {
+    chips: {
+      list: 'Referências para a próxima mensagem',
+      remove: 'Remover referência',
+    },
     msg: {
       explain: '{{quote}}\n\nExplique melhor este trecho.',
       detail: '{{quote}}\n\nDetalhe este trecho.',

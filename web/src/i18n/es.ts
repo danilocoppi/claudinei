@@ -1045,6 +1045,10 @@ export const es: typeof en = {
     saveFailed: 'No se guardó: {{message}}',
   },
   selection: {
+    chips: {
+      list: 'Referencias para el próximo mensaje',
+      remove: 'Quitar referencia',
+    },
     msg: {
       explain: '{{quote}}\n\nExplica mejor este fragmento.',
       detail: '{{quote}}\n\nDetalla este fragmento.',

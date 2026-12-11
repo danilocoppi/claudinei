@@ -24,6 +24,8 @@ import { lastUserTexts, historyStep } from '../chat/history'
 import { coldCacheIdleMs } from '../coldCache'
 import { ColdCacheBanner } from './ColdCacheBanner'
 import { toQuote } from '../chat/selection'
+import { expandRefs, useRefChips, type RefChip } from '../chat/refChips'
+import { RefChips } from './RefChips'
 
 /**
  * Tela estreita (o mesmo limiar do @media do CSS).
@@ -59,6 +61,7 @@ const tokenName = (tok: string) => /^\[📎 (.*)\]$/u.exec(tok)?.[1] ?? tok
 const acrescentar = (atual: string, novo: string) => (atual.trim() ? `${atual.replace(/\s+$/, '')}\n\n${novo}` : novo)
 /** Teto do POST /api/uploads/check; um guardado tem bem menos anexos que isso. */
 const CHECK_MAX = 200
+const SEM_ETIQUETAS: RefChip[] = []
 
 export function ChatInput({
   localId,
@@ -79,6 +82,9 @@ export function ChatInput({
   // remontado a cada troca (key={localId} no ChatView), então é aqui que o
   // rascunho volta.
   const [text, setText] = useState(() => readDraft(localId))
+  // Etiquetas de "Conversar sobre" deste terminal: viram citações no começo da
+  // próxima mensagem que sair pelo campo (ver dispatchText).
+  const refChips = useRefChips((s) => s.chips[localId] ?? SEM_ETIQUETAS)
   const [uploading, setUploading] = useState(0)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [micError, setMicError] = useState<string | null>(null)
@@ -258,9 +264,10 @@ export function ChatInput({
    * (sai como mensagem do operador e pausa o goal). Vindo do campo
    * (`fromField`), o campo limpa na hora e, se a fila recusar, o texto e os
    * anexos voltam; vindo do menu do trecho, o campo nem é tocado, e a recusa
-   * só mostra o motivo.
+   * só mostra o motivo. `refs`: as etiquetas que foram no texto (do campo);
+   * saem junto com o texto e, na recusa, voltam com ele.
    */
-  const enqueue = (out: string, via: QueueVia, fromField = true) => {
+  const enqueue = (out: string, via: QueueVia, fromField = true, refs: RefChip[] = SEM_ETIQUETAS) => {
     if (!session) return
     const { projectId, engine: motor } = session
     const antes = { text, anexos: [...attachments.current] }
@@ -270,6 +277,7 @@ export function ChatInput({
       histIdxRef.current = null
       setUploadError(null); setStashError(null)
       attachments.current.clear()
+      if (refs.length) useRefChips.getState().clear(localId)
     }
     // Um `operator_queue` que chegue antes da resposta é mais novo que ela: a resposta fica de fora.
     const seq = queueSeqOf(projectId, motor)
@@ -280,6 +288,8 @@ export function ChatInput({
           if (vivo.current) setQueueError((err as Error).message)
           return
         }
+        // As etiquetas moram no store (e no navegador): voltam mesmo com o campo desmontado.
+        useRefChips.getState().restore(localId, refs)
         // Campo desmontado no meio: o texto volta como rascunho, para não se perder.
         if (!vivo.current) {
           if (!readDraft(localId).trim()) saveDraft(localId, antes.text)
@@ -296,7 +306,8 @@ export function ChatInput({
     let out = text
     for (const [tok, path] of attachments.current) out = out.split(tok).join(path)
     const trimmed = out.trim()
-    if (!trimmed || uploading > 0) return
+    // Com etiquetas, o campo vazio também envia: vão só as citações.
+    if ((!trimmed && !refChips.length) || uploading > 0) return
 
     // `!ls` é comando de terminal, não recado para a engine: roda na pasta do
     // terminal e a saída volta aqui, sem gastar um turno (nem token, nem espera).
@@ -318,7 +329,7 @@ export function ChatInput({
     // `/side`, `/btw` e `/fork` são do Claudinei e nunca entram na fila nem no
     // turno: a rota é chamada na hora, mesmo no meio do turno e com Alt+Enter.
     // Sem balão otimista: a conversa lateral abre na coluna; o ramo, noutro terminal.
-    const branchCmd = session ? parseBranchCommand(trimmed) : null
+    const branchCmd = session && trimmed ? parseBranchCommand(trimmed) : null
     if (branchCmd && session) {
       const antes = { text, anexos: [...attachments.current] }
       void runBranchCommand(branchCmd, { localId, projectId: session.projectId, engine: session.engine }).then((ok) => {
@@ -345,27 +356,37 @@ export function ChatInput({
    * O despacho comum ao campo e às ações do menu do trecho: cache frio → fila
    * → mensagem no turno. `out` já vem pronto (sem espaço nas pontas, anexos
    * trocados pelos caminhos). `fromField: false` é uma ação do menu: o campo
-   * (texto, anexos, histórico) não é tocado em caminho nenhum.
+   * (texto, anexos, histórico, etiquetas) não é tocado em caminho nenhum.
+   *
+   * Do campo, as etiquetas de "Conversar sobre" entram como citações antes do
+   * texto e saem só quando a mensagem sai de fato (no turno ou na fila): o
+   * aviso de cache frio segura o envio com elas no lugar. Comando de barra
+   * (`/compact`, `/goal`…) não as leva — citação na frente deixaria de ser
+   * comando — e elas ficam para a próxima mensagem.
    */
   const dispatchText = (out: string, { viaQueue, fromField }: { viaQueue: boolean; fromField: boolean }) => {
-    // Cache frio: segura o envio (texto e anexos ficam) e pergunta na faixa.
-    // Comando de barra (`/compact`, `/clear`…) nunca é segurado. Do campo, olha
-    // o texto digitado: no enviado, um anexo no começo também começa com "/".
+    // Cache frio: segura o envio (texto, anexos e etiquetas ficam) e pergunta na
+    // faixa. Comando de barra (`/compact`, `/clear`…) nunca é segurado. Do campo,
+    // olha o texto digitado: no enviado, um anexo no começo também começa com "/".
     const digitado = fromField ? text : out
-    if (!digitado.trim().startsWith('/') && frioAgora() !== null) {
+    const barra = digitado.trim().startsWith('/')
+    if (!barra && frioAgora() !== null) {
       setColdAsk(fromField ? { viaQueue } : { viaQueue, held: out })
       return
     }
-    if (viaQueue || enterQueues) { enqueue(out, viaQueue ? 'alt-enter' : 'enter-busy', fromField); return }
-    ws?.send({ type: 'send_message', localId, text: out })
+    const refs = fromField && !barra ? refChips : SEM_ETIQUETAS
+    const msg = refs.length ? expandRefs(refs, out) : out
+    if (viaQueue || enterQueues) { enqueue(msg, viaQueue ? 'alt-enter' : 'enter-busy', fromField, refs); return }
+    ws?.send({ type: 'send_message', localId, text: msg })
     // O `/goal` é do Claudinei: o servidor o intercepta antes do agente, e nada
     // vai à conversa. Um balão otimista aqui seria falso (e sumiria no reload).
-    if (!GOAL_COMMAND.test(out)) addLocalUserText(localId, out)
+    if (!GOAL_COMMAND.test(msg)) addLocalUserText(localId, msg)
     if (!fromField) return
     setText('')
     histIdxRef.current = null
     setUploadError(null); setStashError(null)
     attachments.current.clear()
+    if (refs.length) useRefChips.getState().clear(localId)
   }
 
   /**
@@ -691,8 +712,8 @@ export function ChatInput({
               dispatchText(held, { viaQueue, fromField: false })
               return
             }
-            // Só conta como resposta se algo vai sair: campo vazio ou anexo subindo, nada.
-            if (!text.trim() || uploading > 0) return
+            // Só conta como resposta se algo vai sair: campo vazio (sem etiquetas) ou anexo subindo, nada.
+            if ((!text.trim() && !refChips.length) || uploading > 0) return
             useStore.getState().markActive(localId)
             submit(viaQueue)
           }}
@@ -702,6 +723,7 @@ export function ChatInput({
           onClose={() => { setColdAsk(null); areaRef.current?.focus() }}
         />
       )}
+      <RefChips localId={localId} />
       {/* Classe, não `style` inline: no celular esta linha precisa QUEBRAR (campo
           em cima, botões embaixo), e regra inline vence media query — com o
           estilo aqui dentro o mobile não tinha como reorganizar nada. */}

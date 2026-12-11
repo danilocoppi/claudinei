@@ -1,7 +1,7 @@
 // Detecção de candidatos a path no texto do chat + client HTTP p/ resolvê-los
 // contra o escopo do projeto no servidor (server/src/files/scope.ts).
 
-export type FileKind = 'image' | 'pdf' | 'markdown' | 'code' | 'text' | 'binary' | 'folder'
+export type FileKind = 'image' | 'pdf' | 'video' | 'audio' | 'markdown' | 'code' | 'text' | 'binary' | 'folder'
 export interface ScopeResult { path: string; exists: boolean; inScope: boolean; kind?: FileKind; size?: number }
 
 /**
@@ -159,6 +159,10 @@ export const createFilePreview = (path: string, projectId?: number, interactive 
 // resolve ainda não confirmou o path mas o clique precisa abrir o modal mesmo assim
 // (o backend revalida e o modal mostra o erro amigável se não existir/sem acesso).
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp', 'ico'])
+// Só o que o navegador costuma tocar: .mkv, .avi e afins continuam 'binary'
+// (Download), porque um player que não abre é pior que o link direto.
+const VIDEO_EXT = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogv'])
+const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus'])
 const CODE_EXT = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'go', 'rs', 'rb', 'java', 'c', 'h', 'cpp', 'cc', 'cs', 'php', 'swift', 'kt', 'sh', 'bash', 'zsh', 'sql', 'json', 'jsonc', 'yaml', 'yml', 'toml', 'ini', 'css', 'scss', 'less', 'html', 'xml', 'vue', 'svelte'])
 const TEXT_EXT = new Set(['txt', 'log', 'csv', 'tsv', 'env', 'gitignore', 'diff', 'patch', 'text'])
 
@@ -181,6 +185,8 @@ export function kindOfPath(path: string): FileKind {
   const ext = m?.[1]?.toLowerCase() ?? ''
   if (IMAGE_EXT.has(ext)) return 'image'
   if (ext === 'pdf') return 'pdf'
+  if (VIDEO_EXT.has(ext)) return 'video'
+  if (AUDIO_EXT.has(ext)) return 'audio'
   if (ext === 'md' || ext === 'markdown') return 'markdown'
   if (CODE_EXT.has(ext)) return 'code'
   if (TEXT_EXT.has(ext) || ext === '') return 'text'

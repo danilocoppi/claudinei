@@ -42,9 +42,10 @@ export function InlineFileView({ localId }: { localId: string }) {
   const name = path.split('/').pop() || path
   // HTML renderizado e PDF são iframes: não têm altura própria, então com só um
   // teto (max-height) o painel ficava do tamanho do iframe e arrastar a alça não
-  // mudava nada na tela. Eles recebem a altura escolhida; texto e markdown
-  // continuam só com teto, para um arquivo curto não abrir num painel vazio.
-  const embutido = kind === 'pdf' || (kind === 'code' && isHtmlPath(name))
+  // mudava nada na tela. Eles recebem a altura escolhida, e o vídeo também (ele
+  // escala para caber nela). Texto, markdown e áudio — uma barra de controles —
+  // continuam só com teto, para um conteúdo curto não abrir num painel vazio.
+  const embutido = kind === 'pdf' || kind === 'video' || (kind === 'code' && isHtmlPath(name))
   const altura = `${(frac * 100).toFixed(1)}vh`
 
   const persist = (f: number) => {

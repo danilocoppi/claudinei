@@ -723,6 +723,7 @@ export const es: typeof en = {
   },
   fileViewer: {
     close: 'Cerrar', download: 'Descargar', noPreview: 'Sin vista previa disponible.',
+    unsupportedMedia: 'El navegador no reproduce este formato.',
     tooLarge: 'Archivo demasiado grande para vista previa — descárgalo para verlo.',
     notFound: 'Archivo no encontrado.',
     referenceInMessage: 'Referenciar en el mensaje',

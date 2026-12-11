@@ -65,9 +65,14 @@ describe('FileBody — player nativo', () => {
   })
 
   it('o mesmo aviso vale para o áudio', () => {
-    const { container } = render(<FileBody kind="audio" url={url} name="faixa.flac" />)
+    const audioUrl = fileContentUrl('/p/faixa.flac', 1)
+    const { container } = render(<FileBody kind="audio" url={audioUrl} name="faixa.flac" />)
     fireEvent.error(container.querySelector('audio')!)
+    expect(container.querySelector('audio')).toBeNull()
     expect(screen.getByText('O navegador não toca este formato.')).toBeTruthy()
+    const link = screen.getByText('Baixar') as HTMLAnchorElement
+    expect(link.getAttribute('href')).toBe(audioUrl)
+    expect(link.hasAttribute('download')).toBe(true)
   })
 })
 

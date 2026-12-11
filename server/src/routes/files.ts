@@ -276,7 +276,9 @@ export function registerFileRoutes(
         return reply.code(206).send(createReadStream(real, { start: range.start, end: range.end }))
       }
       reply.header('Content-Length', String(size))
-      return reply.send(createReadStream(real))
+      // O agente pode estar gerando o vídeo agora: a leitura para no tamanho
+      // anunciado, senão o arquivo que cresceu mandaria mais que o Content-Length.
+      return reply.send(size > 0 ? createReadStream(real, { end: size - 1 }) : Buffer.alloc(0))
     }
     if (r.kind === 'binary') {
       reply.header('Content-Type', 'application/octet-stream')

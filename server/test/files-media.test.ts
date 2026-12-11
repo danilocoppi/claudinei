@@ -64,6 +64,8 @@ describe('GET /api/files/content — mídia', () => {
     expect(res.headers['content-security-policy']).toBe('sandbox')
     expect(res.headers['x-content-type-options']).toBe('nosniff')
     expect(res.headers['content-length']).toBe(String(VIDEO.length))
+    // O corpo tem exatamente o tamanho anunciado (a leitura para em size - 1).
+    expect(res.rawPayload.length).toBe(Number(res.headers['content-length']))
   })
 
   it('áudio usa o MIME do mapa', async () => {
@@ -111,6 +113,36 @@ describe('GET /api/files/content — mídia', () => {
     const res = await get('clip.mp4', 'bytes=999999-')
     expect(res.statusCode).toBe(416)
     expect(res.headers['content-range']).toBe(`bytes */${VIDEO.length}`)
+  })
+
+  it('416 vem sem corpo', async () => {
+    const res = await get('clip.mp4', 'bytes=999999-')
+    expect(res.statusCode).toBe(416)
+    expect(res.rawPayload.length).toBe(0)
+  })
+
+  it('bytes=-0 → 416 (zero bytes do fim não é faixa satisfazível)', async () => {
+    const res = await get('clip.mp4', 'bytes=-0')
+    expect(res.statusCode).toBe(416)
+    expect(res.headers['content-range']).toBe(`bytes */${VIDEO.length}`)
+    expect(res.rawPayload.length).toBe(0)
+  })
+
+  it('arquivo de mídia vazio: bytes=0- → 416; sem Range → 200 vazio', async () => {
+    writeFileSync(join(projectPath, 'vazio.mp4'), Buffer.alloc(0))
+    const faixa = await get('vazio.mp4', 'bytes=0-')
+    expect(faixa.statusCode).toBe(416)
+    expect(faixa.headers['content-range']).toBe('bytes */0')
+    const inteiro = await get('vazio.mp4')
+    expect(inteiro.statusCode).toBe(200)
+    expect(inteiro.headers['content-length']).toBe('0')
+    expect(inteiro.rawPayload.length).toBe(0)
+  })
+
+  it('início depois do fim (bytes=5-2) → 200 com o arquivo inteiro', async () => {
+    const res = await get('clip.mp4', 'bytes=5-2')
+    expect(res.statusCode).toBe(200)
+    expect(res.rawPayload).toEqual(VIDEO)
   })
 
   it('Range malformado → 200 com o arquivo inteiro', async () => {

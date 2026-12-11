@@ -3,8 +3,11 @@ import type { TFunction } from 'i18next'
 /** Acima deste tamanho (em caracteres) as ações que enviam o trecho ficam desligadas. */
 export const QUOTE_LIMIT = 4000
 
-/** Quantos caracteres de contexto guardar de cada lado do trecho. */
-const CONTEXT_CHARS = 32
+/**
+ * Quantos caracteres de contexto guardar de cada lado do trecho. Um contexto
+ * mais curto chegou à ponta da mensagem (marks/anchor.ts conta com isso).
+ */
+export const CONTEXT_CHARS = 32
 
 export interface ChatSelection {
   /** O texto selecionado (`Selection.toString()`), sem espaço nas pontas. */

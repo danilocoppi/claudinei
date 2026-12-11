@@ -142,7 +142,7 @@ describe('pintura das marcas', () => {
   it('marca sem pos achada numa entrada confirmada → patchMark com o pos uma vez só', async () => {
     // Uma entrada confirmada só: a ao vivo (`l5`) não conta.
     raiz.querySelector('[data-key="p10"]')!.remove()
-    const m = marca({ pos: null })
+    const m = marca({ pos: null, prefix: 'um ', suffix: ' aqui' })
     useStore.getState().setMarks(1, 'claude', [m])
     vi.mocked(patchMark).mockReturnValue(new Promise(() => {}))
     const { result } = pintar([m], (id, pos) => anchorMark(1, id, pos))
@@ -155,8 +155,54 @@ describe('pintura das marcas', () => {
     expect(pinturas.filter((p) => p.nome === 'op-mark-open').at(-1)!.ranges.map(entradaDe)).toEqual(['p20'])
   })
 
+  /** Troca as entradas da raiz: `[chave, html do texto, balão do operador?]`. */
+  const entradas = (...es: [string, string, boolean?][]) => {
+    raiz.innerHTML = es.map(([k, html, balao]) => (balao
+      ? `<div class="chat-entry" data-key="${k}"><div data-msg-text="" style="white-space: pre-wrap">${html}</div></div>`
+      : `<div class="chat-entry" data-key="${k}"><div class="markdown" data-msg-text=""><p>${html}</p></div></div>`)).join('')
+  }
+
+  it('âncora tardia: a citação no balão do operador não ancora; a mensagem confirmada depois, sim', () => {
+    // O operador marcou o trecho na mensagem ao vivo (`l7`) e citou o mesmo trecho num balão já confirmado.
+    entradas(['p10', '&gt; trecho marcado\n\nPor que isso?', true], ['l7', 'Veja: um trecho marcado aqui no meio.'])
+    const m = marca({ pos: null, prefix: 'Veja: um ', suffix: ' aqui no meio.' })
+    const onAnchor = vi.fn()
+    const { result } = pintar([m], onAnchor)
+    act(() => { vi.advanceTimersByTime(120) })
+    expect(onAnchor).not.toHaveBeenCalled()
+    expect(pinturas.filter((p) => p.nome === 'op-mark-open').flatMap((p) => p.ranges)).toEqual([])
+    // A mensagem ao vivo vira confirmada (`p20`): ancora ali.
+    entradas(['p10', '&gt; trecho marcado\n\nPor que isso?', true], ['p20', 'Veja: um trecho marcado aqui no meio.'])
+    result.current()
+    act(() => { vi.advanceTimersByTime(120) })
+    expect(onAnchor).toHaveBeenCalledTimes(1)
+    expect(onAnchor).toHaveBeenCalledWith(m.id, 20)
+    expect(pinturas.filter((p) => p.nome === 'op-mark-open').at(-1)!.ranges.map(entradaDe)).toEqual(['p20'])
+  })
+
+  it('âncora tardia: trecho no começo da mensagem não ancora na citação que repete o que vem depois', () => {
+    entradas(['p10', '&gt; trecho marcado no começo da fala\n\nPor quê?', true], ['l7', 'trecho marcado no começo da fala.'])
+    const m = marca({ pos: null, prefix: '', suffix: ' no começo da fala.' })
+    const onAnchor = vi.fn()
+    pintar([m], onAnchor)
+    act(() => { vi.advanceTimersByTime(120) })
+    expect(onAnchor).not.toHaveBeenCalled()
+  })
+
+  it('âncora tardia: trecho curto e repetido ancora onde o contexto bate', () => {
+    entradas(['p10', 'sim, sim e não'], ['p20', 'eu disse sim ao plano, sim'])
+    const m = marca({ pos: null, quote: 'sim', prefix: 'eu disse ', suffix: ' ao plano' })
+    const onAnchor = vi.fn()
+    pintar([m], onAnchor)
+    act(() => { vi.advanceTimersByTime(120) })
+    expect(onAnchor).toHaveBeenCalledWith(m.id, 20)
+    const r = pinturas.filter((p) => p.nome === 'op-mark-open').at(-1)!.ranges[0]
+    expect(entradaDe(r)).toBe('p20')
+    expect(r.startOffset).toBe('eu disse '.length)
+  })
+
   it('marca sem pos achada em duas mensagens confirmadas não ancora', () => {
-    const m = marca({ pos: null })
+    const m = marca({ pos: null, prefix: 'um ', suffix: ' aqui' })
     const onAnchor = vi.fn()
     pintar([m], onAnchor)
     act(() => { vi.advanceTimersByTime(120) })

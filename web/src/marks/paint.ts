@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { keyPos } from '../chat/reconcile'
 import type { OperatorMark } from '../types'
-import { indexEntryText, rangeInEntryText, type EntryText } from './anchor'
+import { indexEntryText, matchInEntryText, rangeInEntryText, type EntryText } from './anchor'
 
 /**
  * Pintura das marcas do operador nas entradas MONTADAS da conversa principal,
@@ -34,8 +34,10 @@ function aplicar(nome: string, ranges: Range[]): void {
  * Pinta as marcas de `engineSessionId` nas `.chat-entry` dentro de `root`: cada
  * uma só na entrada cuja chave confirmada tem a posição da marca. A marca ainda
  * sem posição (nasceu numa mensagem ao vivo) é procurada em todas as entradas
- * confirmadas; achada em uma posição só, é pintada ali e `onAnchor` grava a
- * posição. Devolve quantos trechos pintou.
+ * confirmadas, mas só conta onde o contexto bate dos dois lados: a mesma frase
+ * citada noutra mensagem (o balão do operador) não a prende ali de vez. Achada
+ * assim em uma posição só, é pintada ali e `onAnchor` grava a posição. Devolve
+ * quantos trechos pintou.
  */
 export function paintMarks(
   root: HTMLElement | null, marks: OperatorMark[], engineSessionId: string | null,
@@ -54,7 +56,7 @@ export function paintMarks(
     else porPos.set(m.pos, [m])
   }
   const destino = (m: OperatorMark) => (m.state === 'done' ? feitas : abertas)
-  /** Marca sem posição → as posições onde foi achada (com o `Range` da primeira). */
+  /** Marca sem posição → as posições onde foi achada com o contexto (e o `Range` da primeira). */
   const achadas = new Map<number, { pos: Set<number>; range: Range }>()
   if (root && minhas.length > 0) {
     for (const entry of root.querySelectorAll<HTMLElement>('.chat-entry[data-key]')) {
@@ -69,11 +71,11 @@ export function paintMarks(
         if (r) destino(m).push(r)
       }
       for (const m of semPos) {
-        const r = rangeInEntryText(indice(), m.quote, m.prefix, m.suffix)
-        if (!r) continue
+        const achou = matchInEntryText(indice(), m.quote, m.prefix, m.suffix)
+        if (achou?.context !== 'both') continue
         const a = achadas.get(m.id)
         if (a) a.pos.add(pos)
-        else achadas.set(m.id, { pos: new Set([pos]), range: r })
+        else achadas.set(m.id, { pos: new Set([pos]), range: achou.range })
       }
     }
   }

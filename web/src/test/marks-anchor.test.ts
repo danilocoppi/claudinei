@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findQuoteRange } from '../marks/anchor'
+import { findQuoteRange, indexEntryText, matchInEntryText } from '../marks/anchor'
 
 /**
  * Achar de novo o trecho marcado no texto renderizado da mensagem. O `quote`
@@ -63,5 +63,46 @@ describe('findQuoteRange', () => {
     const entry = entrada('<p>corpo</p>')
     entry.insertAdjacentHTML('beforeend', '<div class="tool">rodapé do bloco</div>')
     expect(findQuoteRange(entry, 'rodapé', '', '')).toBeNull()
+  })
+
+  it('mais de uma ocorrência: os dois lados vencem um lado só, que vence a primeira', () => {
+    // Contexto cheio (32 caracteres): não exige o começo da mensagem.
+    const longo = 'um contexto comprido antes do sim'
+    const pre = `${longo} `.slice(-32)
+    const entry = entrada(`<p>zz sim qq. ${longo} sim qq. ${longo} sim bb.</p>`)
+    const texto = entry.querySelector('p')!.firstChild!
+    const ambos = findQuoteRange(entry, 'sim', pre, ' bb')
+    expect(ambos!.startContainer).toBe(texto)
+    expect(ambos!.startOffset).toBe(`zz sim qq. ${longo} sim qq. ${longo} `.length)
+    const umLado = findQuoteRange(entry, 'sim', pre, ' cc')
+    expect(umLado!.startOffset).toBe(`zz sim qq. ${longo} `.length)
+  })
+})
+
+describe('matchInEntryText: o contexto bateu?', () => {
+  it('diz se os dois lados, um ou nenhum bateu', () => {
+    const t = indexEntryText(entrada('<p>Antes do trecho marcado e depois.</p>'))
+    expect(matchInEntryText(t, 'trecho marcado', 'Antes do ', ' e depois.')!.context).toBe('both')
+    expect(matchInEntryText(t, 'trecho marcado', 'Antes do ', ' e nunca.')!.context).toBe('one')
+    expect(matchInEntryText(t, 'trecho marcado', 'Outro ', ' e nunca.')!.context).toBe('none')
+    expect(matchInEntryText(t, 'nada disso', '', '')).toBeNull()
+  })
+
+  it('contexto curto chegou ao começo da mensagem: só vale a ocorrência que começa a mensagem', () => {
+    // A citação no balão do operador (`> trecho…`) não começa a mensagem.
+    const citacao = indexEntryText(entrada('<p>&gt; trecho marcado no começo\n\nPor quê?</p>'))
+    expect(matchInEntryText(citacao, 'trecho marcado', '', ' no começo')!.context).toBe('one')
+    const original = indexEntryText(entrada('<p>trecho marcado no começo da fala.</p>'))
+    expect(matchInEntryText(original, 'trecho marcado', '', ' no começo')!.context).toBe('both')
+    // Com o contexto cheio (32 caracteres), o começo da mensagem não importa.
+    const longo = 'x'.repeat(40)
+    const meio = indexEntryText(entrada(`<p>${longo} trecho marcado fim</p>`))
+    expect(matchInEntryText(meio, 'trecho marcado', `${longo} `.slice(-32), ' fim')!.context).toBe('both')
+  })
+
+  it('cada mensagem da entrada tem seu começo', () => {
+    const entry = entrada('<p>primeira fala</p>')
+    entry.insertAdjacentHTML('beforeend', '<div class="markdown" data-msg-text=""><p>trecho marcado na segunda</p></div>')
+    expect(matchInEntryText(indexEntryText(entry), 'trecho marcado', '', ' na segunda')!.context).toBe('both')
   })
 })

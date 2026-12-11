@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { progressKey, useStore } from '../store'
+import { indexEntryText, rangeInEntryText } from '../marks/anchor'
+import type { OperatorMark } from '../types'
+import { keyPos } from './reconcile'
 import { readChatSelection, type ChatSelection } from './selection'
 
 /** O menu aberto: onde ele nasce (coordenadas da janela) e o trecho lido ao abrir. */
@@ -74,13 +78,85 @@ function selectionRect(sel: Selection): ScreenRect {
 }
 
 /**
+ * As marcas de trecho da conversa do terminal `localId` que podem estar na
+ * entrada de chave `key`: as da posição dela e as ainda sem posição (nascidas
+ * numa mensagem ao vivo). Lidas do store na hora, sem assinar nada.
+ */
+function entryMarks(localId: string, key: string | undefined): OperatorMark[] {
+  const s = useStore.getState()
+  const session = s.sessions[localId]
+  if (!key || !session?.engineSessionId) return []
+  const marks = s.marks[progressKey(session.projectId, session.engine)]
+  if (!marks?.length) return []
+  const pos = keyPos(key)
+  return marks.filter((m) => m.origin === 'message' && m.engineSessionId === session.engineSessionId
+    && (m.pos === null || m.pos === pos))
+}
+
+function entryByKey(root: HTMLElement, key: string): HTMLElement | null {
+  for (const entry of root.querySelectorAll<HTMLElement>('.chat-entry[data-key]')) {
+    if (entry.dataset.key === key) return entry
+  }
+  return null
+}
+
+/**
+ * O trecho com a marca que o contém, se houver uma. Os dois lados são achados
+ * pela mesma âncora (marks/anchor.ts), que ignora espaço em branco: o espaço
+ * que o triplo clique pega nas pontas não tira o trecho de dentro da marca.
+ */
+function withMark(root: HTMLElement, selection: ChatSelection, localId: string): ChatSelection {
+  if (!selection.single) return selection
+  const key = selection.entryKeys[0]
+  const marks = entryMarks(localId, key)
+  const entry = marks.length > 0 ? entryByKey(root, key) : null
+  if (!entry) return selection
+  const text = indexEntryText(entry)
+  const sel = rangeInEntryText(text, selection.text, selection.prefix, selection.suffix)
+  if (!sel) return selection
+  const mark = marks.find((m) => {
+    const r = rangeInEntryText(text, m.quote, m.prefix, m.suffix)
+    return !!r && r.compareBoundaryPoints(Range.START_TO_START, sel) <= 0
+      && r.compareBoundaryPoints(Range.END_TO_END, sel) >= 0
+  })
+  return mark ? { ...selection, markId: mark.id } : selection
+}
+
+/**
+ * O clique direito sem seleção caiu sobre um trecho marcado: o ponto (x, y)
+ * contra os retângulos de cada marca da entrada clicada. Devolve o trecho da
+ * marca como se estivesse selecionado, ou `null`. Só roda no `contextmenu`.
+ */
+function markAtPoint(root: HTMLElement, target: Node, x: number, y: number, localId: string): ChatSelection | null {
+  const el = target.nodeType === Node.ELEMENT_NODE ? (target as Element) : target.parentElement
+  const entry = el?.closest<HTMLElement>('.chat-entry[data-key]')
+  const key = entry?.dataset.key
+  if (!entry || !key || !root.contains(entry)) return null
+  const marks = entryMarks(localId, key)
+  if (marks.length === 0) return null
+  const text = indexEntryText(entry)
+  for (const m of marks) {
+    const r = rangeInEntryText(text, m.quote, m.prefix, m.suffix)
+    if (!r || typeof r.getClientRects !== 'function') continue
+    for (const b of r.getClientRects()) {
+      if (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) {
+        return { text: m.quote, entryKeys: [key], single: true, prefix: m.prefix, suffix: m.suffix, markId: m.id }
+      }
+    }
+  }
+  return null
+}
+
+/**
  * O menu do clique direito sobre um trecho selecionado na conversa de
  * `scrollerRef`, e a barrinha que faz as vezes dele no toque. Para o menu, só
  * o `contextmenu` (e a tecla de menu) lê a seleção: com mouse, nada escuta
  * `selectionchange`, para não pôr trabalho em cada arrasto.
  *
  * Sem seleção no texto de uma mensagem, o clique direito segue nativo (sem
- * `preventDefault`). Os ouvintes ficam no documento e conferem a rolagem na
+ * `preventDefault`), a não ser que caia sobre um trecho marcado pelo operador:
+ * aí abre o menu daquela marca. Seleção dentro de uma marca leva a marca junto
+ * (`ChatSelection.markId`), para o menu oferecer as ações dela. Os ouvintes ficam no documento e conferem a rolagem na
  * hora do evento: a lista virtual troca o elemento da rolagem ao trocar de
  * terminal, e um ouvinte preso ao elemento antigo ficaria surdo.
  *
@@ -116,6 +192,9 @@ export function useSelectionMenu(scrollerRef: RefObject<HTMLElement | null>, loc
   const barSelection = useRef<ChatSelection | null>(null)
   const menuOpen = useRef(false)
   menuOpen.current = menu !== null
+  /** O terminal na hora do evento: os ouvintes do documento não renascem a cada troca. */
+  const terminal = useRef(localId)
+  terminal.current = localId
   const coarse = useCoarsePointer()
 
   const closeBar = useCallback(() => { barSelection.current = null; setBar(null) }, [])
@@ -138,7 +217,10 @@ export function useSelectionMenu(scrollerRef: RefObject<HTMLElement | null>, loc
       }
       const root = scrollerRef.current
       if (!root || !(e.target instanceof Node) || !root.contains(e.target)) return
-      const selection = readChatSelection(root, window.getSelection())
+      const read = readChatSelection(root, window.getSelection())
+      const selection = read
+        ? withMark(root, read, terminal.current)
+        : markAtPoint(root, e.target, e.clientX, e.clientY, terminal.current)
       if (!selection) return
       e.preventDefault()
       setMenu({ x: e.clientX, y: e.clientY, selection })
@@ -153,7 +235,7 @@ export function useSelectionMenu(scrollerRef: RefObject<HTMLElement | null>, loc
       if (!selection) return
       e.preventDefault()
       keyOpenedAt = performance.now()
-      setMenu({ ...selectionEndPoint(sel, root), selection })
+      setMenu({ ...selectionEndPoint(sel, root), selection: withMark(root, selection, terminal.current) })
     }
 
     document.addEventListener('contextmenu', onContextMenu)
@@ -193,7 +275,7 @@ export function useSelectionMenu(scrollerRef: RefObject<HTMLElement | null>, loc
         const inChat = (n: Node | null) => !!n && root.contains(n)
         const selection = inChat(sel.anchorNode) || inChat(sel.focusNode) ? readChatSelection(root, sel) : null
         if (!selection) { closeBar(); return }
-        barSelection.current = selection
+        barSelection.current = withMark(root, selection, terminal.current)
       }
       setBar({ rect: selectionRect(sel), selection: barSelection.current })
     }

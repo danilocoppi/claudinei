@@ -1498,6 +1498,13 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
 .stop-btn { color: var(--err); border-color: var(--err); }
 .stop-btn:hover:not(:disabled) { border-color: var(--err); color: var(--err); }
 
+/* Pé da resposta: o contador de marcas (só quando há) e o Encaminhar, que ocupa o resto da linha. */
+.msg-foot { display: flex; align-items: flex-start; gap: 6px; }
+.msg-foot__forward { flex: 1; min-width: 0; }
+/* Contador de marcas do operador: pill fantasma irmão do Forward, do mesmo tamanho. */
+.msg-marks { font-size: 11px; padding: 3px 8px; color: var(--text-dim); white-space: nowrap; }
+.msg-marks:hover { color: var(--accent); border-color: var(--accent); }
+
 /* Editar mensagem: pill fantasma irmão do Forward, ao lado do balão (últimas 5 do usuário). */
 .msg-edit {
   display: inline-flex; align-items: center; justify-content: center;

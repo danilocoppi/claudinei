@@ -308,6 +308,7 @@ export const en = {
     fileMentionActions: 'More actions: {{name}}',
     processing: 'processing',
     thinking: 'Thinking', forward: 'Forward', forwardedTo: 'forwarded to {{name}}',
+    marks: 'Marks in this message: {{open}} open, {{done}} done. Open Progress',
     noAgents: 'No other active agents', subagent: 'subagent', unknownProject: 'project',
     stop: 'Stop the turn',
     toFoot: 'Jump to latest',
@@ -1073,6 +1074,11 @@ export const en = {
       chooseLabel: 'Choose {{label}}',
       yes: 'Yes',
       no: 'No',
+      markOpen: 'Add to pending',
+      markDone: 'Done',
+      markDoneNotify: 'Done and notify',
+      markReopen: 'Reopen',
+      markRemove: 'Remove mark',
     },
     bar: {
       label: 'Actions on the passage',
@@ -1087,6 +1093,7 @@ export const en = {
       asideBusy: 'The side conversation is replying',
     },
     asideFailed: "Couldn't send to the side conversation: {{detail}}",
+    markFailed: "Couldn't mark the passage: {{detail}}",
   },
 }
 export default en

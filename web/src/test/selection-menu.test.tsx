@@ -138,8 +138,9 @@ describe('abrir o menu', () => {
       'Copiar', 'Citar e responder', 'Conversar sobre',
       'Explicar melhor', 'Explicar à parte', 'Detalhar', 'Detalhar à parte', 'Dar um exemplo', 'Por quê?',
       'Escolher esta',
+      'Adicionar às pendências', 'Feito', 'Feito e avisar',
     ])
-    expect(menuEl()!.querySelectorAll('.sess-pop__sep')).toHaveLength(2)
+    expect(menuEl()!.querySelectorAll('.sess-pop__sep')).toHaveLength(3)
   })
 
   it('a conversa lateral não abre o menu', () => {
@@ -199,7 +200,7 @@ describe('itens e motivos', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' })
     selectText('Faço o merge?')
     rightClick(textNode('Faço'))
-    expect(labels().slice(-3)).toEqual(['Escolher esta', 'Sim', 'Não'])
+    expect(labels().slice(-6, -3)).toEqual(['Escolher esta', 'Sim', 'Não'])
   })
 
   it('trecho de 4.001 caracteres: Explicar desligado com o motivo, Citar ativo', () => {
@@ -366,7 +367,7 @@ describe('fechar e teclado', () => {
     expect(document.activeElement).toBe(item('Citar e responder'))
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(item('Escolher esta'))
+    expect(document.activeElement).toBe(item('Feito e avisar'))
     fireEvent.keyDown(document.activeElement!, { key: 'Home' })
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
     act(() => { fireEvent.keyDown(document.activeElement!, { key: 'Enter' }) })

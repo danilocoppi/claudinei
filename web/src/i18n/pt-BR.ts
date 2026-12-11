@@ -311,6 +311,7 @@ export const ptBR: typeof en = {
     fileMentionActions: 'Mais ações: {{name}}',
     processing: 'processando',
     thinking: 'Pensamento', forward: 'Encaminhar', forwardedTo: 'encaminhado para {{name}}',
+    marks: 'Marcas nesta mensagem: {{open}} abertas, {{done}} feitas. Abrir o Acompanhamento',
     noAgents: 'Nenhum outro agente ativo', subagent: 'subagente', unknownProject: 'projeto',
     stop: 'Parar o turno',
     toFoot: 'Ir para o fim',
@@ -1079,6 +1080,11 @@ export const ptBR: typeof en = {
       chooseLabel: 'Escolher {{label}}',
       yes: 'Sim',
       no: 'Não',
+      markOpen: 'Adicionar às pendências',
+      markDone: 'Feito',
+      markDoneNotify: 'Feito e avisar',
+      markReopen: 'Reabrir',
+      markRemove: 'Remover marca',
     },
     bar: {
       label: 'Ações sobre o trecho',
@@ -1093,6 +1099,7 @@ export const ptBR: typeof en = {
       asideBusy: 'A conversa lateral está respondendo',
     },
     asideFailed: 'Não deu para mandar à parte: {{detail}}',
+    markFailed: 'Não deu para marcar o trecho: {{detail}}',
   },
 }
 export default ptBR

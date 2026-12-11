@@ -10,7 +10,9 @@ import {
   QUOTE_LIMIT, actionMessage, actionMode, isQuestion, optionLabel, type ChatSelection, type SendActionId,
 } from '../chat/selection'
 import type { SelectionMenuState } from '../chat/useSelectionMenu'
-import type { SessionStatus } from '../types'
+import { keyPos } from '../chat/reconcile'
+import { createMark, deleteMark, patchMark } from '../marks/api'
+import type { MarkState, SessionStatus } from '../types'
 import { ViewportPopover } from './ViewportPopover'
 
 /**
@@ -38,6 +40,12 @@ export interface SelectionAction {
  * de `QUOTE_LIMIT` caracteres ou o terminal não recebe mensagens (as "à parte"
  * também com a lateral respondendo). Cada ação chama `onDone` ao ser acionada;
  * as "à parte" só quando a lateral recebeu, e a falha fica em `error`.
+ *
+ * Num trecho de uma mensagem só, o último grupo são as marcas do operador:
+ * sem marca, Adicionar às pendências, Feito e Feito e avisar; dentro de uma
+ * (`selection.markId`), Feito e Feito e avisar se aberta, Reabrir se feita, e
+ * Remover marca. Como as "à parte", esperam a rota: fecham quando o servidor
+ * gravou (o "Feito e avisar" só então pede o envio), e a falha fica em `error`.
  */
 export function useSelectionActions(selection: ChatSelection, localId: string, onDone: () => void): {
   groups: SelectionAction[][]
@@ -49,15 +57,20 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
   const engine = useStore((s) => s.sessions[localId]?.engine)
   const aside = useSideStore((s) =>
     projectId != null && engine ? asideState(s.sides[progressKey(projectId, engine)]) : 'none')
+  const engineSessionId = useStore((s) => s.sessions[localId]?.engineSessionId ?? null)
+  // A marca como está agora (outra tela pode tê-la mudado ou apagado com o menu aberto).
+  const mark = useStore((s) => selection.markId === undefined || projectId == null || !engine ? undefined
+    : s.marks[progressKey(projectId, engine)]?.find((m) => m.id === selection.markId))
   const [asidePending, setAsidePending] = useState(false)
+  const [markPending, setMarkPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const { text, single } = selection
   const inputOff = !status || status === 'in_terminal' || chatInputDisabled(status)
-  const sendOff = !single ? t('selection.reason.multi')
-    : text.length > QUOTE_LIMIT ? t('selection.reason.tooLong', { limit: QUOTE_LIMIT.toLocaleString(i18n.language) })
-    : inputOff ? t('selection.reason.inputOff')
-    : null
+  const tooLong = (s: string) =>
+    s.length > QUOTE_LIMIT ? t('selection.reason.tooLong', { limit: QUOTE_LIMIT.toLocaleString(i18n.language) }) : null
+  const inputOffReason = inputOff ? t('selection.reason.inputOff') : null
+  const sendOff = !single ? t('selection.reason.multi') : tooLong(text) ?? inputOffReason
   const asideOff = sendOff ?? (aside === 'busy' ? t('selection.reason.asideBusy') : null)
 
   const local = (run: () => void) => () => { onDone(); run() }
@@ -76,6 +89,57 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
         setAsidePending(false)
         setError(err.code === 'side_busy' ? t('selection.reason.asideBusy') : t('selection.asideFailed', { detail: err.message }))
       })
+  }
+
+  // Marca: espera o servidor; só então fecha e, no "Feito e avisar", pede o envio.
+  const markAction = (call: (projectId: number) => Promise<unknown>, notify?: string) => () => {
+    if (markPending || projectId == null) return
+    setMarkPending(true)
+    setError(null)
+    call(projectId)
+      .then(() => {
+        onDone()
+        if (notify !== undefined) {
+          useStore.getState().requestField(localId, {
+            kind: 'send', text: actionMessage('doneNotify', notify, t), mode: actionMode('doneNotify'),
+          })
+        }
+      })
+      .catch((err: Error) => {
+        setMarkPending(false)
+        setError(t('selection.markFailed', { detail: err.message }))
+      })
+  }
+  const newMark = (state: MarkState) => (pid: number) => createMark(pid, {
+    engine: engine ?? '', engineSessionId, pos: keyPos(selection.entryKeys[0]) ?? null,
+    quote: text, prefix: selection.prefix, suffix: selection.suffix, origin: 'message', state,
+  })
+  const markOff = projectId == null || !engine ? t('selection.reason.inputOff') : tooLong(text)
+  const markGroup = (): SelectionAction[] => {
+    if (!mark) {
+      return [
+        { key: 'markOpen', label: t('selection.menu.markOpen'), off: markOff, run: markAction(newMark('open')) },
+        { key: 'markDone', label: t('selection.menu.markDone'), off: markOff, run: markAction(newMark('done')) },
+        { key: 'markDoneNotify', label: t('selection.menu.markDoneNotify'), off: markOff ?? sendOff,
+          run: markAction(newMark('done'), text) },
+      ]
+    }
+    const remove = { key: 'markRemove', label: t('selection.menu.markRemove'), off: null,
+      run: markAction((pid) => deleteMark(pid, mark.id)) }
+    if (mark.state === 'done') {
+      return [
+        { key: 'markReopen', label: t('selection.menu.markReopen'), off: null,
+          run: markAction((pid) => patchMark(pid, mark.id, { reopen: true })) },
+        remove,
+      ]
+    }
+    const done = (pid: number) => patchMark(pid, mark.id, { state: 'done' })
+    return [
+      { key: 'markDone', label: t('selection.menu.markDone'), off: null, run: markAction(done) },
+      { key: 'markDoneNotify', label: t('selection.menu.markDoneNotify'), off: tooLong(mark.quote) ?? inputOffReason,
+        run: markAction(done, mark.quote) },
+      remove,
+    ]
   }
 
   const opt = optionLabel(text)
@@ -103,6 +167,7 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
         { key: 'no', label: t('selection.menu.no'), off: sendOff, run: send('no') },
       ] : []),
     ],
+    ...(single ? [markGroup()] : []),
   ]
   return { groups, error }
 }

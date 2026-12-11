@@ -310,6 +310,7 @@ export const es: typeof en = {
     fileMentionActions: 'Más acciones: {{name}}',
     processing: 'procesando',
     thinking: 'Pensamiento', forward: 'Reenviar', forwardedTo: 'reenviado a {{name}}',
+    marks: 'Marcas en este mensaje: {{open}} abiertas, {{done}} hechas. Abrir el Seguimiento',
     noAgents: 'Ningún otro agente activo', subagent: 'subagente', unknownProject: 'proyecto',
     stop: 'Detener el turno',
     toFoot: 'Ir al final',
@@ -1075,6 +1076,11 @@ export const es: typeof en = {
       chooseLabel: 'Elegir {{label}}',
       yes: 'Sí',
       no: 'No',
+      markOpen: 'Añadir a pendientes',
+      markDone: 'Hecho',
+      markDoneNotify: 'Hecho y avisar',
+      markReopen: 'Reabrir',
+      markRemove: 'Quitar marca',
     },
     bar: {
       label: 'Acciones sobre el fragmento',
@@ -1089,6 +1095,7 @@ export const es: typeof en = {
       asideBusy: 'La conversación lateral está respondiendo',
     },
     asideFailed: 'No se pudo enviar a la conversación lateral: {{detail}}',
+    markFailed: 'No se pudo marcar el fragmento: {{detail}}',
   },
 }
 export default es

@@ -17,6 +17,11 @@ export interface ChatSelection {
   prefix: string
   /** Até 32 caracteres depois do trecho (vazio se não for `single`). */
   suffix: string
+  /**
+   * A marca do operador que contém o trecho, quando há uma. Quem lê a seleção
+   * (`readChatSelection`) não a preenche: é o `useSelectionMenu` que confere.
+   */
+  markId?: number
 }
 
 /** O `[data-msg-text]` dentro de `root` que contém `node`, se houver. */

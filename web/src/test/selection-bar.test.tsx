@@ -249,6 +249,7 @@ describe('ações', () => {
       'Copiar', 'Citar e responder', 'Conversar sobre',
       'Explicar melhor', 'Explicar à parte', 'Detalhar', 'Detalhar à parte', 'Dar um exemplo', 'Por quê?',
       'Escolher esta', 'Sim', 'Não',
+      'Adicionar às pendências', 'Feito', 'Feito e avisar',
     ])
     selectText('merge')
     wait(300)

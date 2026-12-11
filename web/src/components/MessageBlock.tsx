@@ -23,6 +23,9 @@ import rehypeFilePaths from '../rehypeFilePaths'
 import { MarkdownPre } from './MarkdownPre'
 import { fmtK } from './ContextMeter'
 import { collapseMarkdown, formatEngineMessage } from '../chat/engineMessage'
+import { keyPos } from '../chat/reconcile'
+import { useMarksForPos } from '../marks/useMarks'
+import { useColumnStore } from '../browser/columnStore'
 
 /**
  * Memoizado, e as props foram desenhadas para o memo VALER.
@@ -232,6 +235,7 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
 
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-end', gap: 6, margin: '8px 0' }}>
+      <MarkCount itemKey={item.key} currentLocalId={currentLocalId} />
       <ForwardButton text={item.text} currentLocalId={currentLocalId} />
       <div style={{ maxWidth: '70%' }}>
         <div className={`msg-bubble${bubbleKind}`}>
@@ -580,7 +584,11 @@ function MessageContent({ item, currentLocalId, onEdit }: { item: ChatItem; curr
           <div className="markdown" data-msg-text="" style={{ lineHeight: 1.6 }}>
             <AssistantMarkdown text={item.text} currentLocalId={currentLocalId} />
           </div>
-          <ForwardButton text={item.text} currentLocalId={currentLocalId} />
+          {/* O Encaminhar ocupa o resto da linha: a lista de destinos dele se alinha à direita da mensagem. */}
+          <div className="msg-foot">
+            <MarkCount itemKey={item.key} currentLocalId={currentLocalId} />
+            <div className="msg-foot__forward"><ForwardButton text={item.text} currentLocalId={currentLocalId} /></div>
+          </div>
         </div>
       )
     case 'thinking':
@@ -742,6 +750,30 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
     >
       {text}
     </ReactMarkdown>
+  )
+}
+
+/**
+ * As marcas do operador nesta mensagem: `○ n` abertas e `✓ m` feitas, sem o
+ * zero; nada sem marcas. Assina só as marcas DESTA mensagem (`useMarksForPos`)
+ * e os três campos da sessão que usa: marcar um trecho não redesenha as outras
+ * mensagens, nem o conteúdo desta. O clique abre o Acompanhamento.
+ */
+function MarkCount({ itemKey, currentLocalId }: { itemKey?: string; currentLocalId?: string }) {
+  const { t } = useTranslation()
+  const projectId = useStore((s) => (currentLocalId ? s.sessions[currentLocalId]?.projectId : undefined))
+  const engine = useStore((s) => (currentLocalId ? s.sessions[currentLocalId]?.engine : undefined))
+  const conv = useStore((s) => (currentLocalId ? s.sessions[currentLocalId]?.engineSessionId : undefined))
+  const marks = useMarksForPos(projectId ?? 0, engine ?? '', conv, keyPos(itemKey))
+  if (marks.length === 0) return null
+  const done = marks.filter((m) => m.state === 'done').length
+  const open = marks.length - done
+  const label = t('chat.marks', { open, done })
+  return (
+    <button type="button" className="ghost msg-marks" aria-label={label} title={label}
+            onClick={() => useColumnStore.getState().selectView('progress')}>
+      {[open > 0 && `○ ${open}`, done > 0 && `✓ ${done}`].filter(Boolean).join(' · ')}
+    </button>
   )
 }
 

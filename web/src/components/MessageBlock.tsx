@@ -133,8 +133,9 @@ function TextWithFileLinks({ text, projectId, localId }: { text: string; project
   useResolveFileCandidates(candidates, projectId)
   const fileResolved = useResolvedFor(candidates, projectId)
 
+  // Só o balão do operador usa: `data-msg-text` diz ao menu da seleção que é texto de mensagem.
   return (
-    <div style={{ whiteSpace: 'pre-wrap' }}>
+    <div data-msg-text="" style={{ whiteSpace: 'pre-wrap' }}>
       {segments.map((seg, i) => {
         const resolved = seg.path ? fileResolved[resolvedKey(seg.path, projectId)] : undefined
         // Só vira link quando o servidor confirma que existe e está no escopo —
@@ -245,7 +246,7 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
               OPERADOR digita segue literal de propósito: um "#" ou "*" no meio
               de um caminho não pode virar título ou itálico sozinho. */}
           {injected
-            ? <div className="markdown" style={{ lineHeight: 1.6 }}>
+            ? <div className="markdown" data-msg-text="" style={{ lineHeight: 1.6 }}>
                 <AssistantMarkdown text={shown} currentLocalId={currentLocalId} />
               </div>
             : <TextWithFileLinks text={shown} projectId={sessionProjectId} localId={currentLocalId} />}
@@ -575,7 +576,8 @@ function MessageContent({ item, currentLocalId, onEdit }: { item: ChatItem; curr
       }
       return (
         <div style={{ margin: '8px 0' }}>
-          <div className="markdown" style={{ lineHeight: 1.6 }}>
+          {/* `data-msg-text`: o texto que o menu da seleção aceita (chat/selection.ts). */}
+          <div className="markdown" data-msg-text="" style={{ lineHeight: 1.6 }}>
             <AssistantMarkdown text={item.text} currentLocalId={currentLocalId} />
           </div>
           <ForwardButton text={item.text} currentLocalId={currentLocalId} />

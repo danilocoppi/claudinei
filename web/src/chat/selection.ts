@@ -36,10 +36,11 @@ function textBetween(startNode: Node, startOffset: number, endNode: Node, endOff
 
 /**
  * O triplo clique do Chromium no último parágrafo de uma mensagem termina a
- * seleção no começo (deslocamento 0) do bloco seguinte, fora do texto da
- * mensagem. Quando nada desse bloco foi de fato selecionado (só espaço entre o
- * fim da mensagem anterior e o ponto final), o fim conta como o fim do
- * conteúdo dessa mensagem. Devolve a mensagem ou `null` quando não se aplica.
+ * seleção no começo (deslocamento 0) do bloco seguinte: fora do texto da
+ * mensagem ou já dentro do texto da mensagem seguinte. Quando nada desse bloco
+ * foi de fato selecionado (só espaço entre o fim da mensagem anterior e o
+ * ponto final), o fim conta como o fim do conteúdo dessa mensagem. Devolve a
+ * mensagem ou `null` quando não se aplica.
  */
 function msgEndingBefore(root: HTMLElement, endNode: Node, endOffset: number): Element | null {
   if (endOffset !== 0) return null
@@ -71,7 +72,7 @@ export function readChatSelection(root: HTMLElement, sel: Selection | null): Cha
   let last = ranges[ranges.length - 1]
   const startMsg = msgTextOf(root, first.startContainer)
   let endMsg = msgTextOf(root, last.endContainer)
-  if (!endMsg) {
+  if (!endMsg || (startMsg && endMsg !== startMsg)) {
     const before = msgEndingBefore(root, last.endContainer, last.endOffset)
     if (before) {
       last = last.cloneRange()

@@ -7,6 +7,8 @@ import { loadHistoryTail } from '../chat/loadTail'
 import { EngineTabs } from './EngineTabs'
 import { MessageBlock } from './MessageBlock'
 import { ChatInput } from './ChatInput'
+import { SelectionMenu, chatInputDisabled } from './SelectionMenu'
+import { useSelectionMenu } from '../chat/useSelectionMenu'
 import { ConfirmDialog } from './ConfirmDialog'
 import type { ChatItem, SessionInfo, SessionStatus } from '../types'
 import { WsContext } from '../wsContext'
@@ -228,6 +230,8 @@ export function ChatView() {
   const findQ = useStore((s) => (activeLocalId && s.find?.localId === activeLocalId && s.find.hits.length > 0 ? s.find.q : ''))
   const findKey = useStore((s) => (activeLocalId && s.find?.localId === activeLocalId ? s.find.currentKey : null))
   const scrollerRef = useRef<HTMLElement | null>(null)
+  // Clique direito sobre um trecho selecionado: o menu das ações (só a conversa principal).
+  const selMenu = useSelectionMenu(scrollerRef, activeLocalId ?? '')
   const mainRef = useRef<HTMLDivElement>(null)
   const followingRef = useRef(following)
   useEffect(() => { followingRef.current = following }, [following])
@@ -620,6 +624,7 @@ export function ChatView() {
         </button>
       </div>
       {menuAt && <TerminalMenu project={project} localId={session.localId} x={menuAt.x} y={menuAt.y} onDone={() => setMenuAt(null)} />}
+      {selMenu.menu && <SelectionMenu state={selMenu.menu} localId={session.localId} onClose={selMenu.close} />}
       {findOpen && <FindBar key={`find:${session.localId}`} localId={session.localId} />}
       <div className="chat-scroll-wrap">
       {/* Lista virtual: só os nós perto da tela ficam montados. As sequências
@@ -707,7 +712,7 @@ export function ChatView() {
       ) : (
         // key: remonta o input ao trocar de sessão — rascunho e anexos são estado
         // local do ChatInput e vazariam (e seriam enviados) para a sessão errada.
-        <ChatInput key={session.localId} localId={session.localId} disabled={session.status === 'dead' || session.status === 'stopped'} />
+        <ChatInput key={session.localId} localId={session.localId} disabled={chatInputDisabled(session.status)} />
       )}
       {editing?.localId === session.localId && (
         <EditFromHereDialog localId={editing.localId} target={editing.target} initialText={editing.text}

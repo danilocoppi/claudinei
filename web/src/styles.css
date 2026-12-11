@@ -1215,6 +1215,13 @@ button.usage-page__row--link:hover { filter: none; background: var(--surface-str
 /* Fio entre seções. Fino e sem margem lateral: o menu tem 6px de respiro, e um
    divisor com recuo viraria um traço flutuando. */
 .sess-pop__sep { height:1px; margin:6px 0; background:var(--border); }
+/* Menu das ações sobre o trecho selecionado (SelectionMenu): as setas levam o
+   foco de item em item, e o item com foco precisa aparecer como o do mouse. O
+   erro do "à parte" quebra linha em vez de alargar o menu. */
+.sel-menu .sess-pop__item:focus { outline:none; }
+.sel-menu .sess-pop__item:focus-visible { background:var(--surface-strong); }
+.sel-menu .sess-pop__item--off:focus-visible { background:transparent; box-shadow:inset 0 0 0 1px var(--border); }
+.sel-menu__error { max-width:260px; white-space:normal; }
 /* As três bolinhas no título do terminal aberto: mesmo alvo de clique do cartão,
    mas discretas — quem abriu a conversa veio ler, não mexer na configuração. */
 /* Ícone + nome do projeto viraram um bloco só (para o celular escondê-los de uma

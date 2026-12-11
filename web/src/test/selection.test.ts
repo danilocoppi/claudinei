@@ -165,6 +165,23 @@ describe('readChatSelection', () => {
     }
   })
 
+  it('triplo clique terminando no começo do texto da mensagem seguinte conta como uma mensagem só', () => {
+    const { root, text } = mount()
+    const r = readChatSelection(root, select(text('p1'), 0, text('p2a'), 0))
+    expect(r).not.toBeNull()
+    expect(r!.text).toBe(text('p1').data)
+    expect(r!.single).toBe(true)
+    expect(r!.entryKeys).toEqual(['m1'])
+    expect(r!.suffix).toBe('')
+  })
+
+  it('fim já dentro do texto da mensagem seguinte não é ajustado', () => {
+    const { root, text } = mount()
+    const r = readChatSelection(root, select(text('p1'), 0, text('p2a'), 1))
+    expect(r!.single).toBe(false)
+    expect(r!.entryKeys).toEqual(['m1', 'm2'])
+  })
+
   it('fim além do começo do bloco seguinte não é ajustado', () => {
     const { root, text } = mount()
     const r = readChatSelection(root, select(text('p2b'), 0, text('tool'), 1))

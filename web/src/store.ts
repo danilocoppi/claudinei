@@ -133,6 +133,22 @@ export interface TriageUndo {
   expiresAt: number
 }
 
+/**
+ * Pedido de fora (o menu do trecho selecionado) para o campo de um terminal:
+ * `quote` insere a citação no campo; `send` envia o texto sem tocar no campo,
+ * pelo mesmo caminho do Enter (`enter`) ou da combinação da fila (`queue`).
+ * Quem atende é o ChatInput do terminal, o único dono do envio (fila, cache
+ * frio, mensagem no meio do turno). `id` distingue pedidos repetidos.
+ */
+export type FieldRequest =
+  | { id: number; kind: 'quote'; text: string }
+  | { id: number; kind: 'send'; text: string; mode: 'enter' | 'queue' }
+/** `FieldRequest` sem o `id`, que o store atribui (o `Omit` de uma união perderia as variantes). */
+export type FieldRequestInput =
+  | { kind: 'quote'; text: string }
+  | { kind: 'send'; text: string; mode: 'enter' | 'queue' }
+let fieldRequestSeq = 0
+
 /** O que o menu do arquivo fez, para quem o abriu decidir o resto (o `@!` sai do campo). */
 export type FileMenuAction = 'popup' | 'inline' | 'copy' | 'reveal'
 
@@ -196,6 +212,8 @@ interface State {
    * consome o pedido. `seq` distingue pedidos repetidos com o mesmo texto.
    */
   editRequest?: { localId: string; text: string; seq: number }
+  /** Pedido pendente de citar ou enviar, por terminal (`localId`); ver `FieldRequest`. */
+  fieldRequests: Record<string, FieldRequest | undefined>
   /** Comandos slash disponíveis (global), populado pelo evento init; fallback até o 1º init chegar. */
   slashCommands: string[]
   /** Faixas globais do aviso de contexto (tokens), carregadas no início; padrão 200k/400k/600k. */
@@ -374,6 +392,10 @@ interface State {
   addLocalUserText(localId: string, text: string): void
   addLocalItem(localId: string, item: ChatItem): void
   requestEdit(localId: string, text: string): void
+  /** Pede ao campo do terminal que cite ou envie (um pedido novo substitui o pendente). */
+  requestField(localId: string, req: FieldRequestInput): void
+  /** O campo atendeu o pedido `id`: sai do store (um pedido mais novo fica). */
+  consumeFieldRequest(localId: string, id: number): void
   /** Editar a partir daqui: tira do chat local o item `index` e os seguintes (o histórico recarrega depois). */
   truncateFrom(localId: string, index: number): void
   applyWsMessage(msg: any): void
@@ -428,7 +450,7 @@ export const useStore = create<State>((set, get) => ({
     return { authStatus, me: identity, keybindings, view: 'dashboard', activeLocalId: undefined,
       projects: [], sessions: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
       actionRuns: [], fileViewer: null, fileEditDirty: false, fileMenu: null, inlineFile: null, externalLink: null, headsUps: {}, dismissedHeadsUps: {}, progress: {}, terminalStates: {}, queues: {}, triage: {}, undo: null, triageError: null,
-      board: [], tasks: [], schedules: [], editRequest: undefined }
+      board: [], tasks: [], schedules: [], editRequest: undefined, fieldRequests: {} }
   }),
   projects: [],
   sessions: {},
@@ -442,6 +464,7 @@ export const useStore = create<State>((set, get) => ({
   find: null,
   activeLocalId: undefined,
   editRequest: undefined,
+  fieldRequests: {},
   slashCommands: BUILTIN_FALLBACK,
   contextAlert: { steps: [200_000, 400_000, 600_000] },
   contextAlertLoaded: false,
@@ -692,6 +715,16 @@ export const useStore = create<State>((set, get) => ({
 
   requestEdit: (localId, text) =>
     set((s) => ({ editRequest: { localId, text, seq: (s.editRequest?.seq ?? 0) + 1 } })),
+
+  requestField: (localId, req) =>
+    set((s) => ({ fieldRequests: { ...s.fieldRequests, [localId]: { ...req, id: ++fieldRequestSeq } } })),
+
+  consumeFieldRequest: (localId, id) =>
+    set((s) => {
+      if (s.fieldRequests[localId]?.id !== id) return s
+      const { [localId]: _feito, ...resto } = s.fieldRequests
+      return { fieldRequests: resto }
+    }),
 
   truncateFrom: (localId, index) =>
     set((s) => {

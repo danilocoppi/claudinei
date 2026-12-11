@@ -23,6 +23,7 @@ import { mergeTranscript } from '../speech/insert'
 import { lastUserTexts, historyStep } from '../chat/history'
 import { coldCacheIdleMs } from '../coldCache'
 import { ColdCacheBanner } from './ColdCacheBanner'
+import { toQuote } from '../chat/selection'
 
 /**
  * Tela estreita (o mesmo limiar do @media do CSS).
@@ -223,9 +224,11 @@ export function ChatInput({
   /**
    * Aviso de cache frio (ver coldCache.ts): o envio segurado, esperando a
    * resposta na faixa acima do campo. `viaQueue`: foi a combinação da fila, e
-   * o "Enviar assim" repete o mesmo caminho.
+   * o "Enviar assim" repete o mesmo caminho. `held`: o segurado é uma ação do
+   * menu do trecho, e não o campo — o "Enviar assim" manda esse texto, e o
+   * rascunho fica onde está.
    */
-  const [coldAsk, setColdAsk] = useState<{ viaQueue: boolean } | null>(null)
+  const [coldAsk, setColdAsk] = useState<{ viaQueue: boolean; held?: string } | null>(null)
   const alertSteps = useStore((s) => s.contextAlert.steps)
   const alertLoaded = useStore((s) => s.contextAlertLoaded)
   /** Lido do store na hora: o "Enviar assim" acabou de marcar a sessão como ativa e o `session` deste render ainda não sabe. */
@@ -251,23 +254,32 @@ export function ChatInput({
 
   /**
    * Põe na fila do terminal o texto já pronto (tokens trocados pelos caminhos).
-   * O campo limpa na hora; se a fila recusar, o texto e os anexos voltam.
    * `via`: a combinação da fila (de propósito) ou Enter com o motor ocupado
-   * (sai como mensagem do operador e pausa o goal).
+   * (sai como mensagem do operador e pausa o goal). Vindo do campo
+   * (`fromField`), o campo limpa na hora e, se a fila recusar, o texto e os
+   * anexos voltam; vindo do menu do trecho, o campo nem é tocado, e a recusa
+   * só mostra o motivo.
    */
-  const enqueue = (out: string, via: QueueVia) => {
+  const enqueue = (out: string, via: QueueVia, fromField = true) => {
     if (!session) return
     const { projectId, engine: motor } = session
     const antes = { text, anexos: [...attachments.current] }
-    setText('')
-    histIdxRef.current = null
-    setUploadError(null); setQueueError(null); setStashError(null)
-    attachments.current.clear()
+    setQueueError(null)
+    if (fromField) {
+      setText('')
+      histIdxRef.current = null
+      setUploadError(null); setStashError(null)
+      attachments.current.clear()
+    }
     // Um `operator_queue` que chegue antes da resposta é mais novo que ela: a resposta fica de fora.
     const seq = queueSeqOf(projectId, motor)
     addToQueue(projectId, motor, out, via)
       .then((q) => useStore.getState().applyQueueReply({ ...q, projectId, engine: motor }, seq))
       .catch((err) => {
+        if (!fromField) {
+          if (vivo.current) setQueueError((err as Error).message)
+          return
+        }
         // Campo desmontado no meio: o texto volta como rascunho, para não se perder.
         if (!vivo.current) {
           if (!readDraft(localId).trim()) saveDraft(localId, antes.text)
@@ -326,20 +338,76 @@ export function ChatInput({
       attachments.current.clear()
       return
     }
+    dispatchText(trimmed, { viaQueue, fromField: true })
+  }
+
+  /**
+   * O despacho comum ao campo e às ações do menu do trecho: cache frio → fila
+   * → mensagem no turno. `out` já vem pronto (sem espaço nas pontas, anexos
+   * trocados pelos caminhos). `fromField: false` é uma ação do menu: o campo
+   * (texto, anexos, histórico) não é tocado em caminho nenhum.
+   */
+  const dispatchText = (out: string, { viaQueue, fromField }: { viaQueue: boolean; fromField: boolean }) => {
     // Cache frio: segura o envio (texto e anexos ficam) e pergunta na faixa.
-    // Comando de barra (`/compact`, `/clear`…) nunca é segurado. Olha o texto
-    // digitado: no enviado, um anexo no começo também começa com "/".
-    if (!text.trim().startsWith('/') && frioAgora() !== null) { setColdAsk({ viaQueue }); return }
-    if (viaQueue || enterQueues) { enqueue(trimmed, viaQueue ? 'alt-enter' : 'enter-busy'); return }
-    ws?.send({ type: 'send_message', localId, text: trimmed })
+    // Comando de barra (`/compact`, `/clear`…) nunca é segurado. Do campo, olha
+    // o texto digitado: no enviado, um anexo no começo também começa com "/".
+    const digitado = fromField ? text : out
+    if (!digitado.trim().startsWith('/') && frioAgora() !== null) {
+      setColdAsk(fromField ? { viaQueue } : { viaQueue, held: out })
+      return
+    }
+    if (viaQueue || enterQueues) { enqueue(out, viaQueue ? 'alt-enter' : 'enter-busy', fromField); return }
+    ws?.send({ type: 'send_message', localId, text: out })
     // O `/goal` é do Claudinei: o servidor o intercepta antes do agente, e nada
     // vai à conversa. Um balão otimista aqui seria falso (e sumiria no reload).
-    if (!GOAL_COMMAND.test(trimmed)) addLocalUserText(localId, trimmed)
+    if (!GOAL_COMMAND.test(out)) addLocalUserText(localId, out)
+    if (!fromField) return
     setText('')
     histIdxRef.current = null
     setUploadError(null); setStashError(null)
     attachments.current.clear()
   }
+
+  /**
+   * Pedidos do menu do trecho selecionado (ver `FieldRequest` no store). Citar
+   * acrescenta a citação ao fim do campo, com o cursor depois dela; enviar
+   * despacha o texto da ação sem tocar no campo — `queue` pela fila, `enter`
+   * como o Enter (no turno, ou na fila se o motor não aceita mensagem no meio
+   * dele). O pedido é consumido aqui, lido do store na hora: nem o re-render,
+   * nem a remontagem, nem o efeito dobrado do StrictMode o repetem.
+   */
+  const fieldReqId = useStore((s) => s.fieldRequests[localId]?.id)
+  useEffect(() => {
+    const req = useStore.getState().fieldRequests[localId]
+    if (!req) return
+    useStore.getState().consumeFieldRequest(localId, req.id)
+    if (req.kind === 'quote') {
+      setText((atual) => acrescentar(atual, `${toQuote(req.text)}\n\n`))
+      histIdxRef.current = null
+      setStashError(null)
+      focarNoFim()
+      return
+    }
+    const out = req.text.trim()
+    if (!out || disabled) return
+    dispatchText(out, { viaQueue: req.mode === 'queue', fromField: false })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `dispatchText` é recriado a cada render; o que importa é o pedido novo
+  }, [fieldReqId, localId])
+
+  /**
+   * "Compactar antes" com uma ação do menu segurada: ela vai para a fila assim
+   * que a compactação começar (sessão em `working`), e sai logo depois dela.
+   * Antes disso a fila a entregaria na hora, com a sessão ainda livre — na
+   * frente do `/compact`.
+   */
+  const aposCompactar = useRef<{ text: string; viaQueue: boolean } | null>(null)
+  useEffect(() => {
+    const pendente = aposCompactar.current
+    if (!pendente || session?.status !== 'working') return
+    aposCompactar.current = null
+    enqueue(pendente.text, pendente.viaQueue ? 'alt-enter' : 'enter-busy', false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `enqueue` é recriado a cada render; o que importa é a sessão começar o turno
+  }, [session?.status])
 
   /**
    * Enviar — pelo Enter, pela combinação de enviar (de qualquer ponto da tela)
@@ -615,13 +683,21 @@ export function ChatInput({
           session={session}
           idleMs={coldIdle}
           onSendAnyway={() => {
-            const { viaQueue } = coldAsk
+            const { viaQueue, held } = coldAsk
             setColdAsk(null)
             areaRef.current?.focus()
+            if (held !== undefined) {
+              useStore.getState().markActive(localId)
+              dispatchText(held, { viaQueue, fromField: false })
+              return
+            }
             // Só conta como resposta se algo vai sair: campo vazio ou anexo subindo, nada.
             if (!text.trim() || uploading > 0) return
             useStore.getState().markActive(localId)
             submit(viaQueue)
+          }}
+          onCompacted={() => {
+            if (coldAsk.held !== undefined) aposCompactar.current = { text: coldAsk.held, viaQueue: coldAsk.viaQueue }
           }}
           onClose={() => { setColdAsk(null); areaRef.current?.focus() }}
         />

@@ -241,4 +241,67 @@ describe('enviar com o cache frio', () => {
     expect(enfileirar).toHaveBeenCalledWith(1, 'claude', 'Sim.', 'enter-busy')
     expect(campo().value).toBe('rascunho')
   })
+
+  describe('Compactar antes com a ação segurada: o que desarma', () => {
+    afterEach(() => { vi.useRealTimers() })
+    const compactarComAcao = () => {
+      pedir({ kind: 'send', text: 'Sim.', mode: 'enter' })
+      fireEvent.click(screen.getByTestId('cold-compact'))
+      expect(enviadas).toEqual([{ type: 'send_message', localId: 'c1', text: '/compact' }])
+    }
+
+    it('a compactação não começa em 30 s: a ação é esquecida', () => {
+      vi.useFakeTimers()
+      useStore.setState({ sessions: { c1: fria() } })
+      abrir()
+      compactarComAcao()
+      act(() => { vi.advanceTimersByTime(29_999) })
+      act(() => { vi.advanceTimersByTime(1) })
+      act(() => trabalhando('c1'))
+      expect(enfileirar).not.toHaveBeenCalled()
+    })
+
+    it('antes dos 30 s ainda vale', () => {
+      vi.useFakeTimers()
+      useStore.setState({ sessions: { c1: fria() } })
+      abrir()
+      compactarComAcao()
+      act(() => { vi.advanceTimersByTime(29_000) })
+      act(() => trabalhando('c1'))
+      expect(enfileirar).toHaveBeenCalledWith(1, 'claude', 'Sim.', 'enter-busy')
+    })
+
+    it('o operador manda outra coisa: o turno dela não leva a ação junto', () => {
+      useStore.setState({ sessions: { c1: fria() } })
+      abrir()
+      compactarComAcao()
+      digitar('outra coisa')
+      fireEvent.keyDown(campo(), { key: 'Enter' })
+      expect(enviadas).toEqual([
+        { type: 'send_message', localId: 'c1', text: '/compact' },
+        { type: 'send_message', localId: 'c1', text: 'outra coisa' },
+      ])
+      act(() => trabalhando('c1'))
+      expect(enfileirar).not.toHaveBeenCalled()
+    })
+
+    it('outra ação do menu também desarma', () => {
+      useStore.setState({ sessions: { c1: fria() } })
+      abrir()
+      compactarComAcao()
+      pedir({ kind: 'send', text: 'Não.', mode: 'enter' })
+      act(() => trabalhando('c1'))
+      expect(enfileirar).not.toHaveBeenCalledWith(1, 'claude', 'Sim.', expect.anything())
+    })
+
+    it('trocar de terminal desarma', () => {
+      useStore.setState({ sessions: { c1: fria(), k1: sess('k1', 'kimi') } })
+      const { rerender } = render(<WsContext.Provider value={ws}><ChatInput localId="c1" disabled={false} /></WsContext.Provider>)
+      compactarComAcao()
+      rerender(<WsContext.Provider value={ws}><ChatInput localId="k1" disabled={false} /></WsContext.Provider>)
+      act(() => trabalhando('k1'))
+      act(() => trabalhando('c1'))
+      expect(enfileirar).not.toHaveBeenCalled()
+    })
+  })
 })

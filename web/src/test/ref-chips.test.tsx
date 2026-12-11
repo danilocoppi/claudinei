@@ -253,6 +253,15 @@ describe('etiquetas no campo', () => {
     expect(etiquetas()).toEqual(['a'])
   })
 
+  it('caminho no começo não é comando de barra: vai com as etiquetas e as limpa', () => {
+    etiquetar('a')
+    abrir()
+    digitar('/home/x/a.ts por quê?')
+    enter()
+    expect(enviadas).toEqual([{ type: 'send_message', localId: 'c1', text: '> a\n\n/home/x/a.ts por quê?' }])
+    expect(etiquetas()).toEqual([])
+  })
+
   it('ação do menu (enviar sem tocar no campo) não usa nem limpa as etiquetas', () => {
     etiquetar('a')
     abrir()

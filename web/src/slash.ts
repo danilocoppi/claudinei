@@ -54,6 +54,15 @@ export const CLAUDINEI_COMMANDS: string[] = ['goal', 'side', 'btw', 'fork']
  */
 export const GOAL_COMMAND = /^\/goal(\s|$)/
 
+/**
+ * O texto é um comando de barra (`/compact`, `/goal …`, `/plugin:cmd`): a barra,
+ * um nome sem outra barra e depois espaço ou o fim. Um caminho no começo da
+ * mensagem (`/home/x/a.ts por quê?`) não é comando.
+ */
+export function isSlashCommand(text: string): boolean {
+  return /^\/[\w:-]+(\s|$)/.test(text.trim())
+}
+
 /** Comandos só-TUI que não fazem nada útil no chat headless. */
 export const HIDDEN = new Set(['exit', 'help'])
 

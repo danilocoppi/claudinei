@@ -195,6 +195,14 @@ describe('aviso de cache frio no Enviar', () => {
     expect(faixa()).toBeNull()
   })
 
+  it('mensagem que começa com um caminho não é comando: pergunta como qualquer mensagem', () => {
+    abrir()
+    digitar('/home/x/a.ts por quê?')
+    enter()
+    expect(enviadas).toEqual([])
+    expect(faixa()).not.toBeNull()
+  })
+
   it('não pergunta: parada há menos de 1 h, contexto abaixo da primeira faixa, Codex, sem faixas, faixas ainda não lidas', () => {
     const casos: Array<() => void> = [
       () => comSessao({ turnEndedAt: haMin(30) }),

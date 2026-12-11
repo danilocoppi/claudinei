@@ -5,7 +5,7 @@ import { queueSeqOf, useStore, useEngineFor, useSessionSlashCommands, type FileM
 import { addToQueue, checkUploads, uploadFile } from '../api'
 import type { QueueVia } from '../types'
 import { SessionControls } from './SessionControls'
-import { GOAL_COMMAND, filterCommands } from '../slash'
+import { GOAL_COMMAND, filterCommands, isSlashCommand } from '../slash'
 import { parseBranchCommand, runBranchCommand } from '../branch/commands'
 import { useSideStore } from '../branch/sideStore'
 import { readDraft, saveDraft } from '../drafts'
@@ -62,6 +62,8 @@ const acrescentar = (atual: string, novo: string) => (atual.trim() ? `${atual.re
 /** Teto do POST /api/uploads/check; um guardado tem bem menos anexos que isso. */
 const CHECK_MAX = 200
 const SEM_ETIQUETAS: RefChip[] = []
+/** Quanto a ação segurada pelo "Compactar antes" espera a compactação começar. */
+const APOS_COMPACTAR_MS = 30_000
 
 export function ChatInput({
   localId,
@@ -362,14 +364,19 @@ export function ChatInput({
    * texto e saem só quando a mensagem sai de fato (no turno ou na fila): o
    * aviso de cache frio segura o envio com elas no lugar. Comando de barra
    * (`/compact`, `/goal`…) não as leva — citação na frente deixaria de ser
-   * comando — e elas ficam para a próxima mensagem.
+   * comando — e elas ficam para a próxima mensagem. Um caminho no começo
+   * (`/home/x/a.ts por quê?`) não é comando (`isSlashCommand`).
+   *
+   * Qualquer envio por aqui desarma a ação que esperava a compactação: o turno
+   * que começar é deste envio, não do `/compact`.
    */
   const dispatchText = (out: string, { viaQueue, fromField }: { viaQueue: boolean; fromField: boolean }) => {
+    desarmarAposCompactar()
     // Cache frio: segura o envio (texto, anexos e etiquetas ficam) e pergunta na
     // faixa. Comando de barra (`/compact`, `/clear`…) nunca é segurado. Do campo,
     // olha o texto digitado: no enviado, um anexo no começo também começa com "/".
     const digitado = fromField ? text : out
-    const barra = digitado.trim().startsWith('/')
+    const barra = isSlashCommand(digitado)
     if (!barra && frioAgora() !== null) {
       setColdAsk(fromField ? { viaQueue } : { viaQueue, held: out })
       return
@@ -419,13 +426,29 @@ export function ChatInput({
    * "Compactar antes" com uma ação do menu segurada: ela vai para a fila assim
    * que a compactação começar (sessão em `working`), e sai logo depois dela.
    * Antes disso a fila a entregaria na hora, com a sessão ainda livre — na
-   * frente do `/compact`.
+   * frente do `/compact`. Se a compactação não começar em `APOS_COMPACTAR_MS`,
+   * se o operador mandar outra coisa ou se o terminal mudar, a ação é
+   * esquecida: o turno que viesse depois não seria o do `/compact`.
    */
   const aposCompactar = useRef<{ text: string; viaQueue: boolean } | null>(null)
+  const aposCompactarTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const desarmarAposCompactar = () => {
+    aposCompactar.current = null
+    clearTimeout(aposCompactarTimer.current)
+    aposCompactarTimer.current = undefined
+  }
+  const armarAposCompactar = (pendente: { text: string; viaQueue: boolean }) => {
+    desarmarAposCompactar()
+    aposCompactar.current = pendente
+    aposCompactarTimer.current = setTimeout(desarmarAposCompactar, APOS_COMPACTAR_MS)
+  }
+  // Trocar de terminal (ou desmontar) desarma.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `desarmarAposCompactar` só mexe em refs; o que importa é a troca de terminal
+  useEffect(() => desarmarAposCompactar, [localId])
   useEffect(() => {
     const pendente = aposCompactar.current
     if (!pendente || session?.status !== 'working') return
-    aposCompactar.current = null
+    desarmarAposCompactar()
     enqueue(pendente.text, pendente.viaQueue ? 'alt-enter' : 'enter-busy', false)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `enqueue` é recriado a cada render; o que importa é a sessão começar o turno
   }, [session?.status])
@@ -718,7 +741,7 @@ export function ChatInput({
             submit(viaQueue)
           }}
           onCompacted={() => {
-            if (coldAsk.held !== undefined) aposCompactar.current = { text: coldAsk.held, viaQueue: coldAsk.viaQueue }
+            if (coldAsk.held !== undefined) armarAposCompactar({ text: coldAsk.held, viaQueue: coldAsk.viaQueue })
           }}
           onClose={() => { setColdAsk(null); areaRef.current?.focus() }}
         />

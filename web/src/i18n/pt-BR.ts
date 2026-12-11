@@ -1080,6 +1080,12 @@ export const ptBR: typeof en = {
       yes: 'Sim',
       no: 'Não',
     },
+    bar: {
+      label: 'Ações sobre o trecho',
+      quote: 'Citar',
+      explain: 'Explicar',
+      more: 'Mais',
+    },
     reason: {
       multi: 'Selecione um trecho de uma mensagem só',
       tooLong: 'Trecho grande demais para enviar (mais de {{limit}} caracteres)',

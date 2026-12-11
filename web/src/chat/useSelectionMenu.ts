@@ -1,8 +1,19 @@
-import { useCallback, useEffect, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { readChatSelection, type ChatSelection } from './selection'
 
 /** O menu aberto: onde ele nasce (coordenadas da janela) e o trecho lido ao abrir. */
 export interface SelectionMenuState { x: number; y: number; selection: ChatSelection }
+
+/** Um retângulo em coordenadas da janela. */
+export interface ScreenRect { left: number; right: number; top: number; bottom: number }
+
+/** A barrinha de toque aberta: onde a seleção está na tela e o trecho lido quando ela assentou. */
+export interface SelectionBarState { rect: ScreenRect; selection: ChatSelection }
+
+/** Quanto tempo a seleção precisa ficar parada para a barrinha aparecer. */
+const BAR_SETTLE_MS = 300
+
+const COARSE_POINTER = '(pointer: coarse)'
 
 /** O ContextMenu e o Shift+F10 abrem o menu do sistema logo depois da tecla: este é o prazo para engoli-lo. */
 const KEY_MENU_WINDOW_MS = 1000
@@ -27,10 +38,46 @@ function selectionEndPoint(sel: Selection, root: HTMLElement): { x: number; y: n
   return { x: box.left + 16, y: box.top + 16 }
 }
 
+/** O dedo é o ponteiro principal (celular, tablet); acompanha a troca (um mouse ligado ao tablet). */
+function useCoarsePointer(): boolean {
+  const query = () => (typeof window !== 'undefined' ? window.matchMedia?.(COARSE_POINTER) : undefined)
+  const [coarse, setCoarse] = useState(() => !!query()?.matches)
+  useEffect(() => {
+    const mq = query()
+    if (!mq?.addEventListener) return
+    const onChange = () => setCoarse(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return coarse
+}
+
+/**
+ * Onde a seleção está na tela: a união das faixas. Sem retângulo medível
+ * (ambiente sem layout), a caixa do elemento onde a seleção termina.
+ */
+function selectionRect(sel: Selection): ScreenRect {
+  let box: ScreenRect | null = null
+  for (let i = 0; i < sel.rangeCount; i++) {
+    const range = sel.getRangeAt(i)
+    const r = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : null
+    if (!r || (!r.width && !r.height)) continue
+    box = box
+      ? { left: Math.min(box.left, r.left), right: Math.max(box.right, r.right), top: Math.min(box.top, r.top), bottom: Math.max(box.bottom, r.bottom) }
+      : { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+  }
+  if (box) return box
+  const node = sel.focusNode
+  const el = node?.nodeType === Node.ELEMENT_NODE ? (node as Element) : node?.parentElement
+  const r = el?.getBoundingClientRect()
+  return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : { left: 0, right: 0, top: 0, bottom: 0 }
+}
+
 /**
  * O menu do clique direito sobre um trecho selecionado na conversa de
- * `scrollerRef`. Só o `contextmenu` (e a tecla de menu) lê a seleção: nada
- * escuta `selectionchange`, para não pôr trabalho em cada arrasto do mouse.
+ * `scrollerRef`, e a barrinha que faz as vezes dele no toque. Para o menu, só
+ * o `contextmenu` (e a tecla de menu) lê a seleção: com mouse, nada escuta
+ * `selectionchange`, para não pôr trabalho em cada arrasto.
  *
  * Sem seleção no texto de uma mensagem, o clique direito segue nativo (sem
  * `preventDefault`). Os ouvintes ficam no documento e conferem a rolagem na
@@ -42,17 +89,40 @@ function selectionEndPoint(sel: Selection, root: HTMLElement): { x: number; y: n
  * do próprio `SelectionMenu`. A rolagem que a conversa faz sozinha (seguir o
  * fim enquanto o agente escreve) não fecha: o menu age sobre o trecho lido ao
  * abrir, não sobre a posição dele na tela.
+ *
+ * A barrinha (`bar`) existe só com ponteiro grosso (`pointer: coarse`): só aí
+ * há ouvinte de `selectionchange`, e ele apenas reinicia a espera. Quando a
+ * seleção fica parada por `BAR_SETTLE_MS`, ela é lida uma vez e, se cair no
+ * texto de uma mensagem, a barrinha aparece junto dela. Seleção desfeita some
+ * no mesmo prazo: o toque num botão da barrinha pode desfazer a seleção antes
+ * do clique, e a ação usa o trecho lido ao assentar. Rolar a conversa (pelo
+ * operador ou seguindo o agente) esconde a barrinha, que volta, no lugar novo
+ * da seleção, quando a rolagem para. Abrir o menu (o "Mais") fecha a
+ * barrinha, e ela não volta enquanto o menu estiver aberto.
  */
 export function useSelectionMenu(scrollerRef: RefObject<HTMLElement | null>, localId: string): {
   menu: SelectionMenuState | null
   open(s: SelectionMenuState): void
   close(): void
+  bar: SelectionBarState | null
+  closeBar(): void
 } {
   const [menu, setMenu] = useState<SelectionMenuState | null>(null)
-  const open = useCallback((s: SelectionMenuState) => setMenu(s), [])
+  const [bar, setBar] = useState<SelectionBarState | null>(null)
+  /**
+   * O trecho da barrinha de pé, ou escondida só pela rolagem; `null` quando a
+   * seleção mudou desde a leitura ou a barrinha foi fechada.
+   */
+  const barSelection = useRef<ChatSelection | null>(null)
+  const menuOpen = useRef(false)
+  menuOpen.current = menu !== null
+  const coarse = useCoarsePointer()
+
+  const closeBar = useCallback(() => { barSelection.current = null; setBar(null) }, [])
+  const open = useCallback((s: SelectionMenuState) => { closeBar(); setMenu(s) }, [closeBar])
   const close = useCallback(() => setMenu(null), [])
 
-  useEffect(() => { setMenu(null) }, [localId])
+  useEffect(() => { setMenu(null); closeBar() }, [localId, closeBar])
 
   useEffect(() => {
     /** Quando a tecla de menu abriu o nosso: o menu do sistema que vem atrás dela é engolido uma vez. */
@@ -109,5 +179,49 @@ export function useSelectionMenu(scrollerRef: RefObject<HTMLElement | null>, loc
     }
   }, [isOpen, scrollerRef])
 
-  return { menu, open, close }
+  useEffect(() => {
+    if (!coarse) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const settle = () => {
+      timer = undefined
+      const root = scrollerRef.current
+      const sel = window.getSelection()
+      if (!root || !sel || sel.rangeCount === 0 || sel.isCollapsed || menuOpen.current) { closeBar(); return }
+      if (!barSelection.current) {
+        // Antes de ler a conversa inteira: algum extremo precisa estar nela.
+        const inChat = (n: Node | null) => !!n && root.contains(n)
+        const selection = inChat(sel.anchorNode) || inChat(sel.focusNode) ? readChatSelection(root, sel) : null
+        if (!selection) { closeBar(); return }
+        barSelection.current = selection
+      }
+      setBar({ rect: selectionRect(sel), selection: barSelection.current })
+    }
+    const restart = () => {
+      clearTimeout(timer)
+      timer = setTimeout(settle, BAR_SETTLE_MS)
+    }
+    const onSelectionChange = () => {
+      barSelection.current = null
+      restart()
+    }
+    // `scroll` não borbulha: escuta em captura e confere a rolagem da conversa.
+    // Sem barrinha, cada rolagem custa só a conferência da referência.
+    const onScroll = (e: Event) => {
+      if (!barSelection.current || e.target !== scrollerRef.current) return
+      setBar(null)
+      restart()
+    }
+
+    document.addEventListener('selectionchange', onSelectionChange)
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => {
+      clearTimeout(timer)
+      closeBar() // o mouse virou o ponteiro principal: a barrinha não fica órfã
+      document.removeEventListener('selectionchange', onSelectionChange)
+      document.removeEventListener('scroll', onScroll, { capture: true })
+    }
+  }, [coarse, scrollerRef, closeBar])
+
+  return { menu, open, close, bar, closeBar }
 }

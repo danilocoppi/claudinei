@@ -1222,6 +1222,23 @@ button.usage-page__row--link:hover { filter: none; background: var(--surface-str
 .sel-menu .sess-pop__item:focus-visible { background:var(--surface-strong); }
 .sel-menu .sess-pop__item--off:focus-visible { background:transparent; box-shadow:inset 0 0 0 1px var(--border); }
 .sel-menu__error { max-width:260px; white-space:normal; }
+/* Barrinha de ações na seleção por toque (SelectionBar). Só aparece com dedo,
+   então os alvos têm 40px. Fundo opaco, sem backdrop-filter nem animação: ela
+   nasce sobre o texto da conversa a cada seleção, e sem GPU o desfoque pesa.
+   Os rótulos não se deixam selecionar (o toque seguraria a seleção errada). */
+.sel-bar {
+  position:fixed; z-index:61; display:flex; gap:2px; padding:4px;
+  border:1px solid var(--border); border-radius: var(--radius-lg);
+  background: linear-gradient(var(--surface), var(--surface)), var(--bg);
+  box-shadow: 0 10px 28px var(--shadow);
+  user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
+}
+.sel-bar__btn {
+  min-height:40px; padding:0 12px; border:0; border-radius: var(--radius-sm);
+  background:transparent; color:var(--text); font:inherit; font-size:14px; white-space:nowrap; cursor:pointer;
+}
+.sel-bar__btn:active { background:var(--surface-strong); }
+.sel-bar__btn:disabled { opacity:.42; cursor:not-allowed; }
 /* As três bolinhas no título do terminal aberto: mesmo alvo de clique do cartão,
    mas discretas — quem abriu a conversa veio ler, não mexer na configuração. */
 /* Ícone + nome do projeto viraram um bloco só (para o celular escondê-los de uma

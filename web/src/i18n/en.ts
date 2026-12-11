@@ -1074,6 +1074,12 @@ export const en = {
       yes: 'Yes',
       no: 'No',
     },
+    bar: {
+      label: 'Actions on the passage',
+      quote: 'Quote',
+      explain: 'Explain',
+      more: 'More',
+    },
     reason: {
       multi: 'Select a passage from a single message',
       tooLong: 'Passage too long to send (over {{limit}} characters)',

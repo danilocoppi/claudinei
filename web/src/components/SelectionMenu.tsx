@@ -7,7 +7,7 @@ import { useRefChips } from '../chat/refChips'
 import { asideState, sendAside } from '../branch/aside'
 import { useSideStore } from '../branch/sideStore'
 import {
-  QUOTE_LIMIT, actionMessage, actionMode, isQuestion, optionLabel, type SendActionId,
+  QUOTE_LIMIT, actionMessage, actionMode, isQuestion, optionLabel, type ChatSelection, type SendActionId,
 } from '../chat/selection'
 import type { SelectionMenuState } from '../chat/useSelectionMenu'
 import type { SessionStatus } from '../types'
@@ -22,37 +22,106 @@ export function chatInputDisabled(status: SessionStatus | undefined): boolean {
   return status === 'dead' || status === 'stopped'
 }
 
-interface MenuItem {
+/** Uma ação sobre o trecho, como o menu e a barrinha de toque a mostram. */
+export interface SelectionAction {
   key: string
   label: string
-  /** O motivo de estar desligado (vira o `title`); `null` quando está ativo. */
+  /** O motivo de estar desligada (vira o `title`); `null` quando está ativa. */
   off: string | null
   run: () => void
 }
 
 /**
- * O menu das ações sobre o trecho selecionado na conversa principal. Copiar,
+ * As ações sobre o trecho `selection`, em grupos, na ordem do menu. Copiar,
  * Citar e responder e Conversar sobre valem sempre; o resto envia e fica
- * desligado, com o motivo no `title`, quando a seleção pega mais de uma
- * mensagem, passa de `QUOTE_LIMIT` caracteres ou o terminal não recebe
- * mensagens (as "à parte" também com a lateral respondendo).
+ * desligado, com o motivo, quando a seleção pega mais de uma mensagem, passa
+ * de `QUOTE_LIMIT` caracteres ou o terminal não recebe mensagens (as "à parte"
+ * também com a lateral respondendo). Cada ação chama `onDone` ao ser acionada;
+ * as "à parte" só quando a lateral recebeu, e a falha fica em `error`.
  */
-export function SelectionMenu({ state, localId, onClose }: {
-  state: SelectionMenuState
-  localId: string
-  onClose(): void
-}) {
+export function useSelectionActions(selection: ChatSelection, localId: string, onDone: () => void): {
+  groups: SelectionAction[][]
+  error: string | null
+} {
   const { t, i18n } = useTranslation()
   const status = useStore((s) => s.sessions[localId]?.status)
   const projectId = useStore((s) => s.sessions[localId]?.projectId)
   const engine = useStore((s) => s.sessions[localId]?.engine)
   const aside = useSideStore((s) =>
     projectId != null && engine ? asideState(s.sides[progressKey(projectId, engine)]) : 'none')
+  const [asidePending, setAsidePending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const { text, single } = selection
+  const inputOff = !status || status === 'in_terminal' || chatInputDisabled(status)
+  const sendOff = !single ? t('selection.reason.multi')
+    : text.length > QUOTE_LIMIT ? t('selection.reason.tooLong', { limit: QUOTE_LIMIT.toLocaleString(i18n.language) })
+    : inputOff ? t('selection.reason.inputOff')
+    : null
+  const asideOff = sendOff ?? (aside === 'busy' ? t('selection.reason.asideBusy') : null)
+
+  const local = (run: () => void) => () => { onDone(); run() }
+  const send = (id: SendActionId) => local(() => {
+    useStore.getState().requestField(localId, { kind: 'send', text: actionMessage(id, text, t), mode: actionMode(id) })
+  })
+  // "À parte" espera a rota: fecha quando a lateral recebeu; se falhar, o erro
+  // fica à mostra (o `side_busy` pelo texto da interface, nunca o cru).
+  const sendToSide = (id: SendActionId) => () => {
+    if (asidePending || projectId == null || !engine) return
+    setAsidePending(true)
+    setError(null)
+    sendAside(projectId, engine, actionMessage(id, text, t))
+      .then(() => onDone())
+      .catch((err: Error & { code?: string }) => {
+        setAsidePending(false)
+        setError(err.code === 'side_busy' ? t('selection.reason.asideBusy') : t('selection.asideFailed', { detail: err.message }))
+      })
+  }
+
+  const opt = optionLabel(text)
+  const groups: SelectionAction[][] = [
+    [
+      { key: 'copy', label: t('selection.menu.copy'), off: null, run: local(() => { void copyText(text) }) },
+      { key: 'quote', label: t('selection.menu.quote'), off: null,
+        run: local(() => useStore.getState().requestField(localId, { kind: 'quote', text })) },
+      { key: 'talk', label: t('selection.menu.talk'), off: null,
+        run: local(() => useRefChips.getState().add(localId, text)) },
+    ],
+    [
+      { key: 'explain', label: t('selection.menu.explain'), off: sendOff, run: send('explain') },
+      { key: 'explainAside', label: t('selection.menu.explainAside'), off: asideOff, run: sendToSide('explain') },
+      { key: 'detail', label: t('selection.menu.detail'), off: sendOff, run: send('detail') },
+      { key: 'detailAside', label: t('selection.menu.detailAside'), off: asideOff, run: sendToSide('detail') },
+      { key: 'example', label: t('selection.menu.example'), off: sendOff, run: send('example') },
+      { key: 'why', label: t('selection.menu.why'), off: sendOff, run: send('why') },
+    ],
+    [
+      { key: 'choose', label: opt ? t('selection.menu.chooseLabel', { label: opt.label }) : t('selection.menu.choose'),
+        off: sendOff, run: send('choose') },
+      ...(isQuestion(text) ? [
+        { key: 'yes', label: t('selection.menu.yes'), off: sendOff, run: send('yes') },
+        { key: 'no', label: t('selection.menu.no'), off: sendOff, run: send('no') },
+      ] : []),
+    ],
+  ]
+  return { groups, error }
+}
+
+/**
+ * O menu das ações sobre o trecho selecionado na conversa principal (as de
+ * `useSelectionActions`), separadas por grupo; as desligadas mostram o motivo
+ * no `title`.
+ */
+export function SelectionMenu({ state, localId, onClose }: {
+  state: SelectionMenuState
+  localId: string
+  onClose(): void
+}) {
+  const { t } = useTranslation()
+  const { groups, error } = useSelectionActions(state.selection, localId, onClose)
   const box = useRef<HTMLDivElement>(null)
   /** Onde o foco estava ao abrir: fechar sem acionar devolve o foco para lá. */
   const opener = useRef<HTMLElement | null>(null)
-  const [asidePending, setAsidePending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
 
   const dismiss = () => {
     const back = opener.current
@@ -85,62 +154,9 @@ export function SelectionMenu({ state, localId, onClose }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ouvintes do menu aberto; o `onClose` do hook é estável
   }, [])
 
-  const { text, single } = state.selection
-  const inputOff = !status || status === 'in_terminal' || chatInputDisabled(status)
-  const sendOff = !single ? t('selection.reason.multi')
-    : text.length > QUOTE_LIMIT ? t('selection.reason.tooLong', { limit: QUOTE_LIMIT.toLocaleString(i18n.language) })
-    : inputOff ? t('selection.reason.inputOff')
-    : null
-  const asideOff = sendOff ?? (aside === 'busy' ? t('selection.reason.asideBusy') : null)
+  const act = (item: SelectionAction) => { if (!item.off) item.run() }
 
-  const local = (run: () => void) => () => { onClose(); run() }
-  const send = (id: SendActionId) => local(() => {
-    useStore.getState().requestField(localId, { kind: 'send', text: actionMessage(id, text, t), mode: actionMode(id) })
-  })
-  // "À parte" espera a rota: fecha quando a lateral recebeu; se falhar, o erro
-  // fica no menu (o `side_busy` pelo texto da interface, nunca o cru).
-  const sendToSide = (id: SendActionId) => () => {
-    if (asidePending || projectId == null || !engine) return
-    setAsidePending(true)
-    setError(null)
-    sendAside(projectId, engine, actionMessage(id, text, t))
-      .then(() => onClose())
-      .catch((err: Error & { code?: string }) => {
-        setAsidePending(false)
-        setError(err.code === 'side_busy' ? t('selection.reason.asideBusy') : t('selection.asideFailed', { detail: err.message }))
-      })
-  }
-
-  const opt = optionLabel(text)
-  const groups: MenuItem[][] = [
-    [
-      { key: 'copy', label: t('selection.menu.copy'), off: null, run: local(() => { void copyText(text) }) },
-      { key: 'quote', label: t('selection.menu.quote'), off: null,
-        run: local(() => useStore.getState().requestField(localId, { kind: 'quote', text })) },
-      { key: 'talk', label: t('selection.menu.talk'), off: null,
-        run: local(() => useRefChips.getState().add(localId, text)) },
-    ],
-    [
-      { key: 'explain', label: t('selection.menu.explain'), off: sendOff, run: send('explain') },
-      { key: 'explainAside', label: t('selection.menu.explainAside'), off: asideOff, run: sendToSide('explain') },
-      { key: 'detail', label: t('selection.menu.detail'), off: sendOff, run: send('detail') },
-      { key: 'detailAside', label: t('selection.menu.detailAside'), off: asideOff, run: sendToSide('detail') },
-      { key: 'example', label: t('selection.menu.example'), off: sendOff, run: send('example') },
-      { key: 'why', label: t('selection.menu.why'), off: sendOff, run: send('why') },
-    ],
-    [
-      { key: 'choose', label: opt ? t('selection.menu.chooseLabel', { label: opt.label }) : t('selection.menu.choose'),
-        off: sendOff, run: send('choose') },
-      ...(isQuestion(text) ? [
-        { key: 'yes', label: t('selection.menu.yes'), off: sendOff, run: send('yes') },
-        { key: 'no', label: t('selection.menu.no'), off: sendOff, run: send('no') },
-      ] : []),
-    ],
-  ]
-
-  const act = (item: MenuItem) => { if (!item.off) item.run() }
-
-  const onItemKey = (e: KeyboardEvent<HTMLDivElement>, item: MenuItem) => {
+  const onItemKey = (e: KeyboardEvent<HTMLDivElement>, item: SelectionAction) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(item); return }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return
     e.preventDefault()

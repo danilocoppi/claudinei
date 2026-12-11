@@ -8,6 +8,7 @@ import { EngineTabs } from './EngineTabs'
 import { MessageBlock } from './MessageBlock'
 import { ChatInput } from './ChatInput'
 import { SelectionMenu, chatInputDisabled } from './SelectionMenu'
+import { SelectionBar } from './SelectionBar'
 import { useSelectionMenu } from '../chat/useSelectionMenu'
 import { ConfirmDialog } from './ConfirmDialog'
 import type { ChatItem, SessionInfo, SessionStatus } from '../types'
@@ -230,7 +231,8 @@ export function ChatView() {
   const findQ = useStore((s) => (activeLocalId && s.find?.localId === activeLocalId && s.find.hits.length > 0 ? s.find.q : ''))
   const findKey = useStore((s) => (activeLocalId && s.find?.localId === activeLocalId ? s.find.currentKey : null))
   const scrollerRef = useRef<HTMLElement | null>(null)
-  // Clique direito sobre um trecho selecionado: o menu das ações (só a conversa principal).
+  // Clique direito sobre um trecho selecionado: o menu das ações (só a conversa
+  // principal). No toque, a barrinha junto da seleção, com o menu no "Mais".
   const selMenu = useSelectionMenu(scrollerRef, activeLocalId ?? '')
   const mainRef = useRef<HTMLDivElement>(null)
   const followingRef = useRef(following)
@@ -625,6 +627,7 @@ export function ChatView() {
       </div>
       {menuAt && <TerminalMenu project={project} localId={session.localId} x={menuAt.x} y={menuAt.y} onDone={() => setMenuAt(null)} />}
       {selMenu.menu && <SelectionMenu state={selMenu.menu} localId={session.localId} onClose={selMenu.close} />}
+      {selMenu.bar && <SelectionBar state={selMenu.bar} localId={session.localId} onClose={selMenu.closeBar} onMore={selMenu.open} />}
       {findOpen && <FindBar key={`find:${session.localId}`} localId={session.localId} />}
       <div className="chat-scroll-wrap">
       {/* Lista virtual: só os nós perto da tela ficam montados. As sequências

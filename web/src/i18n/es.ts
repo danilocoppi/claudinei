@@ -1076,6 +1076,12 @@ export const es: typeof en = {
       yes: 'Sí',
       no: 'No',
     },
+    bar: {
+      label: 'Acciones sobre el fragmento',
+      quote: 'Citar',
+      explain: 'Explicar',
+      more: 'Más',
+    },
     reason: {
       multi: 'Selecciona un fragmento de un solo mensaje',
       tooLong: 'Fragmento demasiado largo para enviar (más de {{limit}} caracteres)',

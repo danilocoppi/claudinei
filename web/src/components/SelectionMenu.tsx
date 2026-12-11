@@ -24,6 +24,15 @@ export function chatInputDisabled(status: SessionStatus | undefined): boolean {
   return status === 'dead' || status === 'stopped'
 }
 
+/**
+ * As ações que enviam valem para a sessão: ela existe, roda no chat (não no
+ * terminal) e o campo envia. O menu do trecho e o cartão "Esperando você" usam
+ * o mesmo critério.
+ */
+export function actionsCanSend(status: SessionStatus | undefined): boolean {
+  return !!status && status !== 'in_terminal' && !chatInputDisabled(status)
+}
+
 /** Uma ação sobre o trecho, como o menu e a barrinha de toque a mostram. */
 export interface SelectionAction {
   key: string
@@ -66,7 +75,7 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
   const [error, setError] = useState<string | null>(null)
 
   const { text, single } = selection
-  const inputOff = !status || status === 'in_terminal' || chatInputDisabled(status)
+  const inputOff = !actionsCanSend(status)
   const tooLong = (s: string) =>
     s.length > QUOTE_LIMIT ? t('selection.reason.tooLong', { limit: QUOTE_LIMIT.toLocaleString(i18n.language) }) : null
   const inputOffReason = inputOff ? t('selection.reason.inputOff') : null

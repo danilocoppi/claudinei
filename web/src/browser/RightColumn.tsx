@@ -98,7 +98,7 @@ export function RightColumn({ projectId, engine, localId, sessionStatus }: Props
   // A vista num elemento guardado: o arrasto do puxador redesenha a coluna a cada
   // `pointermove` (a largura), e o React pula a vista inteira quando o elemento é o mesmo.
   const body = useMemo(() => (
-    view === 'progress' ? <ProgressColumn projectId={projectId} engine={engine} sessionStatus={sessionStatus} />
+    view === 'progress' ? <ProgressColumn projectId={projectId} engine={engine} localId={localId} sessionStatus={sessionStatus} />
       : view === 'side' ? <SideColumn projectId={projectId} engine={engine} localId={localId} />
         : view === 'browser' ? <BrowserColumn key={key} projectId={projectId} engine={engine} localId={localId} />
           : null

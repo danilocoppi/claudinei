@@ -546,6 +546,8 @@ export const en = {
     updated: 'updated {{when}}', agoNow: 'just now', agoMin: '{{n}} min ago', agoHour: '{{h}} h {{m}} min ago',
     discard: 'Discard', discardConfirm: 'Discard progress', discardTitle: 'Discard the progress?',
     discardMsg: "This terminal's progress file will be deleted. The agent creates a new one on the next long task.",
+    mine: 'yours', doneCount: 'Done ({{n}})', clearDone: 'Clear done', doneMenu: 'Mark as done',
+    goTo: 'Go to the passage in the conversation', waitingFailed: "Couldn't update the item: {{detail}}",
     status: { pending: 'pending', in_progress: 'in progress', review: 'in review', blocked: 'blocked', done: 'done' },
   },
   browser: {

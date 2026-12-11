@@ -1042,5 +1042,18 @@ export const en = {
     settingsLoadFailed: "The setting didn't load: {{message}}",
     saveFailed: "Didn't save: {{message}}",
   },
+  selection: {
+    msg: {
+      explain: '{{quote}}\n\nExplain this passage more clearly.',
+      detail: '{{quote}}\n\nGo into more detail on this passage.',
+      example: '{{quote}}\n\nGive a concrete example of this passage.',
+      why: '{{quote}}\n\nWhy?',
+      choose: "I'll go with: {{text}}",
+      chooseLabel: "I'll go with {{label}}: {{rest}}",
+      yes: '{{quote}}\n\nYes.',
+      no: '{{quote}}\n\nNo.',
+      doneNotify: 'Done: {{text}}',
+    },
+  },
 }
 export default en

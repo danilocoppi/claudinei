@@ -1,0 +1,120 @@
+import type { TFunction } from 'i18next'
+
+/** Acima deste tamanho (em caracteres) as ações que enviam o trecho ficam desligadas. */
+export const QUOTE_LIMIT = 4000
+
+/** Quantos caracteres de contexto guardar de cada lado do trecho. */
+const CONTEXT_CHARS = 32
+
+export interface ChatSelection {
+  /** O texto selecionado (`Selection.toString()`), sem espaço nas pontas. */
+  text: string
+  /** `data-key` das `.chat-entry` que a seleção toca, na ordem da conversa. */
+  entryKeys: string[]
+  /** Uma mensagem só, com os dois extremos dentro do mesmo `[data-msg-text]`. */
+  single: boolean
+  /** Até 32 caracteres antes do trecho, no texto da mensagem (vazio se não for `single`). */
+  prefix: string
+  /** Até 32 caracteres depois do trecho (vazio se não for `single`). */
+  suffix: string
+}
+
+/** O `[data-msg-text]` dentro de `root` que contém `node`, se houver. */
+function msgTextOf(root: HTMLElement, node: Node): Element | null {
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement
+  const msg = el?.closest('[data-msg-text]') ?? null
+  return msg && root.contains(msg) ? msg : null
+}
+
+/** O texto entre dois pontos do DOM (concatenação dos nós de texto, como `Range.toString`). */
+function textBetween(startNode: Node, startOffset: number, endNode: Node, endOffset: number): string {
+  const r = document.createRange()
+  r.setStart(startNode, startOffset)
+  r.setEnd(endNode, endOffset)
+  return r.toString()
+}
+
+/**
+ * Lê a seleção do documento quando ela cai na conversa de `root`. Devolve
+ * `null` sem seleção, com seleção vazia ou quando nenhum dos extremos está no
+ * texto de uma mensagem (`[data-msg-text]`) dentro de `root`. Extremos em
+ * mensagens diferentes, ou um deles fora do texto de mensagem (num cartão de
+ * ferramenta, por exemplo), dão `single: false` e contexto vazio.
+ */
+export function readChatSelection(root: HTMLElement, sel: Selection | null): ChatSelection | null {
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null
+  const text = sel.toString().trim()
+  if (!text) return null
+
+  // Alguns navegadores guardam várias faixas: o começo é o da primeira, o fim o da última.
+  const first = sel.getRangeAt(0)
+  const last = sel.getRangeAt(sel.rangeCount - 1)
+  const startMsg = msgTextOf(root, first.startContainer)
+  const endMsg = msgTextOf(root, last.endContainer)
+  if (!startMsg && !endMsg) return null
+
+  const entryKeys: string[] = []
+  for (const entry of root.querySelectorAll<HTMLElement>('.chat-entry[data-key]')) {
+    for (let i = 0; i < sel.rangeCount; i++) {
+      if (sel.getRangeAt(i).intersectsNode(entry)) { entryKeys.push(entry.dataset.key as string); break }
+    }
+  }
+
+  const single = startMsg !== null && startMsg === endMsg
+  let prefix = ''
+  let suffix = ''
+  if (single) {
+    prefix = textBetween(startMsg, 0, first.startContainer, first.startOffset).slice(-CONTEXT_CHARS)
+    suffix = textBetween(last.endContainer, last.endOffset, startMsg, startMsg.childNodes.length).slice(0, CONTEXT_CHARS)
+  }
+  return { text, entryKeys, single, prefix, suffix }
+}
+
+/** O trecho como citação em markdown: cada linha prefixada com `> `. */
+export function toQuote(text: string): string {
+  return text.split(/\r?\n/).map((line) => `> ${line}`).join('\n')
+}
+
+/**
+ * Rótulos de opção reconhecidos no começo do trecho: `(a)`, `a)`, `a.`, `A)`,
+ * `1.`, `1)`, `(1)` e `Opção 2` / `Option 2` / `Opción 2` (com `:` opcional).
+ * O rótulo precisa vir seguido de espaço e do texto da opção.
+ */
+const OPTION_LABEL = /^(\([a-z]\)|[a-z][.)]|\(\d{1,2}\)|\d{1,2}[.)]|(?:opção|option|opción)\s+(?:[a-z]|\d{1,2})):?\s+(\S[\s\S]*)$/iu
+
+/** Separa o rótulo de opção do começo do trecho, ou `null` quando não há. */
+export function optionLabel(text: string): { label: string; rest: string } | null {
+  const m = OPTION_LABEL.exec(text.trim())
+  return m ? { label: m[1], rest: m[2] } : null
+}
+
+/** O trecho termina com ponto de interrogação (ignorando espaço no fim). */
+export function isQuestion(text: string): boolean {
+  return text.trimEnd().endsWith('?')
+}
+
+export type SendActionId = 'explain' | 'detail' | 'example' | 'why' | 'choose' | 'yes' | 'no' | 'doneNotify'
+
+/** A mensagem que a ação envia para o agente, na língua da interface. */
+export function actionMessage(id: SendActionId, text: string, t: TFunction): string {
+  switch (id) {
+    case 'choose': {
+      const opt = optionLabel(text)
+      return opt
+        ? t('selection.msg.chooseLabel', { label: opt.label, rest: opt.rest })
+        : t('selection.msg.choose', { text })
+    }
+    case 'doneNotify':
+      return t('selection.msg.doneNotify', { text })
+    default:
+      return t(`selection.msg.${id}`, { quote: toQuote(text) })
+  }
+}
+
+/**
+ * Como a ação entra no meio do turno: respostas curtas (Sim, Não, Escolher,
+ * Feito e avisar) seguem o Enter; pedidos de explicação vão sempre para a fila.
+ */
+export function actionMode(id: SendActionId): 'enter' | 'queue' {
+  return id === 'yes' || id === 'no' || id === 'choose' || id === 'doneNotify' ? 'enter' : 'queue'
+}

@@ -1044,5 +1044,18 @@ export const es: typeof en = {
     settingsLoadFailed: 'La configuración no cargó: {{message}}',
     saveFailed: 'No se guardó: {{message}}',
   },
+  selection: {
+    msg: {
+      explain: '{{quote}}\n\nExplica mejor este fragmento.',
+      detail: '{{quote}}\n\nDetalla este fragmento.',
+      example: '{{quote}}\n\nDa un ejemplo concreto de este fragmento.',
+      why: '{{quote}}\n\n¿Por qué?',
+      choose: 'Me quedo con: {{text}}',
+      chooseLabel: 'Me quedo con {{label}}: {{rest}}',
+      yes: '{{quote}}\n\nSí.',
+      no: '{{quote}}\n\nNo.',
+      doneNotify: 'Hecho: {{text}}',
+    },
+  },
 }
 export default es

@@ -1048,5 +1048,18 @@ export const ptBR: typeof en = {
     settingsLoadFailed: 'A configuração não carregou: {{message}}',
     saveFailed: 'Não salvou: {{message}}',
   },
+  selection: {
+    msg: {
+      explain: '{{quote}}\n\nExplique melhor este trecho.',
+      detail: '{{quote}}\n\nDetalhe este trecho.',
+      example: '{{quote}}\n\nDê um exemplo concreto deste trecho.',
+      why: '{{quote}}\n\nPor quê?',
+      choose: 'Vou de: {{text}}',
+      chooseLabel: 'Vou de {{label}}: {{rest}}',
+      yes: '{{quote}}\n\nSim.',
+      no: '{{quote}}\n\nNão.',
+      doneNotify: 'Feito: {{text}}',
+    },
+  },
 }
 export default ptBR

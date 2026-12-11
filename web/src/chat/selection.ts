@@ -35,6 +35,24 @@ function textBetween(startNode: Node, startOffset: number, endNode: Node, endOff
 }
 
 /**
+ * O triplo clique do Chromium no último parágrafo de uma mensagem termina a
+ * seleção no começo (deslocamento 0) do bloco seguinte, fora do texto da
+ * mensagem. Quando nada desse bloco foi de fato selecionado (só espaço entre o
+ * fim da mensagem anterior e o ponto final), o fim conta como o fim do
+ * conteúdo dessa mensagem. Devolve a mensagem ou `null` quando não se aplica.
+ */
+function msgEndingBefore(root: HTMLElement, endNode: Node, endOffset: number): Element | null {
+  if (endOffset !== 0) return null
+  let prev: Element | null = null
+  for (const msg of root.querySelectorAll('[data-msg-text]')) {
+    const pos = msg.compareDocumentPosition(endNode)
+    if (pos & Node.DOCUMENT_POSITION_FOLLOWING && !(pos & Node.DOCUMENT_POSITION_CONTAINED_BY)) prev = msg
+  }
+  if (!prev) return null
+  return textBetween(prev, prev.childNodes.length, endNode, endOffset).trim() === '' ? prev : null
+}
+
+/**
  * Lê a seleção do documento quando ela cai na conversa de `root`. Devolve
  * `null` sem seleção, com seleção vazia ou quando nenhum dos extremos está no
  * texto de uma mensagem (`[data-msg-text]`) dentro de `root`. Extremos em
@@ -47,25 +65,39 @@ export function readChatSelection(root: HTMLElement, sel: Selection | null): Cha
   if (!text) return null
 
   // Alguns navegadores guardam várias faixas: o começo é o da primeira, o fim o da última.
-  const first = sel.getRangeAt(0)
-  const last = sel.getRangeAt(sel.rangeCount - 1)
+  const ranges: Range[] = []
+  for (let i = 0; i < sel.rangeCount; i++) ranges.push(sel.getRangeAt(i))
+  const first = ranges[0]
+  let last = ranges[ranges.length - 1]
   const startMsg = msgTextOf(root, first.startContainer)
-  const endMsg = msgTextOf(root, last.endContainer)
+  let endMsg = msgTextOf(root, last.endContainer)
+  if (!endMsg) {
+    const before = msgEndingBefore(root, last.endContainer, last.endOffset)
+    if (before) {
+      last = last.cloneRange()
+      last.setEnd(before, before.childNodes.length)
+      ranges[ranges.length - 1] = last
+      endMsg = before
+    }
+  }
   if (!startMsg && !endMsg) return null
 
   const entryKeys: string[] = []
   for (const entry of root.querySelectorAll<HTMLElement>('.chat-entry[data-key]')) {
-    for (let i = 0; i < sel.rangeCount; i++) {
-      if (sel.getRangeAt(i).intersectsNode(entry)) { entryKeys.push(entry.dataset.key as string); break }
-    }
+    if (ranges.some((r) => r.intersectsNode(entry))) entryKeys.push(entry.dataset.key as string)
   }
 
   const single = startMsg !== null && startMsg === endMsg
   let prefix = ''
   let suffix = ''
   if (single) {
-    prefix = textBetween(startMsg, 0, first.startContainer, first.startOffset).slice(-CONTEXT_CHARS)
-    suffix = textBetween(last.endContainer, last.endOffset, startMsg, startMsg.childNodes.length).slice(0, CONTEXT_CHARS)
+    // O texto vem sem espaço nas pontas; o espaço aparado entra no contexto,
+    // para que prefixo + texto + sufixo seja um trecho contínuo da mensagem.
+    const inner = textBetween(first.startContainer, first.startOffset, last.endContainer, last.endOffset)
+    const lead = inner.slice(0, inner.length - inner.trimStart().length)
+    const trail = inner.slice(inner.trimEnd().length)
+    prefix = (textBetween(startMsg, 0, first.startContainer, first.startOffset) + lead).slice(-CONTEXT_CHARS)
+    suffix = (trail + textBetween(last.endContainer, last.endOffset, startMsg, startMsg.childNodes.length)).slice(0, CONTEXT_CHARS)
   }
   return { text, entryKeys, single, prefix, suffix }
 }

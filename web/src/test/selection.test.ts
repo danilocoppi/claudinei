@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import i18n from '../i18n'
 import {
   QUOTE_LIMIT, toQuote, optionLabel, isQuestion, actionMessage, actionMode, readChatSelection,
@@ -6,6 +6,8 @@ import {
 } from '../chat/selection'
 
 const t = i18n.t.bind(i18n)
+
+beforeEach(async () => { await i18n.changeLanguage('pt-BR') })
 
 describe('toQuote', () => {
   it('prefixa cada linha com "> "', () => {
@@ -50,8 +52,6 @@ describe('isQuestion', () => {
 })
 
 describe('actionMessage', () => {
-  afterEach(() => { void i18n.changeLanguage('pt-BR') })
-
   it('monta os textos em pt-BR', () => {
     expect(actionMessage('choose', '(b) Só marca', t)).toBe('Vou de (b): Só marca')
     expect(actionMessage('choose', 'banana', t)).toBe('Vou de: banana')
@@ -137,6 +137,39 @@ describe('readChatSelection', () => {
     expect(r!.prefix).toBe(full.slice(Math.max(0, start - 32), start))
     expect(r!.prefix).toHaveLength(32)
     expect(r!.suffix).toBe(full.slice(end, end + 32))
+  })
+
+  it('espaço nas pontas da seleção entra no contexto: prefixo + texto + sufixo é contínuo', () => {
+    const { root, text } = mount()
+    const p1 = text('p1')
+    const full = p1.data
+    const at = full.indexOf('recortar')
+    const r = readChatSelection(root, select(p1, at - 1, p1, at + 'recortar'.length + 1)) // ' recortar '
+    expect(r!.text).toBe('recortar')
+    expect(r!.prefix).toBe(full.slice(at - 32, at))
+    expect(r!.suffix).toBe(full.slice(at + 'recortar'.length, at + 'recortar'.length + 32))
+    expect(full).toContain(r!.prefix + r!.text + r!.suffix)
+  })
+
+  it('triplo clique no último parágrafo (fim no começo do bloco seguinte) conta como uma mensagem só', () => {
+    const { root, text } = mount()
+    const toolEntry = document.querySelector('[data-key="t1"]') as HTMLElement
+    for (const [endNode, label] of [[toolEntry, 'entrada seguinte'], [text('tool'), 'texto do cartão']] as const) {
+      const r = readChatSelection(root, select(text('p2b'), 0, endNode, 0))
+      expect(r, label).not.toBeNull()
+      expect(r!.text, label).toBe('Outro parágrafo.')
+      expect(r!.single, label).toBe(true)
+      expect(r!.entryKeys, label).toEqual(['m2'])
+      expect(r!.prefix, label).toBe('Segunda mensagem curta.')
+      expect(r!.suffix, label).toBe('')
+    }
+  })
+
+  it('fim além do começo do bloco seguinte não é ajustado', () => {
+    const { root, text } = mount()
+    const r = readChatSelection(root, select(text('p2b'), 0, text('tool'), 1))
+    expect(r!.single).toBe(false)
+    expect(r!.entryKeys).toEqual(['m2', 't1'])
   })
 
   it('contexto atravessa elementos da mesma mensagem e para nos limites dela', () => {

@@ -1100,6 +1100,7 @@ export const ptBR: typeof en = {
       tooLong: 'Trecho grande demais para enviar (mais de {{limit}} caracteres)',
       inputOff: 'Este terminal não está recebendo mensagens',
       asideBusy: 'A conversa lateral está respondendo',
+      noConversation: 'A conversa ainda não começou',
     },
     asideFailed: 'Não deu para mandar à parte: {{detail}}',
     markFailed: 'Não deu para marcar o trecho: {{detail}}',

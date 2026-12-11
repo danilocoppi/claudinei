@@ -175,6 +175,20 @@ describe('ações de marca num trecho sem marca', () => {
     expect(item('Feito').getAttribute('aria-disabled')).toBeNull()
   })
 
+  it('conversa sem engineSessionId: as três ações de marca desligadas com o motivo', () => {
+    useStore.setState({ sessions: { c1: sess({ engineSessionId: null }) } })
+    render(<Harness items={[assistant('Uma resposta qualquer.')]} />)
+    rightClick(selectText('resposta'))
+    for (const nome of MARK_ITEMS) {
+      expect(item(nome).getAttribute('aria-disabled')).toBe('true')
+      expect(item(nome).getAttribute('title')).toBe('A conversa ainda não começou')
+    }
+    fireEvent.click(item('Adicionar às pendências'))
+    expect(createMark).not.toHaveBeenCalled()
+    // As outras ações seguem.
+    expect(item('Explicar melhor').getAttribute('aria-disabled')).toBeNull()
+  })
+
   it('falha ao criar: o menu fica aberto com o erro e nada é enviado', async () => {
     vi.mocked(createMark).mockRejectedValue(new Error('falhou a rede'))
     render(<Harness items={[assistant('Uma resposta qualquer.')]} />)

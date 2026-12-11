@@ -1094,6 +1094,7 @@ export const en = {
       tooLong: 'Passage too long to send (over {{limit}} characters)',
       inputOff: 'This terminal is not taking messages',
       asideBusy: 'The side conversation is replying',
+      noConversation: 'The conversation has not started yet',
     },
     asideFailed: "Couldn't send to the side conversation: {{detail}}",
     markFailed: "Couldn't mark the passage: {{detail}}",

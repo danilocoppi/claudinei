@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { progressKey, useStore } from '../store'
 import { copyText } from '../clipboard'
@@ -51,6 +51,11 @@ export interface SelectionAction extends PopupItem {
  * (`selection.markId`), Feito e Feito e avisar se aberta, Reabrir se feita, e
  * Remover marca. Como as "à parte", esperam a rota: fecham quando o servidor
  * gravou (o "Feito e avisar" só então pede o envio), e a falha fica em `error`.
+ * Antes de a conversa ter `engineSessionId`, marcar um trecho novo fica
+ * desligado: a marca seria de conversa nenhuma, e nunca apareceria.
+ *
+ * A resposta da rota que chega com o menu já fechado não fecha nada (o menu
+ * aberto depois é outro) nem mexe no estado.
  */
 export function useSelectionActions(selection: ChatSelection, localId: string, onDone: () => void): {
   groups: SelectionAction[][]
@@ -69,6 +74,11 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
   const [asidePending, setAsidePending] = useState(false)
   const [markPending, setMarkPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const vivo = useRef(true)
+  useEffect(() => {
+    vivo.current = true
+    return () => { vivo.current = false }
+  }, [])
 
   const { text, single } = selection
   const inputOff = !actionsCanSend(status)
@@ -89,8 +99,9 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
     setAsidePending(true)
     setError(null)
     sendAside(projectId, engine, actionMessage(id, text, t))
-      .then(() => onDone())
+      .then(() => { if (vivo.current) onDone() })
       .catch((err: Error & { code?: string }) => {
+        if (!vivo.current) return
         setAsidePending(false)
         setError(err.code === 'side_busy' ? t('selection.reason.asideBusy') : t('selection.asideFailed', { detail: err.message }))
       })
@@ -103,7 +114,7 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
     setError(null)
     call(projectId)
       .then(() => {
-        onDone()
+        if (vivo.current) onDone()
         if (notify !== undefined) {
           useStore.getState().requestField(localId, {
             kind: 'send', text: actionMessage('doneNotify', notify, t), mode: actionMode('doneNotify'),
@@ -111,6 +122,7 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
         }
       })
       .catch((err: Error) => {
+        if (!vivo.current) return
         setMarkPending(false)
         setError(t('selection.markFailed', { detail: err.message }))
       })
@@ -119,7 +131,8 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
     engine: engine ?? '', engineSessionId, pos: keyPos(selection.entryKeys[0]) ?? null,
     quote: text, prefix: selection.prefix, suffix: selection.suffix, origin: 'message', state,
   })
-  const markOff = projectId == null || !engine ? t('selection.reason.inputOff') : tooLong(text)
+  const markOff = projectId == null || !engine ? t('selection.reason.inputOff')
+    : !engineSessionId ? t('selection.reason.noConversation') : tooLong(text)
   const markGroup = (): SelectionAction[] => {
     if (!mark) {
       return [

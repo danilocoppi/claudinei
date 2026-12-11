@@ -203,8 +203,9 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
         </div>
       )}
       {error && <p className="waiting__error" role="alert">{error}</p>}
+      {/* `key`: a pergunta de outro item é outro menu — o `opener` do ActionPopup é o de quando abriu. */}
       {ask && (
-        <ActionPopup x={ask.x} y={ask.y} minWidth={160} label={t('progress.doneMenu')} opener={ask.opener}
+        <ActionPopup key={ask.text} x={ask.x} y={ask.y} minWidth={160} label={t('progress.doneMenu')} opener={ask.opener}
                      onClose={() => setAsk(null)} groups={[[
                        { key: 'done', label: t('selection.menu.markDone'), run: () => markAgentDone(ask.text, false) },
                        { key: 'notify', label: t('selection.menu.markDoneNotify'), off: notifyOff(ask.text),

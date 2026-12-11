@@ -312,6 +312,42 @@ describe('ações', () => {
   })
 })
 
+describe('à parte que responde tarde', () => {
+  it('menu fechado antes da resposta: a resposta não fecha o menu aberto depois', async () => {
+    useSideStore.setState({ sides: { [progressKey(1, 'claude')]: { info: sideInfo('idle'), items: [] } } })
+    let responder!: () => void
+    vi.mocked(sendSide).mockReturnValue(new Promise((r) => { responder = () => r(undefined as never) }))
+    render(<Harness items={[assistant('Uma resposta qualquer.')]} />)
+    selectText('resposta')
+    rightClick(textNode('resposta'))
+    fireEvent.click(item('Explicar à parte'))
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(menuEl()).toBeNull()
+    // Outro menu, aberto antes de a lateral responder.
+    selectText('qualquer')
+    rightClick(textNode('qualquer'))
+    expect(menuEl()).not.toBeNull()
+    await act(async () => { responder() })
+    expect(menuEl()).not.toBeNull()
+  })
+
+  it('falha depois de fechado: nada de erro no menu aberto depois', async () => {
+    useSideStore.setState({ sides: { [progressKey(1, 'claude')]: { info: sideInfo('idle'), items: [] } } })
+    let falhar!: () => void
+    vi.mocked(sendSide).mockReturnValue(new Promise((_, rej) => { falhar = () => rej(new Error('caiu')) }))
+    render(<Harness items={[assistant('Uma resposta qualquer.')]} />)
+    selectText('resposta')
+    rightClick(textNode('resposta'))
+    fireEvent.click(item('Explicar à parte'))
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    selectText('qualquer')
+    rightClick(textNode('qualquer'))
+    await act(async () => { falhar() })
+    expect(menuEl()).not.toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
 describe('fechar e teclado', () => {
   it('Esc fecha', () => {
     render(<Harness items={[assistant('Uma resposta qualquer.')]} />)

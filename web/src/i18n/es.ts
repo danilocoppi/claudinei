@@ -1096,6 +1096,7 @@ export const es: typeof en = {
       tooLong: 'Fragmento demasiado largo para enviar (más de {{limit}} caracteres)',
       inputOff: 'Este terminal no está recibiendo mensajes',
       asideBusy: 'La conversación lateral está respondiendo',
+      noConversation: 'La conversación todavía no empezó',
     },
     asideFailed: 'No se pudo enviar a la conversación lateral: {{detail}}',
     markFailed: 'No se pudo marcar el fragmento: {{detail}}',

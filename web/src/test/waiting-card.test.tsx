@@ -138,6 +138,20 @@ describe('cartão Esperando você: itens do agente', () => {
     expect(document.activeElement).toBe(caixa)
   })
 
+  it('outro item pelo teclado com a pergunta aberta: a pergunta nova é dele (Esc volta a ele)', async () => {
+    const OUTRO = 'Publicar as notas'
+    await abre(andamento({ waiting: [ITEM, OUTRO] }))
+    fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
+    // Sem ponteiro: o teclado aciona a outra caixinha com a pergunta da primeira aberta.
+    const outra = screen.getByRole('checkbox', { name: OUTRO })
+    fireEvent.click(outra)
+    expect(screen.getAllByRole('menu')).toHaveLength(1)
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Feito' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(outra)
+  })
+
   it('clique repetido antes de a marca chegar ao store não cria outra', async () => {
     await abre(andamento())
     const caixa = screen.getByRole('checkbox', { name: ITEM }) as HTMLInputElement

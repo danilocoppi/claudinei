@@ -42,8 +42,8 @@ fiquem reunidas no cartão "Esperando você" do Acompanhamento, com ✓ ao concl
 
 - Desempenho sem aceleração por GPU (AGENTS.md). Preservar os rostinhos e bolinhas.
 - Textos de interface nos três idiomas (pt-BR, en, es); o i18n.test.tsx confere as chaves.
-- Funciona nos quatro motores (Claude, Codex, Kimi, OpenCode). A variante "à parte"
-  (conversa lateral) só aparece onde a conversa lateral existe para o motor.
+- Funciona nos quatro motores (Claude, Codex, Kimi, OpenCode). Os quatro têm conversa
+  lateral hoje, então a variante "à parte" aparece em todos.
 - Envio passa pelo mesmo caminho do Enviar do campo: fila quando o agente está
   trabalhando, aviso de cache frio, bloqueios de acesso. Sem reinício do serviço.
 
@@ -90,8 +90,9 @@ mensagem só (entrega 2).
 
 - Computador: `contextmenu` com seleção não vazia dentro de uma mensagem elegível abre o
   menu na posição do clique (reaproveitar `ViewportPopover`). Sem seleção, ou seleção
-  fora das mensagens: menu nativo, sem `preventDefault`. Clique direito num link de
-  arquivo sem seleção continua abrindo o menu de arquivo de hoje.
+  fora das mensagens: menu nativo, sem `preventDefault`. O menu de arquivo de hoje abre
+  com clique **esquerdo** no link e continua assim; clique direito num link de arquivo
+  sem seleção segue com o menu nativo. (Decisão minha.)
 - Teclado: Esc fecha; setas percorrem; Enter aciona; tecla de menu (ContextMenu) e
   Shift+F10 com seleção abrem o menu junto da seleção.
 - Toque: depois que a seleção para de mudar (~300 ms), aparece uma barrinha perto da
@@ -113,7 +114,7 @@ os de pt-BR; en e es seguem o idioma da interface.
 | Detalhar | envia | `<citação>\n\nDetalhe este trecho.` |
 | Dar um exemplo | envia | `<citação>\n\nDê um exemplo concreto deste trecho.` |
 | Por quê? | envia | `<citação>\n\nPor quê?` |
-| … à parte | envia (lateral) | Para Explicar melhor e Detalhar, uma variante "à parte" manda o mesmo texto para a conversa lateral (`/side`), sem crescer o contexto da principal. Só aparece se o motor tiver conversa lateral. |
+| … à parte | envia (lateral) | Para Explicar melhor e Detalhar, uma variante "à parte" manda o mesmo texto para a conversa lateral, sem crescer o contexto da principal. Sem lateral aberta: abre uma nova com o texto (o mesmo que `/side <texto>`; o clique em "à parte" é o consentimento). Lateral aberta e parada: manda nela (`SideService.send`), sem substituí-la. Lateral aberta e respondendo: a ação fica desligada com o motivo "a conversa lateral está respondendo". Em todos os casos a coluna da direita abre na aba Lateral. (Decisões minhas.) |
 | Escolher (b) / Escolher esta | envia | `Vou de (b): <trecho>` quando o trecho começa com um rótulo; `Vou de: <trecho>` sem rótulo. Rótulos reconhecidos no começo do trecho: `(a)`, `a)`, `a.`, `A)`, `1.`, `1)`, `(1)`, `Opção 2` / `Option 2` / `Opción 2`. O rótulo aparece no nome da ação. |
 | Sim / Não | envia | Só aparecem quando o trecho termina em `?`. `<citação>\n\nSim.` / `<citação>\n\nNão.` |
 
@@ -151,9 +152,12 @@ daquela marca.
 ### Como a marca aparece na mensagem
 
 - Pendência aberta: fundo âmbar suave. Feito: riscado com fundo verde suave.
-- Pintura pela CSS Custom Highlight API, num nome de highlight próprio (não o da busca).
-  Repintar só quando mudam as marcas daquele terminal ou os itens montados da lista
-  virtual; nunca a cada evento de streaming.
+- Pintura pela CSS Custom Highlight API, num nome de highlight próprio (não o da busca),
+  só dentro da coluna da conversa principal (a conversa lateral usa a mesma classe
+  `.chat-entry` e fica de fora). Repintar quando mudam as marcas daquele terminal, os
+  itens montados da lista virtual, a abertura de um grupo recolhido ou a troca de texto
+  por link de arquivo confirmado — os mesmos gatilhos que a busca já trata; nunca a cada
+  evento de streaming.
 - Rodapé da mensagem, ao lado do Forward: contador discreto "○ 1 · ✓ 2". Clicar abre o
   Acompanhamento no cartão "Esperando você".
 - Sem suporte à Highlight API no navegador: sem pintura, só o contador.
@@ -165,8 +169,15 @@ Cada marca guarda: terminal (projeto + motor), id da conversa do motor
 no arquivo do motor, a mesma usada pela busca), o texto citado e até 32 caracteres antes
 e depois (para desempatar quando o trecho se repete na mensagem).
 
-- Mensagem ainda ao vivo (sem `pos`): a marca nasce sem `pos` e é completada quando a
-  conversa é relida no fim do turno, procurando o texto citado na mensagem.
+- `pos` não é sempre byte: no OpenCode é o índice do evento, e um `pos` pode cobrir mais
+  de uma mensagem (chaves `p<pos>.n`). A âncora é `pos` + texto citado, o que cobre os dois.
+- Mensagem ainda ao vivo (sem `pos`): a marca nasce sem `pos`. Quem completa é o
+  **navegador**, que tem o texto renderizado igual ao da seleção: ao montar uma mensagem
+  com chave confirmada da mesma conversa em que o texto citado aparece, manda o `pos` ao
+  servidor. O servidor só grava se ainda estiver nulo (o primeiro cliente ganha; o
+  segundo vira nada). Sem navegador aberto no fim do turno, completa na próxima vez que a
+  mensagem for montada. Marca que nunca ancora fica no cartão, sem atalho. (Decisão
+  minha.)
 - Achar de volta: na mensagem daquela posição, procurar o texto citado no texto
   renderizado; com mais de uma ocorrência, usar o contexto antes/depois.
 - Não achou (conversa compactada, recomeçada, outra conversa): a marca segue no cartão

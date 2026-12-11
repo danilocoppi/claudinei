@@ -2,10 +2,12 @@ import { realpathSync, statSync } from 'node:fs'
 import { resolve, sep, extname, isAbsolute } from 'node:path'
 import { homedir } from 'node:os'
 
-export type FileKind = 'image' | 'pdf' | 'markdown' | 'code' | 'text' | 'binary' | 'folder'
+export type FileKind = 'image' | 'pdf' | 'video' | 'audio' | 'markdown' | 'code' | 'text' | 'binary' | 'folder'
 export interface ScopeResult { path: string; exists: boolean; inScope: boolean; kind?: FileKind; size?: number; real?: string }
 
 const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico'])
+const VIDEO = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogv'])
+const AUDIO = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus'])
 const CODE = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rs', '.rb', '.java', '.c', '.h', '.cpp', '.cc', '.cs', '.php', '.swift', '.kt', '.sh', '.bash', '.zsh', '.sql', '.json', '.jsonc', '.yaml', '.yml', '.toml', '.ini', '.css', '.scss', '.less', '.html', '.xml', '.vue', '.svelte'])
 const TEXT = new Set(['.txt', '.log', '.csv', '.tsv', '.env', '.gitignore', '.diff', '.patch', '.text'])
 
@@ -13,6 +15,8 @@ export function kindOf(p: string): FileKind {
   const e = extname(p).toLowerCase()
   if (IMAGE.has(e)) return 'image'
   if (e === '.pdf') return 'pdf'
+  if (VIDEO.has(e)) return 'video'
+  if (AUDIO.has(e)) return 'audio'
   if (e === '.md' || e === '.markdown') return 'markdown'
   if (CODE.has(e)) return 'code'
   if (TEXT.has(e) || e === '') return 'text'

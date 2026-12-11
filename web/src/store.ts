@@ -16,7 +16,7 @@ import { resolveBindings, type Overrides, type ResolvedBindings } from './shortc
 import { cacheKeybindings, readCachedKeybindings } from './shortcuts/cache'
 import { localizeServerError } from './serverErrors'
 import { headsUpKey, nextHeadsUps, type HeadsUpCard } from './headsUp'
-import type { HeadsUpNode, OperatorQueue, Progress, TerminalState, TriageItem } from './types'
+import type { HeadsUpNode, OperatorMark, OperatorQueue, Progress, TerminalState, TriageItem } from './types'
 
 /** Estado de VISÃO da barra lateral: por navegador, sobrevive ao reload. */
 const RAIL_KEY = 'claudinei:railMode'
@@ -376,6 +376,13 @@ interface State {
    */
   applyQueueReply(queue: OperatorQueue, seq: number): void
   /**
+   * Marcas do operador por terminal (`progressKey`), na ordem do servidor.
+   * Terminal fora do mapa ainda não foi lido (vale como nenhuma). Lidas por
+   * `useMarksSync` e mantidas pela mensagem `operator_marks` do WebSocket.
+   */
+  marks: Record<string, OperatorMark[]>
+  setMarks(projectId: number, engine: string, marks: OperatorMark[]): void
+  /**
    * Triagem da lista do usuário logado, por projeto: fixado, assentado e adiado.
    * Projeto fora do mapa está no normal. Lida por `useTriageSync` e mantida pela
    * mensagem `triage` do WebSocket, que o servidor manda só ao dono.
@@ -449,7 +456,7 @@ export const useStore = create<State>((set, get) => ({
     saveRuns([])
     return { authStatus, me: identity, keybindings, view: 'dashboard', activeLocalId: undefined,
       projects: [], sessions: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
-      actionRuns: [], fileViewer: null, fileEditDirty: false, fileMenu: null, inlineFile: null, externalLink: null, headsUps: {}, dismissedHeadsUps: {}, progress: {}, terminalStates: {}, queues: {}, triage: {}, undo: null, triageError: null,
+      actionRuns: [], fileViewer: null, fileEditDirty: false, fileMenu: null, inlineFile: null, externalLink: null, headsUps: {}, dismissedHeadsUps: {}, progress: {}, terminalStates: {}, queues: {}, marks: {}, triage: {}, undo: null, triageError: null,
       board: [], tasks: [], schedules: [], editRequest: undefined, fieldRequests: {} }
   }),
   projects: [],
@@ -684,6 +691,9 @@ export const useStore = create<State>((set, get) => ({
     if ((get().queueWsSeq[progressKey(queue.projectId, queue.engine)] ?? 0) !== seq) return
     get().setQueue(queue)
   },
+  marks: {},
+  setMarks: (projectId, engine, marks) =>
+    set((s) => ({ marks: { ...s.marks, [progressKey(projectId, engine)]: marks } })),
   triage: {},
   undo: null,
   triageError: null,
@@ -776,6 +786,8 @@ export const useStore = create<State>((set, get) => ({
         queues: { ...s.queues, [key]: queue },
         queueWsSeq: { ...s.queueWsSeq, [key]: (s.queueWsSeq[key] ?? 0) + 1 },
       }))
+    } else if (msg.type === 'operator_marks' && typeof msg.projectId === 'number' && typeof msg.engine === 'string' && Array.isArray(msg.marks)) {
+      get().setMarks(msg.projectId, msg.engine, msg.marks as OperatorMark[])
     } else if (msg.type === 'triage' && msg.item && typeof msg.item.projectId === 'number') {
       // Chega só ao dono (ação dele em outra aba, ou o despertar): `userId` não precisa de conferência.
       get().setTriageItem(msg.item as TriageItem)

@@ -1791,6 +1791,13 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 .action-group--hit > .action-group__header { border-color: var(--accent); }
 /* O termo nas mensagens montadas (CSS Custom Highlight API, chat/findHighlight.ts). */
 ::highlight(chat-find) { background-color: color-mix(in srgb, var(--warn) 45%, transparent); color: inherit; }
+/* Marcas do operador nas mensagens montadas (marks/paint.ts): pendência aberta
+   com fundo âmbar suave; feito riscado, com fundo verde suave. */
+::highlight(op-mark-open) { background-color: color-mix(in srgb, var(--warn) 22%, transparent); color: inherit; }
+::highlight(op-mark-done) {
+  background-color: color-mix(in srgb, var(--ok) 16%, transparent); color: inherit;
+  text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ok) 70%, transparent);
+}
 
 /* Começo da conversa / página anterior chegando: uma linha discreta no topo. */
 .chat-edge { text-align: center; color: var(--text-dim); font-size: 12px; padding: 6px 0 10px; }

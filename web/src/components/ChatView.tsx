@@ -32,6 +32,8 @@ import { chatFollow, chatListRef, chatUserScroll } from '../chat/listHandle'
 import { loadOlderPage, isLoadingOlder, useLoadingOlder, markOlderWaiting, isOlderWaiting, useOlderWaiting } from '../chat/olderPages'
 import { closeFind } from '../chat/findRun'
 import { useFindHighlight } from '../chat/findHighlight'
+import { anchorMark, useMarks, useMarksSync } from '../marks/useMarks'
+import { useMarksHighlight } from '../marks/paint'
 import { shouldOpenFind } from '../keyboard'
 import { FindBar } from './FindBar'
 import { ActionGroup } from './ActionGroup'
@@ -448,6 +450,24 @@ export function ChatView() {
   const paintFind = useFindHighlight(scrollerRef, findQ)
   useEffect(() => { if (findQ) paintFind() }, [findQ, findKey, paintFind])
 
+  // Marcas do operador do terminal da aba, pintadas pelo mesmo caminho: quando
+  // as marcas mudam, a faixa montada da lista muda, uma dobra abre, um caminho
+  // vira link de arquivo (os nós de texto são trocados) ou o histórico relido
+  // confirma as chaves do fim do turno. Nunca a cada evento de streaming.
+  const markProjectId = session?.projectId ?? 0
+  const markEngine = session?.engine ?? ''
+  useMarksSync(markProjectId, markEngine)
+  const marks = useMarks(markProjectId, markEngine)
+  const onAnchor = useCallback((id: number, pos: number) => anchorMark(markProjectId, id, pos), [markProjectId])
+  const paintMarks = useMarksHighlight(scrollerRef, marks, session?.engineSessionId ?? null, onAnchor)
+  useEffect(() => { paintMarks() }, [findKey, loadedEngineSessionId, paintMarks])
+  // Fora do React (sem redesenhar o chat): só duas comparações por mudança do store.
+  useEffect(() => useStore.subscribe((s, prev) => {
+    if (s.fileResolved !== prev.fileResolved
+      || (activeLocalId !== undefined && s.folds[activeLocalId] !== prev.folds[activeLocalId])) paintMarks()
+  }), [activeLocalId, paintMarks])
+  const onRangeChanged = useCallback(() => { paintFind(); paintMarks() }, [paintFind, paintMarks])
+
   useEffect(() => {
     if (session?.status === 'needs_attention' && activeLocalId) {
       ws?.send({ type: 'mark_read', localId: activeLocalId })
@@ -654,7 +674,7 @@ export function ChatView() {
         increaseViewportBy={{ top: 600, bottom: 600 }}
         scrollerRef={setScroller}
         totalListHeightChanged={onTotalHeight}
-        rangeChanged={paintFind}
+        rangeChanged={onRangeChanged}
         components={LIST_COMPONENTS}
       />
       {/* A tela está solta: o rodapé da conversa continua andando lá embaixo.

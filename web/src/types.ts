@@ -412,3 +412,23 @@ export interface OperatorQueue {
   paused: boolean
   pauseReason: QueuePauseReason | null
 }
+
+/**
+ * Marca do operador sobre um trecho da conversa (`origin: 'message'`) ou sobre
+ * um item do "Esperando você" do agente (`origin: 'agent_waiting'`): pendência
+ * aberta ou feita. É do terminal (projeto + motor). A tela acha o trecho de novo
+ * pelo `quote` com o contexto `prefix`/`suffix`, na mensagem de posição `pos`
+ * da conversa `engineSessionId` (ver web/src/marks/anchor.ts). Espelha
+ * `OperatorMark` de server/src/operator-marks.ts.
+ */
+export type MarkOrigin = 'message' | 'agent_waiting'
+export type MarkState = 'open' | 'done'
+export interface OperatorMark {
+  id: number; projectId: number; engine: string
+  engineSessionId: string | null; pos: number | null
+  quote: string; prefix: string; suffix: string
+  origin: MarkOrigin; state: MarkState
+  /** Já foi pendência aberta: o Reabrir a devolve a `open` em vez de apagá-la. */
+  everOpen: boolean
+  createdAt: string; doneAt: string | null
+}

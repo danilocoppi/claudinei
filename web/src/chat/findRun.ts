@@ -1,7 +1,7 @@
 import { useStore } from '../store'
 import i18n from '../i18n'
 import { searchHistory } from '../api'
-import type { SearchSlice } from '../types'
+import type { SearchHit, SearchSlice } from '../types'
 import { FIND_HIT_LIMIT, FIND_ROUND_BYTES, FIND_SLICE_BYTES, foldsToOpen, locateHit, locateLiveHit } from './find'
 import { groupActions } from './grouping'
 import { nodeIndexOfItem } from './nodes'
@@ -140,14 +140,66 @@ function precisaDeMais(localId: string, pos: number, toolUseId: string | undefin
 }
 
 /**
- * Leva a tela à ocorrência `index`:
+ * Leva a tela ao item de `alvo` na conversa `localId`:
  *  1. carrega as páginas anteriores (pelo mesmo carregador do topo da lista,
- *     sem o teto de páginas seguidas) até o item dela aparecer ou a conversa
+ *     sem o teto de páginas seguidas) até o item aparecer ou a conversa
  *     chegar ao começo;
- *  2. abre as dobras onde ela está;
- *  3. solta o "grudado no fim" e rola até o item, no meio da tela;
- *  4. marca o item (`currentKey`, a classe `chat-hit`).
- * Cancelável a qualquer momento (Esc, nova busca, outra ida, troca de terminal).
+ *  2. abre as dobras onde ele está;
+ *  3. solta o "grudado no fim" e rola até o item, no meio da tela.
+ * Devolve a chave do item, null quando ele não apareceu, ou undefined quando
+ * `vale` deixou de valer no caminho (a ida foi cancelada).
+ */
+async function irAoItem(localId: string, alvo: SearchHit, vale: () => boolean): Promise<string | null | undefined> {
+  let key = locateHit(get().chat[localId] ?? [], alvo)
+  let parado = 0
+  while (key === null && precisaDeMais(localId, alvo.pos, alvo.toolUseId)) {
+    const antes = get().historyCursor[localId]?.before
+    const pedido = loadOlderPage(localId)
+    if (!pedido) break
+    const r = await pedido
+    if (!vale()) return undefined
+    if (!r.ok) break
+    // Página descartada (o cursor andou por outro caminho) não é avanço: duas
+    // seguidas sem o cursor andar e a ida desiste, em vez de pedir para sempre.
+    if (get().historyCursor[localId]?.before === antes && ++parado >= 2) break
+    key = locateHit(get().chat[localId] ?? [], alvo)
+  }
+  // Ocorrência do turno em andamento: o servidor já lê as linhas novas, mas
+  // na tela elas ainda têm chave ao vivo (`l<n>`) até o refetch do fim do
+  // turno. Procura entre os itens ao vivo pelo trecho.
+  if (key === null && !precisaDeMais(localId, alvo.pos, alvo.toolUseId)) key = locateLiveHit(get().chat[localId] ?? [], alvo)
+  if (key === null) return null
+
+  const st = get()
+  const working = st.sessions[localId]?.status === 'working'
+  for (const id of foldsToOpen(groupActions(st.chat[localId] ?? [], working), st.chat[localId] ?? [], key, alvo.field)) {
+    st.setFold(localId, id, true)
+  }
+  chatFollow.release()
+  // A lista recebe os itens, as dobras abertas e o fim do acompanhamento no
+  // próximo render; só então o índice do nó é o que ela mostra.
+  await proximoQuadro()
+  if (!vale()) return undefined
+  const st2 = get()
+  const itens = st2.chat[localId] ?? []
+  // A releitura do fim do turno pode ter chegado no meio: a chave ao vivo
+  // (`l<n>`) virou a confirmada e não está mais na lista. Acha de novo — as
+  // dobras abertas já foram levadas para a chave nova pelo `setHistoryTail`.
+  if (!itens.some((it) => it.key === key)) {
+    const nova = locateHit(itens, alvo) ?? locateLiveHit(itens, alvo)
+    if (nova === null) return null
+    key = nova
+  }
+  const nodes = groupActions(itens, st2.sessions[localId]?.status === 'working')
+  const at = nodeIndexOfItem(nodes, key)
+  if (at >= 0) chatListRef.current?.scrollToIndex({ index: at, align: 'center' })
+  return key
+}
+
+/**
+ * Leva a tela à ocorrência `index` (`irAoItem`) e a marca (`currentKey`, a
+ * classe `chat-hit`). Cancelável a qualquer momento (Esc, nova busca, outra
+ * ida, troca de terminal).
  */
 export async function gotoHit(index: number): Promise<void> {
   const seq = ++idaSeq
@@ -158,54 +210,20 @@ export async function gotoHit(index: number): Promise<void> {
   tentativas = tentativas.index === index ? { index, n: tentativas.n + 1 } : { index, n: 1 }
   get().patchFind(localId, q, { index })
   const vale = () => seq === idaSeq && get().find?.localId === localId && get().find?.q === q && get().activeLocalId === localId
-
-  let key = locateHit(get().chat[localId] ?? [], hit)
-  let parado = 0
-  while (key === null && precisaDeMais(localId, hit.pos, hit.toolUseId)) {
-    const antes = get().historyCursor[localId]?.before
-    const pedido = loadOlderPage(localId)
-    if (!pedido) break
-    const r = await pedido
-    if (!vale()) return
-    if (!r.ok) break
-    // Página descartada (o cursor andou por outro caminho) não é avanço: duas
-    // seguidas sem o cursor andar e a ida desiste, em vez de pedir para sempre.
-    if (get().historyCursor[localId]?.before === antes && ++parado >= 2) break
-    key = locateHit(get().chat[localId] ?? [], hit)
-  }
-  // Ocorrência do turno em andamento: o servidor já lê as linhas novas, mas
-  // na tela elas ainda têm chave ao vivo (`l<n>`) até o refetch do fim do
-  // turno. Procura entre os itens ao vivo pelo trecho.
-  if (key === null && !precisaDeMais(localId, hit.pos, hit.toolUseId)) key = locateLiveHit(get().chat[localId] ?? [], hit)
-  if (key === null) {
-    get().patchFind(localId, q, { currentKey: null })
-    return
-  }
-
-  const st = get()
-  const working = st.sessions[localId]?.status === 'working'
-  for (const id of foldsToOpen(groupActions(st.chat[localId] ?? [], working), st.chat[localId] ?? [], key, hit.field)) {
-    st.setFold(localId, id, true)
-  }
-  chatFollow.release()
-  // A lista recebe os itens, as dobras abertas e o fim do acompanhamento no
-  // próximo render; só então o índice do nó é o que ela mostra.
-  await proximoQuadro()
-  if (!vale()) return
-  const st2 = get()
-  const itens = st2.chat[localId] ?? []
-  // A releitura do fim do turno pode ter chegado no meio: a chave ao vivo
-  // (`l<n>`) virou a confirmada e não está mais na lista. Acha de novo — as
-  // dobras abertas já foram levadas para a chave nova pelo `setHistoryTail`.
-  if (!itens.some((it) => it.key === key)) {
-    const nova = locateHit(itens, hit) ?? locateLiveHit(itens, hit)
-    if (nova === null) { get().patchFind(localId, q, { currentKey: null }); return }
-    key = nova
-  }
-  const nodes = groupActions(itens, st2.sessions[localId]?.status === 'working')
-  const at = nodeIndexOfItem(nodes, key)
-  if (at >= 0) chatListRef.current?.scrollToIndex({ index: at, align: 'center' })
+  const key = await irAoItem(localId, hit, vale)
+  if (key === undefined) return
   get().patchFind(localId, q, { currentKey: key })
+}
+
+/**
+ * Leva a tela à mensagem de posição `pos` da conversa `localId`, pelo mesmo
+ * caminho da ida a uma ocorrência, sem busca nem destaque: o atalho das
+ * pendências do operador no cartão "Esperando você". Uma ida nova (desta ou da
+ * busca) e a troca de terminal a cancelam.
+ */
+export function gotoMessage(localId: string, pos: number): void {
+  const seq = ++idaSeq
+  void irAoItem(localId, { pos, field: 'text', snippet: '' }, () => seq === idaSeq && get().activeLocalId === localId)
 }
 
 /**

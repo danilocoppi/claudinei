@@ -453,6 +453,21 @@ export function openDb(path: string): Db {
     engine TEXT NOT NULL, files TEXT NOT NULL,
     PRIMARY KEY (project_id, engine))`)
 
+  // Marcas do operador (ver operator-marks.ts): trechos da conversa marcados
+  // como pendência ou feito, por terminal (projeto + motor). `pos` e
+  // `engine_session_id` ancoram na mensagem (nulos até a âncora tardia);
+  // `ever_open` diz se a marca já foi pendência aberta, o que decide o Reabrir.
+  db.exec(`CREATE TABLE IF NOT EXISTS operator_marks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    engine TEXT NOT NULL, engine_session_id TEXT, pos INTEGER,
+    quote TEXT NOT NULL, prefix TEXT NOT NULL DEFAULT '', suffix TEXT NOT NULL DEFAULT '',
+    origin TEXT NOT NULL CHECK (origin IN ('message', 'agent_waiting')),
+    state TEXT NOT NULL CHECK (state IN ('open', 'done')),
+    ever_open INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, done_at TEXT)`)
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_operator_marks_terminal ON operator_marks(project_id, engine)`)
+
   // Substitui o índice que vinha de brinde com o UNIQUE removido: a busca por
   // caminho continua existindo (é como se sabe que a pasta é compartilhada).
   // Recriado aqui a cada boot porque o DROP TABLE da migração leva os índices

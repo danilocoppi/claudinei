@@ -16,7 +16,7 @@ import { resolveBindings, type Overrides, type ResolvedBindings } from './shortc
 import { cacheKeybindings, readCachedKeybindings } from './shortcuts/cache'
 import { localizeServerError } from './serverErrors'
 import { headsUpKey, nextHeadsUps, type HeadsUpCard } from './headsUp'
-import type { HeadsUpNode, OperatorQueue, Progress, TerminalState, TriageItem } from './types'
+import type { HeadsUpNode, OperatorMark, OperatorQueue, Progress, TerminalState, TriageItem } from './types'
 
 /** Estado de VISÃO da barra lateral: por navegador, sobrevive ao reload. */
 const RAIL_KEY = 'claudinei:railMode'
@@ -133,6 +133,22 @@ export interface TriageUndo {
   expiresAt: number
 }
 
+/**
+ * Pedido de fora (o menu do trecho selecionado) para o campo de um terminal:
+ * `quote` insere a citação no campo; `send` envia o texto sem tocar no campo,
+ * pelo mesmo caminho do Enter (`enter`) ou da combinação da fila (`queue`).
+ * Quem atende é o ChatInput do terminal, o único dono do envio (fila, cache
+ * frio, mensagem no meio do turno). `id` distingue pedidos repetidos.
+ */
+export type FieldRequest =
+  | { id: number; kind: 'quote'; text: string }
+  | { id: number; kind: 'send'; text: string; mode: 'enter' | 'queue' }
+/** `FieldRequest` sem o `id`, que o store atribui (o `Omit` de uma união perderia as variantes). */
+export type FieldRequestInput =
+  | { kind: 'quote'; text: string }
+  | { kind: 'send'; text: string; mode: 'enter' | 'queue' }
+let fieldRequestSeq = 0
+
 /** O que o menu do arquivo fez, para quem o abriu decidir o resto (o `@!` sai do campo). */
 export type FileMenuAction = 'popup' | 'inline' | 'copy' | 'reveal'
 
@@ -196,6 +212,8 @@ interface State {
    * consome o pedido. `seq` distingue pedidos repetidos com o mesmo texto.
    */
   editRequest?: { localId: string; text: string; seq: number }
+  /** Pedido pendente de citar ou enviar, por terminal (`localId`); ver `FieldRequest`. */
+  fieldRequests: Record<string, FieldRequest | undefined>
   /** Comandos slash disponíveis (global), populado pelo evento init; fallback até o 1º init chegar. */
   slashCommands: string[]
   /** Faixas globais do aviso de contexto (tokens), carregadas no início; padrão 200k/400k/600k. */
@@ -358,6 +376,13 @@ interface State {
    */
   applyQueueReply(queue: OperatorQueue, seq: number): void
   /**
+   * Marcas do operador por terminal (`progressKey`), na ordem do servidor.
+   * Terminal fora do mapa ainda não foi lido (vale como nenhuma). Lidas por
+   * `useMarksSync` e mantidas pela mensagem `operator_marks` do WebSocket.
+   */
+  marks: Record<string, OperatorMark[]>
+  setMarks(projectId: number, engine: string, marks: OperatorMark[]): void
+  /**
    * Triagem da lista do usuário logado, por projeto: fixado, assentado e adiado.
    * Projeto fora do mapa está no normal. Lida por `useTriageSync` e mantida pela
    * mensagem `triage` do WebSocket, que o servidor manda só ao dono.
@@ -374,6 +399,10 @@ interface State {
   addLocalUserText(localId: string, text: string): void
   addLocalItem(localId: string, item: ChatItem): void
   requestEdit(localId: string, text: string): void
+  /** Pede ao campo do terminal que cite ou envie (um pedido novo substitui o pendente). */
+  requestField(localId: string, req: FieldRequestInput): void
+  /** O campo atendeu o pedido `id`: sai do store (um pedido mais novo fica). */
+  consumeFieldRequest(localId: string, id: number): void
   /** Editar a partir daqui: tira do chat local o item `index` e os seguintes (o histórico recarrega depois). */
   truncateFrom(localId: string, index: number): void
   applyWsMessage(msg: any): void
@@ -427,8 +456,8 @@ export const useStore = create<State>((set, get) => ({
     saveRuns([])
     return { authStatus, me: identity, keybindings, view: 'dashboard', activeLocalId: undefined,
       projects: [], sessions: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
-      actionRuns: [], fileViewer: null, fileEditDirty: false, fileMenu: null, inlineFile: null, externalLink: null, headsUps: {}, dismissedHeadsUps: {}, progress: {}, terminalStates: {}, queues: {}, triage: {}, undo: null, triageError: null,
-      board: [], tasks: [], schedules: [], editRequest: undefined }
+      actionRuns: [], fileViewer: null, fileEditDirty: false, fileMenu: null, inlineFile: null, externalLink: null, headsUps: {}, dismissedHeadsUps: {}, progress: {}, terminalStates: {}, queues: {}, marks: {}, triage: {}, undo: null, triageError: null,
+      board: [], tasks: [], schedules: [], editRequest: undefined, fieldRequests: {} }
   }),
   projects: [],
   sessions: {},
@@ -442,6 +471,7 @@ export const useStore = create<State>((set, get) => ({
   find: null,
   activeLocalId: undefined,
   editRequest: undefined,
+  fieldRequests: {},
   slashCommands: BUILTIN_FALLBACK,
   contextAlert: { steps: [200_000, 400_000, 600_000] },
   contextAlertLoaded: false,
@@ -661,6 +691,9 @@ export const useStore = create<State>((set, get) => ({
     if ((get().queueWsSeq[progressKey(queue.projectId, queue.engine)] ?? 0) !== seq) return
     get().setQueue(queue)
   },
+  marks: {},
+  setMarks: (projectId, engine, marks) =>
+    set((s) => ({ marks: { ...s.marks, [progressKey(projectId, engine)]: marks } })),
   triage: {},
   undo: null,
   triageError: null,
@@ -692,6 +725,16 @@ export const useStore = create<State>((set, get) => ({
 
   requestEdit: (localId, text) =>
     set((s) => ({ editRequest: { localId, text, seq: (s.editRequest?.seq ?? 0) + 1 } })),
+
+  requestField: (localId, req) =>
+    set((s) => ({ fieldRequests: { ...s.fieldRequests, [localId]: { ...req, id: ++fieldRequestSeq } } })),
+
+  consumeFieldRequest: (localId, id) =>
+    set((s) => {
+      if (s.fieldRequests[localId]?.id !== id) return s
+      const { [localId]: _feito, ...resto } = s.fieldRequests
+      return { fieldRequests: resto }
+    }),
 
   truncateFrom: (localId, index) =>
     set((s) => {
@@ -743,6 +786,8 @@ export const useStore = create<State>((set, get) => ({
         queues: { ...s.queues, [key]: queue },
         queueWsSeq: { ...s.queueWsSeq, [key]: (s.queueWsSeq[key] ?? 0) + 1 },
       }))
+    } else if (msg.type === 'operator_marks' && typeof msg.projectId === 'number' && typeof msg.engine === 'string' && Array.isArray(msg.marks)) {
+      get().setMarks(msg.projectId, msg.engine, msg.marks as OperatorMark[])
     } else if (msg.type === 'triage' && msg.item && typeof msg.item.projectId === 'number') {
       // Chega só ao dono (ação dele em outra aba, ou o despertar): `userId` não precisa de conferência.
       get().setTriageItem(msg.item as TriageItem)

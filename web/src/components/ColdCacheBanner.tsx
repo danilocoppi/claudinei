@@ -23,11 +23,13 @@ function tempoParado(t: TFunction, ms: number): string {
  * "Cancelar" só fecha. O campo mantém texto e anexos — quem envia é o ChatInput.
  * Estática de propósito (front sem GPU).
  */
-export function ColdCacheBanner({ session, idleMs, onSendAnyway, onClose }: {
+export function ColdCacheBanner({ session, idleMs, onSendAnyway, onCompacted, onClose }: {
   session: SessionInfo
   idleMs: number
-  /** Envia a mensagem do campo como está; quem envia marca a sessão como ativa, se algo sair. */
+  /** Envia o que foi segurado (o campo como está, ou a ação do menu); quem envia marca a sessão como ativa, se algo sair. */
   onSendAnyway: () => void
+  /** O `/compact` saiu (Compactar antes), logo antes do `onClose`. */
+  onCompacted?: () => void
   /** Fecha a faixa sem enviar (Cancelar, e depois do Compactar antes). */
   onClose: () => void
 }) {
@@ -46,7 +48,7 @@ export function ColdCacheBanner({ session, idleMs, onSendAnyway, onClose }: {
           {t('chat.coldSendAnyway')}
         </button>
         <button type="button" className="ghost" data-testid="cold-compact" disabled={!canCompact}
-                onClick={() => { if (!canCompact) return; markActive(session.localId); compactNow(); onClose() }}>
+                onClick={() => { if (!canCompact) return; markActive(session.localId); compactNow(); onCompacted?.(); onClose() }}>
           {t('chat.coldCompactFirst')}
         </button>
         <button type="button" className="ghost" data-testid="cold-cancel" onClick={onClose}>

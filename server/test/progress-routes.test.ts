@@ -82,6 +82,61 @@ describe('rotas do acompanhamento', () => {
     expect(atual.json().progress).toBeNull()
   })
 
+  describe('feitos dos itens do agente', () => {
+    const marcar = (quote: string, origin = 'agent_waiting', engine = 'claude') =>
+      app.inject({
+        method: 'POST', url: `/api/projects/${projectId}/marks`,
+        payload: { engine, quote, origin, state: 'done', ...(origin === 'message' ? { engineSessionId: 'conv-1', pos: 4 } : {}) },
+      }).then((r) => r.json())
+    const marcas = (engine = 'claude') =>
+      app.inject({ method: 'GET', url: `/api/projects/${projectId}/marks?engine=${engine}` }).then((r) => r.json().marks as any[])
+    const difusoesDeMarcas = () => broadcasts.filter((b) => b.type === 'operator_marks')
+
+    it('item que saiu do waiting esquece o feito: ao voltar, aparece aberto', async () => {
+      await publicar({ ...estado, waiting: ['Aprovar o layout', 'Mandar a logo'] })
+      await marcar('Aprovar o layout')
+      await marcar('Mandar a logo')
+      const minha = await marcar('Aprovar o layout', 'message')
+      broadcasts = []
+      await publicar({ ...estado, waiting: ['Mandar a logo'] })
+      expect((await marcas()).map((m) => [m.origin, m.quote])).toEqual([
+        ['agent_waiting', 'Mandar a logo'], ['message', 'Aprovar o layout'],
+      ])
+      // A lista nova vai às telas.
+      expect(difusoesDeMarcas()).toEqual([{ type: 'operator_marks', projectId, engine: 'claude', marks: await marcas() }])
+      // O mesmo item de volta: nenhuma marca de feito para ele.
+      await publicar({ ...estado, waiting: ['Aprovar o layout', 'Mandar a logo'] })
+      expect((await marcas()).filter((m) => m.origin === 'agent_waiting').map((m) => m.quote)).toEqual(['Mandar a logo'])
+      expect((await marcas()).find((m) => m.id === minha.id)).toEqual(minha)
+    })
+
+    it('publicar sem mudar os feitos não difunde marcas; outro motor não é tocado', async () => {
+      await marcar('Item do codex', 'agent_waiting', 'codex')
+      await marcar('Fica')
+      broadcasts = []
+      await publicar({ ...estado, waiting: ['Fica'] })
+      expect(difusoesDeMarcas()).toEqual([])
+      expect((await marcas('codex')).map((m) => m.quote)).toEqual(['Item do codex'])
+    })
+
+    it('descartar o acompanhamento apaga só os feitos do agente', async () => {
+      await publicar({ ...estado, waiting: ['Aprovar o layout'] })
+      await marcar('Aprovar o layout')
+      const minha = await marcar('Aprovar o layout', 'message')
+      broadcasts = []
+      const res = await app.inject({ method: 'DELETE', url: `/api/projects/${projectId}/progress?engine=claude` })
+      expect(res.statusCode).toBe(204)
+      expect(await marcas()).toEqual([minha])
+      expect(difusoesDeMarcas()).toEqual([{ type: 'operator_marks', projectId, engine: 'claude', marks: [minha] }])
+    })
+
+    it('publicação inválida não apaga feitos', async () => {
+      await marcar('Aprovar o layout')
+      expect((await publicar({ ...estado, tasks: [{ name: 'x', status: 'feito' }] })).statusCode).toBe(400)
+      expect((await marcas()).map((m) => m.quote)).toEqual(['Aprovar o layout'])
+    })
+  })
+
   it('projeto inexistente: 404', async () => {
     expect((await publicar(estado, 'claude', 999)).statusCode).toBe(404)
     expect((await app.inject({ method: 'GET', url: '/api/projects/999/progress?engine=claude' })).statusCode).toBe(404)

@@ -5,7 +5,7 @@ import { queueSeqOf, useStore, useEngineFor, useSessionSlashCommands, type FileM
 import { addToQueue, checkUploads, uploadFile } from '../api'
 import type { QueueVia } from '../types'
 import { SessionControls } from './SessionControls'
-import { GOAL_COMMAND, filterCommands } from '../slash'
+import { GOAL_COMMAND, filterCommands, isSlashCommand } from '../slash'
 import { parseBranchCommand, runBranchCommand } from '../branch/commands'
 import { useSideStore } from '../branch/sideStore'
 import { readDraft, saveDraft } from '../drafts'
@@ -23,6 +23,9 @@ import { mergeTranscript } from '../speech/insert'
 import { lastUserTexts, historyStep } from '../chat/history'
 import { coldCacheIdleMs } from '../coldCache'
 import { ColdCacheBanner } from './ColdCacheBanner'
+import { toQuote } from '../chat/selection'
+import { expandRefs, useRefChips, type RefChip } from '../chat/refChips'
+import { RefChips } from './RefChips'
 
 /**
  * Tela estreita (o mesmo limiar do @media do CSS).
@@ -58,6 +61,9 @@ const tokenName = (tok: string) => /^\[📎 (.*)\]$/u.exec(tok)?.[1] ?? tok
 const acrescentar = (atual: string, novo: string) => (atual.trim() ? `${atual.replace(/\s+$/, '')}\n\n${novo}` : novo)
 /** Teto do POST /api/uploads/check; um guardado tem bem menos anexos que isso. */
 const CHECK_MAX = 200
+const SEM_ETIQUETAS: RefChip[] = []
+/** Quanto a ação segurada pelo "Compactar antes" espera a compactação começar. */
+const APOS_COMPACTAR_MS = 30_000
 
 export function ChatInput({
   localId,
@@ -78,6 +84,9 @@ export function ChatInput({
   // remontado a cada troca (key={localId} no ChatView), então é aqui que o
   // rascunho volta.
   const [text, setText] = useState(() => readDraft(localId))
+  // Etiquetas de "Conversar sobre" deste terminal: viram citações no começo da
+  // próxima mensagem que sair pelo campo (ver dispatchText).
+  const refChips = useRefChips((s) => s.chips[localId] ?? SEM_ETIQUETAS)
   const [uploading, setUploading] = useState(0)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [micError, setMicError] = useState<string | null>(null)
@@ -223,9 +232,11 @@ export function ChatInput({
   /**
    * Aviso de cache frio (ver coldCache.ts): o envio segurado, esperando a
    * resposta na faixa acima do campo. `viaQueue`: foi a combinação da fila, e
-   * o "Enviar assim" repete o mesmo caminho.
+   * o "Enviar assim" repete o mesmo caminho. `held`: o segurado é uma ação do
+   * menu do trecho, e não o campo — o "Enviar assim" manda esse texto, e o
+   * rascunho fica onde está.
    */
-  const [coldAsk, setColdAsk] = useState<{ viaQueue: boolean } | null>(null)
+  const [coldAsk, setColdAsk] = useState<{ viaQueue: boolean; held?: string } | null>(null)
   const alertSteps = useStore((s) => s.contextAlert.steps)
   const alertLoaded = useStore((s) => s.contextAlertLoaded)
   /** Lido do store na hora: o "Enviar assim" acabou de marcar a sessão como ativa e o `session` deste render ainda não sabe. */
@@ -251,23 +262,36 @@ export function ChatInput({
 
   /**
    * Põe na fila do terminal o texto já pronto (tokens trocados pelos caminhos).
-   * O campo limpa na hora; se a fila recusar, o texto e os anexos voltam.
    * `via`: a combinação da fila (de propósito) ou Enter com o motor ocupado
-   * (sai como mensagem do operador e pausa o goal).
+   * (sai como mensagem do operador e pausa o goal). Vindo do campo
+   * (`fromField`), o campo limpa na hora e, se a fila recusar, o texto e os
+   * anexos voltam; vindo do menu do trecho, o campo nem é tocado, e a recusa
+   * só mostra o motivo. `refs`: as etiquetas que foram no texto (do campo);
+   * saem junto com o texto e, na recusa, voltam com ele.
    */
-  const enqueue = (out: string, via: QueueVia) => {
+  const enqueue = (out: string, via: QueueVia, fromField = true, refs: RefChip[] = SEM_ETIQUETAS) => {
     if (!session) return
     const { projectId, engine: motor } = session
     const antes = { text, anexos: [...attachments.current] }
-    setText('')
-    histIdxRef.current = null
-    setUploadError(null); setQueueError(null); setStashError(null)
-    attachments.current.clear()
+    setQueueError(null)
+    if (fromField) {
+      setText('')
+      histIdxRef.current = null
+      setUploadError(null); setStashError(null)
+      attachments.current.clear()
+      if (refs.length) useRefChips.getState().clear(localId)
+    }
     // Um `operator_queue` que chegue antes da resposta é mais novo que ela: a resposta fica de fora.
     const seq = queueSeqOf(projectId, motor)
     addToQueue(projectId, motor, out, via)
       .then((q) => useStore.getState().applyQueueReply({ ...q, projectId, engine: motor }, seq))
       .catch((err) => {
+        if (!fromField) {
+          if (vivo.current) setQueueError((err as Error).message)
+          return
+        }
+        // As etiquetas moram no store (e no navegador): voltam mesmo com o campo desmontado.
+        useRefChips.getState().restore(localId, refs)
         // Campo desmontado no meio: o texto volta como rascunho, para não se perder.
         if (!vivo.current) {
           if (!readDraft(localId).trim()) saveDraft(localId, antes.text)
@@ -284,7 +308,8 @@ export function ChatInput({
     let out = text
     for (const [tok, path] of attachments.current) out = out.split(tok).join(path)
     const trimmed = out.trim()
-    if (!trimmed || uploading > 0) return
+    // Com etiquetas, o campo vazio também envia: vão só as citações.
+    if ((!trimmed && !refChips.length) || uploading > 0) return
 
     // `!ls` é comando de terminal, não recado para a engine: roda na pasta do
     // terminal e a saída volta aqui, sem gastar um turno (nem token, nem espera).
@@ -306,7 +331,7 @@ export function ChatInput({
     // `/side`, `/btw` e `/fork` são do Claudinei e nunca entram na fila nem no
     // turno: a rota é chamada na hora, mesmo no meio do turno e com Alt+Enter.
     // Sem balão otimista: a conversa lateral abre na coluna; o ramo, noutro terminal.
-    const branchCmd = session ? parseBranchCommand(trimmed) : null
+    const branchCmd = session && trimmed ? parseBranchCommand(trimmed) : null
     if (branchCmd && session) {
       const antes = { text, anexos: [...attachments.current] }
       void runBranchCommand(branchCmd, { localId, projectId: session.projectId, engine: session.engine }).then((ok) => {
@@ -326,20 +351,107 @@ export function ChatInput({
       attachments.current.clear()
       return
     }
-    // Cache frio: segura o envio (texto e anexos ficam) e pergunta na faixa.
-    // Comando de barra (`/compact`, `/clear`…) nunca é segurado. Olha o texto
-    // digitado: no enviado, um anexo no começo também começa com "/".
-    if (!text.trim().startsWith('/') && frioAgora() !== null) { setColdAsk({ viaQueue }); return }
-    if (viaQueue || enterQueues) { enqueue(trimmed, viaQueue ? 'alt-enter' : 'enter-busy'); return }
-    ws?.send({ type: 'send_message', localId, text: trimmed })
+    dispatchText(trimmed, { viaQueue, fromField: true })
+  }
+
+  /**
+   * O despacho comum ao campo e às ações do menu do trecho: cache frio → fila
+   * → mensagem no turno. `out` já vem pronto (sem espaço nas pontas, anexos
+   * trocados pelos caminhos). `fromField: false` é uma ação do menu: o campo
+   * (texto, anexos, histórico, etiquetas) não é tocado em caminho nenhum.
+   *
+   * Do campo, as etiquetas de "Conversar sobre" entram como citações antes do
+   * texto e saem só quando a mensagem sai de fato (no turno ou na fila): o
+   * aviso de cache frio segura o envio com elas no lugar. Comando de barra
+   * (`/compact`, `/goal`…) não as leva — citação na frente deixaria de ser
+   * comando — e elas ficam para a próxima mensagem. Um caminho no começo
+   * (`/home/x/a.ts por quê?`) não é comando (`isSlashCommand`).
+   *
+   * Qualquer envio por aqui desarma a ação que esperava a compactação: o turno
+   * que começar é deste envio, não do `/compact`.
+   */
+  const dispatchText = (out: string, { viaQueue, fromField }: { viaQueue: boolean; fromField: boolean }) => {
+    desarmarAposCompactar()
+    // Cache frio: segura o envio (texto, anexos e etiquetas ficam) e pergunta na
+    // faixa. Comando de barra (`/compact`, `/clear`…) nunca é segurado. Do campo,
+    // olha o texto digitado: no enviado, um anexo no começo também começa com "/".
+    const digitado = fromField ? text : out
+    const barra = isSlashCommand(digitado)
+    if (!barra && frioAgora() !== null) {
+      setColdAsk(fromField ? { viaQueue } : { viaQueue, held: out })
+      return
+    }
+    const refs = fromField && !barra ? refChips : SEM_ETIQUETAS
+    const msg = refs.length ? expandRefs(refs, out) : out
+    if (viaQueue || enterQueues) { enqueue(msg, viaQueue ? 'alt-enter' : 'enter-busy', fromField, refs); return }
+    ws?.send({ type: 'send_message', localId, text: msg })
     // O `/goal` é do Claudinei: o servidor o intercepta antes do agente, e nada
     // vai à conversa. Um balão otimista aqui seria falso (e sumiria no reload).
-    if (!GOAL_COMMAND.test(trimmed)) addLocalUserText(localId, trimmed)
+    if (!GOAL_COMMAND.test(msg)) addLocalUserText(localId, msg)
+    if (!fromField) return
     setText('')
     histIdxRef.current = null
     setUploadError(null); setStashError(null)
     attachments.current.clear()
+    if (refs.length) useRefChips.getState().clear(localId)
   }
+
+  /**
+   * Pedidos do menu do trecho selecionado (ver `FieldRequest` no store). Citar
+   * acrescenta a citação ao fim do campo, com o cursor depois dela; enviar
+   * despacha o texto da ação sem tocar no campo — `queue` pela fila, `enter`
+   * como o Enter (no turno, ou na fila se o motor não aceita mensagem no meio
+   * dele). O pedido é consumido aqui, lido do store na hora: nem o re-render,
+   * nem a remontagem, nem o efeito dobrado do StrictMode o repetem.
+   */
+  const fieldReqId = useStore((s) => s.fieldRequests[localId]?.id)
+  useEffect(() => {
+    const req = useStore.getState().fieldRequests[localId]
+    if (!req) return
+    useStore.getState().consumeFieldRequest(localId, req.id)
+    if (req.kind === 'quote') {
+      setText((atual) => acrescentar(atual, `${toQuote(req.text)}\n\n`))
+      histIdxRef.current = null
+      setStashError(null)
+      focarNoFim()
+      return
+    }
+    const out = req.text.trim()
+    if (!out || disabled) return
+    dispatchText(out, { viaQueue: req.mode === 'queue', fromField: false })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `dispatchText` é recriado a cada render; o que importa é o pedido novo
+  }, [fieldReqId, localId])
+
+  /**
+   * "Compactar antes" com uma ação do menu segurada: ela vai para a fila assim
+   * que a compactação começar (sessão em `working`), e sai logo depois dela.
+   * Antes disso a fila a entregaria na hora, com a sessão ainda livre — na
+   * frente do `/compact`. Se a compactação não começar em `APOS_COMPACTAR_MS`,
+   * se o operador mandar outra coisa ou se o terminal mudar, a ação é
+   * esquecida: o turno que viesse depois não seria o do `/compact`.
+   */
+  const aposCompactar = useRef<{ text: string; viaQueue: boolean } | null>(null)
+  const aposCompactarTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const desarmarAposCompactar = () => {
+    aposCompactar.current = null
+    clearTimeout(aposCompactarTimer.current)
+    aposCompactarTimer.current = undefined
+  }
+  const armarAposCompactar = (pendente: { text: string; viaQueue: boolean }) => {
+    desarmarAposCompactar()
+    aposCompactar.current = pendente
+    aposCompactarTimer.current = setTimeout(desarmarAposCompactar, APOS_COMPACTAR_MS)
+  }
+  // Trocar de terminal (ou desmontar) desarma.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `desarmarAposCompactar` só mexe em refs; o que importa é a troca de terminal
+  useEffect(() => desarmarAposCompactar, [localId])
+  useEffect(() => {
+    const pendente = aposCompactar.current
+    if (!pendente || session?.status !== 'working') return
+    desarmarAposCompactar()
+    enqueue(pendente.text, pendente.viaQueue ? 'alt-enter' : 'enter-busy', false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `enqueue` é recriado a cada render; o que importa é a sessão começar o turno
+  }, [session?.status])
 
   /**
    * Enviar — pelo Enter, pela combinação de enviar (de qualquer ponto da tela)
@@ -615,17 +727,26 @@ export function ChatInput({
           session={session}
           idleMs={coldIdle}
           onSendAnyway={() => {
-            const { viaQueue } = coldAsk
+            const { viaQueue, held } = coldAsk
             setColdAsk(null)
             areaRef.current?.focus()
-            // Só conta como resposta se algo vai sair: campo vazio ou anexo subindo, nada.
-            if (!text.trim() || uploading > 0) return
+            if (held !== undefined) {
+              useStore.getState().markActive(localId)
+              dispatchText(held, { viaQueue, fromField: false })
+              return
+            }
+            // Só conta como resposta se algo vai sair: campo vazio (sem etiquetas) ou anexo subindo, nada.
+            if ((!text.trim() && !refChips.length) || uploading > 0) return
             useStore.getState().markActive(localId)
             submit(viaQueue)
+          }}
+          onCompacted={() => {
+            if (coldAsk.held !== undefined) armarAposCompactar({ text: coldAsk.held, viaQueue: coldAsk.viaQueue })
           }}
           onClose={() => { setColdAsk(null); areaRef.current?.focus() }}
         />
       )}
+      <RefChips localId={localId} />
       {/* Classe, não `style` inline: no celular esta linha precisa QUEBRAR (campo
           em cima, botões embaixo), e regra inline vence media query — com o
           estilo aqui dentro o mobile não tinha como reorganizar nada. */}

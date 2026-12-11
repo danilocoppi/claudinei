@@ -7,6 +7,8 @@ import type { GoalStatus, Progress, ProgressStatus, SessionStatus } from '../typ
 import { CopyButton } from './CopyButton'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useColumnStore, useEffectiveView } from '../browser/columnStore'
+import { useMarks } from '../marks/useMarks'
+import { WaitingCard, hasWaitingItems } from './WaitingCard'
 
 /**
  * Acompanhamento de tarefas longas: o que o agente do terminal (projeto + motor)
@@ -25,6 +27,8 @@ const isHalted = (status?: SessionStatus) => !status || status === 'stopped' || 
 const hasOpenTask = (p: Progress | null | undefined) => !!p?.tasks.some((t) => t.status === 'in_progress')
 
 type Props = { projectId: number; engine: string; sessionStatus?: SessionStatus }
+
+const NADA: string[] = []
 
 function useProgress(projectId: number, engine: string) {
   return useStore((s) => s.progress[progressKey(projectId, engine)])
@@ -131,12 +135,20 @@ const GoalBlock = memo(function GoalBlock({ projectId, engine }: { projectId: nu
   )
 })
 
-export function ProgressColumn({ projectId, engine, sessionStatus }: Props) {
+/**
+ * `localId`: a sessão do chat ao lado, para o cartão "Esperando você" avisar o
+ * agente e rolar até a mensagem de uma pendência do operador.
+ */
+export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Props & { localId?: string }) {
   const { t } = useTranslation()
   const progress = useProgress(projectId, engine)
   const setProgress = useStore((s) => s.setProgress)
   const path = useProgressSync(projectId, engine)
   const [confirm, setConfirm] = useState(false)
+  const marks = useMarks(projectId, engine)
+  const agentItems = progress?.waiting ?? NADA
+  // As pendências do operador não dependem do acompanhamento: sem ele, o cartão fica sozinho.
+  const waiting = hasWaitingItems(marks, agentItems)
   // O relógio do rodapé ("há X min") anda sozinho, uma vez por minuto.
   const [, tick] = useState(0)
 
@@ -164,8 +176,12 @@ export function ProgressColumn({ projectId, engine, sessionStatus }: Props) {
       </header>
       {/* No topo, fora da rolagem do acompanhamento: o goal fica sempre à vista. */}
       <GoalBlock projectId={projectId} engine={engine} />
-      {!progress ? (
+      {!progress && !waiting ? (
         <p className="progress__empty">{t('progress.empty')}</p>
+      ) : !progress ? (
+        <div className="progress__body">
+          <WaitingCard projectId={projectId} engine={engine} localId={localId} agentItems={agentItems} />
+        </div>
       ) : (
         <div className="progress__body">
           <section className="progress__card">
@@ -203,12 +219,7 @@ export function ProgressColumn({ projectId, engine, sessionStatus }: Props) {
               </ul>
             </section>
           )}
-          {progress.waiting.length > 0 && (
-            <section className="progress__card progress__waiting">
-              <h3>{t('progress.waiting')}</h3>
-              <ul>{progress.waiting.map((w, i) => <li key={i}>{w}</li>)}</ul>
-            </section>
-          )}
+          <WaitingCard projectId={projectId} engine={engine} localId={localId} agentItems={agentItems} />
           <footer className="progress__foot">
             <span className={`progress__updated${old ? ' progress__updated--old' : ''}`}>
               {t('progress.updated', { when: ago(t, progress.updatedAt) })}

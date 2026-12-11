@@ -6,6 +6,7 @@ import { WsContext } from '../wsContext'
 import { useStore } from '../store'
 import { DEFAULT_APPEARANCE } from '../appearance'
 import { chatFollow, chatListRef } from '../chat/listHandle'
+import { gotoMessage } from '../chat/findRun'
 import { foldsToOpen, locateHit, locateLiveHit, matchRanges } from '../chat/find'
 import { paintFindMatches } from '../chat/findHighlight'
 import { groupActions } from '../chat/grouping'
@@ -321,6 +322,25 @@ describe('ir a uma ocorrência', () => {
     expect(document.querySelector('.action-group--open.action-group--hit')).toBeTruthy()
     const marcado = document.querySelector('.chat-hit')
     expect(marcado?.textContent).toContain('pensando no reinício')
+  })
+
+  it('ir a uma mensagem pela posição (pendência do operador) carrega páginas e rola, sem busca', async () => {
+    preparar(conversa(100))
+    const pagina1 = { events: Array.from({ length: 30 }, (_, i) => evFala(90_000 + i * 10)), before: 90_000, atStart: false }
+    const pagina2 = { events: Array.from({ length: 20 }, (_, i) => evFala(100 + i * 10)), before: 100, atStart: true }
+    servidor([], [pagina1, pagina2])
+    const rolagem = espiarRolagem()
+    await montar()
+    await act(async () => { gotoMessage('s1', 150) })
+    await esperar()
+    expect(urls('/history')).toEqual([
+      `/api/sessions/s1/history?before=${TOPO}&limit=200`,
+      '/api/sessions/s1/history?before=90000&limit=200',
+    ])
+    // A sexta fala da página mais antiga (100, 110, …, 150).
+    expect(rolagem).toHaveBeenCalledWith({ index: 5, align: 'center' })
+    expect(find()).toBeNull()
+    expect(urls('/search')).toEqual([])
   })
 
   it('ocorrência em saída de ferramenta abre grupo e cartão', async () => {

@@ -7,6 +7,9 @@ import { loadHistoryTail } from '../chat/loadTail'
 import { EngineTabs } from './EngineTabs'
 import { MessageBlock } from './MessageBlock'
 import { ChatInput } from './ChatInput'
+import { SelectionMenu, chatInputDisabled } from './SelectionMenu'
+import { SelectionBar } from './SelectionBar'
+import { useSelectionMenu } from '../chat/useSelectionMenu'
 import { ConfirmDialog } from './ConfirmDialog'
 import type { ChatItem, SessionInfo, SessionStatus } from '../types'
 import { WsContext } from '../wsContext'
@@ -29,6 +32,8 @@ import { chatFollow, chatListRef, chatUserScroll } from '../chat/listHandle'
 import { loadOlderPage, isLoadingOlder, useLoadingOlder, markOlderWaiting, isOlderWaiting, useOlderWaiting } from '../chat/olderPages'
 import { closeFind } from '../chat/findRun'
 import { useFindHighlight } from '../chat/findHighlight'
+import { anchorMark, useMarks, useMarksSync } from '../marks/useMarks'
+import { useMarksHighlight } from '../marks/paint'
 import { shouldOpenFind } from '../keyboard'
 import { FindBar } from './FindBar'
 import { ActionGroup } from './ActionGroup'
@@ -228,6 +233,9 @@ export function ChatView() {
   const findQ = useStore((s) => (activeLocalId && s.find?.localId === activeLocalId && s.find.hits.length > 0 ? s.find.q : ''))
   const findKey = useStore((s) => (activeLocalId && s.find?.localId === activeLocalId ? s.find.currentKey : null))
   const scrollerRef = useRef<HTMLElement | null>(null)
+  // Clique direito sobre um trecho selecionado: o menu das ações (só a conversa
+  // principal). No toque, a barrinha junto da seleção, com o menu no "Mais".
+  const selMenu = useSelectionMenu(scrollerRef, activeLocalId ?? '')
   const mainRef = useRef<HTMLDivElement>(null)
   const followingRef = useRef(following)
   useEffect(() => { followingRef.current = following }, [following])
@@ -442,6 +450,24 @@ export function ChatView() {
   const paintFind = useFindHighlight(scrollerRef, findQ)
   useEffect(() => { if (findQ) paintFind() }, [findQ, findKey, paintFind])
 
+  // Marcas do operador do terminal da aba, pintadas pelo mesmo caminho: quando
+  // as marcas mudam, a faixa montada da lista muda, uma dobra abre, um caminho
+  // vira link de arquivo (os nós de texto são trocados) ou o histórico relido
+  // confirma as chaves do fim do turno. Nunca a cada evento de streaming.
+  const markProjectId = session?.projectId ?? 0
+  const markEngine = session?.engine ?? ''
+  useMarksSync(markProjectId, markEngine)
+  const marks = useMarks(markProjectId, markEngine)
+  const onAnchor = useCallback((id: number, pos: number) => anchorMark(markProjectId, id, pos), [markProjectId])
+  const paintMarks = useMarksHighlight(scrollerRef, marks, session?.engineSessionId ?? null, onAnchor)
+  useEffect(() => { paintMarks() }, [findKey, loadedEngineSessionId, paintMarks])
+  // Fora do React (sem redesenhar o chat): só duas comparações por mudança do store.
+  useEffect(() => useStore.subscribe((s, prev) => {
+    if (s.fileResolved !== prev.fileResolved
+      || (activeLocalId !== undefined && s.folds[activeLocalId] !== prev.folds[activeLocalId])) paintMarks()
+  }), [activeLocalId, paintMarks])
+  const onRangeChanged = useCallback(() => { paintFind(); paintMarks() }, [paintFind, paintMarks])
+
   useEffect(() => {
     if (session?.status === 'needs_attention' && activeLocalId) {
       ws?.send({ type: 'mark_read', localId: activeLocalId })
@@ -620,6 +646,8 @@ export function ChatView() {
         </button>
       </div>
       {menuAt && <TerminalMenu project={project} localId={session.localId} x={menuAt.x} y={menuAt.y} onDone={() => setMenuAt(null)} />}
+      {selMenu.menu && <SelectionMenu state={selMenu.menu} localId={session.localId} onClose={selMenu.close} />}
+      {selMenu.bar && <SelectionBar state={selMenu.bar} localId={session.localId} onClose={selMenu.closeBar} onMore={selMenu.open} />}
       {findOpen && <FindBar key={`find:${session.localId}`} localId={session.localId} />}
       <div className="chat-scroll-wrap">
       {/* Lista virtual: só os nós perto da tela ficam montados. As sequências
@@ -646,7 +674,7 @@ export function ChatView() {
         increaseViewportBy={{ top: 600, bottom: 600 }}
         scrollerRef={setScroller}
         totalListHeightChanged={onTotalHeight}
-        rangeChanged={paintFind}
+        rangeChanged={onRangeChanged}
         components={LIST_COMPONENTS}
       />
       {/* A tela está solta: o rodapé da conversa continua andando lá embaixo.
@@ -707,7 +735,7 @@ export function ChatView() {
       ) : (
         // key: remonta o input ao trocar de sessão — rascunho e anexos são estado
         // local do ChatInput e vazariam (e seriam enviados) para a sessão errada.
-        <ChatInput key={session.localId} localId={session.localId} disabled={session.status === 'dead' || session.status === 'stopped'} />
+        <ChatInput key={session.localId} localId={session.localId} disabled={chatInputDisabled(session.status)} />
       )}
       {editing?.localId === session.localId && (
         <EditFromHereDialog localId={editing.localId} target={editing.target} initialText={editing.text}

@@ -55,6 +55,7 @@ export function createMarksService(db: Db) {
   const setPosStmt = db.prepare('UPDATE operator_marks SET pos=? WHERE id=? AND pos IS NULL')
   const deleteStmt = db.prepare('DELETE FROM operator_marks WHERE id=?')
   const clearDoneStmt = db.prepare("DELETE FROM operator_marks WHERE project_id=? AND engine=? AND state='done'")
+  const clearDoneOfStmt = db.prepare("DELETE FROM operator_marks WHERE project_id=? AND engine=? AND state='done' AND origin=?")
 
   const get = (id: number): OperatorMark | null => {
     const row = getStmt.get(id) as MarkRow | undefined
@@ -98,6 +99,8 @@ export function createMarksService(db: Db) {
     /** Âncora tardia: grava a posição só uma vez (quando ainda é nula). */
     setPos: (id: number, pos: number): boolean => setPosStmt.run(pos, id).changes > 0,
     remove(id: number): void { deleteStmt.run(id) },
-    clearDone: (projectId: number, engine: string): number => clearDoneStmt.run(projectId, engine).changes,
+    /** Apaga as feitas do terminal; com `origin`, só as dessa origem. Devolve quantas saíram. */
+    clearDone: (projectId: number, engine: string, origin?: MarkOrigin): number =>
+      (origin ? clearDoneOfStmt.run(projectId, engine, origin) : clearDoneStmt.run(projectId, engine)).changes,
   }
 }

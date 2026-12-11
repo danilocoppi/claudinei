@@ -549,6 +549,7 @@ export const es: typeof en = {
     discard: 'Descartar', discardConfirm: 'Descartar seguimiento', discardTitle: '¿Descartar el seguimiento?',
     discardMsg: 'Se borrará el archivo de seguimiento de este terminal. El agente crea otro en la próxima tarea larga.',
     mine: 'tuyo', doneCount: 'Hechos ({{n}})', clearDone: 'Borrar hechos', doneMenu: 'Marcar como hecho',
+    notifyFailed: 'Marcado como hecho, pero el aviso no se envió: {{reason}}',
     goTo: 'Ir al fragmento en la conversación', waitingFailed: 'No se pudo actualizar el pendiente: {{detail}}',
     status: { pending: 'pendiente', in_progress: 'en curso', review: 'en revisión', blocked: 'bloqueada', done: 'terminada' },
   },

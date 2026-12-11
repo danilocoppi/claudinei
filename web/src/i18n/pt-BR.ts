@@ -550,6 +550,7 @@ export const ptBR: typeof en = {
     discard: 'Descartar', discardConfirm: 'Descartar acompanhamento', discardTitle: 'Descartar o acompanhamento?',
     discardMsg: 'O arquivo do acompanhamento deste terminal será apagado. O agente cria outro na próxima tarefa longa.',
     mine: 'seu', doneCount: 'Feitos ({{n}})', clearDone: 'Limpar feitos', doneMenu: 'Marcar como feito',
+    notifyFailed: 'Marcado como feito, mas o aviso não foi enviado: {{reason}}',
     goTo: 'Ir ao trecho na conversa', waitingFailed: 'Não deu para atualizar a pendência: {{detail}}',
     status: { pending: 'pendente', in_progress: 'em andamento', review: 'em revisão', blocked: 'bloqueada', done: 'concluída' },
   },

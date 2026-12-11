@@ -17,6 +17,7 @@ vi.mock('../api', async (importOriginal) => ({
 
 import { ProgressColumn } from '../components/ProgressColumn'
 import { useStore, progressKey } from '../store'
+import { useColumnStore } from '../browser/columnStore'
 import { clearDoneMarks, createMark, deleteMark, patchMark } from '../marks/api'
 import { gotoMessage } from '../chat/findRun'
 import { clearProgress, fetchProgress } from '../api'
@@ -67,7 +68,7 @@ beforeEach(() => {
   vi.mocked(clearDoneMarks).mockResolvedValue(0)
   vi.mocked(clearProgress).mockResolvedValue(undefined)
 })
-afterEach(() => { cleanup() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); useColumnStore.setState({ fullscreen: false }) })
 
 describe('cartão Esperando você: itens do agente', () => {
   it('"Feito" marca o item pelo texto exato e não envia nada', async () => {
@@ -100,6 +101,58 @@ describe('cartão Esperando você: itens do agente', () => {
     expect(avisar.getAttribute('title')).toBe('Este terminal não está recebendo mensagens')
     fireEvent.click(avisar)
     expect(createMark).not.toHaveBeenCalled()
+  })
+
+  it('"Feito e avisar" com o terminal parado enquanto a marca gravava: mostra o motivo e não envia', async () => {
+    let grava!: (m: OperatorMark) => void
+    vi.mocked(createMark).mockReturnValue(new Promise((r) => { grava = r }))
+    await abre(andamento())
+    fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Feito e avisar' }))
+    useStore.setState({ sessions: { c1: sess({ status: 'stopped' }) } })
+    await act(async () => { grava(feitoDoAgente()) })
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Marcado como feito, mas o aviso não foi enviado: Este terminal não está recebendo mensagens')
+  })
+
+  it('a mesma caixinha com a pergunta aberta fecha a pergunta', async () => {
+    await abre(andamento())
+    const caixa = screen.getByRole('checkbox', { name: ITEM })
+    fireEvent.click(caixa)
+    expect(screen.getByRole('menu')).toBeTruthy()
+    fireEvent.pointerDown(caixa)
+    fireEvent.click(caixa)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('Esc fecha a pergunta e devolve o foco à caixinha', async () => {
+    await abre(andamento())
+    const caixa = screen.getByRole('checkbox', { name: ITEM })
+    fireEvent.click(caixa)
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Feito' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'End' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Feito e avisar' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(caixa)
+  })
+
+  it('clique repetido antes de a marca chegar ao store não cria outra', async () => {
+    await abre(andamento())
+    const caixa = screen.getByRole('checkbox', { name: ITEM }) as HTMLInputElement
+    fireEvent.click(caixa)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Feito' }))
+    await waitFor(() => expect(createMark).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    // O servidor respondeu, mas a lista nova (WebSocket) ainda não chegou: a caixinha espera.
+    expect(caixa.disabled).toBe(true)
+    fireEvent.click(caixa)
+    expect(screen.queryByRole('menu')).toBeNull()
+    act(() => useStore.getState().setMarks(1, 'claude', [feitoDoAgente()]))
+    expect(screen.queryByRole('checkbox', { name: ITEM })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Feitos (1)' })).toBeTruthy()
+    expect(createMark).toHaveBeenCalledTimes(1)
   })
 
   it('o agente manda de novo o mesmo item: continua marcado', async () => {
@@ -170,6 +223,39 @@ describe('cartão Esperando você: itens do operador', () => {
   })
 })
 
+describe('cartão Esperando você: ir à mensagem com a coluna na frente do chat', () => {
+  /** Como a coluna estava quando a ida à mensagem começou. */
+  const naIda = () => {
+    const visto: { open?: boolean; fullscreen?: boolean } = {}
+    vi.mocked(gotoMessage).mockImplementation(() => {
+      visto.open = useStore.getState().progressOpen
+      visto.fullscreen = useColumnStore.getState().fullscreen
+    })
+    return visto
+  }
+
+  it('tela estreita: fecha a coluna e depois vai à mensagem', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(max-width: 768px)', media: q }))
+    useStore.setState({ progressOpen: true })
+    const visto = naIda()
+    await abre(null, [marca({ quote: 'ancorada' })])
+    fireEvent.click(screen.getByRole('button', { name: 'ancorada' }))
+    expect(gotoMessage).toHaveBeenCalledWith('c1', 20)
+    expect(visto.open).toBe(false)
+  })
+
+  it('coluna em tela cheia: sai da tela cheia (a coluna fica) e depois vai à mensagem', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q }))
+    useStore.setState({ progressOpen: true })
+    useColumnStore.setState({ fullscreen: true })
+    const visto = naIda()
+    await abre(null, [marca({ quote: 'ancorada' })])
+    fireEvent.click(screen.getByRole('button', { name: 'ancorada' }))
+    expect(gotoMessage).toHaveBeenCalledWith('c1', 20)
+    expect(visto).toEqual({ open: true, fullscreen: false })
+  })
+})
+
 describe('cartão Esperando você: feitos', () => {
   it('abertos primeiro (agente, depois operador); "Feitos (2)" recolhido, expande e limpa', async () => {
     await abre(andamento({ waiting: [ITEM, 'Escolher o nome'] }), [
@@ -188,6 +274,7 @@ describe('cartão Esperando você: feitos', () => {
     expect(screen.getByText('feita minha')).toBeTruthy()
     expect(screen.getByText(ITEM)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Limpar feitos' }))
-    await waitFor(() => expect(clearDoneMarks).toHaveBeenCalledWith(1, 'claude'))
+    // Só as do operador: o feito de um item que o agente ainda lista fica.
+    await waitFor(() => expect(clearDoneMarks).toHaveBeenCalledWith(1, 'claude', 'message'))
   })
 })

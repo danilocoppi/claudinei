@@ -4,7 +4,7 @@ import { createProjectsService } from '../projects.js'
 import { requireProjectAccess } from '../auth/guards.js'
 import {
   createMarksService, MARK_ORIGINS, MARK_STATES,
-  type MarkState, type NewOperatorMark, type OperatorMark,
+  type MarkOrigin, type MarkState, type NewOperatorMark, type OperatorMark,
 } from '../operator-marks.js'
 
 /** O mesmo teto do trecho na interface (QUOTE_LIMIT em web/src/chat/selection.ts). */
@@ -126,8 +126,13 @@ export function registerOperatorMarksRoutes(
     const engine = engineOf(req)
     if (!engine) return reply.code(400).send({ error: 'engine é obrigatório' })
     // Só os feitos se apagam em lote; o `state=done` explícito evita apagar tudo por engano.
-    if ((req.query as { state?: string }).state !== 'done') return reply.code(400).send({ error: 'só state=done' })
-    const removed = marks.clearDone(projectId, engine)
+    const query = req.query as { state?: string; origin?: string }
+    if (query.state !== 'done') return reply.code(400).send({ error: 'só state=done' })
+    // `origin` opcional: o "Limpar feitos" do cartão apaga só as do operador (`message`).
+    if (query.origin !== undefined && !MARK_ORIGINS.includes(query.origin as never)) {
+      return reply.code(400).send({ error: 'origin inválido' })
+    }
+    const removed = marks.clearDone(projectId, engine, query.origin as MarkOrigin | undefined)
     if (removed > 0) send(projectId, engine)
     return { removed }
   })

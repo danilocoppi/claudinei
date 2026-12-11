@@ -1,5 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { createPortal } from 'react-dom'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { progressKey, useStore } from '../store'
 import { copyText } from '../clipboard'
@@ -13,7 +12,7 @@ import type { SelectionMenuState } from '../chat/useSelectionMenu'
 import { keyPos } from '../chat/reconcile'
 import { createMark, deleteMark, patchMark } from '../marks/api'
 import type { MarkState, SessionStatus } from '../types'
-import { ViewportPopover } from './ViewportPopover'
+import { ActionPopup, type PopupItem } from './ActionPopup'
 
 /**
  * O campo da conversa não envia nesta sessão: o `disabled` do `ChatInput` no
@@ -34,12 +33,9 @@ export function actionsCanSend(status: SessionStatus | undefined): boolean {
 }
 
 /** Uma ação sobre o trecho, como o menu e a barrinha de toque a mostram. */
-export interface SelectionAction {
-  key: string
-  label: string
+export interface SelectionAction extends PopupItem {
   /** O motivo de estar desligada (vira o `title`); `null` quando está ativa. */
   off: string | null
-  run: () => void
 }
 
 /**
@@ -193,74 +189,8 @@ export function SelectionMenu({ state, localId, onClose }: {
 }) {
   const { t } = useTranslation()
   const { groups, error } = useSelectionActions(state.selection, localId, onClose)
-  const box = useRef<HTMLDivElement>(null)
-  /** Onde o foco estava ao abrir: fechar sem acionar devolve o foco para lá. */
-  const opener = useRef<HTMLElement | null>(null)
-
-  const dismiss = () => {
-    const back = opener.current
-    onClose()
-    if (back?.isConnected) back.focus({ preventScroll: true })
-  }
-  const dismissRef = useRef(dismiss)
-  dismissRef.current = dismiss
-
-  useEffect(() => {
-    opener.current = document.activeElement as HTMLElement | null
-    box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true })
-    // Esc em captura: fecha só este menu, antes de outro ouvinte ver a tecla.
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault(); e.stopPropagation()
-      dismissRef.current()
-    }
-    // Clique fora fecha, sem engolir o clique (ele segue para onde foi dado).
-    const onPointerDown = (e: PointerEvent) => {
-      if (e.target instanceof Node && box.current?.contains(e.target)) return
-      onClose()
-    }
-    window.addEventListener('keydown', onKey, true)
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => {
-      window.removeEventListener('keydown', onKey, true)
-      document.removeEventListener('pointerdown', onPointerDown, true)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- ouvintes do menu aberto; o `onClose` do hook é estável
-  }, [])
-
-  const act = (item: SelectionAction) => { if (!item.off) item.run() }
-
-  const onItemKey = (e: KeyboardEvent<HTMLDivElement>, item: SelectionAction) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(item); return }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return
-    e.preventDefault()
-    const all = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
-    const at = all.indexOf(e.currentTarget)
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1
-      : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length
-    all[next]?.focus()
-  }
-
-  return createPortal(
-    <ViewportPopover x={state.x} y={state.y} minWidth={200}>
-      <div ref={box} role="menu" aria-label={t('selection.menu.label')} className="sel-menu"
-           onContextMenu={(e) => e.preventDefault()}>
-        {groups.map((group, gi) => (
-          <Fragment key={gi}>
-            {gi > 0 && <div className="sess-pop__sep" role="separator" />}
-            {group.map((item) => (
-              <div key={item.key} role="menuitem" tabIndex={-1}
-                   className={`sess-pop__item${item.off ? ' sess-pop__item--off' : ''}`}
-                   aria-disabled={item.off ? true : undefined} title={item.off ?? undefined}
-                   onClick={() => act(item)} onKeyDown={(e) => onItemKey(e, item)}>
-                {item.label}
-              </div>
-            ))}
-          </Fragment>
-        ))}
-        {error && <div className="sess-pop__error sel-menu__error" role="alert">{error}</div>}
-      </div>
-    </ViewportPopover>,
-    document.body,
+  return (
+    <ActionPopup x={state.x} y={state.y} minWidth={200} label={t('selection.menu.label')}
+                 groups={groups} error={error} onClose={onClose} />
   )
 }

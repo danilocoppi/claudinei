@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from '../store'
 import { useMarks } from '../marks/useMarks'
@@ -7,8 +6,9 @@ import { clearDoneMarks, createMark, deleteMark, patchMark } from '../marks/api'
 import { QUOTE_LIMIT, actionMessage, actionMode } from '../chat/selection'
 import { gotoMessage } from '../chat/findRun'
 import type { OperatorMark } from '../types'
+import { useColumnStore } from '../browser/columnStore'
 import { actionsCanSend } from './SelectionMenu'
-import { ViewportPopover } from './ViewportPopover'
+import { ActionPopup } from './ActionPopup'
 
 /**
  * Cartão "Esperando você" do Acompanhamento: o que o agente pôs em `waiting`
@@ -43,6 +43,24 @@ export function hasWaitingItems(marks: OperatorMark[], agentItems: string[]): bo
   return agentItems.length > 0 || marks.some((m) => m.origin === 'message')
 }
 
+/**
+ * Depois de uma mudança gravada, o cartão espera o store trazer a lista nova
+ * (pelo WebSocket) antes de aceitar outro clique; sem ela neste prazo (conexão
+ * caída), libera mesmo assim.
+ */
+const AWAIT_STORE_MS = 5_000
+
+/** A coluna cobre o chat: tela estreita (`.progress` em tela cheia no celular) ou a coluna em tela cheia. */
+const narrowScreen = () => typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)')?.matches
+
+/** Leva à mensagem; antes, tira a coluna da frente do chat, para a rolagem aparecer. */
+function goToMessage(localId: string, pos: number): void {
+  const column = useColumnStore.getState()
+  if (narrowScreen()) column.closeColumn()
+  else if (column.fullscreen) column.toggleFullscreen()
+  gotoMessage(localId, pos)
+}
+
 export function WaitingCard({ projectId, engine, localId, agentItems }: {
   projectId: number
   engine: string
@@ -55,53 +73,93 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   const status = useStore((s) => (localId ? s.sessions[localId]?.status : undefined))
   const engineSessionId = useStore((s) => (localId ? s.sessions[localId]?.engineSessionId ?? null : null))
   const [showDone, setShowDone] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState(false)
+  const pendingRef = useRef(false)
+  /** A lista de marcas de quando a última mudança saiu: enquanto o store tem esta, a mudança ainda não chegou. */
+  const [awaiting, setAwaiting] = useState<OperatorMark[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  /** O item do agente cuja caixinha pergunta "Feito" ou "Feito e avisar", e onde. */
-  const [ask, setAsk] = useState<{ text: string; x: number; y: number } | null>(null)
+  /** O item do agente cuja caixinha pergunta "Feito" ou "Feito e avisar", a caixinha e onde. */
+  const [ask, setAsk] = useState<{ text: string; opener: HTMLElement; x: number; y: number } | null>(null)
   const { open, done } = useMemo(() => waitingEntries(marks, agentItems), [marks, agentItems])
+  const busy = pending || (awaiting !== null && awaiting === marks)
+
+  useEffect(() => {
+    if (!awaiting || pending) return
+    const id = setTimeout(() => setAwaiting(null), AWAIT_STORE_MS)
+    return () => clearTimeout(id)
+  }, [awaiting, pending])
 
   if (open.length === 0 && done.length === 0) return null
 
-  /** Uma ida ao servidor por vez; a lista nova chega pelo WebSocket (`operator_marks`). */
-  const run = (call: () => Promise<unknown>, then?: () => void) => {
-    if (busy) return
-    setBusy(true)
+  /**
+   * Uma mudança por vez: o cartão fica ocupado da ida ao servidor até o store
+   * trazer a lista nova (`operator_marks`), para um segundo clique rápido não
+   * criar outra marca. `call` devolve false quando o servidor não mudou nada.
+   */
+  const run = (call: () => Promise<boolean | void>, then?: () => void) => {
+    if (pendingRef.current || busy) return
+    pendingRef.current = true
+    setPending(true)
+    setAwaiting(marks)
     setError(null)
     call()
-      .then(() => { setBusy(false); then?.() })
-      .catch((err: Error) => { setBusy(false); setError(t('progress.waitingFailed', { detail: err.message })) })
+      .then((changed) => {
+        pendingRef.current = false
+        setPending(false)
+        if (changed === false) setAwaiting(null)
+        then?.()
+      })
+      .catch((err: Error) => {
+        pendingRef.current = false
+        setPending(false)
+        setAwaiting(null)
+        setError(t('progress.waitingFailed', { detail: err.message }))
+      })
   }
 
-  const markAgentDone = (text: string, notify: boolean) => {
-    setAsk(null)
-    run(
-      () => createMark(projectId, {
-        engine, engineSessionId: null, pos: null, quote: text, prefix: '', suffix: '', origin: 'agent_waiting', state: 'done',
-      }),
-      notify && localId
-        ? () => useStore.getState().requestField(localId, {
-          kind: 'send', text: actionMessage('doneNotify', text, t), mode: actionMode('doneNotify'),
-        })
-        : undefined,
-    )
-  }
-
-  const notifyOff = (text: string): string | null => {
-    if (!localId || !actionsCanSend(status)) return t('selection.reason.inputOff')
+  /** Por que o "Feito e avisar" não vale para `text` com a sessão em `st`; null quando vale. */
+  const notifyOff = (text: string, st = status): string | null => {
+    if (!localId || !actionsCanSend(st)) return t('selection.reason.inputOff')
     if (text.length > QUOTE_LIMIT) return t('selection.reason.tooLong', { limit: QUOTE_LIMIT.toLocaleString(i18n.language) })
     return null
   }
 
+  /** "Feito e avisar" só avisa se o terminal ainda recebe mensagens quando a marca foi gravada. */
+  const notify = (text: string) => {
+    if (!localId) return
+    const off = notifyOff(text, useStore.getState().sessions[localId]?.status)
+    if (off) {
+      setError(t('progress.notifyFailed', { reason: off }))
+      return
+    }
+    useStore.getState().requestField(localId, {
+      kind: 'send', text: actionMessage('doneNotify', text, t), mode: actionMode('doneNotify'),
+    })
+  }
+
+  const markAgentDone = (text: string, withNotice: boolean) => {
+    setAsk(null)
+    run(
+      () => createMark(projectId, {
+        engine, engineSessionId: null, pos: null, quote: text, prefix: '', suffix: '', origin: 'agent_waiting', state: 'done',
+      }).then(() => undefined),
+      withNotice ? () => notify(text) : undefined,
+    )
+  }
+
   const toggle = (e: Entry, box: HTMLElement) => {
+    if (busy) return
     if (e.kind === 'mine') {
-      run(() => patchMark(projectId, e.mark.id, { state: e.mark.state === 'done' ? 'open' : 'done' }))
+      run(() => patchMark(projectId, e.mark.id, { state: e.mark.state === 'done' ? 'open' : 'done' }).then(() => undefined))
     } else if (e.mark) {
       const id = e.mark.id
       run(() => deleteMark(projectId, id))
+    } else if (ask?.text === e.text) {
+      // A mesma caixinha com a pergunta aberta: fecha.
+      setAsk(null)
     } else {
       const r = box.getBoundingClientRect()
-      setAsk({ text: e.text, x: r.left, y: r.bottom + 4 })
+      setAsk({ text: e.text, opener: box, x: r.left, y: r.bottom + 4 })
     }
   }
 
@@ -116,7 +174,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
                onChange={(ev) => toggle(e, ev.currentTarget)} />
         {pos !== null && localId ? (
           <button type="button" className="waiting__text waiting__link" title={t('progress.goTo')}
-                  onClick={() => gotoMessage(localId, pos)}>{e.text}</button>
+                  onClick={() => goToMessage(localId, pos)}>{e.text}</button>
         ) : <span className="waiting__text">{e.text}</span>}
         {e.kind === 'mine' && <span className="waiting__mine">{t('progress.mine')}</span>}
       </li>
@@ -135,83 +193,24 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
           {showDone && (
             <>
               <ul>{done.map(row)}</ul>
+              {/* Só as do operador: o feito de um item que o agente ainda lista fica. */}
               <button type="button" className="ghost waiting__clear" disabled={busy}
-                      onClick={() => run(() => clearDoneMarks(projectId, engine))}>{t('progress.clearDone')}</button>
+                      onClick={() => run(() => clearDoneMarks(projectId, engine, 'message').then((n) => n > 0))}>
+                {t('progress.clearDone')}
+              </button>
             </>
           )}
         </div>
       )}
       {error && <p className="waiting__error" role="alert">{error}</p>}
       {ask && (
-        <DoneMenu x={ask.x} y={ask.y} notifyOff={notifyOff(ask.text)} onClose={() => setAsk(null)}
-                  onDone={() => markAgentDone(ask.text, false)} onDoneNotify={() => markAgentDone(ask.text, true)} />
+        <ActionPopup x={ask.x} y={ask.y} minWidth={160} label={t('progress.doneMenu')} opener={ask.opener}
+                     onClose={() => setAsk(null)} groups={[[
+                       { key: 'done', label: t('selection.menu.markDone'), run: () => markAgentDone(ask.text, false) },
+                       { key: 'notify', label: t('selection.menu.markDoneNotify'), off: notifyOff(ask.text),
+                         run: () => markAgentDone(ask.text, true) },
+                     ]]} />
       )}
     </section>
-  )
-}
-
-/**
- * A pergunta da caixinha de um item do agente: "Feito" (só marca) ou "Feito e
- * avisar" (marca e manda "Feito: <item>"). Esc e clique fora fecham.
- */
-function DoneMenu({ x, y, notifyOff, onDone, onDoneNotify, onClose }: {
-  x: number
-  y: number
-  /** Por que o "Feito e avisar" está desligado; null quando vale. */
-  notifyOff: string | null
-  onDone(): void
-  onDoneNotify(): void
-  onClose(): void
-}) {
-  const { t } = useTranslation()
-  const box = useRef<HTMLDivElement>(null)
-  const closeRef = useRef(onClose)
-  closeRef.current = onClose
-
-  useEffect(() => {
-    box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true })
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault(); e.stopPropagation()
-      closeRef.current()
-    }
-    const onPointerDown = (e: PointerEvent) => {
-      if (e.target instanceof Node && box.current?.contains(e.target)) return
-      closeRef.current()
-    }
-    window.addEventListener('keydown', onKey, true)
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => {
-      window.removeEventListener('keydown', onKey, true)
-      document.removeEventListener('pointerdown', onPointerDown, true)
-    }
-  }, [])
-
-  const items = [
-    { key: 'done', label: t('selection.menu.markDone'), off: null, run: onDone },
-    { key: 'notify', label: t('selection.menu.markDoneNotify'), off: notifyOff, run: onDoneNotify },
-  ]
-  const onItemKey = (e: KeyboardEvent<HTMLDivElement>, item: (typeof items)[number]) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!item.off) item.run(); return }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-    e.preventDefault()
-    const all = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
-    all[(all.indexOf(e.currentTarget) + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus()
-  }
-
-  return createPortal(
-    <ViewportPopover x={x} y={y} minWidth={160}>
-      <div ref={box} role="menu" aria-label={t('progress.doneMenu')}>
-        {items.map((item) => (
-          <div key={item.key} role="menuitem" tabIndex={-1}
-               className={`sess-pop__item${item.off ? ' sess-pop__item--off' : ''}`}
-               aria-disabled={item.off ? true : undefined} title={item.off ?? undefined}
-               onClick={() => { if (!item.off) item.run() }} onKeyDown={(e) => onItemKey(e, item)}>
-            {item.label}
-          </div>
-        ))}
-      </div>
-    </ViewportPopover>,
-    document.body,
   )
 }

@@ -35,7 +35,9 @@ export const patchMark = (projectId: number, id: number, body: MarkPatch): Promi
 export const deleteMark = (projectId: number, id: number): Promise<void> =>
   req<void>(`${marksUrl(projectId)}/${id}`, { method: 'DELETE' })
 
-/** Apaga as feitas do terminal. Devolve quantas saíram. */
-export const clearDoneMarks = (projectId: number, engine: string): Promise<number> =>
-  req<{ removed: number }>(`${marksUrl(projectId)}?engine=${encodeURIComponent(engine)}&state=done`, { method: 'DELETE' })
-    .then((r) => r.removed)
+/** Apaga as feitas do terminal; com `origin`, só as dessa origem. Devolve quantas saíram. */
+export const clearDoneMarks = (projectId: number, engine: string, origin?: MarkOrigin): Promise<number> =>
+  req<{ removed: number }>(
+    `${marksUrl(projectId)}?engine=${encodeURIComponent(engine)}&state=done${origin ? `&origin=${origin}` : ''}`,
+    { method: 'DELETE' },
+  ).then((r) => r.removed)

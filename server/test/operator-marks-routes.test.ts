@@ -163,6 +163,17 @@ describe('rotas das marcas do operador', () => {
     expect((await req('DELETE', `/api/projects/${p1}/marks?engine=claude&state=open`)).statusCode).toBe(400)
   })
 
+  it('DELETE dos feitos com origin=message deixa os feitos do agente', async () => {
+    const aberta = (await criar({ quote: 'aberta' })).json()
+    await criar({ quote: 'feita minha', state: 'done' })
+    const doAgente = (await criar({ quote: 'item do agente', origin: 'agent_waiting', state: 'done' })).json()
+    const res = await req('DELETE', `/api/projects/${p1}/marks?engine=claude&state=done&origin=message`)
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ removed: 1 })
+    expect(difusoes().at(-1)).toEqual({ type: 'operator_marks', projectId: p1, engine: 'claude', marks: [aberta, doAgente] })
+    expect((await req('DELETE', `/api/projects/${p1}/marks?engine=claude&state=done&origin=outra`)).statusCode).toBe(400)
+  })
+
   it('marca de outro projeto: 404 e nada muda', async () => {
     const m = (await criar({}, p2)).json()
     const outra = `/api/projects/${p1}/marks/${m.id}`

@@ -547,6 +547,7 @@ export const en = {
     discard: 'Discard', discardConfirm: 'Discard progress', discardTitle: 'Discard the progress?',
     discardMsg: "This terminal's progress file will be deleted. The agent creates a new one on the next long task.",
     mine: 'yours', doneCount: 'Done ({{n}})', clearDone: 'Clear done', doneMenu: 'Mark as done',
+    notifyFailed: 'Marked as done, but the notice was not sent: {{reason}}',
     goTo: 'Go to the passage in the conversation', waitingFailed: "Couldn't update the item: {{detail}}",
     status: { pending: 'pending', in_progress: 'in progress', review: 'in review', blocked: 'blocked', done: 'done' },
   },

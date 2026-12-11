@@ -84,6 +84,14 @@ describe('serviço das marcas do operador', () => {
     expect(marks.list(projectId, 'codex')).toEqual([deOutroMotor])
   })
 
+  it('clearDone com origem só apaga os feitos dessa origem', () => {
+    const aberta = nova({ quote: 'aberta' })
+    nova({ quote: 'feita minha', state: 'done' })
+    const doAgente = nova({ quote: 'item do agente', origin: 'agent_waiting', state: 'done', engineSessionId: null, pos: null })
+    expect(marks.clearDone(projectId, 'claude', 'message')).toBe(1)
+    expect(marks.list(projectId, 'claude')).toEqual([aberta, doAgente])
+  })
+
   it('remove apaga a marca', () => {
     const m = nova()
     marks.remove(m.id)

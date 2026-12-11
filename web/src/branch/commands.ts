@@ -1,7 +1,7 @@
 import { fetchProjects } from '../api'
-import { progressKey, useStore } from '../store'
+import { useStore } from '../store'
 import { forkTerminal, openSide } from './api'
-import { setSideInfo, useSideStore } from './sideStore'
+import { setOpenedSide, useSideStore } from './sideStore'
 
 /**
  * `/side` e `/btw`: a conversa lateral. `/fork`: o terminal irmão com a cópia.
@@ -32,10 +32,7 @@ export async function runBranchCommand(cmd: BranchCommand, ctx: { localId: strin
   const { localId, projectId, engine } = ctx
   try {
     if (cmd.kind === 'side') {
-      const info = await openSide(projectId, engine, cmd.text.trim() ? cmd.text : undefined)
-      // O `side_state` sai antes da resposta e costuma chegar primeiro, já mais
-      // novo que ela. A resposta só entra quando o WebSocket não trouxe esta lateral.
-      if (useSideStore.getState().sides[progressKey(projectId, engine)]?.info.id !== info.id) setSideInfo(info)
+      setOpenedSide(await openSide(projectId, engine, cmd.text.trim() ? cmd.text : undefined))
       return true
     }
     const { project, session } = await forkTerminal(projectId, engine, cmd.name.trim() || undefined)

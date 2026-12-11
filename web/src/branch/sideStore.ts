@@ -40,6 +40,15 @@ export function setSideInfo(info: SideInfo): void {
   })
 }
 
+/**
+ * A lateral que a rota de abrir devolveu. O `side_state` sai antes da resposta e
+ * costuma chegar primeiro, já mais novo que ela: a resposta só entra quando o
+ * WebSocket não trouxe esta lateral.
+ */
+export function setOpenedSide(info: SideInfo): void {
+  if (useSideStore.getState().sides[progressKey(info.projectId, info.engine)]?.info.id !== info.id) setSideInfo(info)
+}
+
 function withoutKey<T>(rec: Record<string, T>, key: string): Record<string, T> {
   const { [key]: _gone, ...rest } = rec
   return rest

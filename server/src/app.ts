@@ -19,6 +19,7 @@ import { registerEngineRoutes } from './routes/engines.js'
 import { registerHermesRoutes } from './routes/hermes.js'
 import { registerProgressRoutes } from './routes/progress.js'
 import { createProgressStore } from './progress.js'
+import { registerOperatorMarksRoutes } from './routes/operator-marks.js'
 import { registerOrchestratorRoutes, type OrchestratorHooks } from './routes/orchestrator.js'
 import { registerFsRoutes } from './routes/fs.js'
 import { registerGroupRoutes } from './routes/groups.js'
@@ -288,6 +289,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     copyNotices,
   })
   registerProgressRoutes(app, { db: deps.db, store: createProgressStore({ dir: deps.config.progressDir }), broadcast: deps.wsHub?.broadcast })
+  registerOperatorMarksRoutes(app, { db: deps.db, broadcast: deps.wsHub?.broadcast })
   const orchestrator = registerOrchestratorRoutes(app, {
     db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast,
     canTake: (projectId, engine) => !holds(projectId, engine),

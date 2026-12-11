@@ -1,0 +1,134 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import type { Db } from '../db.js'
+import { createProjectsService } from '../projects.js'
+import { requireProjectAccess } from '../auth/guards.js'
+import {
+  createMarksService, MARK_ORIGINS, MARK_STATES,
+  type MarkState, type NewOperatorMark, type OperatorMark,
+} from '../operator-marks.js'
+
+/** O mesmo teto do trecho na interface (QUOTE_LIMIT em web/src/chat/selection.ts). */
+export const MARK_QUOTE_MAX = 4000
+/** Contexto antes/depois do trecho, para achá-lo de novo na mensagem. */
+export const MARK_CONTEXT_MAX = 32
+
+type Checked<T> = { ok: true; value: T } | { ok: false; error: string }
+
+const isState = (v: unknown): v is MarkState => MARK_STATES.includes(v as MarkState)
+const isPos = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+
+/** Corpo do POST: o que não for opcional e válido vira 400 com o campo. */
+function checkNewMark(projectId: number, body: Record<string, unknown>): Checked<NewOperatorMark> {
+  const { engine, engineSessionId = null, pos = null, quote, prefix = '', suffix = '', origin, state } = body
+  if (typeof engine !== 'string' || engine === '') return { ok: false, error: 'engine é obrigatório' }
+  if (engineSessionId !== null && typeof engineSessionId !== 'string') return { ok: false, error: 'engineSessionId inválido' }
+  if (pos !== null && !isPos(pos)) return { ok: false, error: 'pos precisa ser inteiro ≥ 0' }
+  if (typeof quote !== 'string' || quote.length < 1 || quote.length > MARK_QUOTE_MAX) {
+    return { ok: false, error: `quote precisa ter de 1 a ${MARK_QUOTE_MAX} caracteres` }
+  }
+  if (typeof prefix !== 'string' || prefix.length > MARK_CONTEXT_MAX) return { ok: false, error: `prefix com até ${MARK_CONTEXT_MAX} caracteres` }
+  if (typeof suffix !== 'string' || suffix.length > MARK_CONTEXT_MAX) return { ok: false, error: `suffix com até ${MARK_CONTEXT_MAX} caracteres` }
+  if (!MARK_ORIGINS.includes(origin as never)) return { ok: false, error: 'origin inválido' }
+  if (!isState(state)) return { ok: false, error: 'state inválido' }
+  return {
+    ok: true,
+    value: { projectId, engine, engineSessionId, pos, quote, prefix, suffix, origin: origin as NewOperatorMark['origin'], state },
+  }
+}
+
+/**
+ * Marcas do operador (ver src/operator-marks.ts). Toda mudança vai às telas como
+ * `{ type: 'operator_marks', projectId, engine, marks }`, com a lista inteira do
+ * terminal — o WebSocket só entrega a quem tem acesso ao projeto.
+ */
+export function registerOperatorMarksRoutes(
+  app: FastifyInstance,
+  deps: { db: Db; broadcast?: (msg: object) => void },
+) {
+  const projects = createProjectsService(deps.db)
+  const marks = createMarksService(deps.db)
+  const send = (projectId: number, engine: string) =>
+    deps.broadcast?.({ type: 'operator_marks', projectId, engine, marks: marks.list(projectId, engine) })
+
+  /** Projeto existente e acessível; senão já respondeu 404/403 e devolve null. */
+  const projectOf = (req: FastifyRequest, reply: FastifyReply): number | null => {
+    const project = projects.get(Number((req.params as { id: string }).id))
+    if (!project) { reply.code(404).send({ error: 'projeto não existe' }); return null }
+    return requireProjectAccess(req, reply, project.id) ? project.id : null
+  }
+  /** A marca do `:markId`, se for deste projeto; senão já respondeu 404. */
+  const markOf = (req: FastifyRequest, reply: FastifyReply, projectId: number): OperatorMark | null => {
+    const mark = marks.get(Number((req.params as { markId: string }).markId))
+    if (mark && mark.projectId === projectId) return mark
+    reply.code(404).send({ error: 'marca não existe neste projeto' })
+    return null
+  }
+  const engineOf = (req: FastifyRequest) => String((req.query as { engine?: string }).engine ?? '')
+
+  app.get('/api/projects/:id/marks', async (req, reply) => {
+    const projectId = projectOf(req, reply)
+    if (projectId === null) return
+    const engine = engineOf(req)
+    if (!engine) return reply.code(400).send({ error: 'engine é obrigatório' })
+    return { marks: marks.list(projectId, engine) }
+  })
+
+  app.post('/api/projects/:id/marks', async (req, reply) => {
+    const projectId = projectOf(req, reply)
+    if (projectId === null) return
+    const checked = checkNewMark(projectId, (req.body ?? {}) as Record<string, unknown>)
+    if (!checked.ok) return reply.code(400).send({ error: checked.error })
+    const mark = marks.create(checked.value)
+    send(projectId, mark.engine)
+    return mark
+  })
+
+  app.patch('/api/projects/:id/marks/:markId', async (req, reply) => {
+    const projectId = projectOf(req, reply)
+    if (projectId === null) return
+    const mark = markOf(req, reply, projectId)
+    if (!mark) return
+    const body = (req.body ?? {}) as { state?: unknown; reopen?: unknown; pos?: unknown }
+    if (body.state !== undefined) {
+      if (!isState(body.state)) return reply.code(400).send({ error: 'state inválido' })
+      const updated = marks.setState(mark.id, body.state)
+      send(projectId, mark.engine)
+      return { mark: updated }
+    }
+    if (body.reopen !== undefined) {
+      if (body.reopen !== true) return reply.code(400).send({ error: 'reopen precisa ser true' })
+      const reopened = marks.reopen(mark.id)
+      send(projectId, mark.engine)
+      return { mark: reopened }
+    }
+    if (body.pos !== undefined) {
+      if (!isPos(body.pos)) return reply.code(400).send({ error: 'pos precisa ser inteiro ≥ 0' })
+      // A âncora só grava uma vez: a segunda devolve a marca como está, sem difundir.
+      if (marks.setPos(mark.id, body.pos)) send(projectId, mark.engine)
+      return { mark: marks.get(mark.id) }
+    }
+    return reply.code(400).send({ error: 'informe state, reopen ou pos' })
+  })
+
+  app.delete('/api/projects/:id/marks/:markId', async (req, reply) => {
+    const projectId = projectOf(req, reply)
+    if (projectId === null) return
+    const mark = markOf(req, reply, projectId)
+    if (!mark) return
+    marks.remove(mark.id)
+    send(projectId, mark.engine)
+    return reply.code(204).send()
+  })
+
+  app.delete('/api/projects/:id/marks', async (req, reply) => {
+    const projectId = projectOf(req, reply)
+    if (projectId === null) return
+    const engine = engineOf(req)
+    if (!engine) return reply.code(400).send({ error: 'engine é obrigatório' })
+    // Só os feitos se apagam em lote; o `state=done` explícito evita apagar tudo por engano.
+    if ((req.query as { state?: string }).state !== 'done') return reply.code(400).send({ error: 'só state=done' })
+    const removed = marks.clearDone(projectId, engine)
+    if (removed > 0) send(projectId, engine)
+    return { removed }
+  })
+}

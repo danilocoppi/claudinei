@@ -92,6 +92,25 @@ describe('serviço das marcas do operador', () => {
     expect(marks.list(projectId, 'claude')).toEqual([aberta, doAgente])
   })
 
+  it('forgetAgentWaiting apaga só os feitos do agente fora da lista; as do operador ficam', () => {
+    const minha = nova({ quote: 'item que fica', state: 'done' })
+    const segue = nova({ quote: 'item que fica', origin: 'agent_waiting', state: 'done', engineSessionId: null, pos: null })
+    nova({ quote: 'item que saiu', origin: 'agent_waiting', state: 'done', engineSessionId: null, pos: null })
+    const deOutroMotor = nova({ quote: 'item que saiu', origin: 'agent_waiting', state: 'done', engine: 'codex', engineSessionId: null, pos: null })
+    expect(marks.forgetAgentWaiting(projectId, 'claude', ['item que fica', 'outro'])).toBe(1)
+    expect(marks.list(projectId, 'claude')).toEqual([minha, segue])
+    expect(marks.list(projectId, 'codex')).toEqual([deOutroMotor])
+  })
+
+  it('forgetAgentWaiting sem lista apaga todos os feitos do agente do terminal', () => {
+    const minha = nova({ quote: 'pendência minha' })
+    nova({ quote: 'a', origin: 'agent_waiting', state: 'done', engineSessionId: null, pos: null })
+    nova({ quote: 'b', origin: 'agent_waiting', state: 'done', engineSessionId: null, pos: null })
+    expect(marks.forgetAgentWaiting(projectId, 'claude')).toBe(2)
+    expect(marks.list(projectId, 'claude')).toEqual([minha])
+    expect(marks.forgetAgentWaiting(projectId, 'claude')).toBe(0)
+  })
+
   it('remove apaga a marca', () => {
     const m = nova()
     marks.remove(m.id)

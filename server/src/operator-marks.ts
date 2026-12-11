@@ -56,6 +56,9 @@ export function createMarksService(db: Db) {
   const deleteStmt = db.prepare('DELETE FROM operator_marks WHERE id=?')
   const clearDoneStmt = db.prepare("DELETE FROM operator_marks WHERE project_id=? AND engine=? AND state='done'")
   const clearDoneOfStmt = db.prepare("DELETE FROM operator_marks WHERE project_id=? AND engine=? AND state='done' AND origin=?")
+  // O feito de um item do agente vale enquanto o item está na lista dele: fora dela, é esquecido.
+  const forgetWaitingStmt = db.prepare(`DELETE FROM operator_marks WHERE project_id=? AND engine=? AND origin='agent_waiting'
+    AND quote NOT IN (SELECT value FROM json_each(?))`)
 
   const get = (id: number): OperatorMark | null => {
     const row = getStmt.get(id) as MarkRow | undefined
@@ -102,5 +105,13 @@ export function createMarksService(db: Db) {
     /** Apaga as feitas do terminal; com `origin`, só as dessa origem. Devolve quantas saíram. */
     clearDone: (projectId: number, engine: string, origin?: MarkOrigin): number =>
       (origin ? clearDoneOfStmt.run(projectId, engine, origin) : clearDoneStmt.run(projectId, engine)).changes,
+    /**
+     * Esquece as marcas dos itens do agente (`agent_waiting`) do terminal cujo
+     * texto não está em `keep` (sem `keep`, todas): o item que saiu do
+     * "Esperando você" e volta depois aparece aberto. As do operador
+     * (`message`) nunca são tocadas. Devolve quantas saíram.
+     */
+    forgetAgentWaiting: (projectId: number, engine: string, keep: readonly string[] = []): number =>
+      forgetWaitingStmt.run(projectId, engine, JSON.stringify(keep)).changes,
   }
 }

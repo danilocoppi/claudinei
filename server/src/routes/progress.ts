@@ -3,6 +3,7 @@ import type { Db } from '../db.js'
 import { createProjectsService } from '../projects.js'
 import { requireProjectAccess } from '../auth/guards.js'
 import { validateProgress, type ProgressStore } from '../progress.js'
+import type { MarksService } from '../operator-marks.js'
 import { UserError, errorBody } from '../user-error.js'
 
 /**
@@ -10,14 +11,23 @@ import { UserError, errorBody } from '../user-error.js'
  * POST; a coluna da interface lê e descarta pelas rotas do projeto. Toda mudança
  * vai às telas como `{ type: 'progress', projectId, engine, progress }` — o
  * WebSocket só entrega a quem tem acesso ao projeto.
+ *
+ * O feito que o operador deu a um item do agente (marca `agent_waiting`) dura
+ * enquanto o item estiver em `waiting`: publicar sem ele, ou descartar o
+ * acompanhamento, o esquece, e a lista nova de marcas vai às telas.
  */
 export function registerProgressRoutes(
   app: FastifyInstance,
-  deps: { db: Db; store: ProgressStore; broadcast?: (msg: object) => void },
+  deps: { db: Db; store: ProgressStore; marks: MarksService; broadcast?: (msg: object) => void },
 ) {
   const projects = createProjectsService(deps.db)
   const send = (projectId: number, engine: string, progress: unknown) =>
     deps.broadcast?.({ type: 'progress', projectId, engine, progress })
+  /** Esquece os feitos dos itens que não estão em `keep`; se algum saiu, difunde as marcas do terminal. */
+  const forgetWaiting = (projectId: number, engine: string, keep?: readonly string[]) => {
+    if (deps.marks.forgetAgentWaiting(projectId, engine, keep) === 0) return
+    deps.broadcast?.({ type: 'operator_marks', projectId, engine, marks: deps.marks.list(projectId, engine) })
+  }
   /** Erro de motor/projeto inválido do store vira 400; o resto sobe. */
   const badRequest = (err: unknown) => {
     if (err instanceof UserError) return errorBody(err)
@@ -35,6 +45,7 @@ export function registerProgressRoutes(
     try {
       const progress = deps.store.set(project.id, engine, checked.value)
       send(project.id, engine, progress)
+      forgetWaiting(project.id, engine, progress.waiting)
       return progress
     } catch (err) {
       return reply.code(400).send(badRequest(err))
@@ -67,6 +78,7 @@ export function registerProgressRoutes(
       return reply.code(400).send(badRequest(err))
     }
     send(project.id, engine, null)
+    forgetWaiting(project.id, engine)
     return reply.code(204).send()
   })
 }

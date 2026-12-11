@@ -721,6 +721,7 @@ export const en = {
   },
   fileViewer: {
     close: 'Close', download: 'Download', noPreview: 'No preview available.',
+    unsupportedMedia: 'The browser cannot play this format.',
     tooLarge: 'File too large to preview — download it instead.',
     notFound: 'File not found.',
     referenceInMessage: 'Reference in message',

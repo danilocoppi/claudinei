@@ -86,7 +86,8 @@ export function FileViewerModal() {
 
 /** Corpo do preview por tipo — compartilhado entre o modal e o painel inline
  * (InlineFileView). `compact`: dentro do painel dockado, o PDF não pode exigir
- * 70vh de altura mínima (o painel tem ~40vh). */
+ * 70vh de altura mínima (o painel tem ~40vh). O vídeo se ajusta pelo CSS
+ * (.file-media--video): teto do espaço útil no popup, altura do painel inline. */
 export function FileBody({ kind, url, name, compact, path, projectId }: {
   kind: FileKind; url: string; name: string; compact?: boolean; path?: string; projectId?: number
 }) {
@@ -106,15 +107,38 @@ export function FileBody({ kind, url, name, compact, path, projectId }: {
     const dimensao = compact ? { flex: 1, minHeight: 0 } : { height: '100%', minHeight: '70vh' }
     return <iframe src={url} title="pdf" style={{ width: '100%', border: 0, borderRadius: 8, ...dimensao }} />
   }
-  if (kind === 'binary') {
-    return (
-      <div style={{ textAlign: 'center', color: 'var(--text-dim)', padding: '24px 0' }}>
-        <p>{t('fileViewer.noPreview')}</p>
-        <a href={url} download style={{ color: 'var(--accent)' }}>{t('fileViewer.download')}</a>
-      </div>
-    )
+  if (kind === 'video' || kind === 'audio') {
+    return <MediaBody key={url} kind={kind} url={url} />
   }
+  if (kind === 'binary') return <DownloadOnly url={url} message={t('fileViewer.noPreview')} />
   return <TextDocument key={`${projectId}:${path}`} kind={kind} url={url} name={name} path={path ?? name} projectId={projectId} />
+}
+
+/** Sem prévia: o aviso e o link de download. */
+function DownloadOnly({ url, message }: { url: string; message: string }) {
+  const { t } = useTranslation()
+  return (
+    <div style={{ textAlign: 'center', color: 'var(--text-dim)', padding: '24px 0' }}>
+      <p>{message}</p>
+      <a href={url} download style={{ color: 'var(--accent)' }}>{t('fileViewer.download')}</a>
+    </div>
+  )
+}
+
+/**
+ * Vídeo e áudio no player nativo do navegador. `preload="metadata"` busca só o
+ * cabeçalho (duração, dimensões) — o resto vem por Range quando der play — e
+ * nada toca sozinho. A extensão diz pouco sobre o codec (um .mov pode trazer um
+ * que o navegador não decodifica): se o player falhar, sobra o download.
+ */
+function MediaBody({ kind, url }: { kind: 'video' | 'audio'; url: string }) {
+  const { t } = useTranslation()
+  const [falhou, setFalhou] = useState(false)
+  if (falhou) return <DownloadOnly url={url} message={t('fileViewer.unsupportedMedia')} />
+  const onError = () => setFalhou(true)
+  return kind === 'video'
+    ? <video className="file-media file-media--video" src={url} controls preload="metadata" onError={onError} />
+    : <audio className="file-media file-media--audio" src={url} controls preload="metadata" onError={onError} />
 }
 
 type PreviewState =

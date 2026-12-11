@@ -724,6 +724,7 @@ export const ptBR: typeof en = {
   },
   fileViewer: {
     close: 'Fechar', download: 'Baixar', noPreview: 'Sem prévia disponível.',
+    unsupportedMedia: 'O navegador não toca este formato.',
     tooLarge: 'Arquivo grande demais para prévia — baixe para ver o conteúdo.',
     notFound: 'Arquivo não encontrado.',
     referenceInMessage: 'Referenciar na mensagem',

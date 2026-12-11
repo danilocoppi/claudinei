@@ -22,6 +22,38 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon', '.pdf': 'application/pdf',
 }
 
+// Vídeo e áudio do visualizador. Fica fora do MIME acima de propósito: aquele
+// mapa entra no da prévia HTML, e esta lista não deve alargar o que ela serve.
+const MEDIA_MIME: Record<string, string> = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+  '.flac': 'audio/flac', '.opus': 'audio/ogg',
+}
+
+/**
+ * Lê o cabeçalho Range de uma requisição de mídia.
+ *
+ * Só uma faixa em bytes: é o que `<video>` e `<audio>` pedem para buscar um
+ * ponto do arquivo. Várias faixas, outra unidade ou sintaxe inválida devolvem
+ * null, e a rota responde 200 com o arquivo inteiro, como a RFC 9110 permite.
+ * 'unsatisfiable' é a faixa bem escrita que não cabe no arquivo (416).
+ */
+function parseRange(header: string | undefined, size: number): { start: number; end: number } | 'unsatisfiable' | null {
+  const m = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null
+  if (!m || (m[1] === '' && m[2] === '')) return null
+  if (m[1] === '') {
+    // bytes=-N: os últimos N bytes.
+    const n = Number(m[2])
+    if (n === 0 || size === 0) return 'unsatisfiable'
+    return { start: Math.max(0, size - n), end: size - 1 }
+  }
+  const start = Number(m[1])
+  const end = m[2] === '' ? Infinity : Number(m[2])
+  if (end < start) return null
+  if (start >= size) return 'unsatisfiable'
+  return { start, end: Math.min(end, size - 1) }
+}
+
 // Tipos que uma página puxa por conta própria. Fora desta lista vai
 // `application/octet-stream`: adivinhar tipo é justamente o que o `nosniff` veio
 // impedir, e um tipo errado aqui só faria o navegador executar o que não devia.
@@ -224,6 +256,30 @@ export function registerFileRoutes(
       }
       return reply.send(createReadStream(real))
     }
+    // Vídeo e áudio: o player do navegador pede faixas (Range) para começar a
+    // tocar sem baixar tudo e para saltar a um ponto do arquivo. O `sandbox`
+    // vale para quem abrir a URL direto numa aba, como nas imagens.
+    if (r.kind === 'video' || r.kind === 'audio') {
+      const size = r.size ?? 0
+      reply.header('Content-Type', MEDIA_MIME[extname(real).toLowerCase()] ?? 'application/octet-stream')
+      reply.header('Content-Disposition', `inline; filename="${filename}"`)
+      reply.header('Content-Security-Policy', 'sandbox')
+      reply.header('Accept-Ranges', 'bytes')
+      const range = parseRange(req.headers.range, size)
+      if (range === 'unsatisfiable') {
+        reply.header('Content-Range', `bytes */${size}`)
+        return reply.code(416).send()
+      }
+      if (range) {
+        reply.header('Content-Range', `bytes ${range.start}-${range.end}/${size}`)
+        reply.header('Content-Length', String(range.end - range.start + 1))
+        return reply.code(206).send(createReadStream(real, { start: range.start, end: range.end }))
+      }
+      reply.header('Content-Length', String(size))
+      // O agente pode estar gerando o vídeo agora: a leitura para no tamanho
+      // anunciado, senão o arquivo que cresceu mandaria mais que o Content-Length.
+      return reply.send(size > 0 ? createReadStream(real, { end: size - 1 }) : Buffer.alloc(0))
+    }
     if (r.kind === 'binary') {
       reply.header('Content-Type', 'application/octet-stream')
       reply.header('Content-Disposition', `attachment; filename="${filename}"`)
@@ -269,7 +325,7 @@ export function registerFileRoutes(
     const r = resolveInScope(raw, project, isAdminReq(req))
     if (!r.exists || !r.real) return reply.code(404).send({ error: 'not_found' })
     if (!isUnderProjectRoot(r.real, project)) return reply.code(403).send({ error: 'forbidden' })
-    if (r.kind === 'image' || r.kind === 'pdf' || r.kind === 'binary') {
+    if (r.kind === 'image' || r.kind === 'pdf' || r.kind === 'video' || r.kind === 'audio' || r.kind === 'binary') {
       return reply.code(415).send({ error: 'not_editable' })
     }
     if (Buffer.byteLength(content, 'utf8') > TEXT_CAP) return reply.code(413).send({ error: 'too_large' })

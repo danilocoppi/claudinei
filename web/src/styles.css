@@ -1146,6 +1146,19 @@ button.usage-page__row--link:hover { filter: none; background: var(--surface-str
 .inline-file--embed .inline-file__body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .inline-file--embed .html-view { flex: 1; }
 
+/* Player de vídeo e áudio do visualizador (FileBody). No popup o vídeo cabe no
+   espaço útil — a janela menos moldura, cabeçalho e respiro do modal — sem
+   rolar; no painel inline ele ocupa a altura escolhida na alça, sem distorcer. */
+.file-media { display: block; }
+.file-media--video {
+  max-width: 100%; max-height: calc(100vh - 150px);
+  margin: 0 auto; border-radius: var(--radius-sm);
+}
+.file-media--audio { width: 100%; }
+.inline-file--embed .file-media--video {
+  flex: 1; min-height: 0; width: 100%; max-height: none; object-fit: contain;
+}
+
 /* Grupo de ações consecutivas no chat (ver chat/grouping.ts). O visual segue o
    ToolCallCard, com um "empilhado" sutil atrás do cabeçalho quando recolhido. */
 .action-group { position: relative; margin: 6px 0; }

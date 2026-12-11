@@ -1,6 +1,6 @@
 # Ações sobre o trecho selecionado e pendências do operador
 
-Data: 11/12/2026 · Branch: `selecao-acoes`
+Data: 11/12/2026 · Branch: `selecao-acoes` · Aprovado pelo Danilo em 11/12/2026
 
 ## Intenção
 
@@ -121,9 +121,14 @@ os de pt-BR; en e es seguem o idioma da interface.
 Regras comuns das ações que enviam:
 
 - Não tocam no rascunho do campo, nem nas etiquetas de "Conversar sobre".
-- Passam pelo mesmo caminho do Enviar: com o agente trabalhando, entram na fila; com o
-  cache frio, mostram o aviso de cache frio antes; com o terminal bloqueado, o mesmo
-  bloqueio de hoje.
+- Com o agente no meio de um turno (decisão do Danilo, opção "por ação"):
+  - Sim, Não, Escolher e "Feito e avisar" entram no turno em andamento, como o Enter faz
+    hoje no Claude e no Codex (`midTurnInput`); no Kimi e no OpenCode, que não aceitam
+    entrada no meio do turno, vão para a fila, como o Enter já faz.
+  - Explicar melhor, Detalhar, Dar um exemplo e Por quê? vão sempre para a fila do
+    operador, em qualquer motor.
+- Fora isso, passam pelas mesmas conferências do Enviar: aviso de cache frio antes,
+  bloqueios de acesso e de limite de hoje.
 - Trecho acima de 4.000 caracteres: as ações que enviam ficam desligadas com o motivo
   ("trecho grande demais"); Copiar, Citar e responder e Conversar sobre seguem.
   (Decisão minha: citar um bloco enorme costuma ser engano e custa contexto.)

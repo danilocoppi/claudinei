@@ -3816,6 +3816,7 @@ button.waiting__done-toggle {
 button.waiting__done-toggle:hover { filter: none; color: var(--text); }
 .waiting__clear { font-size: 12px; padding: 4px 10px; }
 .waiting__error { margin: 8px 0 0; font-size: 12px; color: var(--err); }
+.waiting__approve-all { margin-top: 8px; font-size: 12px; padding: 4px 10px; }
 .progress__foot { display: flex; flex-direction: column; gap: 6px; padding: 4px 2px 8px; font-size: 12px; color: var(--text-dim); }
 .progress__updated--old { color: var(--warn); }
 .progress__path { display: flex; align-items: center; gap: 6px; min-width: 0; }

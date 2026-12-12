@@ -70,6 +70,13 @@ describe('actionMessage', () => {
     expect(actionMessage('approve', 'a\nb', t)).toBe('> a\n> b\n\nAprovado, pode executar.')
   })
 
+  it('Aprovar de um item tira a pontuação do fim do item, não a de dentro', () => {
+    expect(actionMessage('approveItem', 'Rodar os testes.', t)).toBe('Aprovado: Rodar os testes. Pode executar.')
+    expect(actionMessage('approveItem', 'Publicar? ', t)).toBe('Aprovado: Publicar. Pode executar.')
+    expect(actionMessage('approveItem', 'Fazer isto: a; b!?', t)).toBe('Aprovado: Fazer isto: a; b. Pode executar.')
+    expect(actionMessage('approveItem', 'v2.1 ok...', t)).toBe('Aprovado: v2.1 ok. Pode executar.')
+  })
+
   it('cita todas as linhas de um trecho com várias linhas', () => {
     expect(actionMessage('why', 'a\nb', t)).toBe('> a\n> b\n\nPor quê?')
   })
@@ -101,6 +108,10 @@ describe('actionMessage', () => {
 describe('approveAllMessage', () => {
   it('lista os itens na ordem recebida, um por linha', () => {
     expect(approveAllMessage(['a', 'b'], t)).toBe('Aprovado, pode executar:\n- a\n- b')
+  })
+
+  it('item com várias linhas: as de continuação ficam recuadas sob o marcador', () => {
+    expect(approveAllMessage(['a\nb', 'c'], t)).toBe('Aprovado, pode executar:\n- a\n  b\n- c')
   })
 
   it('não escapa nem reinterpreta os itens', () => {

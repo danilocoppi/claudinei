@@ -154,7 +154,8 @@ export function actionMessage(id: SendActionId, text: string, t: TFunction): str
     case 'doneNotify':
       return t('selection.msg.doneNotify', { text })
     case 'approveItem':
-      return t('selection.msg.approveItem', { text })
+      // A frase já fecha com ponto: tira a pontuação do fim do item ("testes." não vira "testes..").
+      return t('selection.msg.approveItem', { text: text.replace(/[.!?:;\s]+$/, '') })
     default:
       return t(`selection.msg.${id}`, { quote: toQuote(text) })
   }
@@ -162,10 +163,13 @@ export function actionMessage(id: SendActionId, text: string, t: TFunction): str
 
 /**
  * A mensagem do "Aprovar todos" do cartão "Esperando você": um item por linha,
- * na ordem recebida (a do cartão).
+ * na ordem recebida (a do cartão); as linhas seguintes de um item com várias
+ * ficam recuadas sob o marcador dele.
  */
 export function approveAllMessage(items: string[], t: TFunction): string {
-  return t('selection.msg.approveAll', { list: items.map((item) => `- ${item}`).join('\n') })
+  return t('selection.msg.approveAll', {
+    list: items.map((item) => `- ${item.split('\n').join('\n  ')}`).join('\n'),
+  })
 }
 
 /**

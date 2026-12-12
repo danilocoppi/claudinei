@@ -184,6 +184,7 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
         { key: 'yes', label: t('selection.menu.yes'), off: sendOff, run: send('yes') },
         { key: 'no', label: t('selection.menu.no'), off: sendOff, run: send('no') },
       ] : []),
+      { key: 'approve', label: t('selection.menu.approve'), off: sendOff, run: send('approve') },
     ],
     ...(single ? [markGroup()] : []),
   ]

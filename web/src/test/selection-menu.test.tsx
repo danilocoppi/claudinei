@@ -137,7 +137,7 @@ describe('abrir o menu', () => {
     expect(labels()).toEqual([
       'Copiar', 'Citar e responder', 'Conversar sobre',
       'Explicar melhor', 'Explicar à parte', 'Detalhar', 'Detalhar à parte', 'Dar um exemplo', 'Por quê?',
-      'Escolher esta',
+      'Escolher esta', 'Aprovar / Executar',
       'Adicionar às pendências', 'Feito', 'Feito e avisar',
     ])
     expect(menuEl()!.querySelectorAll('.sess-pop__sep')).toHaveLength(3)
@@ -192,15 +192,16 @@ describe('itens e motivos', () => {
     expect(screen.queryByRole('menuitem', { name: 'Escolher esta' })).toBeNull()
   })
 
-  it('Sim e Não só para pergunta', () => {
+  it('Sim e Não só para pergunta; Aprovar / Executar sempre, depois deles', () => {
     render(<Harness items={[assistant('Faço o merge? Ou espero.')]} />)
     selectText('Ou espero.')
     rightClick(textNode('Ou espero'))
     expect(screen.queryByRole('menuitem', { name: 'Sim' })).toBeNull()
+    expect(labels().slice(-5, -3)).toEqual(['Escolher esta', 'Aprovar / Executar'])
     fireEvent.keyDown(document.body, { key: 'Escape' })
     selectText('Faço o merge?')
     rightClick(textNode('Faço'))
-    expect(labels().slice(-6, -3)).toEqual(['Escolher esta', 'Sim', 'Não'])
+    expect(labels().slice(-7, -3)).toEqual(['Escolher esta', 'Sim', 'Não', 'Aprovar / Executar'])
   })
 
   it('trecho de 4.001 caracteres: Explicar desligado com o motivo, Citar ativo', () => {
@@ -211,9 +212,13 @@ describe('itens e motivos', () => {
     expect(item('Explicar melhor').getAttribute('aria-disabled')).toBe('true')
     expect(item('Explicar melhor').getAttribute('title')).toMatch(/grande demais/)
     expect(item('Explicar à parte').getAttribute('aria-disabled')).toBe('true')
+    expect(item('Aprovar / Executar').getAttribute('aria-disabled')).toBe('true')
+    expect(item('Aprovar / Executar').getAttribute('title')).toMatch(/grande demais/)
     expect(item('Citar e responder').getAttribute('aria-disabled')).toBeNull()
     expect(item('Conversar sobre').getAttribute('aria-disabled')).toBeNull()
     fireEvent.click(item('Explicar melhor'))
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    fireEvent.click(item('Aprovar / Executar'))
     expect(useStore.getState().fieldRequests.c1).toBeUndefined()
     expect(menuEl()).not.toBeNull()
   })
@@ -223,10 +228,14 @@ describe('itens e motivos', () => {
     render(<Harness items={[assistant('Faço o merge?')]} />)
     selectText('merge?')
     rightClick(textNode('merge'))
-    for (const name of ['Explicar melhor', 'Explicar à parte', 'Detalhar', 'Por quê?', 'Escolher esta', 'Sim', 'Não']) {
+    for (const name of [
+      'Explicar melhor', 'Explicar à parte', 'Detalhar', 'Por quê?', 'Escolher esta', 'Sim', 'Não', 'Aprovar / Executar',
+    ]) {
       expect(item(name).getAttribute('aria-disabled'), name).toBe('true')
       expect(item(name).getAttribute('title'), name).toBe('Este terminal não está recebendo mensagens')
     }
+    fireEvent.click(item('Aprovar / Executar'))
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
     expect(item('Citar e responder').getAttribute('aria-disabled')).toBeNull()
   })
 
@@ -262,6 +271,15 @@ describe('ações', () => {
     openOn('Faço o merge?', 'Faço o merge?')
     fireEvent.click(item('Sim'))
     expect(useStore.getState().fieldRequests.c1).toMatchObject({ kind: 'send', mode: 'enter', text: '> Faço o merge?\n\nSim.' })
+  })
+
+  it('Aprovar / Executar: pedido de envio como o Enter, com o trecho citado, e o menu fecha', () => {
+    openOn('Vou apagar a branch antiga e refazer o build.', 'apagar a branch antiga')
+    fireEvent.click(item('Aprovar / Executar'))
+    expect(useStore.getState().fieldRequests.c1).toMatchObject({
+      kind: 'send', mode: 'enter', text: '> apagar a branch antiga\n\nAprovado, pode executar.',
+    })
+    expect(menuEl()).toBeNull()
   })
 
   it('Escolher (b): como o Enter, com o rótulo', () => {

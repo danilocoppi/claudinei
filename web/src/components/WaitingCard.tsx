@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useStore } from '../store'
 import { useMarks } from '../marks/useMarks'
 import { clearDoneMarks, createMark, deleteMark, patchMark } from '../marks/api'
-import { QUOTE_LIMIT, actionMessage, actionMode } from '../chat/selection'
+import { QUOTE_LIMIT, actionMessage, actionMode, approveAllMessage } from '../chat/selection'
 import { gotoMessage } from '../chat/findRun'
 import type { OperatorMark } from '../types'
 import { useColumnStore } from '../browser/columnStore'
@@ -18,6 +18,10 @@ import { ActionPopup } from './ActionPopup'
  * O feito de um item do agente é uma marca `agent_waiting` com o texto exato
  * do item: o mesmo texto num `update_progress` novo continua marcado, e a marca
  * de um item que o agente tirou não aparece. Estático (sem GPU).
+ *
+ * "Aprovar" (na pergunta da caixinha) e "Aprovar todos" (com dois ou mais itens
+ * do agente abertos) gravam o feito primeiro e depois mandam a aprovação ao
+ * agente, como o "Feito e avisar".
  */
 
 /** Um item do cartão: do agente (com a marca de feito, se há) ou do operador. */
@@ -37,6 +41,9 @@ export function waitingEntries(marks: OperatorMark[], agentItems: string[]): { o
   ]
   return { open: all.filter((e) => !isDone(e)), done: all.filter(isDone) }
 }
+
+/** O que sai para o agente depois de gravar o feito de um item. */
+type AfterDone = 'none' | 'notify' | 'approve'
 
 /** O cartão tem o que mostrar: itens do agente ou pendências do operador (abertas ou feitas). */
 export function hasWaitingItems(marks: OperatorMark[], agentItems: string[]): boolean {
@@ -78,16 +85,35 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   /** A lista de marcas de quando a última mudança saiu: enquanto o store tem esta, a mudança ainda não chegou. */
   const [awaiting, setAwaiting] = useState<OperatorMark[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  /** O item do agente cuja caixinha pergunta "Feito" ou "Feito e avisar", a caixinha e onde. */
+  /** O item do agente cuja caixinha pergunta "Feito", "Feito e avisar" ou "Aprovar", a caixinha e onde. */
   const [ask, setAsk] = useState<{ text: string; opener: HTMLElement; x: number; y: number } | null>(null)
+  /**
+   * Os itens do último "Aprovar todos": a primeira marca que chega ao store já
+   * solta o `awaiting`, então o cartão também espera até nenhum deles seguir
+   * aberto (ou o mesmo prazo), para um clique novo não aprovar de novo.
+   */
+  const [settling, setSettling] = useState<string[] | null>(null)
   const { open, done } = useMemo(() => waitingEntries(marks, agentItems), [marks, agentItems])
-  const busy = pending || (awaiting !== null && awaiting === marks)
+  const openAgent = open.filter((e) => e.kind === 'agent').map((e) => e.text)
+  const settlingOpen = settling !== null && settling.some((text) => openAgent.includes(text))
+  const busy = pending || (awaiting !== null && awaiting === marks) || settlingOpen
 
   useEffect(() => {
     if (!awaiting || pending) return
     const id = setTimeout(() => setAwaiting(null), AWAIT_STORE_MS)
     return () => clearTimeout(id)
   }, [awaiting, pending])
+
+  useEffect(() => {
+    if (!settling || pending) return
+    // Todas chegaram: solta já, para desmarcar um deles depois não travar o cartão de novo.
+    if (!settlingOpen) {
+      setSettling(null)
+      return
+    }
+    const id = setTimeout(() => setSettling(null), AWAIT_STORE_MS)
+    return () => clearTimeout(id)
+  }, [settling, settlingOpen, pending])
 
   if (open.length === 0 && done.length === 0) return null
 
@@ -117,34 +143,81 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       })
   }
 
-  /** Por que o "Feito e avisar" não vale para `text` com a sessão em `st`; null quando vale. */
+  /** Por que mandar `text` ao agente não vale com a sessão em `st`; null quando vale. */
   const notifyOff = (text: string, st = status): string | null => {
     if (!localId || !actionsCanSend(st)) return t('selection.reason.inputOff')
     if (text.length > QUOTE_LIMIT) return t('selection.reason.tooLong', { limit: QUOTE_LIMIT.toLocaleString(i18n.language) })
     return null
   }
 
-  /** "Feito e avisar" só avisa se o terminal ainda recebe mensagens quando a marca foi gravada. */
-  const notify = (text: string) => {
+  /**
+   * Manda `message` depois de gravar o feito, só se o terminal ainda recebe
+   * mensagens (e `checked` cabe) quando a marca foi gravada; senão, o motivo
+   * em `failedKey`.
+   */
+  const sendAfterDone = (
+    checked: string, message: string, mode: 'enter' | 'queue',
+    failedKey: 'progress.notifyFailed' | 'progress.approveFailed',
+  ) => {
     if (!localId) return
-    const off = notifyOff(text, useStore.getState().sessions[localId]?.status)
+    const off = notifyOff(checked, useStore.getState().sessions[localId]?.status)
     if (off) {
-      setError(t('progress.notifyFailed', { reason: off }))
+      setError(t(failedKey, { reason: off }))
       return
     }
-    useStore.getState().requestField(localId, {
-      kind: 'send', text: actionMessage('doneNotify', text, t), mode: actionMode('doneNotify'),
-    })
+    useStore.getState().requestField(localId, { kind: 'send', text: message, mode })
   }
 
-  const markAgentDone = (text: string, withNotice: boolean) => {
+  const doneBody = (text: string) => ({
+    engine, engineSessionId: null, pos: null, quote: text, prefix: '', suffix: '', origin: 'agent_waiting', state: 'done',
+  } as const)
+
+  const markAgentDone = (text: string, after: AfterDone) => {
     setAsk(null)
     run(
-      () => createMark(projectId, {
-        engine, engineSessionId: null, pos: null, quote: text, prefix: '', suffix: '', origin: 'agent_waiting', state: 'done',
-      }).then(() => undefined),
-      withNotice ? () => notify(text) : undefined,
+      () => createMark(projectId, doneBody(text)).then(() => undefined),
+      after === 'notify'
+        ? () => sendAfterDone(text, actionMessage('doneNotify', text, t), actionMode('doneNotify'), 'progress.notifyFailed')
+        : after === 'approve'
+          ? () => sendAfterDone(text, actionMessage('approveItem', text, t), actionMode('approveItem'), 'progress.approveFailed')
+          : undefined,
     )
+  }
+
+  /** A mensagem do "Aprovar todos" com os itens do agente abertos, na ordem do cartão. */
+  const approveAllText = approveAllMessage(openAgent, t)
+  const approveAllOff = notifyOff(approveAllText)
+
+  /**
+   * "Aprovar todos": grava o feito de cada item aberto do agente, na ordem do
+   * cartão, e só então manda uma mensagem com todos. Se uma marca falha, nada
+   * sai e as que já tinham sido gravadas são desfeitas (o item não pode ficar
+   * feito sem que o agente tenha recebido a aprovação); se desfazer também
+   * falha, o alerta avisa que itens ficaram marcados.
+   */
+  const approveAll = () => {
+    // Desligado: sem hover no toque, o clique mostra o motivo.
+    if (approveAllOff) {
+      setError(approveAllOff)
+      return
+    }
+    const items = openAgent
+    const message = approveAllText
+    run(async () => {
+      const made: number[] = []
+      try {
+        for (const text of items) made.push((await createMark(projectId, doneBody(text))).id)
+      } catch (err) {
+        const undo = await Promise.allSettled(made.map((id) => deleteMark(projectId, id)))
+        if (undo.some((r) => r.status === 'rejected')) {
+          throw new Error(t('progress.approveUndoFailed', { detail: (err as Error).message }))
+        }
+        throw err
+      }
+    }, () => {
+      setSettling(items)
+      sendAfterDone(message, message, actionMode('approveItem'), 'progress.approveFailed')
+    })
   }
 
   const toggle = (e: Entry, box: HTMLElement) => {
@@ -185,6 +258,13 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
     <section className="progress__card progress__waiting">
       <h3>{t('progress.waiting')}</h3>
       {open.length > 0 && <ul>{open.map(row)}</ul>}
+      {openAgent.length >= 2 && (
+        <button type="button" className="ghost waiting__approve-all" disabled={busy}
+                aria-disabled={approveAllOff ? true : undefined} title={approveAllOff ?? undefined}
+                onClick={approveAll}>
+          {t('progress.approveAll')}
+        </button>
+      )}
       {done.length > 0 && (
         <div className="waiting__done">
           <button type="button" className="waiting__done-toggle" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)}>
@@ -207,9 +287,11 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       {ask && (
         <ActionPopup key={ask.text} x={ask.x} y={ask.y} minWidth={160} label={t('progress.doneMenu')} opener={ask.opener}
                      onClose={() => setAsk(null)} groups={[[
-                       { key: 'done', label: t('selection.menu.markDone'), run: () => markAgentDone(ask.text, false) },
+                       { key: 'done', label: t('selection.menu.markDone'), run: () => markAgentDone(ask.text, 'none') },
                        { key: 'notify', label: t('selection.menu.markDoneNotify'), off: notifyOff(ask.text),
-                         run: () => markAgentDone(ask.text, true) },
+                         run: () => markAgentDone(ask.text, 'notify') },
+                       { key: 'approve', label: t('selection.menu.approveItem'), off: notifyOff(ask.text),
+                         run: () => markAgentDone(ask.text, 'approve') },
                      ]]} />
       )}
     </section>

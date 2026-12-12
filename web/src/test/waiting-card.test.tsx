@@ -132,7 +132,7 @@ describe('cartão Esperando você: itens do agente', () => {
     fireEvent.click(caixa)
     expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Feito' }))
     fireEvent.keyDown(document.activeElement!, { key: 'End' })
-    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Feito e avisar' }))
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Aprovar' }))
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
     expect(document.activeElement).toBe(caixa)
@@ -190,6 +190,209 @@ describe('cartão Esperando você: itens do agente', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Feitos (1)' }))
     fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
     await waitFor(() => expect(deleteMark).toHaveBeenCalledWith(1, m.id))
+  })
+})
+
+/** Os pedidos de envio ao campo do chat `c1`, na ordem em que saíram. */
+function envios() {
+  const vistos: { id: number; text?: string; mode?: string }[] = []
+  const fim = useStore.subscribe((s) => {
+    const r = s.fieldRequests.c1
+    if (r && !vistos.some((v) => v.id === r.id)) vistos.push(r as { id: number; text?: string; mode?: string })
+  })
+  return { vistos, fim }
+}
+
+describe('cartão Esperando você: Aprovar e Aprovar todos', () => {
+  const OUTRO = 'Publicar as notas'
+  const TERCEIRO = 'Rodar os testes.'
+
+  it('a pergunta da caixinha tem Feito, Feito e avisar e Aprovar, nesta ordem', async () => {
+    await abre(andamento())
+    fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
+    expect(screen.getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['Feito', 'Feito e avisar', 'Aprovar'])
+  })
+
+  it('"Aprovar" marca o item e depois manda "Aprovado: <item>. Pode executar." pelo Enter', async () => {
+    let grava!: (m: OperatorMark) => void
+    vi.mocked(createMark).mockReturnValue(new Promise((r) => { grava = r }))
+    await abre(andamento())
+    fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Aprovar' }))
+    expect(createMark).toHaveBeenCalledWith(1, {
+      engine: 'claude', engineSessionId: null, pos: null, quote: ITEM, prefix: '', suffix: '',
+      origin: 'agent_waiting', state: 'done',
+    })
+    // A marca ainda não voltou do servidor: nada enviado.
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    await act(async () => { grava(feitoDoAgente()) })
+    expect(useStore.getState().fieldRequests.c1)
+      .toMatchObject({ kind: 'send', text: `Aprovado: ${ITEM}. Pode executar.`, mode: 'enter' })
+  })
+
+  it('"Aprovar" com o terminal parado: desligado, com o motivo, e nada marcado nem enviado', async () => {
+    useStore.setState({ sessions: { c1: sess({ status: 'stopped' }) } })
+    await abre(andamento())
+    fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
+    const aprovar = screen.getByRole('menuitem', { name: 'Aprovar' })
+    expect(aprovar.getAttribute('aria-disabled')).toBe('true')
+    expect(aprovar.getAttribute('title')).toBe('Este terminal não está recebendo mensagens')
+    fireEvent.click(aprovar)
+    expect(createMark).not.toHaveBeenCalled()
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+  })
+
+  it('"Aprovar" com o terminal parado enquanto a marca gravava: mostra o motivo e não envia', async () => {
+    let grava!: (m: OperatorMark) => void
+    vi.mocked(createMark).mockReturnValue(new Promise((r) => { grava = r }))
+    await abre(andamento())
+    fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Aprovar' }))
+    useStore.setState({ sessions: { c1: sess({ status: 'stopped' }) } })
+    await act(async () => { grava(feitoDoAgente()) })
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Marcado como feito, mas a aprovação não foi enviada: Este terminal não está recebendo mensagens')
+  })
+
+  it('"Aprovar todos" não aparece com 0 ou 1 item do agente aberto', async () => {
+    await abre(null, [marca(), marca({ quote: 'outra minha' })])
+    expect(screen.queryByRole('button', { name: 'Aprovar todos' })).toBeNull()
+    cleanup()
+    await abre(andamento(), [marca()])
+    expect(screen.queryByRole('button', { name: 'Aprovar todos' })).toBeNull()
+    cleanup()
+    // Dois do agente, mas um já feito: sobra um aberto.
+    await abre(andamento({ waiting: [ITEM, OUTRO] }), [feitoDoAgente(OUTRO)])
+    expect(screen.queryByRole('button', { name: 'Aprovar todos' })).toBeNull()
+    cleanup()
+    await abre(andamento({ waiting: [ITEM, OUTRO] }))
+    expect(screen.getByRole('button', { name: 'Aprovar todos' })).toBeTruthy()
+  })
+
+  it('"Aprovar todos" com 3 abertos e 1 feito: marca os 3 e manda uma mensagem com eles, na ordem do cartão', async () => {
+    const FEITO = 'Já resolvido'
+    const { vistos, fim } = envios()
+    await abre(andamento({ waiting: [ITEM, FEITO, OUTRO, TERCEIRO] }), [feitoDoAgente(FEITO), marca()])
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar todos' }))
+    await waitFor(() => expect(vistos).toHaveLength(1))
+    expect(vi.mocked(createMark).mock.calls.map(([, m]) => [m.quote, m.origin, m.state])).toEqual([
+      [ITEM, 'agent_waiting', 'done'], [OUTRO, 'agent_waiting', 'done'], [TERCEIRO, 'agent_waiting', 'done'],
+    ])
+    expect(vistos[0]).toMatchObject({
+      text: `Aprovado, pode executar:\n- ${ITEM}\n- ${OUTRO}\n- ${TERCEIRO}`, mode: 'enter',
+    })
+    fim()
+  })
+
+  it('"Aprovar todos" com falha numa das marcas: nada enviado, o erro aparece e a marca já gravada é desfeita', async () => {
+    const { vistos, fim } = envios()
+    const primeira = feitoDoAgente()
+    vi.mocked(createMark)
+      .mockResolvedValueOnce(primeira)
+      .mockRejectedValueOnce(new Error('servidor fora'))
+      .mockResolvedValue(feitoDoAgente(TERCEIRO))
+    await abre(andamento({ waiting: [ITEM, OUTRO, TERCEIRO] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar todos' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent)
+      .toBe('Não deu para atualizar a pendência: servidor fora'))
+    await act(async () => {})
+    expect(vistos).toHaveLength(0)
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    // Parou no item que falhou; o feito do primeiro volta, para ele não ficar feito sem aprovação enviada.
+    expect(createMark).toHaveBeenCalledTimes(2)
+    expect(deleteMark).toHaveBeenCalledWith(1, primeira.id)
+    fim()
+  })
+
+  it('"Aprovar todos" com falha numa marca e também ao desfazer: o alerta diz que itens ficaram marcados', async () => {
+    const { vistos, fim } = envios()
+    vi.mocked(createMark)
+      .mockResolvedValueOnce(feitoDoAgente())
+      .mockRejectedValueOnce(new Error('servidor fora'))
+    vi.mocked(deleteMark).mockRejectedValue(new Error('ainda fora'))
+    await abre(andamento({ waiting: [ITEM, OUTRO] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar todos' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(
+      'Não deu para atualizar a pendência: servidor fora. Os itens já marcados ficaram como feitos, sem a aprovação enviada.'))
+    expect(vistos).toHaveLength(0)
+    fim()
+  })
+
+  it('"Aprovar todos" com o terminal parado: desligado, com o motivo, e nada marcado nem enviado', async () => {
+    useStore.setState({ sessions: { c1: sess({ status: 'stopped' }) } })
+    await abre(andamento({ waiting: [ITEM, OUTRO] }))
+    const todos = screen.getByRole('button', { name: 'Aprovar todos' })
+    expect(todos.getAttribute('aria-disabled')).toBe('true')
+    expect(todos.getAttribute('title')).toBe('Este terminal não está recebendo mensagens')
+    // Toque não tem hover: o clique mostra o motivo na linha de alerta do cartão.
+    fireEvent.click(todos)
+    await act(async () => {})
+    expect(screen.getByRole('alert').textContent).toBe('Este terminal não está recebendo mensagens')
+    expect(createMark).not.toHaveBeenCalled()
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+  })
+
+  it('"Aprovar todos" com o terminal parado enquanto as marcas gravavam: mostra o motivo e não envia', async () => {
+    let grava!: (m: OperatorMark) => void
+    vi.mocked(createMark)
+      .mockResolvedValueOnce(feitoDoAgente())
+      .mockReturnValueOnce(new Promise((r) => { grava = r }))
+    await abre(andamento({ waiting: [ITEM, OUTRO] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar todos' }))
+    await waitFor(() => expect(createMark).toHaveBeenCalledTimes(2))
+    useStore.setState({ sessions: { c1: sess({ status: 'stopped' }) } })
+    await act(async () => { grava(feitoDoAgente(OUTRO)) })
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Marcado como feito, mas a aprovação não foi enviada: Este terminal não está recebendo mensagens')
+  })
+
+  it('"Aprovar todos": só parte das marcas chegou ao store, o botão segue esperando', async () => {
+    await abre(andamento({ waiting: [ITEM, OUTRO, TERCEIRO] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar todos' }))
+    await waitFor(() => expect(useStore.getState().fieldRequests.c1).toBeDefined())
+    // Chegou só a primeira: dois seguem abertos e o botão continua lá, mas ocupado.
+    act(() => useStore.getState().setMarks(1, 'claude', [feitoDoAgente()]))
+    const todos = screen.getByRole('button', { name: 'Aprovar todos' }) as HTMLButtonElement
+    expect(todos.disabled).toBe(true)
+    fireEvent.click(todos)
+    await act(async () => {})
+    expect(createMark).toHaveBeenCalledTimes(3)
+    act(() => useStore.getState().setMarks(1, 'claude', [feitoDoAgente(), feitoDoAgente(OUTRO), feitoDoAgente(TERCEIRO)]))
+    expect(screen.queryByRole('button', { name: 'Aprovar todos' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Feitos (3)' })).toBeTruthy()
+  })
+
+  it('"Aprovar todos" concluído: desmarcar um dos itens logo depois não trava o cartão', async () => {
+    await abre(andamento({ waiting: [ITEM, OUTRO] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar todos' }))
+    await waitFor(() => expect(useStore.getState().fieldRequests.c1).toBeDefined())
+    const feito = feitoDoAgente()
+    act(() => useStore.getState().setMarks(1, 'claude', [feito, feitoDoAgente(OUTRO)]))
+    fireEvent.click(screen.getByRole('button', { name: 'Feitos (2)' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
+    await waitFor(() => expect(deleteMark).toHaveBeenCalledWith(1, feito.id))
+    await act(async () => {})
+    // A lista sem a marca chega: o item volta aberto e o cartão aceita cliques (dentro dos 5 s).
+    act(() => useStore.getState().setMarks(1, 'claude', [feitoDoAgente(OUTRO)]))
+    expect((screen.getByRole('checkbox', { name: ITEM }) as HTMLInputElement).disabled).toBe(false)
+  })
+
+  it('clique duplo em "Aprovar todos" não duplica marcas nem mensagem', async () => {
+    const { vistos, fim } = envios()
+    await abre(andamento({ waiting: [ITEM, OUTRO] }))
+    const todos = screen.getByRole('button', { name: 'Aprovar todos' })
+    fireEvent.click(todos)
+    fireEvent.click(todos)
+    await waitFor(() => expect(vistos).toHaveLength(1))
+    await act(async () => {})
+    // O servidor respondeu, mas as marcas (WebSocket) ainda não chegaram: o botão espera.
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar todos' }))
+    await act(async () => {})
+    expect(createMark).toHaveBeenCalledTimes(2)
+    expect(vistos).toHaveLength(1)
+    fim()
   })
 })
 

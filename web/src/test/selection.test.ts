@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import i18n from '../i18n'
 import {
-  QUOTE_LIMIT, toQuote, optionLabel, isQuestion, actionMessage, actionMode, readChatSelection,
+  QUOTE_LIMIT, toQuote, optionLabel, isQuestion, actionMessage, actionMode, approveAllMessage, readChatSelection,
   type SendActionId,
 } from '../chat/selection'
 
@@ -62,6 +62,25 @@ describe('actionMessage', () => {
     expect(actionMessage('yes', 'x', t)).toBe('> x\n\nSim.')
     expect(actionMessage('no', 'x', t)).toBe('> x\n\nNão.')
     expect(actionMessage('doneNotify', 'x', t)).toBe('Feito: x')
+    expect(actionMessage('approve', 'x', t)).toBe('> x\n\nAprovado, pode executar.')
+    expect(actionMessage('approveItem', 'x', t)).toBe('Aprovado: x. Pode executar.')
+  })
+
+  it('Aprovar cita o trecho inteiro, com todas as linhas', () => {
+    expect(actionMessage('approve', 'a\nb', t)).toBe('> a\n> b\n\nAprovado, pode executar.')
+  })
+
+  it('Aprovar de um item tira a pontuação do fim do item, não a de dentro', () => {
+    expect(actionMessage('approveItem', 'Rodar os testes.', t)).toBe('Aprovado: Rodar os testes. Pode executar.')
+    expect(actionMessage('approveItem', 'Publicar? ', t)).toBe('Aprovado: Publicar. Pode executar.')
+    expect(actionMessage('approveItem', 'Fazer isto: a; b!?', t)).toBe('Aprovado: Fazer isto: a; b. Pode executar.')
+    expect(actionMessage('approveItem', 'v2.1 ok...', t)).toBe('Aprovado: v2.1 ok. Pode executar.')
+    expect(actionMessage('approveItem', 'Esperar o deploy… ', t)).toBe('Aprovado: Esperar o deploy. Pode executar.')
+  })
+
+  it('Aprovar de um item que é só pontuação mantém o texto como veio', () => {
+    expect(actionMessage('approveItem', '?', t)).toBe('Aprovado: ?. Pode executar.')
+    expect(actionMessage('approveItem', '…', t)).toBe('Aprovado: …. Pode executar.')
   })
 
   it('cita todas as linhas de um trecho com várias linhas', () => {
@@ -70,10 +89,13 @@ describe('actionMessage', () => {
 
   it('não escapa nem reinterpreta o trecho', () => {
     expect(actionMessage('doneNotify', '<b> & {{x}}', t)).toBe('Feito: <b> & {{x}}')
+    expect(actionMessage('approveItem', '<b> & {{x}}', t)).toBe('Aprovado: <b> & {{x}}. Pode executar.')
   })
 
   it('tem os textos nas 3 línguas', async () => {
-    const ids: SendActionId[] = ['explain', 'detail', 'example', 'why', 'choose', 'yes', 'no', 'doneNotify']
+    const ids: SendActionId[] = [
+      'explain', 'detail', 'example', 'why', 'choose', 'yes', 'no', 'doneNotify', 'approve', 'approveItem',
+    ]
     for (const lng of ['en', 'es', 'pt-BR'] as const) {
       await i18n.changeLanguage(lng)
       for (const id of ids) {
@@ -82,13 +104,32 @@ describe('actionMessage', () => {
         expect(msg, `${id} em ${lng}`).toContain('x')
       }
       expect(actionMessage('choose', '(b) y', t), `chooseLabel em ${lng}`).toContain('(b)')
+      const all = approveAllMessage(['x', 'y'], t)
+      expect(all, `approveAll em ${lng}`).not.toContain('selection.msg')
+      expect(all, `approveAll em ${lng}`).toMatch(/\n- x\n- y$/)
     }
   })
 })
 
+describe('approveAllMessage', () => {
+  it('lista os itens na ordem recebida, um por linha', () => {
+    expect(approveAllMessage(['a', 'b'], t)).toBe('Aprovado, pode executar:\n- a\n- b')
+  })
+
+  it('item com várias linhas: as de continuação ficam recuadas sob o marcador', () => {
+    expect(approveAllMessage(['a\nb', 'c'], t)).toBe('Aprovado, pode executar:\n- a\n  b\n- c')
+  })
+
+  it('não escapa nem reinterpreta os itens', () => {
+    expect(approveAllMessage(['<b> & {{x}}', 'y'], t)).toBe('Aprovado, pode executar:\n- <b> & {{x}}\n- y')
+  })
+})
+
 describe('actionMode', () => {
-  it('Sim, Não, Escolher e Feito seguem o Enter; os pedidos de explicação vão para a fila', () => {
-    for (const id of ['yes', 'no', 'choose', 'doneNotify'] as const) expect(actionMode(id)).toBe('enter')
+  it('Sim, Não, Escolher, Feito e Aprovar seguem o Enter; os pedidos de explicação vão para a fila', () => {
+    for (const id of ['yes', 'no', 'choose', 'doneNotify', 'approve', 'approveItem'] as const) {
+      expect(actionMode(id), id).toBe('enter')
+    }
     for (const id of ['explain', 'detail', 'example', 'why'] as const) expect(actionMode(id)).toBe('queue')
   })
 })

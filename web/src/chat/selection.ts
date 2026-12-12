@@ -134,7 +134,13 @@ export function isQuestion(text: string): boolean {
   return text.trimEnd().endsWith('?')
 }
 
-export type SendActionId = 'explain' | 'detail' | 'example' | 'why' | 'choose' | 'yes' | 'no' | 'doneNotify'
+/**
+ * As ações que mandam uma mensagem ao agente. `approve` é o "Aprovar /
+ * Executar" do menu (com o trecho citado); `approveItem` é o "Aprovar" de um
+ * item do cartão "Esperando você" (com o texto do item, sem citação).
+ */
+export type SendActionId =
+  | 'explain' | 'detail' | 'example' | 'why' | 'choose' | 'yes' | 'no' | 'doneNotify' | 'approve' | 'approveItem'
 
 /** A mensagem que a ação envia para o agente, na língua da interface. */
 export function actionMessage(id: SendActionId, text: string, t: TFunction): string {
@@ -147,15 +153,31 @@ export function actionMessage(id: SendActionId, text: string, t: TFunction): str
     }
     case 'doneNotify':
       return t('selection.msg.doneNotify', { text })
+    case 'approveItem':
+      return t('selection.msg.approveItem', { text })
     default:
       return t(`selection.msg.${id}`, { quote: toQuote(text) })
   }
 }
 
 /**
+ * A mensagem do "Aprovar todos" do cartão "Esperando você": um item por linha,
+ * na ordem recebida (a do cartão).
+ */
+export function approveAllMessage(items: string[], t: TFunction): string {
+  return t('selection.msg.approveAll', { list: items.map((item) => `- ${item}`).join('\n') })
+}
+
+/**
  * Como a ação entra no meio do turno: respostas curtas (Sim, Não, Escolher,
- * Feito e avisar) seguem o Enter; pedidos de explicação vão sempre para a fila.
+ * Feito e avisar, Aprovar) seguem o Enter; pedidos de explicação vão sempre
+ * para a fila.
  */
 export function actionMode(id: SendActionId): 'enter' | 'queue' {
-  return id === 'yes' || id === 'no' || id === 'choose' || id === 'doneNotify' ? 'enter' : 'queue'
+  switch (id) {
+    case 'yes': case 'no': case 'choose': case 'doneNotify': case 'approve': case 'approveItem':
+      return 'enter'
+    default:
+      return 'queue'
+  }
 }

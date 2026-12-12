@@ -1068,6 +1068,9 @@ export const ptBR: typeof en = {
       yes: '{{quote}}\n\nSim.',
       no: '{{quote}}\n\nNão.',
       doneNotify: 'Feito: {{text}}',
+      approve: '{{quote}}\n\nAprovado, pode executar.',
+      approveItem: 'Aprovado: {{text}}. Pode executar.',
+      approveAll: 'Aprovado, pode executar:\n{{list}}',
     },
     menu: {
       label: 'Ações sobre o trecho',
@@ -1084,6 +1087,7 @@ export const ptBR: typeof en = {
       chooseLabel: 'Escolher {{label}}',
       yes: 'Sim',
       no: 'Não',
+      approve: 'Aprovar / Executar',
       markOpen: 'Adicionar às pendências',
       markDone: 'Feito',
       markDoneNotify: 'Feito e avisar',

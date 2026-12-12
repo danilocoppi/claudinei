@@ -1064,6 +1064,9 @@ export const es: typeof en = {
       yes: '{{quote}}\n\nSí.',
       no: '{{quote}}\n\nNo.',
       doneNotify: 'Hecho: {{text}}',
+      approve: '{{quote}}\n\nAprobado, puedes ejecutarlo.',
+      approveItem: 'Aprobado: {{text}}. Puedes ejecutarlo.',
+      approveAll: 'Aprobado, puedes ejecutarlo:\n{{list}}',
     },
     menu: {
       label: 'Acciones sobre el fragmento',
@@ -1080,6 +1083,7 @@ export const es: typeof en = {
       chooseLabel: 'Elegir {{label}}',
       yes: 'Sí',
       no: 'No',
+      approve: 'Aprobar / Ejecutar',
       markOpen: 'Añadir a pendientes',
       markDone: 'Hecho',
       markDoneNotify: 'Hecho y avisar',

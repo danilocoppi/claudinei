@@ -1062,6 +1062,9 @@ export const en = {
       yes: '{{quote}}\n\nYes.',
       no: '{{quote}}\n\nNo.',
       doneNotify: 'Done: {{text}}',
+      approve: '{{quote}}\n\nApproved, go ahead.',
+      approveItem: 'Approved: {{text}}. Go ahead.',
+      approveAll: 'Approved, go ahead:\n{{list}}',
     },
     menu: {
       label: 'Actions on the passage',
@@ -1078,6 +1081,7 @@ export const en = {
       chooseLabel: 'Choose {{label}}',
       yes: 'Yes',
       no: 'No',
+      approve: 'Approve / Run',
       markOpen: 'Add to pending',
       markDone: 'Done',
       markDoneNotify: 'Done and notify',

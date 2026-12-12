@@ -552,6 +552,7 @@ export const ptBR: typeof en = {
     mine: 'seu', doneCount: 'Feitos ({{n}})', clearDone: 'Limpar feitos', doneMenu: 'Marcar como feito',
     notifyFailed: 'Marcado como feito, mas o aviso não foi enviado: {{reason}}',
     approveAll: 'Aprovar todos', approveFailed: 'Marcado como feito, mas a aprovação não foi enviada: {{reason}}',
+    approveUndoFailed: '{{detail}}. Os itens já marcados ficaram como feitos, sem a aprovação enviada.',
     goTo: 'Ir ao trecho na conversa', waitingFailed: 'Não deu para atualizar a pendência: {{detail}}',
     status: { pending: 'pendente', in_progress: 'em andamento', review: 'em revisão', blocked: 'bloqueada', done: 'concluída' },
   },

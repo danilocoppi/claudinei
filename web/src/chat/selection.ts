@@ -153,9 +153,12 @@ export function actionMessage(id: SendActionId, text: string, t: TFunction): str
     }
     case 'doneNotify':
       return t('selection.msg.doneNotify', { text })
-    case 'approveItem':
+    case 'approveItem': {
       // A frase já fecha com ponto: tira a pontuação do fim do item ("testes." não vira "testes..").
-      return t('selection.msg.approveItem', { text: text.replace(/[.!?:;\s]+$/, '') })
+      // Item só de pontuação fica como veio.
+      const trimmed = text.replace(/[.!?:;…\s]+$/, '')
+      return t('selection.msg.approveItem', { text: trimmed || text })
+    }
     default:
       return t(`selection.msg.${id}`, { quote: toQuote(text) })
   }

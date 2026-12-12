@@ -75,6 +75,12 @@ describe('actionMessage', () => {
     expect(actionMessage('approveItem', 'Publicar? ', t)).toBe('Aprovado: Publicar. Pode executar.')
     expect(actionMessage('approveItem', 'Fazer isto: a; b!?', t)).toBe('Aprovado: Fazer isto: a; b. Pode executar.')
     expect(actionMessage('approveItem', 'v2.1 ok...', t)).toBe('Aprovado: v2.1 ok. Pode executar.')
+    expect(actionMessage('approveItem', 'Esperar o deploy… ', t)).toBe('Aprovado: Esperar o deploy. Pode executar.')
+  })
+
+  it('Aprovar de um item que é só pontuação mantém o texto como veio', () => {
+    expect(actionMessage('approveItem', '?', t)).toBe('Aprovado: ?. Pode executar.')
+    expect(actionMessage('approveItem', '…', t)).toBe('Aprovado: …. Pode executar.')
   })
 
   it('cita todas as linhas de um trecho com várias linhas', () => {

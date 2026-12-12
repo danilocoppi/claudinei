@@ -551,6 +551,7 @@ export const es: typeof en = {
     mine: 'tuyo', doneCount: 'Hechos ({{n}})', clearDone: 'Borrar hechos', doneMenu: 'Marcar como hecho',
     notifyFailed: 'Marcado como hecho, pero el aviso no se envió: {{reason}}',
     approveAll: 'Aprobar todos', approveFailed: 'Marcado como hecho, pero la aprobación no se envió: {{reason}}',
+    approveUndoFailed: '{{detail}}. Los elementos ya marcados quedaron como hechos, sin enviar la aprobación.',
     goTo: 'Ir al fragmento en la conversación', waitingFailed: 'No se pudo actualizar el pendiente: {{detail}}',
     status: { pending: 'pendiente', in_progress: 'en curso', review: 'en revisión', blocked: 'bloqueada', done: 'terminada' },
   },

@@ -305,14 +305,30 @@ describe('cartão Esperando você: Aprovar e Aprovar todos', () => {
     fim()
   })
 
+  it('"Aprovar todos" com falha numa marca e também ao desfazer: o alerta diz que itens ficaram marcados', async () => {
+    const { vistos, fim } = envios()
+    vi.mocked(createMark)
+      .mockResolvedValueOnce(feitoDoAgente())
+      .mockRejectedValueOnce(new Error('servidor fora'))
+    vi.mocked(deleteMark).mockRejectedValue(new Error('ainda fora'))
+    await abre(andamento({ waiting: [ITEM, OUTRO] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar todos' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(
+      'Não deu para atualizar a pendência: servidor fora. Os itens já marcados ficaram como feitos, sem a aprovação enviada.'))
+    expect(vistos).toHaveLength(0)
+    fim()
+  })
+
   it('"Aprovar todos" com o terminal parado: desligado, com o motivo, e nada marcado nem enviado', async () => {
     useStore.setState({ sessions: { c1: sess({ status: 'stopped' }) } })
     await abre(andamento({ waiting: [ITEM, OUTRO] }))
     const todos = screen.getByRole('button', { name: 'Aprovar todos' })
     expect(todos.getAttribute('aria-disabled')).toBe('true')
     expect(todos.getAttribute('title')).toBe('Este terminal não está recebendo mensagens')
+    // Toque não tem hover: o clique mostra o motivo na linha de alerta do cartão.
     fireEvent.click(todos)
     await act(async () => {})
+    expect(screen.getByRole('alert').textContent).toBe('Este terminal não está recebendo mensagens')
     expect(createMark).not.toHaveBeenCalled()
     expect(useStore.getState().fieldRequests.c1).toBeUndefined()
   })
@@ -346,6 +362,21 @@ describe('cartão Esperando você: Aprovar e Aprovar todos', () => {
     act(() => useStore.getState().setMarks(1, 'claude', [feitoDoAgente(), feitoDoAgente(OUTRO), feitoDoAgente(TERCEIRO)]))
     expect(screen.queryByRole('button', { name: 'Aprovar todos' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Feitos (3)' })).toBeTruthy()
+  })
+
+  it('"Aprovar todos" concluído: desmarcar um dos itens logo depois não trava o cartão', async () => {
+    await abre(andamento({ waiting: [ITEM, OUTRO] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar todos' }))
+    await waitFor(() => expect(useStore.getState().fieldRequests.c1).toBeDefined())
+    const feito = feitoDoAgente()
+    act(() => useStore.getState().setMarks(1, 'claude', [feito, feitoDoAgente(OUTRO)]))
+    fireEvent.click(screen.getByRole('button', { name: 'Feitos (2)' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
+    await waitFor(() => expect(deleteMark).toHaveBeenCalledWith(1, feito.id))
+    await act(async () => {})
+    // A lista sem a marca chega: o item volta aberto e o cartão aceita cliques (dentro dos 5 s).
+    act(() => useStore.getState().setMarks(1, 'claude', [feitoDoAgente(OUTRO)]))
+    expect((screen.getByRole('checkbox', { name: ITEM }) as HTMLInputElement).disabled).toBe(false)
   })
 
   it('clique duplo em "Aprovar todos" não duplica marcas nem mensagem', async () => {

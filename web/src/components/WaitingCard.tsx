@@ -95,8 +95,8 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   const [settling, setSettling] = useState<string[] | null>(null)
   const { open, done } = useMemo(() => waitingEntries(marks, agentItems), [marks, agentItems])
   const openAgent = open.filter((e) => e.kind === 'agent').map((e) => e.text)
-  const busy = pending || (awaiting !== null && awaiting === marks)
-    || (settling !== null && settling.some((text) => openAgent.includes(text)))
+  const settlingOpen = settling !== null && settling.some((text) => openAgent.includes(text))
+  const busy = pending || (awaiting !== null && awaiting === marks) || settlingOpen
 
   useEffect(() => {
     if (!awaiting || pending) return
@@ -106,9 +106,14 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
 
   useEffect(() => {
     if (!settling || pending) return
+    // Todas chegaram: solta já, para desmarcar um deles depois não travar o cartão de novo.
+    if (!settlingOpen) {
+      setSettling(null)
+      return
+    }
     const id = setTimeout(() => setSettling(null), AWAIT_STORE_MS)
     return () => clearTimeout(id)
-  }, [settling, pending])
+  }, [settling, settlingOpen, pending])
 
   if (open.length === 0 && done.length === 0) return null
 
@@ -187,10 +192,15 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
    * "Aprovar todos": grava o feito de cada item aberto do agente, na ordem do
    * cartão, e só então manda uma mensagem com todos. Se uma marca falha, nada
    * sai e as que já tinham sido gravadas são desfeitas (o item não pode ficar
-   * feito sem que o agente tenha recebido a aprovação).
+   * feito sem que o agente tenha recebido a aprovação); se desfazer também
+   * falha, o alerta avisa que itens ficaram marcados.
    */
   const approveAll = () => {
-    if (approveAllOff) return
+    // Desligado: sem hover no toque, o clique mostra o motivo.
+    if (approveAllOff) {
+      setError(approveAllOff)
+      return
+    }
     const items = openAgent
     const message = approveAllText
     run(async () => {
@@ -198,7 +208,10 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       try {
         for (const text of items) made.push((await createMark(projectId, doneBody(text))).id)
       } catch (err) {
-        await Promise.allSettled(made.map((id) => deleteMark(projectId, id)))
+        const undo = await Promise.allSettled(made.map((id) => deleteMark(projectId, id)))
+        if (undo.some((r) => r.status === 'rejected')) {
+          throw new Error(t('progress.approveUndoFailed', { detail: (err as Error).message }))
+        }
         throw err
       }
     }, () => {

@@ -549,6 +549,7 @@ export const en = {
     mine: 'yours', doneCount: 'Done ({{n}})', clearDone: 'Clear done', doneMenu: 'Mark as done',
     notifyFailed: 'Marked as done, but the notice was not sent: {{reason}}',
     approveAll: 'Approve all', approveFailed: 'Marked as done, but the approval was not sent: {{reason}}',
+    approveUndoFailed: '{{detail}}. The items already marked stayed done, without the approval being sent.',
     goTo: 'Go to the passage in the conversation', waitingFailed: "Couldn't update the item: {{detail}}",
     status: { pending: 'pending', in_progress: 'in progress', review: 'in review', blocked: 'blocked', done: 'done' },
   },

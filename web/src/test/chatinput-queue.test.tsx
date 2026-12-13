@@ -222,6 +222,32 @@ describe('a fila no campo', () => {
     expect(enviadas).toEqual([{ type: 'shell', localId: 'k1', command: 'ls' }])
   })
 
+  it('pergunta pendente no Claude trabalhando: o Enter orienta o agente na hora, sem fila', () => {
+    useStore.setState({ sessions: { c1: { ...sess('c1', 'claude'), pendingQuestion: { toolUseId: 'q1', questions: [] } } } })
+    abrir('c1')
+    digitar('use a opção b')
+    enter()
+    expect(enviadas).toEqual([{ type: 'send_message', localId: 'c1', text: 'use a opção b' }])
+    expect(enfileirar).not.toHaveBeenCalled()
+  })
+
+  it('licença pendente no Claude trabalhando: o Enter manda na hora, sem fila', () => {
+    useStore.setState({ sessions: { c1: { ...sess('c1', 'claude'), pendingPermissions: [{ requestId: 'r1' } as never] } } })
+    abrir('c1')
+    digitar('pode rodar')
+    enter()
+    expect(enviadas).toEqual([{ type: 'send_message', localId: 'c1', text: 'pode rodar' }])
+    expect(enfileirar).not.toHaveBeenCalled()
+  })
+
+  it('/goal com o Claude trabalhando vale na hora: o Enter não o põe na fila', () => {
+    abrir('c1')
+    digitar('/goal pause')
+    enter()
+    expect(enviadas).toEqual([{ type: 'send_message', localId: 'c1', text: '/goal pause' }])
+    expect(enfileirar).not.toHaveBeenCalled()
+  })
+
   it('fila pausada no Claude trabalhando: o campo avisa que o Enter espera e a combinação entra no turno', () => {
     useStore.setState({ queues: { '1:claude': fila('claude', { paused: true, pauseReason: 'manual', items: [{ id: 3, text: 'a', createdAt: 'x', via: 'alt-enter' }] }) } })
     abrir('c1')

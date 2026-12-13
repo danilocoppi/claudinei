@@ -6,6 +6,7 @@
 
 - **Enter (puro) no campo com a sessão em `working`:** vai para a fila do terminal (`addToQueue`, via `enter-busy`, que sai como mensagem do operador e pausa o goal, como o Enter no turno pausava). O campo limpa na hora; recusa da fila devolve texto, anexos e etiquetas (o caminho `enqueue` que já existe).
 - **Combinação de enviar (`chat.send`, padrão Ctrl/⌘+Enter), no campo ou de qualquer ponto da tela:** como hoje, entra no turno atual. Em motor sem `midTurnInput` (Kimi, OpenCode) continua indo para a fila, como hoje.
+- **Exceções do Enter trabalhando (decididas na revisão):** com pergunta ou licença pendente, o Enter entra no turno na hora (a fila só sairia depois da resposta, e o campo convida a orientar o agente); `/goal` também vale na hora, como os outros comandos do Claudinei. Com a fila pausada, o placeholder avisa que o Enter espera na fila e que a combinação entra no turno.
 - **Enter com a sessão fora de `working`:** manda na hora, como hoje. Decisão nossa: a fila entregaria na hora de qualquer jeito, e com a fila pausada ou sem sessão viva seguraria a mensagem e o Enter pareceria quebrado.
 - **Botão Enviar:** igual ao Enter (no celular não há Ctrl).
 - **Ditado em andamento:** o envio que espera o microfone guarda qual dos dois foi (Enter ou combinação).

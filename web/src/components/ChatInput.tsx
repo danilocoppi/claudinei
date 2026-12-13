@@ -395,7 +395,13 @@ export function ChatInput({
     const refs = fromField && !barra ? refChips : SEM_ETIQUETAS
     const msg = refs.length ? expandRefs(refs, out) : out
     if (modo === 'queue') { enqueue(msg, 'alt-enter', fromField, refs); return }
-    if (enterQueues || (modo === 'enter' && session?.status === 'working')) { enqueue(msg, 'enter-busy', fromField, refs); return }
+    // O Enter com o agente trabalhando vai para a fila, salvo quando o turno
+    // espera o operador (pergunta ou licença pendente: a fila só sairia depois
+    // da resposta, e o campo convida a orientar o agente) e no `/goal`, comando
+    // do Claudinei que vale na hora, como `/side` e `!comando`.
+    const enterNaFila = modo === 'enter' && session?.status === 'working'
+      && !session.pendingQuestion && !session.pendingPermissions?.length && !GOAL_COMMAND.test(msg)
+    if (enterQueues || enterNaFila) { enqueue(msg, 'enter-busy', fromField, refs); return }
     ws?.send({ type: 'send_message', localId, text: msg })
     // O `/goal` é do Claudinei: o servidor o intercepta antes do agente, e nada
     // vai à conversa. Um balão otimista aqui seria falso (e sumiria no reload).

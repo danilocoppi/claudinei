@@ -222,6 +222,20 @@ describe('a fila no campo', () => {
     expect(enviadas).toEqual([{ type: 'shell', localId: 'k1', command: 'ls' }])
   })
 
+  it('fila pausada no Claude trabalhando: o campo avisa que o Enter espera e a combinação entra no turno', () => {
+    useStore.setState({ queues: { '1:claude': fila('claude', { paused: true, pauseReason: 'manual', items: [{ id: 3, text: 'a', createdAt: 'x', via: 'alt-enter' }] }) } })
+    abrir('c1')
+    expect(campo().placeholder).toBe('fila pausada — o Enter espera na fila (Retomar fila, acima) · Ctrl+Enter entra no turno atual')
+    const { keybindings } = useStore.getState()
+    cleanup()
+    useStore.setState({ keybindings: { ...keybindings, resolved: { ...keybindings.resolved, 'chat.send': null } } })
+    try {
+      abrir('c1')
+      expect(campo().placeholder).toMatch(/^fila pausada/)
+      expect(campo().placeholder).not.toContain('turno atual')
+    } finally { useStore.setState({ keybindings }) }
+  })
+
   it('fila pausada no Kimi: Enter entra na fila e o campo avisa fila pausada', () => {
     useStore.setState({ queues: { '1:kimi': fila('kimi', { paused: true, pauseReason: 'error', items: [{ id: 3, text: 'a', createdAt: 'x', via: 'alt-enter' }] }) } })
     abrir('k1')

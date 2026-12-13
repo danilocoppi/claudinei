@@ -287,6 +287,7 @@ export const ptBR: typeof en = {
     /* Celular: sem a dica de arrastar (que lá nem existe) o campo vazio cabe em UMA linha. */
     placeholderShort: 'Mensagem para o {{engine}}…',
     placeholderWorking: 'processando… Enter põe na fila · {{combo}} entra no turno atual',
+    placeholderWorkingPaused: 'fila pausada — o Enter espera na fila (Retomar fila, acima) · {{combo}} entra no turno atual',
     placeholderWorkingNoKey: 'processando… Enter põe na fila', placeholderUploading: 'enviando anexo…',
     placeholderQuestion: 'Responda acima — ou escreva aqui para orientar o agente',
     placeholderPermission: 'O agente está esperando a sua licença acima',

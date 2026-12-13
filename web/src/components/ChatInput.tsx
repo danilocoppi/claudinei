@@ -793,6 +793,10 @@ export function ChatInput({
             : session?.pendingPermissions?.length ? t('chat.placeholderPermission')
             : enterQueues && termQueue?.paused ? t('queue.placeholderPaused')
             : enterQueues ? t('queue.placeholderQueue')
+            // Trabalhando com a fila pausada: o Enter fica esperando o Retomar, e
+            // só a combinação de enviar entra no turno — o campo avisa os dois.
+            : session?.status === 'working' && termQueue?.paused
+              ? (atalhoEnviar === null ? t('queue.placeholderPaused') : t('chat.placeholderWorkingPaused', { combo: atalhoEnviar }))
             // Trabalhando: o Enter põe na fila e a combinação de enviar entra no turno.
             : session?.status === 'working'
               ? (atalhoEnviar === null ? t('chat.placeholderWorkingNoKey') : t('chat.placeholderWorking', { combo: atalhoEnviar }))

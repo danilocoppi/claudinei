@@ -284,6 +284,7 @@ export const en = {
     placeholder: 'Message for {{engine}}… (drag or paste files)',
     placeholderShort: 'Message for {{engine}}…',
     placeholderWorking: 'processing… Enter queues it · {{combo}} joins the current turn',
+    placeholderWorkingPaused: 'queue paused — Enter waits in the queue (Resume queue, above) · {{combo}} joins the current turn',
     placeholderWorkingNoKey: 'processing… Enter queues it', placeholderUploading: 'uploading attachment…',
     placeholderQuestion: 'Answer above — or write here to steer the agent',
     placeholderPermission: 'The agent is waiting for your permission above',

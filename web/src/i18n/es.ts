@@ -286,6 +286,7 @@ export const es: typeof en = {
     placeholder: 'Mensaje para {{engine}}… (arrastra o pega archivos)',
     placeholderShort: 'Mensaje para {{engine}}…',
     placeholderWorking: 'procesando… Enter lo pone en la cola · {{combo}} entra en el turno actual',
+    placeholderWorkingPaused: 'cola en pausa — Enter espera en la cola (Reanudar cola, arriba) · {{combo}} entra en el turno actual',
     placeholderWorkingNoKey: 'procesando… Enter lo pone en la cola', placeholderUploading: 'subiendo adjunto…',
     placeholderQuestion: 'Responde arriba — o escribe aquí para orientar al agente',
     placeholderPermission: 'El agente espera tu permiso arriba',

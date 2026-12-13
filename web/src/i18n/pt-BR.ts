@@ -265,8 +265,8 @@ export const ptBR: typeof en = {
   },
   chat: {
     // o título do Enviar junta, com ' · ', só as partes que têm atalho
-    sendHintEnter: 'Enter no campo',
-    sendHintAnywhere: '{{combo}} de qualquer ponto da tela',
+    sendHintEnter: 'Enter no campo (na fila, com o agente trabalhando)',
+    sendHintAnywhere: '{{combo}} de qualquer ponto da tela, direto no turno',
     sendHintQueue: '{{combo}} põe na fila',
     select: 'Selecione uma sessão.', openInTerminal: 'Abrir no terminal', backToTerminal: 'Voltar ao terminal',
     sharedPath: 'pasta compartilhada',
@@ -286,7 +286,9 @@ export const ptBR: typeof en = {
     placeholder: 'Mensagem para o {{engine}}… (arraste ou cole arquivos)',
     /* Celular: sem a dica de arrastar (que lá nem existe) o campo vazio cabe em UMA linha. */
     placeholderShort: 'Mensagem para o {{engine}}…',
-    placeholderWorking: 'processando… adendos enviados agora entram no turno atual', placeholderUploading: 'enviando anexo…',
+    placeholderWorking: 'processando… Enter põe na fila · {{combo}} entra no turno atual',
+    placeholderWorkingPaused: 'fila pausada — o Enter espera na fila (Retomar fila, acima) · {{combo}} entra no turno atual',
+    placeholderWorkingNoKey: 'processando… Enter põe na fila', placeholderUploading: 'enviando anexo…',
     placeholderQuestion: 'Responda acima — ou escreva aqui para orientar o agente',
     placeholderPermission: 'O agente está esperando a sua licença acima',
     mentionSearch: 'buscar terminal…',

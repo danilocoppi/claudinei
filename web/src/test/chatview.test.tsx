@@ -92,7 +92,8 @@ it('durante working o campo NÃO fica desabilitado (adendo/enfileirar) e o Envia
   const ta = screen.getByPlaceholderText(/processando|Mensagem para o Claude/) as HTMLTextAreaElement
   expect(ta.disabled).toBe(false)
   fireEvent.change(ta, { target: { value: 'adendo no meio' } })
-  fireEvent.keyDown(ta, { key: 'Enter' })
+  // Trabalhando, o Enter puro põe na fila; a combinação de enviar entra no turno atual.
+  fireEvent.keyDown(ta, { key: 'Enter', code: 'Enter', ctrlKey: true })
   expect(send).toHaveBeenCalledWith({ type: 'send_message', localId: 'a', text: 'adendo no meio' })
   spy.mockRestore()
 })

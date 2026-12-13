@@ -70,7 +70,7 @@ const tituloZen = () => document.querySelector('.zen-exit')?.getAttribute('title
 describe('as dicas mostram a combinação valendo', () => {
   it('com os padrões, o texto é o de hoje', () => {
     abrirCampo()
-    expect(tituloEnviar()).toBe('Enter no campo · Ctrl+Enter de qualquer ponto da tela · Alt+Enter põe na fila')
+    expect(tituloEnviar()).toBe('Enter no campo (na fila, com o agente trabalhando) · Ctrl+Enter de qualquer ponto da tela, direto no turno · Alt+Enter põe na fila')
     expect(tituloMic()).toContain('Ctrl+Espaço: toque liga e desliga, segure para falar')
     expect(tituloGuardados()).toContain('Ctrl+S guarda o que está no campo')
     cleanup()
@@ -93,7 +93,7 @@ describe('as dicas mostram a combinação valendo', () => {
   it('sem atalho de fila, a dica do Enviar não cita fila', () => {
     useStore.getState().setKeybindings({ 'chat.queue': null })
     abrirCampo()
-    expect(tituloEnviar()).toBe('Enter no campo · Ctrl+Enter de qualquer ponto da tela')
+    expect(tituloEnviar()).toBe('Enter no campo (na fila, com o agente trabalhando) · Ctrl+Enter de qualquer ponto da tela, direto no turno')
   })
 
   it('sem atalho de Zen, a dica não cita tecla', () => {

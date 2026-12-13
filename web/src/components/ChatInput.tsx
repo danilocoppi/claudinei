@@ -64,6 +64,13 @@ const CHECK_MAX = 200
 const SEM_ETIQUETAS: RefChip[] = []
 /** Quanto a ação segurada pelo "Compactar antes" espera a compactação começar. */
 const APOS_COMPACTAR_MS = 30_000
+/**
+ * De onde veio o envio, que decide para onde ele vai (ver dispatchText):
+ * `enter` é o Enter puro ou o botão Enviar (com o agente trabalhando, vai para
+ * a fila); `now` é a combinação de enviar, no campo ou de qualquer ponto da
+ * tela (entra no turno atual); `queue` é a combinação da fila (sempre na fila).
+ */
+type Modo = 'enter' | 'now' | 'queue'
 
 export function ChatInput({
   localId,
@@ -201,10 +208,11 @@ export function ChatInput({
   const slashCommands = useSessionSlashCommands(session)
   const engine = useEngineFor(session)
   /**
-   * Fila do operador deste terminal. Kimi e OpenCode recusam mensagem no meio
-   * do turno: trabalhando, o Enter deles vai para a fila. No Claude e no Codex o
-   * Enter continua entrando no turno atual — mensagem nova é ACRÉSCIMO, nunca
-   * cancelamento — e quem quer a fila usa a combinação da fila.
+   * Fila do operador deste terminal. Com o agente trabalhando, o Enter puro (e o
+   * botão Enviar) põe na fila em qualquer motor; a combinação de enviar entra no
+   * turno atual no Claude e no Codex — mensagem nova é ACRÉSCIMO, nunca
+   * cancelamento. Kimi e OpenCode recusam mensagem no meio do turno: lá até a
+   * combinação de enviar vai para a fila (`enterQueues`).
    */
   const termQueue = useStore((s) => (termKey ? s.queues[termKey] : undefined))
   const enterQueues = session?.status === 'working' && !engine?.midTurnInput
@@ -231,12 +239,12 @@ export function ChatInput({
 
   /**
    * Aviso de cache frio (ver coldCache.ts): o envio segurado, esperando a
-   * resposta na faixa acima do campo. `viaQueue`: foi a combinação da fila, e
-   * o "Enviar assim" repete o mesmo caminho. `held`: o segurado é uma ação do
-   * menu do trecho, e não o campo — o "Enviar assim" manda esse texto, e o
-   * rascunho fica onde está.
+   * resposta na faixa acima do campo. `modo`: de onde veio o envio (Enter,
+   * combinação de enviar ou da fila), e o "Enviar assim" repete o mesmo
+   * caminho. `held`: o segurado é uma ação do menu do trecho, e não o campo — o
+   * "Enviar assim" manda esse texto, e o rascunho fica onde está.
    */
-  const [coldAsk, setColdAsk] = useState<{ viaQueue: boolean; held?: string } | null>(null)
+  const [coldAsk, setColdAsk] = useState<{ modo: Modo; held?: string } | null>(null)
   const alertSteps = useStore((s) => s.contextAlert.steps)
   const alertLoaded = useStore((s) => s.contextAlertLoaded)
   /** Lido do store na hora: o "Enviar assim" acabou de marcar a sessão como ativa e o `session` deste render ainda não sabe. */
@@ -262,8 +270,8 @@ export function ChatInput({
 
   /**
    * Põe na fila do terminal o texto já pronto (tokens trocados pelos caminhos).
-   * `via`: a combinação da fila (de propósito) ou Enter com o motor ocupado
-   * (sai como mensagem do operador e pausa o goal). Vindo do campo
+   * `via`: a combinação da fila (de propósito) ou Enter com o agente
+   * trabalhando (sai como mensagem do operador e pausa o goal). Vindo do campo
    * (`fromField`), o campo limpa na hora e, se a fila recusar, o texto e os
    * anexos voltam; vindo do menu do trecho, o campo nem é tocado, e a recusa
    * só mostra o motivo. `refs`: as etiquetas que foram no texto (do campo);
@@ -303,8 +311,8 @@ export function ChatInput({
       })
   }
 
-  /** `viaQueue`: a combinação da fila, que manda para a fila em qualquer motor. */
-  const send = (viaQueue = false) => {
+  /** `modo`: de onde veio o envio (ver `Modo`). */
+  const send = (modo: Modo) => {
     let out = text
     for (const [tok, path] of attachments.current) out = out.split(tok).join(path)
     const trimmed = out.trim()
@@ -351,12 +359,15 @@ export function ChatInput({
       attachments.current.clear()
       return
     }
-    dispatchText(trimmed, { viaQueue, fromField: true })
+    dispatchText(trimmed, { modo, fromField: true })
   }
 
   /**
    * O despacho comum ao campo e às ações do menu do trecho: cache frio → fila
-   * → mensagem no turno. `out` já vem pronto (sem espaço nas pontas, anexos
+   * → mensagem no turno. Vai para a fila a combinação da fila (`alt-enter`), o
+   * Enter com o agente trabalhando (`enter-busy`) e, no motor que recusa
+   * mensagem no meio do turno, também a combinação de enviar (`enter-busy`); o
+   * resto entra no turno, ou começa um. `out` já vem pronto (sem espaço nas pontas, anexos
    * trocados pelos caminhos). `fromField: false` é uma ação do menu: o campo
    * (texto, anexos, histórico, etiquetas) não é tocado em caminho nenhum.
    *
@@ -370,7 +381,7 @@ export function ChatInput({
    * Qualquer envio por aqui desarma a ação que esperava a compactação: o turno
    * que começar é deste envio, não do `/compact`.
    */
-  const dispatchText = (out: string, { viaQueue, fromField }: { viaQueue: boolean; fromField: boolean }) => {
+  const dispatchText = (out: string, { modo, fromField }: { modo: Modo; fromField: boolean }) => {
     desarmarAposCompactar()
     // Cache frio: segura o envio (texto, anexos e etiquetas ficam) e pergunta na
     // faixa. Comando de barra (`/compact`, `/clear`…) nunca é segurado. Do campo,
@@ -378,12 +389,19 @@ export function ChatInput({
     const digitado = fromField ? text : out
     const barra = isSlashCommand(digitado)
     if (!barra && frioAgora() !== null) {
-      setColdAsk(fromField ? { viaQueue } : { viaQueue, held: out })
+      setColdAsk(fromField ? { modo } : { modo, held: out })
       return
     }
     const refs = fromField && !barra ? refChips : SEM_ETIQUETAS
     const msg = refs.length ? expandRefs(refs, out) : out
-    if (viaQueue || enterQueues) { enqueue(msg, viaQueue ? 'alt-enter' : 'enter-busy', fromField, refs); return }
+    if (modo === 'queue') { enqueue(msg, 'alt-enter', fromField, refs); return }
+    // O Enter com o agente trabalhando vai para a fila, salvo quando o turno
+    // espera o operador (pergunta ou licença pendente: a fila só sairia depois
+    // da resposta, e o campo convida a orientar o agente) e no `/goal`, comando
+    // do Claudinei que vale na hora, como `/side` e `!comando`.
+    const enterNaFila = modo === 'enter' && session?.status === 'working'
+      && !session.pendingQuestion && !session.pendingPermissions?.length && !GOAL_COMMAND.test(msg)
+    if (enterQueues || enterNaFila) { enqueue(msg, 'enter-busy', fromField, refs); return }
     ws?.send({ type: 'send_message', localId, text: msg })
     // O `/goal` é do Claudinei: o servidor o intercepta antes do agente, e nada
     // vai à conversa. Um balão otimista aqui seria falso (e sumiria no reload).
@@ -400,8 +418,8 @@ export function ChatInput({
    * Pedidos do menu do trecho selecionado (ver `FieldRequest` no store). Citar
    * acrescenta a citação ao fim do campo, com o cursor depois dela; enviar
    * despacha o texto da ação sem tocar no campo — `queue` pela fila, `enter`
-   * como o Enter (no turno, ou na fila se o motor não aceita mensagem no meio
-   * dele). O pedido é consumido aqui, lido do store na hora: nem o re-render,
+   * como a combinação de enviar (no turno, ou na fila se o motor não aceita
+   * mensagem no meio dele). O pedido é consumido aqui, lido do store na hora: nem o re-render,
    * nem a remontagem, nem o efeito dobrado do StrictMode o repetem.
    */
   const fieldReqId = useStore((s) => s.fieldRequests[localId]?.id)
@@ -418,7 +436,7 @@ export function ChatInput({
     }
     const out = req.text.trim()
     if (!out || disabled) return
-    dispatchText(out, { viaQueue: req.mode === 'queue', fromField: false })
+    dispatchText(out, { modo: req.mode === 'queue' ? 'queue' : 'now', fromField: false })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `dispatchText` é recriado a cada render; o que importa é o pedido novo
   }, [fieldReqId, localId])
 
@@ -430,14 +448,14 @@ export function ChatInput({
    * se o operador mandar outra coisa ou se o terminal mudar, a ação é
    * esquecida: o turno que viesse depois não seria o do `/compact`.
    */
-  const aposCompactar = useRef<{ text: string; viaQueue: boolean } | null>(null)
+  const aposCompactar = useRef<{ text: string; modo: Modo } | null>(null)
   const aposCompactarTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const desarmarAposCompactar = () => {
     aposCompactar.current = null
     clearTimeout(aposCompactarTimer.current)
     aposCompactarTimer.current = undefined
   }
-  const armarAposCompactar = (pendente: { text: string; viaQueue: boolean }) => {
+  const armarAposCompactar = (pendente: { text: string; modo: Modo }) => {
     desarmarAposCompactar()
     aposCompactar.current = pendente
     aposCompactarTimer.current = setTimeout(desarmarAposCompactar, APOS_COMPACTAR_MS)
@@ -449,13 +467,13 @@ export function ChatInput({
     const pendente = aposCompactar.current
     if (!pendente || session?.status !== 'working') return
     desarmarAposCompactar()
-    enqueue(pendente.text, pendente.viaQueue ? 'alt-enter' : 'enter-busy', false)
+    enqueue(pendente.text, pendente.modo === 'queue' ? 'alt-enter' : 'enter-busy', false)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `enqueue` é recriado a cada render; o que importa é a sessão começar o turno
   }, [session?.status])
 
   /**
    * Enviar — pelo Enter, pela combinação de enviar (de qualquer ponto da tela)
-   * ou pelo botão.
+   * ou pelo botão. `modo` diz qual dos caminhos foi (ver `Modo`).
    *
    * Ditando, a transcrição final ainda não está no campo: mandar agora levaria só
    * o parcial, e o final cairia depois no campo vazio, repetindo o que foi dito.
@@ -464,18 +482,19 @@ export function ChatInput({
    */
   const micRef = useRef<MicButtonHandle>(null)
   const [micBusy, setMicBusy] = useState(false)
-  // O envio que espera o ditado terminar: 'queue' é a combinação da fila.
-  const [enviarAposDitado, setEnviarAposDitado] = useState<false | 'send' | 'queue'>(false)
-  const submit = (viaQueue = false) => {
-    if (!micBusy) { send(viaQueue); return }
-    setEnviarAposDitado(viaQueue ? 'queue' : 'send')
+  // O envio que espera o ditado terminar, com o caminho por onde veio (Enter,
+  // combinação de enviar ou da fila): o ditado não troca um pelo outro.
+  const [enviarAposDitado, setEnviarAposDitado] = useState<false | Modo>(false)
+  const submit = (modo: Modo) => {
+    if (!micBusy) { send(modo); return }
+    setEnviarAposDitado(modo)
     micRef.current?.finish()
   }
   useEffect(() => {
     if (!enviarAposDitado || micBusy) return
-    const viaQueue = enviarAposDitado === 'queue'
+    const modo = enviarAposDitado
     setEnviarAposDitado(false)
-    send(viaQueue)
+    send(modo)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `send` é recriado a cada render; o que importa é o render com o texto final
   }, [enviarAposDitado, micBusy])
 
@@ -555,9 +574,10 @@ export function ChatInput({
     attachments.current.clear()
   }
 
-  // A combinação de enviar, de qualquer ponto da tela (escopo do registro). No
-  // próprio campo quem trata é o onKeyDown, e pular aqui evita enviar duas
-  // vezes; num outro campo de digitação o atalho é dele.
+  // A combinação de enviar, de qualquer ponto da tela (escopo do registro):
+  // entra no turno atual, como no campo. No próprio campo quem trata é o
+  // onKeyDown, e pular aqui evita enviar duas vezes; num outro campo de
+  // digitação o atalho é dele.
   const submitRef = useRef(submit)
   submitRef.current = submit
   useEffect(() => {
@@ -566,7 +586,7 @@ export function ChatInput({
       const campo = areaRef.current
       if (e.target === campo || !inShortcutScope('chat.send', e.target, campo)) return
       e.preventDefault()
-      submitRef.current()
+      submitRef.current('now')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -727,21 +747,21 @@ export function ChatInput({
           session={session}
           idleMs={coldIdle}
           onSendAnyway={() => {
-            const { viaQueue, held } = coldAsk
+            const { modo, held } = coldAsk
             setColdAsk(null)
             areaRef.current?.focus()
             if (held !== undefined) {
               useStore.getState().markActive(localId)
-              dispatchText(held, { viaQueue, fromField: false })
+              dispatchText(held, { modo, fromField: false })
               return
             }
             // Só conta como resposta se algo vai sair: campo vazio (sem etiquetas) ou anexo subindo, nada.
             if ((!text.trim() && !refChips.length) || uploading > 0) return
             useStore.getState().markActive(localId)
-            submit(viaQueue)
+            submit(modo)
           }}
           onCompacted={() => {
-            if (coldAsk.held !== undefined) armarAposCompactar({ text: coldAsk.held, viaQueue: coldAsk.viaQueue })
+            if (coldAsk.held !== undefined) armarAposCompactar({ text: coldAsk.held, modo: coldAsk.modo })
           }}
           onClose={() => { setColdAsk(null); areaRef.current?.focus() }}
         />
@@ -779,7 +799,13 @@ export function ChatInput({
             : session?.pendingPermissions?.length ? t('chat.placeholderPermission')
             : enterQueues && termQueue?.paused ? t('queue.placeholderPaused')
             : enterQueues ? t('queue.placeholderQueue')
-            : session?.status === 'working' ? t('chat.placeholderWorking')
+            // Trabalhando com a fila pausada: o Enter fica esperando o Retomar, e
+            // só a combinação de enviar entra no turno — o campo avisa os dois.
+            : session?.status === 'working' && termQueue?.paused
+              ? (atalhoEnviar === null ? t('queue.placeholderPaused') : t('chat.placeholderWorkingPaused', { combo: atalhoEnviar }))
+            // Trabalhando: o Enter põe na fila e a combinação de enviar entra no turno.
+            : session?.status === 'working'
+              ? (atalhoEnviar === null ? t('chat.placeholderWorkingNoKey') : t('chat.placeholderWorking', { combo: atalhoEnviar }))
             : t(telaEstreita ? 'chat.placeholderShort' : 'chat.placeholder', { engine: engine?.label ?? 'Claude Code' })
           }
           value={text}
@@ -831,10 +857,13 @@ export function ChatInput({
             // andamento o send ignora (o texto ainda teria token sem caminho), como o Enter.
             // Com um modal aberto (o foco chegou aqui pelo Tab), o campo não envia nem enfileira.
             if (modalOpen(e.target)) return
-            if (matchShortcut(e, 'chat.queue')) { e.preventDefault(); submit(true); return }
-            // A combinação de enviar ou o Enter puro (ver `isSendKey`). Com a fila
-            // em outra tecla, o Alt+Enter antigo não manda a mensagem na hora sem querer.
-            if (isSendKey(e)) { e.preventDefault(); submit() }
+            if (matchShortcut(e, 'chat.queue')) { e.preventDefault(); submit('queue'); return }
+            // A combinação de enviar entra no turno atual; o Enter puro, com o
+            // agente trabalhando, põe na fila (ver dispatchText). Se a combinação
+            // for o próprio Enter puro, ela vence e manda na hora. Com a fila em
+            // outra tecla, o Alt+Enter antigo não manda a mensagem sem querer (ver `isSendKey`).
+            if (matchShortcut(e, 'chat.send')) { e.preventDefault(); submit('now'); return }
+            if (isSendKey(e)) { e.preventDefault(); submit('enter') }
           }}
           onPaste={(e) => {
             const comoTexto = Date.now() <= colarComoTexto.current
@@ -894,7 +923,7 @@ export function ChatInput({
           deps={micDeps}
         />
         {session && <SessionControls session={session} />}
-        <button className="chat-send" onClick={() => submit()} disabled={disabled || uploading > 0}
+        <button className="chat-send" onClick={() => submit('enter')} disabled={disabled || uploading > 0}
                 title={dicaEnviar}>{t('common.send')}</button>
       </div>
       {(uploadError || micError || stashError || queueError) && (

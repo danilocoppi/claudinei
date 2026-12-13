@@ -263,8 +263,8 @@ export const en = {
   },
   chat: {
     // o título do Enviar junta, com ' · ', só as partes que têm atalho
-    sendHintEnter: 'Enter in the field',
-    sendHintAnywhere: '{{combo}} from anywhere on the screen',
+    sendHintEnter: 'Enter in the field (queued while the agent is working)',
+    sendHintAnywhere: '{{combo}} from anywhere on the screen, straight into the turn',
     sendHintQueue: '{{combo}} queues it',
     select: 'Select a session.', openInTerminal: 'Open in terminal', backToTerminal: 'Back to the terminal',
     sharedPath: 'shared folder',
@@ -283,7 +283,8 @@ export const en = {
     inTerminalNotice: 'This session is open in the terminal. Close it there to resume on the web.',
     placeholder: 'Message for {{engine}}… (drag or paste files)',
     placeholderShort: 'Message for {{engine}}…',
-    placeholderWorking: 'processing… additions you send now join the current turn', placeholderUploading: 'uploading attachment…',
+    placeholderWorking: 'processing… Enter queues it · {{combo}} joins the current turn',
+    placeholderWorkingNoKey: 'processing… Enter queues it', placeholderUploading: 'uploading attachment…',
     placeholderQuestion: 'Answer above — or write here to steer the agent',
     placeholderPermission: 'The agent is waiting for your permission above',
     mentionSearch: 'search terminal…',

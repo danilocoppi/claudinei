@@ -265,8 +265,8 @@ export const es: typeof en = {
   },
   chat: {
     // o título do Enviar junta, com ' · ', só as partes que têm atalho
-    sendHintEnter: 'Enter en el campo',
-    sendHintAnywhere: '{{combo}} desde cualquier punto de la pantalla',
+    sendHintEnter: 'Enter en el campo (a la cola, con el agente trabajando)',
+    sendHintAnywhere: '{{combo}} desde cualquier punto de la pantalla, directo al turno',
     sendHintQueue: '{{combo}} lo pone en la cola',
     select: 'Selecciona una sesión.', openInTerminal: 'Abrir en la terminal', backToTerminal: 'Volver a la terminal',
     sharedPath: 'carpeta compartida',
@@ -285,7 +285,8 @@ export const es: typeof en = {
     inTerminalNotice: 'Esta sesión está abierta en la terminal. Ciérrala allí para retomar en la web.',
     placeholder: 'Mensaje para {{engine}}… (arrastra o pega archivos)',
     placeholderShort: 'Mensaje para {{engine}}…',
-    placeholderWorking: 'procesando… lo que envíes ahora se suma al turno actual', placeholderUploading: 'subiendo adjunto…',
+    placeholderWorking: 'procesando… Enter lo pone en la cola · {{combo}} entra en el turno actual',
+    placeholderWorkingNoKey: 'procesando… Enter lo pone en la cola', placeholderUploading: 'subiendo adjunto…',
     placeholderQuestion: 'Responde arriba — o escribe aquí para orientar al agente',
     placeholderPermission: 'El agente espera tu permiso arriba',
     mentionSearch: 'buscar terminal…',

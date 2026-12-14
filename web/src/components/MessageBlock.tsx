@@ -22,7 +22,7 @@ import { COPY_NOTICE_PREFIX } from '../chat/applyEvent'
 import rehypeFilePaths from '../rehypeFilePaths'
 import { MarkdownPre } from './MarkdownPre'
 import { fmtK } from './ContextMeter'
-import { collapseMarkdown, formatEngineMessage } from '../chat/engineMessage'
+import { collapseMarkdown, formatEngineMessage, isAbortedTurn } from '../chat/engineMessage'
 import { keyPos } from '../chat/reconcile'
 import { useMarksForPos } from '../marks/useMarks'
 import { useColumnStore } from '../browser/columnStore'
@@ -546,22 +546,24 @@ function SubagentWrapper({ children }: { children: ReactNode }) {
 function MessageContent({ item, currentLocalId, onEdit }: { item: ChatItem; currentLocalId?: string; onEdit?: () => void }) {
   const { t } = useTranslation()
   switch (item.kind) {
-    case 'user_text':
+    case 'user_text': {
       if (item.compactSummary) return <CompactSummaryBlock item={item} currentLocalId={currentLocalId} />
       // Marcador que o CLI injeta como "mensagem do usuário" ao interromper o
       // turno — não foi digitado por ninguém: vira um divisor de interrupção,
       // não uma bolha (sem encaminhar/editar).
-      if (isInterruptMarker(item.text)) {
+      const aborted = item.fromEngine && isAbortedTurn(item.text)
+      if (aborted || isInterruptMarker(item.text)) {
         return (
           <div className="msg-interrupt" role="note">
             <span className="msg-interrupt__chip">
               <span className="msg-interrupt__icon" aria-hidden="true">■</span>
-              {isToolUseInterrupt(item.text) ? t('chat.interruptedToolUse') : t('chat.interrupted')}
+              {aborted ? t('chat.turnAborted') : isToolUseInterrupt(item.text) ? t('chat.interruptedToolUse') : t('chat.interrupted')}
             </span>
           </div>
         )
       }
       return <UserTextBubble item={item} currentLocalId={currentLocalId} onEdit={onEdit} />
+    }
 
     case 'assistant_text':
       // Erro interno da API do provedor (não é resposta): callout distinto, sem

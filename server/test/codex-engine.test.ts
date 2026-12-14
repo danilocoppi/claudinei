@@ -49,7 +49,7 @@ describe('codexEngine', () => {
 
   it('capabilities: efforts do codex, sem permissions, slash curated', () => {
     const c = codexEngine.capabilities()
-    expect(c.efforts).toEqual(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+    expect(c.efforts).toEqual(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'])
     expect(c.permissions).toEqual([])
     expect(c.slashSource).toBe('curated')
     expect(c.models.length).toBeGreaterThan(0)

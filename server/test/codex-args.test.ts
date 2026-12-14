@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { buildAppServerArgs, buildExecArgs, buildResumeArgs } from '../src/engine/codex/codex-args.js'
 
 describe('codex args', () => {
-  it.each(['max', 'ultra'])('effort %s chega ao exec e ao resume', (effort) => {
+  it.each(['max', 'ultra', 'persistent'])('effort %s chega ao exec e ao resume', (effort) => {
     for (const args of [buildExecArgs({ effort }), buildResumeArgs('thread', { effort })]) {
       expect(args).toContain(`model_reasoning_effort="${effort}"`)
     }

@@ -195,6 +195,8 @@ if (process.argv.includes('--hermes')) {
   const { createKimiUsageService } = await import('./engine/kimi/kimi-usage.js')
   const kimiUsage = createKimiUsageService()
   const { codexMetadata } = await import('./engine/codex/codex-metadata.js')
+  const { createCreditHistory } = await import('./engine/codex/credits.js')
+  codexMetadata.setHistory(createCreditHistory(db))
   const engineUsage = createEngineUsageService(db)
   // Índice de uso dos históricos locais (Claude e Codex) para a página de uso. Só liga
   // depois do listen; as passadas cedem o laço entre fatias e nunca seguram a subida.

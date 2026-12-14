@@ -93,7 +93,7 @@ Ao criar ou editar, `ScheduleEditor` monta `.modal-overlay` diretamente em `docu
 
 ## Modelos do Codex
 
-O Claudinei consulta `model/list` da CLI para mostrar somente os modelos liberados à conta, com os nomes, esforços e padrão informados por ela. Ao iniciar ou alterar uma sessão, o valor enviado continua sendo o ID do modelo. Se a consulta falhar, o catálogo de reserva oferece GPT-6.1 Sol como padrão, seguido pelos modelos anteriores ainda presentes no catálogo da CLI em 2026-09-29; uma consulta posterior bem-sucedida substitui essa reserva.
+O Claudinei usa o catálogo anunciado por `model/list`, com nomes e esforços por modelo, incluindo `persistent` quando oferecido. A lista de reserva espelha a CLI 0.177.4 de 2026-12-14. Uma consulta bem-sucedida substitui a reserva; falhas posteriores preservam o último catálogo. Uma seleção explícita ausente é rejeitada na criação e na troca. Se o servidor recusar o acesso durante um turno, o operador pode trocar o modelo e reenviar na mesma conversa, sem repetição automática.
 
 ## Avisos "You should know" acima do campo
 
@@ -104,6 +104,12 @@ Como chegam: o servidor anexa cada terminal do Claude como a superfície `deskto
 Pilha: o plugin mantém um aviso por sessão; o mesmo assunto mudando de estado (oferta → explicando → explicado) atualiza o cartão no lugar. Um assunto novo empilha embaixo, perto do campo, e o anterior fica apagado, só para ler (botões desabilitados), até o X dele, que só fecha na tela. Até 4 cartões. Um cartão fechado no X não volta pelo snapshot.
 
 Custo e interruptor: com a superfície anexada, o plugin passa a fazer o que faz no terminal interativo, com um agente paralelo que lê a conversa durante tarefas longas, consumindo tokens do plano. Em turnos curtos, o ensaio de 2026-11-13 não mostrou chamada extra. Cada terminal tem o interruptor **Avisos "You should know"** nos controles da sessão (só Claude), ligado por padrão e gravado no terminal (`projects.heads_up`); desligar solta a superfície na hora e tira o aviso da tela. Se uma versão nova do CLI mudar o protocolo, os avisos param de aparecer sem afetar o resto da sessão.
+
+## Uso e créditos do Codex
+
+O cartão de Uso mostra o saldo da conta quando disponível. O modo simples mantém a cota com maior percentual usado. O avançado mostra todas as janelas informadas pelo Codex e indica quando a cota de 5h não veio na consulta. Nunca deduzimos a cota a partir de tokens.
+
+Cada consulta nova com saldo e identificador de conta alimenta o histórico local dos últimos sete dias. A média soma quedas entre leituras e só projeta dias restantes após 24h com alguma queda. Recargas, vencimentos e uso fora do Claudinei podem afetar a estimativa. O aviso de saldo baixo é configurado por navegador, aparece no cartão e não interrompe sessões.
 
 ## Uso do Claude sem sumir
 

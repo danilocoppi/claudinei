@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import type { CodexCredits } from '../../../shared/codex-credits.js'
 import type { UsageService } from '../usage.js'
 import type { EngineUsageService } from '../engine-usage.js'
 import { requireAdmin } from '../auth/guards.js'
@@ -6,7 +7,7 @@ import { requireAdmin } from '../auth/guards.js'
 export interface UsageRouteDeps {
   usage: Pick<UsageService, 'getLimits'>
   /** Limites de plano de outros provedores (Codex, Kimi) — entram na mesma lista. */
-  extraUsage?: Array<Pick<UsageService, 'getLimits'>>
+  extraUsage?: Array<Pick<UsageService, 'getLimits'> & { getCodexCredits?: () => CodexCredits | undefined }>
   /** Ausente (ex.: testes legados) → tokens devolve {}. */
   engineUsage?: Pick<EngineUsageService, 'all'> & Partial<Pick<EngineUsageService, 'recentEngines'>>
 }
@@ -24,6 +25,8 @@ export async function registerUsageRoutes(app: FastifyInstance, deps: UsageRoute
     // não reporta tokens aqui). A página de uso continua mostrando todos.
     const active = new Set(deps.engineUsage?.recentEngines?.() ?? [])
     for (const l of limits) if (l.percent > 0) active.add(l.provider ?? 'claude')
-    return { limits, tokens: deps.engineUsage?.all() ?? {}, active: [...active].sort() }
+    const codexCredits = deps.extraUsage?.find(s => s.getCodexCredits)?.getCodexCredits?.()
+    if (codexCredits?.blocked) active.add('codex')
+    return { limits, codexCredits, tokens: deps.engineUsage?.all() ?? {}, active: [...active].sort() }
   })
 }

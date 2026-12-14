@@ -57,7 +57,7 @@ describe('SessionControls', () => {
       expect(screen.getByText('ultra')).toBeTruthy()
     })
     it.each([
-      ['gpt-6-luna', true], ['gpt-5.6-luna', true], ['gpt-5.5', false],
+      ['gpt-6-luna', true], ['gpt-5.6-luna', true],
     ])('%s mostra apenas os efforts que suporta', (model, hasMax) => {
       renderWithWs(sess({ engine: 'codex', model }))
       fireEvent.click(screen.getByTestId('session-controls-pill'))
@@ -66,16 +66,16 @@ describe('SessionControls', () => {
       expect(screen.getByText('auto (padrão)')).toBeTruthy()
     })
     it('Padrão usa os efforts do modelo configurado na CLI', () => {
-      useStore.setState({ engines: [{ ...CODEX, ...CODEX_FALLBACK_CATALOG, defaultModel: 'gpt-5.5' }] })
+      useStore.setState({ engines: [{ ...CODEX, ...CODEX_FALLBACK_CATALOG, defaultModel: 'gpt-6.3-astra' }] })
       renderWithWs(sess({ engine: 'codex', model: null }))
       fireEvent.click(screen.getByTestId('session-controls-pill'))
-      expect(screen.queryByText('max')).toBeNull()
-      expect(screen.queryByText('ultra')).toBeNull()
+      expect(screen.getByText('persistent')).toBeTruthy()
     })
     it('exibe o nome do 6.1 Sol, mas envia o id da CLI ao trocar', async () => {
-      renderWithWs(sess({ engine: 'codex', model: 'gpt-5.6-sol' }))
+      renderWithWs(sess({ engine: 'codex', model: 'gpt-6.2-sol' }))
       fireEvent.click(screen.getByTestId('session-controls-pill'))
-      expect(screen.getByText('GPT-5.6-Sol').closest('.sess-pop__item')?.classList.contains('active')).toBe(true)
+      expect(screen.getByText('GPT-6.2-Sol').closest('.sess-pop__item')?.classList.contains('active')).toBe(true)
+      expect(screen.queryByText('persistent')).toBeNull()
       fireEvent.click(screen.getByText('GPT-6.1-Sol'))
       await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith('/api/sessions/s1/options',
         expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ model: 'gpt-6.1-sol' }) })))

@@ -78,6 +78,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     reply(id, { turn: { id: tid } })
     if (text === '__hang__' || text === '__wait_for_steer__') return
     if (text === '__fail__') { completed('failed', { message: 'test turn failed' }); return }
+    if (text === '__catalog__') { completed('failed', { message: 'HTTP 400', additionalDetails: '{"subreason":"model_not_in_accessible_catalog"}' }); return }
     // Dados de subagente nunca pertencem à thread principal.
     out({ method: 'thread/tokenUsage/updated', params: { threadId: 'CHILD', tokenUsage: { total: counts(9999999), last: counts(999999), modelContextWindow: 1 } } })
     const answer = text === '__options__' ? JSON.stringify({ model: p.model, effort: p.effort })

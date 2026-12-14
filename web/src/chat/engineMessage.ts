@@ -1,3 +1,10 @@
+// Apenas envelopes completos. Uma explicação ou exemplo com essas tags continua visível.
+export const isCommandSessions = (text: string) =>
+  /^\s*<command_sessions>[^<>]*<\/command_sessions>\s*$/.test(text)
+
+export const isAbortedTurn = (text: string) =>
+  /^\s*<turn_aborted>[^<>]*<\/turn_aborted>\s*$/.test(text)
+
 // Só chamado para mensagens cuja autoria já foi identificada pela engine.
 // Não altera o texto guardado no histórico e preserva exemplos dentro de código.
 const ENVELOPES = /<\/?(?:skills_instructions|multi_agent_role|multi_agent_mode|recommended_plugins|environment_context|permissions|collaboration_mode|collaboration_instructions|environment_instructions)(?:\s[^>]*)?>/g

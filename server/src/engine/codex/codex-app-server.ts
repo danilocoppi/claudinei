@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { withMarker } from '../../local-servers/marker.js'
 
@@ -6,6 +7,7 @@ export interface CodexMetadataSnapshot {
   models?: unknown[]
   configuredModel?: string
   rateLimits?: unknown
+  accountHash?: string
 }
 
 /**
@@ -85,7 +87,10 @@ export function readCodexMetadata(opts: {
             }
           } else snapshot.models = models
         } else if (method === 'account/rateLimits/read' && r) {
-          // Só os limites: não repassa identificadores da conta nem créditos resgatáveis.
+          // Separa séries locais sem gravar o identificador nem os créditos resgatáveis.
+          if (typeof r.accountId === 'string' && r.accountId.trim()) {
+            snapshot.accountHash = createHash('sha256').update(r.accountId).digest('hex')
+          }
           snapshot.rateLimits = { rateLimits: r.rateLimits, rateLimitsByLimitId: r.rateLimitsByLimitId }
         } else if (method === 'config/read' && typeof r?.config?.model === 'string') {
           snapshot.configuredModel = r.config.model

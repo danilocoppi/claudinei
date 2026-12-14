@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, screen, waitFor } from '@testing-library/react'
+import { render, cleanup, screen, waitFor, fireEvent } from '@testing-library/react'
 
 const IN_4H = new Date(Date.now() + 4 * 3_600_000).toISOString()
 
@@ -39,6 +39,21 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear() })
  * engine em dois lugares distantes.
  */
 describe('UsageCard — barras agrupadas por engine', () => {
+  it('exibe saldo, projeção e aviso configurável sem inventar barra de 5h', async () => {
+    const { fetchUsage } = await import('../api')
+    vi.mocked(fetchUsage).mockResolvedValueOnce({
+      limits: [], codexCredits: { balance: 100.5, unlimited: false, blocked: false,
+        history: { hours: 24, decrease: 10, perDay: 10, daysLeft: 10.05 } },
+    })
+    render(<UsageCard />)
+    expect(await screen.findByText('100,5')).toBeTruthy()
+    expect(screen.getByText(/5h não informada/)).toBeTruthy()
+    expect(screen.getByText(/10,05 dias restantes/)).toBeTruthy()
+    expect(document.querySelector('.usage-bar')).toBeNull()
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '101' } })
+    expect(screen.getByText('Saldo baixo')).toBeTruthy()
+    expect(localStorage.getItem('claudinei.codexLowBalance')).toBe('101')
+  })
   const codexLimits = [
     { kind: 'codex_codex_primary', group: 'session', provider: 'codex', label: null, percent: 19, resetsAt: IN_4H, windowMinutes: 300 },
     { kind: 'codex_codex_secondary', group: 'weekly', provider: 'codex', label: null, percent: 3, resetsAt: IN_4H, windowMinutes: 10080 },

@@ -278,17 +278,22 @@ export class CodexSession extends EventEmitter implements EngineSession {
         this.completedTurns.add(id)
         if (this.completedTurns.size > 100) this.completedTurns.delete(this.completedTurns.values().next().value!)
       }
-      this.finish(p.turn?.status === 'interrupted', p.turn?.status === 'failed' ? p.turn?.error?.message ?? 'codex turn failed' : undefined)
+      const failure = p.turn?.status === 'failed' ? p.turn.error : undefined
+      this.finish(p.turn?.status === 'interrupted', p.turn?.status === 'failed' ? failure?.message ?? 'codex turn failed' : undefined, failure?.additionalDetails)
     }
   }
   private publishContext(): void {
     this.event({ kind: 'context', contextTokens: this.contextTokens, contextWindow: this.contextWindow, raw: {} })
   }
-  private finish(interrupted = false, error?: string): void {
+  private finish(interrupted = false, error?: string, details?: string): void {
     const compact = this.operation === 'compact'
     const operation = this.operation
     this.operation = undefined; this.turnId = undefined; this.compactingSince = undefined
     if (!operation) return
+    if (error && /model_not_in_accessible_catalog|model is not supported when using Codex with a ChatGPT account/i.test([error, details].join(' '))) {
+      const model = this.model || this.configuredModel || 'padrão'
+      error = `O Codex recusou o modelo ${model} para esta conta. Em ⚙ → Modelo, escolha outro modelo e reenvie a mensagem. (model_not_in_accessible_catalog)`
+    }
     if (error) this.event({ kind: 'system', subtype: 'message_error', raw: { message: error } })
     const delta = (key: keyof CodexUsage) => Math.max(0, (this.total?.[key] ?? 0) - (this.turnBaseline?.[key] ?? 0))
     this.event({

@@ -6,6 +6,43 @@ import { windowFor, expectedPercent, paceRatio, paceColor } from '../usage/pace'
 import { useStore } from '../store'
 import { EngineIcon } from './EngineIcon'
 import { UsageInfo } from './UsageInfo'
+import type { CodexCredits } from '../../../shared/codex-credits'
+
+const ALERT_KEY = 'claudinei.codexLowBalance'
+
+function CreditBalance({ credits, advanced }: { credits: CodexCredits; advanced: boolean }) {
+  const { t, i18n } = useTranslation()
+  const [threshold, setThreshold] = useState(() => localStorage.getItem(ALERT_KEY) ?? '')
+  const { balance, unlimited, blocked, history } = credits
+  const fmt = (n: number) => n.toLocaleString(i18n.language, { maximumFractionDigits: 2 })
+  const low = balance !== null && balance <= Math.max(0, Number(threshold))
+  return (
+    <div className="usage-row">
+      {(unlimited || balance !== null) && <div className="usage-row__head">
+        <span>{t('usage.credits')}</span>
+        <strong>{unlimited ? t('usage.unlimited') : fmt(balance!)}</strong>
+      </div>}
+      {(blocked || low) && <strong role="status" className="usage-credit-warning">
+        {blocked ? t('usage.spendBlocked') : t('usage.lowBalance')}
+      </strong>}
+      {advanced && balance !== null && <>
+        <div className="usage-tokens__breakdown">
+          {history && history.hours >= 1 && <div>{t('usage.decrease', { n: fmt(history.decrease), hours: Math.floor(history.hours) })}</div>}
+          {history?.perDay && history.daysLeft !== undefined
+            ? t('usage.runway', { rate: fmt(history.perDay), days: fmt(history.daysLeft) })
+            : t('usage.collecting')}
+        </div>
+        <label className="usage-credit-alert">{t('usage.alertAt')}
+          <input type="number" min="0" step="any" placeholder="0" value={threshold} onChange={e => {
+            if (e.target.validity.rangeUnderflow) return
+            setThreshold(e.target.value)
+            localStorage.setItem(ALERT_KEY, e.target.value)
+          }} />
+        </label>
+      </>}
+    </div>
+  )
+}
 
 /** Formata contagem de tokens de forma compacta: 950 → "950", 12300 → "12.3k", 4500000 → "4.5M". */
 function fmtTokens(n: number): string {
@@ -63,6 +100,7 @@ function resetText(resetsAt: string, locale: string): string {
 export function UsageCard() {
   const { t, i18n } = useTranslation()
   const [limits, setLimits] = useState<UsageLimit[]>([])
+  const [credits, setCredits] = useState<CodexCredits>()
   const [tokens, setTokens] = useState<Record<string, EngineUsage>>({})
   // Motores usados nas últimas 24 h ou com plano acima de 0% (o servidor decide).
   // null = servidor sem o campo: mostra todos, como antes.
@@ -86,6 +124,7 @@ export function UsageCard() {
         .then((r) => {
           if (!alive) return
           setLimits(Array.isArray(r?.limits) ? r.limits : [])
+          setCredits(r.codexCredits)
           setTokens(r?.tokens && typeof r.tokens === 'object' ? r.tokens : {})
           setActive(Array.isArray(r?.active) ? r.active : null)
         })
@@ -102,7 +141,7 @@ export function UsageCard() {
   // Sem limites nem tokens (ou o /api/usage falhou) o cartão encolhe para só o
   // "Ver detalhes": a página de uso lê o índice local, não depende disto, e no
   // celular este botão é a única entrada para ela.
-  if (limits.length === 0 && tokenEntries.length === 0) {
+  if (!credits && limits.length === 0 && tokenEntries.length === 0) {
     return (
       <div className="usage-card usage-card--empty glass">
         <button type="button" className="usage-card__details" onClick={openUsage}>{t('usagePage.viewDetails')}</button>
@@ -129,7 +168,7 @@ export function UsageCard() {
   // ainda não reportou token nenhum perderia as barras que acabou de ganhar.
   // O cartão só mostra o que está em uso; a página de uso (Ctrl+U) segue com todos.
   const shown = (id: string) => active === null || active.includes(id)
-  const engineIds = [...new Set([...tokenEntries.map(([id]) => id), ...barsByEngine.keys()])].filter(shown)
+  const engineIds = [...new Set([...tokenEntries.map(([id]) => id), ...barsByEngine.keys(), ...(credits ? ['codex'] : [])])].filter(shown)
   const claudeBars = shown('claude') ? visibleClaudeBars : []
   if (claudeBars.length === 0 && engineIds.length === 0) {
     return (
@@ -222,6 +261,9 @@ export function UsageCard() {
                 </div>
               )
             })}
+            {id === 'codex' && advanced && (bars.length > 0 || credits) && !bars.some(l => l.windowMinutes === 300) &&
+              <div className="usage-row__reset">{t('usage.noFiveHours')}</div>}
+            {id === 'codex' && credits && <CreditBalance credits={credits} advanced={advanced} />}
             {tk && (
             <div className="usage-tokens" title={t('usage.tokensTip')}>
             <div className="usage-tokens__total">

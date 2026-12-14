@@ -214,6 +214,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     // Defesa: model vai ao argv da engine — só aceita id das capabilities dela
     // ('' = Padrão, equivale a não mandar model na criação).
     const model = sanitizeModel(engine, body?.model) || undefined
+    if (engine === 'codex' && body.model && !model) return reply.code(400).send(fail('model_unavailable', 'Modelo indisponível no catálogo do Codex. Atualize a página e escolha outro modelo.'))
     const permissionMode = body?.permissionMode && PERMISSION_MODES.has(body.permissionMode)
       ? (body.permissionMode as PermissionMode)
       : 'bypassPermissions'
@@ -236,6 +237,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     const body = (req.body ?? {}) as { model?: string; permissionMode?: string; effort?: string }
     // '' explícito = voltar ao Padrão (limpa o model); inválido = não toca.
     const model = sanitizeModel(info.engine as string, body.model)
+    if (info.engine === 'codex' && body.model && !model) return reply.code(400).send(fail('model_unavailable', 'Modelo indisponível no catálogo do Codex. Atualize a página e escolha outro modelo.'))
     if (body.permissionMode !== undefined && !PERMISSION_MODES.has(body.permissionMode)) {
       return reply.code(400).send({ error: 'modo de permissão inválido' })
     }

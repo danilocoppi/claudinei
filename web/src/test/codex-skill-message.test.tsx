@@ -27,6 +27,21 @@ function show(item: ChatItem) {
 }
 
 describe('instruções de skills do Codex no chat', () => {
+  it.each(['running 36523', 'running 70977 | exited; poll to collect 36523', 'none'])('omite apenas o estado interno %s', status => {
+    const text = `<command_sessions>${status}</command_sessions>`
+    expect(applyEvent([], event(text))).toEqual([])
+    expect(lastUserTexts(applyEvent([], event(text, false)))).toEqual([text])
+    expect(applyEvent([], event('Exemplo: ' + text))).toHaveLength(1)
+  })
+
+  it('mostra interrupção do Codex sem XML, edição ou encaminhamento', () => {
+    const text = '<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>'
+    const { container } = show(applyEvent([], event(text))[0])
+    expect(screen.getByRole('note').textContent).toContain('Turno interrompido')
+    expect(container.textContent).not.toContain('turn_aborted')
+    expect(container.querySelector('button')).toBeNull()
+    expect(lastUserTexts(applyEvent([], event(text, false)))).toEqual([text])
+  })
   it('usa o balão da engine com autoria e markdown, sem XML nem edição como mensagem do operador', () => {
     const items = applyEvent([], event())
     const { container } = show(items[0])

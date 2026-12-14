@@ -68,9 +68,17 @@ describe('rotas de sessões', () => {
       expect(invalid.json().error).toContain('não é suportado')
     })
     it('valida modelo + effort juntos antes de mudar o modelo', async () => {
-      const res = await app.inject({ method: 'PATCH', url: '/api/sessions/codex-options/options', payload: { model: 'gpt-5.5', effort: 'max' } })
+      const res = await app.inject({ method: 'PATCH', url: '/api/sessions/codex-options/options', payload: { model: 'gpt-6.2-sol', effort: 'persistent' } })
       expect(res.statusCode).toBe(400)
       expect(db.prepare('SELECT model FROM sessions WHERE local_id=?').get('codex-options')).toEqual({ model: 'gpt-6-astra' })
+    })
+    it('rejeita modelo ausente sem criar ou alterar sessão e aceita persistent no Astra 6.3', async () => {
+      const url = '/api/sessions/codex-options/options'
+      const payload = { engine: 'codex', model: 'gpt-retired' }
+      expect((await app.inject({ method: 'POST', url: `/api/projects/${projectId}/sessions`, payload })).statusCode).toBe(400)
+      expect((await app.inject({ method: 'PATCH', url, payload })).statusCode).toBe(400)
+      const response = await app.inject({ method: 'PATCH', url, payload: { model: 'gpt-6.3-astra', effort: 'persistent' } })
+      expect(response.json()).toMatchObject({ model: 'gpt-6.3-astra', effort: 'persistent' })
     })
     it('auto remove o override persistido', async () => {
       const res = await app.inject({ method: 'PATCH', url: '/api/sessions/codex-options/options', payload: { effort: 'auto' } })

@@ -882,7 +882,9 @@ button.term-card__favorite:disabled { cursor: wait; }
 .usage-row__reset { font-size: 10.5px; color: var(--text-dim); }
 /* Rótulo de grupo (separa Claude / Codex dentro do card) */
 .usage-card__group { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); opacity: .8; margin-top: 2px; }
-/* Seção de tokens por engine (ex.: Codex — não tem limite de plano, só tokens) */
+.usage-credit-warning { color: var(--usage-red, #e45745); font-size: 12px; }
+.usage-credit-alert { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 11px; }
+.usage-credit-alert input { width: 8ch; padding: 2px 4px; font: inherit; }
 /* Bloco de uma engine: nome + suas barras de plano + seus tokens, juntos. As
    barras do Kimi ficavam na lista de planos e os tokens aqui embaixo — mesma
    engine em dois lugares. A separação passou para cá; o .usage-tokens interno

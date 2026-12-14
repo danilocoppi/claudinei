@@ -80,7 +80,10 @@ describe('Codex metadata cache', () => {
   it('sem CLI mantém fallback atualizado e não inventa limites', async () => {
     const s = createCodexMetadataService({ read: async () => ({}) })
     await s.refresh()
-    expect(s.catalog().models[1]).toBe('gpt-6.1-sol')
+    expect(s.catalog().models[1]).toBe('gpt-6.3-astra')
+    expect(s.catalog().models).toEqual(expect.arrayContaining(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra']))
+    expect(effortsForModel(s.catalog(), 'gpt-6.3-astra')).toContain('persistent')
+    expect(effortsForModel(s.catalog(), 'gpt-6.2-sol')).not.toContain('persistent')
     expect(s.catalog().defaultModel).toBe('gpt-6.1-sol')
     expect(s.catalog().modelOptions?.['gpt-6.1-sol']).toMatchObject({ displayName: 'GPT-6.1-Sol', defaultEffort: 'low' })
     expect(effortsForModel(s.catalog(), 'gpt-6.1-sol')).toContain('ultra')
@@ -105,6 +108,7 @@ describe('Codex app-server metadata transport', () => {
   it('inicializa, pagina os modelos e retorna somente os metadados necessários', async () => {
     expect(await query()).toEqual({
       models: [{ model: 'first' }, { model: 'second' }], configuredModel: 'second',
+      accountHash: expect.stringMatching(/^[a-f0-9]{64}$/),
       rateLimits: { rateLimits: { limitId: 'codex' }, rateLimitsByLimitId: undefined },
     })
   })

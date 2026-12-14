@@ -341,7 +341,7 @@ export interface EngineUsage { total: EngineTokens; today: EngineTokens }
  * plano acima de 0%). Ausente = servidor antigo, o cartão mostra todos.
  */
 export const fetchUsage = () =>
-  req<{ limits: UsageLimit[]; tokens?: Record<string, EngineUsage>; active?: string[] }>('/api/usage')
+  req<{ limits: UsageLimit[]; codexCredits?: import('../../shared/codex-credits').CodexCredits; tokens?: Record<string, EngineUsage>; active?: string[] }>('/api/usage')
 
 /** Espelho de `server/src/usage-index/report.ts` e `indexer.ts` (relatório de uso por período). */
 export type UsagePeriod = '24h' | '7d' | '30d' | '90d'

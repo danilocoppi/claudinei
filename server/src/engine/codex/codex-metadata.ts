@@ -1,6 +1,8 @@
 import { CODEX_EFFORTS, CODEX_FALLBACK_CATALOG } from '../../../../shared/codex-models.js'
 import type { ModelCatalog, ModelOptions } from '../../../../shared/engine-options.js'
 import type { UsageLimit } from '../../usage.js'
+import type { CodexCredits } from '../../../../shared/codex-credits.js'
+import { readCredits, type createCreditHistory } from './credits.js'
 import { readCodexMetadata, type CodexMetadataSnapshot } from './codex-app-server.js'
 
 export function codexCatalog(rows: unknown[], configuredModel?: string): ModelCatalog | null {
@@ -66,6 +68,8 @@ export function createCodexMetadataService(opts: {
   const now = opts.now ?? Date.now
   let catalog = CODEX_FALLBACK_CATALOG
   let limits: UsageLimit[] = []
+  let credits: CodexCredits | undefined
+  let history: ReturnType<typeof createCreditHistory> | undefined
   let refreshedAt = -Infinity
   let pending: Promise<void> | undefined
   const refresh = (): Promise<void> => {
@@ -74,7 +78,12 @@ export function createCodexMetadataService(opts: {
     pending = Promise.resolve().then(() => read()).then((snapshot) => {
       if (snapshot.models) catalog = codexCatalog(snapshot.models, snapshot.configuredModel) ?? catalog
       limits = codexLimits(snapshot.rateLimits)
-    }).catch(() => { limits = [] }).finally(() => {
+      credits = readCredits(snapshot.rateLimits)
+      if (history && snapshot.accountHash && credits && credits.balance !== null) {
+        try { credits.history = history(snapshot.accountHash, credits.balance, now()) }
+        catch { /* A falha no histórico não invalida o saldo atual. */ }
+      }
+    }).catch(() => { limits = []; credits = undefined }).finally(() => {
       refreshedAt = now()
       pending = undefined
     })
@@ -82,6 +91,8 @@ export function createCodexMetadataService(opts: {
   }
   return {
     catalog: () => catalog,
+    setHistory(store: ReturnType<typeof createCreditHistory>) { history = store },
+    getCodexCredits: () => credits,
     refresh,
     async getLimits(): Promise<UsageLimit[]> { await refresh(); return limits },
   }

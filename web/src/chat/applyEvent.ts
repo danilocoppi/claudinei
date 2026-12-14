@@ -1,5 +1,5 @@
 import { isCompactSummary } from './history'
-import { isCommandSessions } from './engineMessage'
+import { stripEngineNotices } from './engineMessage'
 import { TASK_CONTRACT } from '../../../shared/task-contract'
 import { stripNotes, turnKey } from '../../../shared/undo'
 import type { ChatItem, ClaudeEvent, ClaudineiTaskResult, ContentBlock } from '../types'
@@ -310,8 +310,11 @@ export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: On
       // O resumo absorve a fronteira imediatamente anterior (e o preTokens dela):
       // a fronteira sozinha não tem o que mostrar, e o resumo sem ela não sabe o tamanho.
       const push = (it: ChatItem) => {
-        // Estado interno do executor do Codex. Não gera bolha nem resultado de busca.
-        if (fromEngine && it.kind === 'user_text' && isCommandSessions(it.text)) return
+        if (fromEngine && it.kind === 'user_text') {
+          const text = stripEngineNotices(it.text)
+          if (!text) return
+          if (text !== it.text) it = { ...it, text }
+        }
         const stamped = keyed(stamp(it))
         const prev = list[list.length - 1]
         if (stamped.kind === 'user_text' && stamped.compactSummary && prev?.kind === 'compact_boundary') {

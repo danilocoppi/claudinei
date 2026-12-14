@@ -7,7 +7,7 @@ import { useStore } from '../store'
 import type { ChatItem, ClaudeEvent } from '../types'
 
 const skill = '<skills_instructions>\n## Skills\nUse uma skill.\n### Available skills\n- **imagegen**: gera imagens\n- `openai-docs`: documentação\n</skills_instructions>'
-const event = (text = skill, fromEngine = true): ClaudeEvent => ({
+const event = (text = skill, fromEngine = true): Extract<ClaudeEvent, { kind: 'user' }> => ({
   kind: 'user', ...(fromEngine ? { fromEngine: true } : {}),
   message: { role: fromEngine ? 'developer' : 'user', content: [{ type: 'text', text }] }, raw: {},
 })
@@ -23,10 +23,51 @@ function show(item: ChatItem) {
     sessions: { codex: { localId: 'codex', projectId: 1, status: 'idle', engineSessionId: 'thread', updatedAt: '', engine: 'codex' } },
     engines: [{ id: 'codex', label: 'Codex', icon: 'openai', models: [], efforts: [], permissions: [], slashSource: 'curated', slashCommands: [] } as never],
   })
-  return render(<MessageBlock item={item} currentLocalId="codex" editable onEdit={vi.fn()} />)
+  const view = render(<MessageBlock item={item} currentLocalId="codex" editable onEdit={vi.fn()} />)
+  const toggle = view.container.querySelector('button[aria-expanded="false"].msg-expand')
+  if (toggle) fireEvent.click(toggle)
+  return view
 }
 
 describe('instruções de skills do Codex no chat', () => {
+  it('remove a nota de escala do Claude apenas quando injetada', () => {
+    const text = '[Image: original 2400x1620, displayed at 2324x1569. Multiply coordinates by 1.03 to map to original image.]'
+    expect(applyEvent([], { ...event(text, false), raw: { isMeta: true } })).toEqual([])
+    expect(lastUserTexts(applyEvent([], event(text, false)))).toEqual([text])
+  })
+
+  it.each(['model_switch', 'skills_instructions', 'multi_agent_role', 'multi_agent_mode', 'environment_context'])('recolhe %s e permite consultar sem encaminhar', tag => {
+    const body = 'Detalhes internos'
+    const item = applyEvent([], event(`<${tag}>${body}</${tag}>`))[0]
+    const { container } = render(<MessageBlock item={item} />)
+    expect(container.textContent).not.toContain(body)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(container.textContent).toContain(body)
+    expect(container.textContent).not.toContain('<' + tag)
+    fireEvent.click(screen.getByRole('button', { expanded: true }))
+    expect(container.textContent).not.toContain(body)
+  })
+
+  it('formata os dados do filesystem sem expor XML', () => {
+    const text = '<environment_context><filesystem><workspace_roots><root>/projeto</root></workspace_roots><permission_profile type="disabled"><file_system type="unrestricted" /></permission_profile></filesystem></environment_context>'
+    const { container } = show(applyEvent([], event(text))[0])
+    expect(container.textContent).toContain('/projeto')
+    expect(container.textContent).toContain('unrestricted')
+    expect(container.textContent).not.toContain('<')
+  })
+  it('omite atualizações de ferramentas concatenadas ao estado dos comandos', () => {
+    const commands = '<command_sessions>none</command_sessions>'
+    const tools = '<tools>\nAdded deferred tool namespaces:\n- mcp__hermes: projeto\nRemoved deferred tool namespaces:\n- mcp__codex_tui\n</tools>'
+    for (const text of [commands + tools, tools + '\n' + commands, tools, '<tools>Removed deferred tool namespaces:\n- mcp__codex_tui</tools>']) {
+      expect(applyEvent([], event(text))).toEqual([])
+      expect(lastUserTexts(applyEvent([], event(text, false)))).toEqual([text])
+      expect(applyEvent([], event(text + skill))).toMatchObject([{ text: skill }])
+    }
+    const example = 'Exemplo: ' + commands + tools
+    expect(applyEvent([], event(example))).toMatchObject([{ text: example }])
+    expect(applyEvent([], event(commands + '<tools>Manual</tools>'))).toMatchObject([{ text: '<tools>Manual</tools>' }])
+  })
+
   it.each(['running 36523', 'running 70977 | exited; poll to collect 36523', 'none'])('omite apenas o estado interno %s', status => {
     const text = `<command_sessions>${status}</command_sessions>`
     expect(applyEvent([], event(text))).toEqual([])

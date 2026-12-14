@@ -22,7 +22,7 @@ import { COPY_NOTICE_PREFIX } from '../chat/applyEvent'
 import rehypeFilePaths from '../rehypeFilePaths'
 import { MarkdownPre } from './MarkdownPre'
 import { fmtK } from './ContextMeter'
-import { collapseMarkdown, formatEngineMessage, isAbortedTurn } from '../chat/engineMessage'
+import { collapseMarkdown, engineInstruction, formatEngineMessage, isAbortedTurn } from '../chat/engineMessage'
 import { keyPos } from '../chat/reconcile'
 import { useMarksForPos } from '../marks/useMarks'
 import { useColumnStore } from '../browser/columnStore'
@@ -210,13 +210,16 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
 }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useFold(currentLocalId, item.key, 'more')
+  const [details, setDetails] = useFold(currentLocalId, item.key, 'summary')
+  const instruction = item.fromEngine && engineInstruction(item.text)
   const engines = useStore((s) => s.engines)
   // Só o que a bolha usa da sessão: o mapa inteiro muda a cada evento de
   // qualquer terminal e re-renderizava todas as bolhas da conversa.
   const sessionEngine = useStore((s) => (currentLocalId ? s.sessions[currentLocalId]?.engine : undefined))
   const sessionProjectId = useStore((s) => (currentLocalId ? s.sessions[currentLocalId]?.projectId : undefined))
 
-  const displayText = useMemo(() => item.fromEngine ? formatEngineMessage(item.text) : item.text, [item.text, item.fromEngine])
+  const hidden = instruction && !details
+  const displayText = useMemo(() => hidden ? '' : item.fromEngine ? formatEngineMessage(item.text) : item.text, [hidden, item.text, item.fromEngine])
   const lines = displayText.split('\n')
   const overflow = lines.length - COLLAPSE_LINES
   const collapsed = overflow > 0 && !expanded
@@ -233,11 +236,18 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
   const injected = !!item.fromEngine || !!item.fromSubagent
   const bubbleKind = item.fromEngine ? ' msg-bubble--engine' : item.fromSubagent ? ' msg-bubble--subagent' : ''
 
+  const toggle = instruction && (
+    <button type="button" className="msg-expand" aria-expanded={details} onClick={() => setDetails(!details)}>
+      {details ? '▾' : '▸'} {engineLabel} · {t(instruction)}
+    </button>
+  )
+  if (hidden) return toggle
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-end', gap: 6, margin: '8px 0' }}>
       <MarkCount itemKey={item.key} currentLocalId={currentLocalId} />
-      <ForwardButton text={item.text} currentLocalId={currentLocalId} />
+      {!instruction && <ForwardButton text={item.text} currentLocalId={currentLocalId} />}
       <div style={{ maxWidth: '70%' }}>
+        {toggle}
         <div className={`msg-bubble${bubbleKind}`}>
           {engineLabel && <div className="msg-from-engine__by">by {engineLabel}</div>}
           {item.fromSubagent && !item.fromEngine && (

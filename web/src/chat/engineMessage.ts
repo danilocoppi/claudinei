@@ -1,13 +1,27 @@
-// Apenas envelopes completos. Uma explicação ou exemplo com essas tags continua visível.
-export const isCommandSessions = (text: string) =>
-  /^\s*<command_sessions>[^<>]*<\/command_sessions>\s*$/.test(text)
+// O rollout concatena blocos sem separador. Consome só os avisos conhecidos
+// no início, sem procurar tags dentro de exemplos ou instruções.
+const INTERNAL_NOTICE = /^\s*(?:<command_sessions>[^<>]*<\/command_sessions>|<tools>\s*(?:(?:Added|Removed) deferred tool namespaces:|Deferred tool namespaces:)[\s\S]*?<\/tools>)\s*/
+
+export function stripEngineNotices(text: string): string {
+  if (/^\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+(?:\.\d+)? to map to original image\.\]$/.test(text)) return ''
+  let match
+  while ((match = INTERNAL_NOTICE.exec(text))) text = text.slice(match[0].length)
+  return text
+}
+
+export function engineInstruction(text: string) {
+  if (/^<model_switch>/.test(text)) return 'chat.modelSwitch'
+  if (/^<skills_instructions>/.test(text)) return 'chat.engineSkills'
+  if (/^<(?:multi_agent_role|multi_agent_mode|collaboration_mode|collaboration_instructions)>/.test(text)) return 'chat.agentInstructions'
+  if (/^<(?:environment_context|environment_instructions|permissions|recommended_plugins|model_instructions|tools)(?:\s|>)/.test(text)) return 'chat.engineContext'
+}
 
 export const isAbortedTurn = (text: string) =>
   /^\s*<turn_aborted>[^<>]*<\/turn_aborted>\s*$/.test(text)
 
 // Só chamado para mensagens cuja autoria já foi identificada pela engine.
 // Não altera o texto guardado no histórico e preserva exemplos dentro de código.
-const ENVELOPES = /<\/?(?:skills_instructions|multi_agent_role|multi_agent_mode|recommended_plugins|environment_context|permissions|collaboration_mode|collaboration_instructions|environment_instructions)(?:\s[^>]*)?>/g
+const ENVELOPES = /<\/?(?:model_switch|model_instructions|tools|skills_instructions|multi_agent_role|multi_agent_mode|recommended_plugins|environment_context|permissions|collaboration_mode|collaboration_instructions|environment_instructions|filesystem|workspace_roots)(?:\s[^>]*)?>/g
 
 export function formatEngineMessage(text: string): string {
   let fence: { char: string; length: number } | undefined
@@ -21,6 +35,9 @@ export function formatEngineMessage(text: string): string {
     if (fence) return line
     // As tags de dados do ambiente ficam legíveis, sem perder valores ou paths.
     return line.replace(ENVELOPES, '\n')
+      .replace(/<(permission_profile|file_system) type="([^"]+)"\s*\/?>/g, '\n$1: $2\n')
+      .replace(/<\/permission_profile>/g, '\n')
+      .replace(/><(?=[a-z_]+>)/g, '>\n<')
       .replace(/<([a-z_]+)>([^<>]+)<\/\1>/g, (_all, name, value) => `${name}: ${value}`)
   }).join('\n').trim()
 }

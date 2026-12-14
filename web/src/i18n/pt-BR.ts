@@ -320,6 +320,8 @@ export const ptBR: typeof en = {
     startOfConversation: 'início da conversa', loadOlder: 'carregar mensagens anteriores', loadingOlder: 'carregando mensagens anteriores…',
     interrupted: 'Interrompido pelo usuário',
     turnAborted: 'Turno interrompido · Comandos podem continuar em segundo plano',
+    modelSwitch: 'Troca de modelo', engineSkills: 'Skills disponíveis',
+    agentInstructions: 'Instruções dos agentes', engineContext: 'Contexto da sessão',
     actionsGroup: '{{count}} ações',
     compactSummary: 'Contexto compactado', compactSummaryHint: 'resumo da conversa anterior · {{n}} linhas', compactSummaryFrom: 'de {{tokens}} tokens',
     compacting: 'Compactando o contexto…', compactingElapsed: 'resumindo a conversa · {{s}}s',

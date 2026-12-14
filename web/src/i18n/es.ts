@@ -319,6 +319,8 @@ export const es: typeof en = {
     startOfConversation: 'inicio de la conversación', loadOlder: 'cargar mensajes anteriores', loadingOlder: 'cargando mensajes anteriores…',
     interrupted: 'Interrumpido por el usuario',
     turnAborted: 'Turno interrumpido · Puede haber comandos en segundo plano',
+    modelSwitch: 'Cambio de modelo', engineSkills: 'Skills disponibles',
+    agentInstructions: 'Instrucciones de los agentes', engineContext: 'Contexto de la sesión',
     actionsGroup: '{{count}} acciones',
     compactSummary: 'Contexto compactado', compactSummaryHint: 'resumen de la conversación anterior · {{n}} líneas', compactSummaryFrom: 'de {{tokens}} tokens',
     compacting: 'Compactando el contexto…', compactingElapsed: 'resumiendo la conversación · {{s}}s',

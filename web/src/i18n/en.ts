@@ -317,6 +317,8 @@ export const en = {
     startOfConversation: 'start of the conversation', loadOlder: 'load earlier messages', loadingOlder: 'loading earlier messages…',
     interrupted: 'Interrupted by the user',
     turnAborted: 'Turn interrupted · Commands may still be running in the background',
+    modelSwitch: 'Model switch', engineSkills: 'Available skills',
+    agentInstructions: 'Agent instructions', engineContext: 'Session context',
     actionsGroup: '{{count}} actions',
     compactSummary: 'Context compacted', compactSummaryHint: 'summary of the earlier conversation · {{n}} lines', compactSummaryFrom: 'from {{tokens}} tokens',
     compacting: 'Compacting context…', compactingElapsed: 'summarizing the conversation · {{s}}s',

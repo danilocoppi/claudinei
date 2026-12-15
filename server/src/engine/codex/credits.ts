@@ -32,9 +32,13 @@ export function createCreditHistory(db: Db) {
     if (rows.length < 2) return
     // Uma recarga não apaga quedas anteriores. Entre consultas só vemos a variação líquida.
     let decrease = 0
-    for (let i = 1; i < rows.length; i++) decrease += Math.max(0, rows[i - 1].balance - rows[i].balance)
+    let covered = 0
+    for (let i = 1; i < rows.length; i++) {
+      decrease += Math.max(0, rows[i - 1].balance - rows[i].balance)
+      covered += Math.min(3 * 60_000, rows[i].at - rows[i - 1].at)
+    }
     const hours = (now - rows[0].at) / HOUR
-    if (hours < 24 || decrease === 0) return { hours, decrease }
+    if (hours < 24 || decrease === 0 || covered < 0.8 * hours * HOUR) return { hours, decrease }
     const perDay = decrease * 24 / hours
     return { hours, decrease, perDay, daysLeft: Math.max(0, balance) / perDay }
   }

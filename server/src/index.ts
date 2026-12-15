@@ -1,5 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
+import { protectData } from './private-data.js'
 import { loadConfig, migrateLegacyDataDir, parseCliArgs, resolveSelfUrl } from './config.js'
 import { assertExposureAllowed, isLoopbackHost } from './expose-guard.js'
 import { loadTlsOptions } from './tls.js'
@@ -133,7 +135,9 @@ if (process.argv.includes('--hermes')) {
   config.selfUrl = resolveSelfUrl(config, cli, process.env)
   // O Chromium do navegador embutido: um host só, aberto sob demanda (nada sobe aqui).
   const browserHost = createBrowserHost({ log: (l) => console.log(`[navegador] ${l}`) })
+  protectData(homedir(), config.dbPath, config.uploadsDir)
   const db = openDb(config.dbPath)
+  protectData(homedir(), config.dbPath, config.uploadsDir)
   // O id desta instância no marcador dos terminais (`CLAUDINEI_TERMINAL`), pelo
   // banco: a lista e o Parar dos servidores locais só veem os desta instância,
   // nunca os de outra na mesma máquina (ver local-servers/marker.ts). Antes de
@@ -375,6 +379,7 @@ if (process.argv.includes('--hermes')) {
   // Sem await: a primeira passada roda em segundo plano e repete a cada 10 min; uma
   // passada que lança é registrada no log pelo próprio indexador.
   usageIndexer.start()
+  const stopCreditPolling = codexMetadata.startPolling()
   // Rastros de laterais que a vez anterior deixou (queda, encerramento). Sem
   // await, pelo mesmo motivo da subida acima: o `opencode session delete` de cada
   // uma pode levar segundos, e os ouvintes de SIGINT/SIGTERM não podem esperar.
@@ -405,6 +410,7 @@ if (process.argv.includes('--hermes')) {
       // O relógio do limite para: uma retomada armada fica no banco para a próxima subida.
       limit?.dispose()
       clearInterval(undoRetention)
+      stopCreditPolling()
       scheduler?.stop()
       // Só os processos das laterais: a limpeza fica para a próxima subida.
       await branch?.dispose()

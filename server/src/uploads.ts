@@ -46,7 +46,7 @@ export async function saveUpload(
   stream: NodeJS.ReadableStream,
   opts: { now?: Date } = {},
 ): Promise<{ path: string; name: string }> {
-  mkdirSync(dir, { recursive: true })
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
   // 'wx' é exclusivo: se o nome já existir (sufixo que deu a volta no mesmo
   // segundo), recebe EEXIST e tenta o próximo — nunca sobrescreve.
   // A reserva do nome (openSync) acontece ANTES de qualquer leitura da
@@ -56,7 +56,7 @@ export async function saveUpload(
     const path = join(dir, finalName)
     let fd: number
     try {
-      fd = openSync(path, 'wx') // reserva o nome atomicamente
+      fd = openSync(path, 'wx', 0o600) // reserva o nome atomicamente
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
       continue // o nome já existe: o próximo da sequência

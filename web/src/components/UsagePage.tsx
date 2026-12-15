@@ -58,6 +58,45 @@ function needsRetentionNotice(r: Report, now: number): boolean {
   return r.oldestHour > start
 }
 
+function AgentBreakdown({ report }: { report: UsageReport }) {
+  const { t, i18n } = useTranslation()
+  const key = 'claudinei.agentBudget.' + report.period
+  const [limit, setLimit] = useState(() => localStorage.getItem(key) ?? '')
+  const num = new Intl.NumberFormat(i18n.language)
+  const agents = report.agents ?? []
+  const spent = agents.reduce((n, row) => n + (row.role === 'sub' ? row.spent : 0), 0)
+  const ratio = Number(limit) > 0 ? spent / Number(limit) : null
+  if (!agents.length) return null
+  return <section className="usage-page__block agent-usage">
+    <h3 className="eyebrow">{t('usagePage.agents')}</h3>
+    <label>{t('usagePage.subBudget', { period: t(`usagePage.periods.${report.period}`) })}
+      <input type="number" min="1" step="1" value={limit} placeholder="—" onChange={e => {
+        if (e.target.value && !Number.isSafeInteger(e.target.valueAsNumber)) return
+        if (e.target.value && !e.target.validity.valid) return
+        setLimit(e.target.value)
+        localStorage.setItem(key, e.target.value)
+      }} />
+    </label>
+    <div>{t('usagePage.partSub')} · {num.format(spent)} tokens
+      {ratio !== null && <strong role="status" style={{ color: ratio >= 1 ? 'var(--err)' : ratio >= 0.9 ? 'var(--warn)' : 'inherit' }}>
+        {' · '}{Math.floor(ratio * 100)}% {ratio >= 0.7 && t('usagePage.budgetAlert')}
+      </strong>}
+    </div>
+    {agents.map(a => <div className="usage-page__row" key={JSON.stringify([a.engine,a.role,a.model])}>
+      <span className="usage-page__row-head">
+        <span>{a.model} · {t(a.role === 'sub' ? 'usagePage.partSub' : a.role === 'main' ? 'usagePage.partMain' : 'usagePage.noRole')}</span>
+        <strong>{num.format(a.spent)}</strong>
+      </span>
+      <span className="usage-page__row-sub">{t('usagePage.sessionsCount', { n: num.format(a.sessions) })} · {t('usagePage.cacheWrite')} {num.format(a.cacheWrite)} · {t('usagePage.cacheRead')} {num.format(a.cacheRead)}</span>
+    </div>)}
+    {!!report.topAgents?.length && <details>
+      <summary>{t('usagePage.topAgents')}</summary>
+      {report.topAgents.map(a => <p key={a.file}>#{a.file} · {a.models} · {num.format(a.spent)} tokens
+        <br /><span className="usage-page__dim">{a.cwd} · {t('usagePage.cacheWrite')} {share(a.cacheWrite, a.spent)}%</span></p>)}
+    </details>}
+  </section>
+}
+
 export function UsagePage() {
   const { t, i18n } = useTranslation()
   const engines = useStore((s) => s.engines)
@@ -231,6 +270,7 @@ export function UsagePage() {
             )}
           </section>
 
+          <AgentBreakdown key={report.period} report={report} />
           <div className="usage-page__grid">
             <section className="usage-page__block usage-page__terminals">
               <h3 className="eyebrow">{t('usagePage.terminals')}</h3>

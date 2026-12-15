@@ -6,7 +6,7 @@ import type { Db } from './db.js'
  */
 
 /** Modelos aceitos para os subagentes; fora deles (ou ausente) = herdar o do chat. */
-export const SUBAGENT_MODELS = ['sonnet', 'haiku', 'opus'] as const
+export const SUBAGENT_MODELS = ['sonnet', 'haiku', 'opus', 'adaptive'] as const
 
 /** Variável que o `claude` lê para escolher o modelo dos subagentes. */
 export const SUBAGENT_MODEL_VAR = 'CLAUDE_CODE_SUBAGENT_MODEL'
@@ -16,8 +16,17 @@ export const SUBAGENT_MODEL_VAR = 'CLAUDE_CODE_SUBAGENT_MODEL'
  * mudança vale para as conversas abertas depois). Undefined = herdar (sem a variável).
  */
 export function subagentModelOf(db: Db, projectId: number): string | undefined {
-  const r = db.prepare('SELECT subagent_model AS m FROM projects WHERE id = ?').get(projectId) as { m: string | null } | undefined
+  const r = db.prepare('SELECT subagent_model AS m, path FROM projects WHERE id = ?').get(projectId) as { m: string | null; path: string } | undefined
   const m = r?.m
+  // Opt-in: avalia só ao abrir o processo, nunca no meio de um turno.
+  if (r && m === 'adaptive') {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='usage_index_claude'").get()) return 'sonnet'
+    const stats = db.prepare(`SELECT COUNT(*) AS samples, AVG(spent) AS mean
+      FROM (SELECT SUM(input+output+write_5m+write_1h) AS spent
+        FROM usage_index_claude WHERE kind='sub' AND cwd=? AND hour >= strftime('%Y-%m-%dT%H','now','-7 days')
+        GROUP BY file)`).get(r.path) as { samples: number; mean: number }
+    return stats.samples >= 5 && stats.mean <= 30000 ? 'haiku' : 'sonnet'
+  }
   return m && (SUBAGENT_MODELS as readonly string[]).includes(m) ? m : undefined
 }
 

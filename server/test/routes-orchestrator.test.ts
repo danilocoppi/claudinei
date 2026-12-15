@@ -78,6 +78,39 @@ beforeEach(async () => {
 })
 
 describe('rotas orchestrator', () => {
+  it('orçamento recusa nova delegação após o limite sem parar a tarefa atual', async () => {
+    const prev = process.env.CLAUDINEI_CHAIN_TOKEN_BUDGET
+    process.env.CLAUDINEI_CHAIN_TOKEN_BUDGET = '100'
+    try {
+      const isolated = await buildApp({ config: loadConfig({}), db, manager })
+      const tasks = createTasksService(db)
+      const root = tasks.create(null, fromId, 'raiz', 'in_progress').id
+      tasks.setToEngine(root, 'claude')
+      const child = tasks.create(fromId, toId, 'anterior', 'in_progress', 'claude', { rootTaskId: root, parentTaskId: root, depth: 1 })
+      tasks.setResult(child.id, 'completed', 'feito', 100)
+      const result = await isolated.inject({ method: 'POST', url: '/api/orchestrator/dispatch',
+        payload: { fromProjectId: fromId, fromEngine: 'claude', toProjectName: 'Destino', description: 'nova' } })
+      expect(result.json()).toMatchObject({ refused: true, reason: 'budget' })
+      expect(tasks.get(root)?.status).toBe('in_progress')
+      await isolated.close()
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDINEI_CHAIN_TOKEN_BUDGET
+      else process.env.CLAUDINEI_CHAIN_TOKEN_BUDGET = prev
+    }
+  })
+  it('não repete uma tarefa pendente e busca só resultados do projeto de destino', async () => {
+    const payload = { fromProjectId: fromId, fromEngine: 'claude', toProjectName: 'Destino', description: 'Conferir cache' }
+    const dispatch = () => app.inject({ method: 'POST', url: '/api/orchestrator/dispatch', payload })
+    const { id } = (await dispatch()).json()
+    expect((await dispatch()).json()).toMatchObject({ refused: true, reason: 'duplicate' })
+    const tasks = createTasksService(db)
+    tasks.setResult(id, 'completed', 'feito', 51)
+    expect(tasks.spentInRoot(id)).toBe(51)
+    const memory = async (p: number) => (await app.inject({ method: 'GET', url: '/api/orchestrator/memory?projectId=' + p + '&query=cache' })).json()
+    expect(await memory(fromId)).toEqual([])
+    expect(await memory(toId)).toMatchObject([{ id, summary: 'feito' }])
+    expect((await dispatch()).json().id).toBeGreaterThan(id)
+  })
   it('POST /api/orchestrator/dispatch happy path: cria tarefa e, após resposta do alvo, ela fica completed', async () => {
     const sessionRes = await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })
     const { localId } = sessionRes.json()

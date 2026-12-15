@@ -55,6 +55,8 @@ export function registerOrchestratorRoutes(
 ): OrchestratorHooks {
   const projects = createProjectsService(deps.db)
   const tasks = createTasksService(deps.db)
+  const budget = Number(process.env.CLAUDINEI_CHAIN_TOKEN_BUDGET ?? 0)
+  if (!Number.isSafeInteger(budget) || budget < 0) throw new Error('CLAUDINEI_CHAIN_TOKEN_BUDGET inválido')
 
   const broadcastTask = (id: number): void => {
     const task = tasks.get(id)
@@ -67,8 +69,8 @@ export function registerOrchestratorRoutes(
 
   // Fim do turno que executa a tarefa: grava o resultado e avisa. Mesmo fecho
   // para a entrega (drain) e para a tarefa religada depois de um reinício.
-  const onTaskEnd = (task: Task) => (status: 'completed' | 'failed', result: string): void => {
-    tasks.setResult(task.id, status, result)
+  const onTaskEnd = (task: Task) => (status: 'completed' | 'failed', result: string, spent?: number): void => {
+    tasks.setResult(task.id, status, result, spent)
     broadcastTask(task.id)
     taskEnded(task.id)
     // Falha (timeout/dead/stopped/busy) não passa por onSessionAvailable —
@@ -131,15 +133,33 @@ export function registerOrchestratorRoutes(
   }
 
   app.get('/api/orchestrator/tasks', async (req) => {
-    const { limit } = req.query as { limit?: string }
+    const { limit, id } = req.query as { limit?: string; id?: string }
+    if (id !== undefined) {
+      const task = Number.isSafeInteger(Number(id)) ? tasks.get(Number(id)) : undefined
+      return task && canAccessProject(req.authUser, task.toProjectId) ? [task] : []
+    }
     const parsed = limit ? Number(limit) : undefined
     return tasks.list(parsed && parsed > 0 ? parsed : undefined)
       .filter((t) => canAccessProject(req.authUser, t.toProjectId))
   })
 
+  // Consulta explícita: não insere resultados antigos no prompt de toda sessão.
+  app.get('/api/orchestrator/memory', async (req, reply) => {
+    const { projectId, query } = req.query as { projectId?: string; query?: string }
+    const project = Number(projectId)
+    if (!Number.isSafeInteger(project) || project < 1 || typeof query !== 'string' || !query.trim() || query.length > 160) {
+      return reply.code(400).send({ error: 'invalid_query' })
+    }
+    if (!requireProjectAccess(req, reply, project)) return
+    return deps.db.prepare(`SELECT id, updated_at AS at, substr(description,1,180) AS task, substr(result,1,500) AS summary
+      FROM (SELECT * FROM tasks WHERE to_project_id=? AND status='completed' AND result IS NOT NULL ORDER BY id DESC LIMIT 200)
+      WHERE instr(lower(description),lower(?)) OR instr(lower(result),lower(?))
+      ORDER BY id DESC LIMIT 5`).all(project, query.trim(), query.trim())
+  })
+
   app.post('/api/orchestrator/dispatch', async (req, reply) => {
     const body = req.body as { fromProjectId?: number; toProjectName?: string; description?: string; fromEngine?: string }
-    if (!body?.toProjectName || !body?.description) {
+    if (typeof body?.toProjectName !== 'string' || !body.toProjectName.trim() || typeof body.description !== 'string' || !body.description.trim()) {
       return reply.code(400).send({ error: 'toProjectName and description are required' })
     }
     // Mesmo teto do mural/ask: a descrição vai ao SQLite e ao broadcast WS.
@@ -157,6 +177,7 @@ export function registerOrchestratorRoutes(
     // fromEngine é auto-declarado pelo MCP (env da sessão); valida contra o registry.
     const fromEngine = typeof body.fromEngine === 'string' && hasEngine(body.fromEngine) ? body.fromEngine : null
     const fromProjectId = fromProject?.id ?? null
+    if (fromProjectId != null && !requireProjectAccess(req, reply, fromProjectId)) return
 
     // Os freios, antes de criar a tarefa: a recusa volta como resposta normal
     // (200), para o hermes entregá-la ao agente como texto, sem quebrar o turno.
@@ -173,6 +194,15 @@ export function registerOrchestratorRoutes(
       now: Date.now(),
     })
     if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
+    if (fromProjectId && fromEngine) {
+      const active = deps.db.prepare(`SELECT id FROM tasks WHERE from_project_id=? AND from_engine=? AND to_project_id=?
+        AND status IN ('queued','in_progress') AND description=? AND (? IS NULL OR root_task_id=?) LIMIT 1`)
+        .get(fromProjectId, fromEngine, target.id, body.description, root, root) as { id: number } | undefined
+      if (active) return { refused: true, reason: 'duplicate', message: `Identical task #${active.id} is already pending. Do not dispatch it again.` }
+    }
+    if (budget && root != null && tasks.spentInRoot(root) >= budget) {
+      return { refused: true, reason: 'budget', message: 'Chain token budget reached. Report the work completed so far.' }
+    }
 
     const { id } = tasks.create(fromProjectId, target.id, body.description, 'queued', fromEngine, decision.chain)
     broadcastTask(id)

@@ -474,7 +474,7 @@ describe('NewProjectModal — perfil (Claude)', () => {
     expect(select(/Modelo padrão/).options[0].textContent).toBe('Padrão do Claude Code')
     const efforts = [...select(/Effort padrão/).options].map((o) => o.value)
     expect(efforts).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max'])
-    expect([...select(/Modelo dos subagentes/).options].map((o) => o.value)).toEqual(['', 'sonnet', 'haiku', 'opus'])
+    expect([...select(/Modelo dos subagentes/).options].map((o) => o.value)).toEqual(['', 'sonnet', 'haiku', 'opus', 'adaptive'])
   })
 
   it('o aviso da regra dos subagentes só aparece fora de "herdar"', () => {

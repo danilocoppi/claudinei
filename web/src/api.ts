@@ -286,6 +286,7 @@ export const fetchBoard = (limit?: number) =>
   req<BoardPost[]>(`/api/hermes/board${limit ? `?limit=${limit}` : ''}`)
 
 export interface Task {
+  spentTokens?: number | null
   id: number
   fromProjectId: number | null
   fromProjectName: string | null
@@ -356,6 +357,8 @@ export interface IndexStatus {
 /** Custo equivalente em US$ pelo preço de API; `cold` = só a gravação dos pedidos regravados após pausa. */
 export interface UsageCost { total: number; main: number; sub: number; cold: number }
 export interface UsageReport {
+  agents?: import('../../shared/agent-usage').AgentUsage[]
+  topAgents?: Array<{ file: number; spent: number; cacheWrite: number; models: string; cwd: string }>
   period: UsagePeriod
   totals: UsageTotals
   /** Ausentes num servidor antigo: a página volta a mostrar só tokens. */

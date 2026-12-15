@@ -75,6 +75,7 @@ export function createCodexMetadataService(opts: {
   const refresh = (): Promise<void> => {
     if (pending) return pending
     if (now() - refreshedAt < (opts.cacheMs ?? 60_000)) return Promise.resolve()
+    const started = now()
     pending = Promise.resolve().then(() => read()).then((snapshot) => {
       if (snapshot.models) catalog = codexCatalog(snapshot.models, snapshot.configuredModel) ?? catalog
       limits = codexLimits(snapshot.rateLimits)
@@ -84,7 +85,7 @@ export function createCodexMetadataService(opts: {
         catch { /* A falha no histórico não invalida o saldo atual. */ }
       }
     }).catch(() => { limits = []; credits = undefined }).finally(() => {
-      refreshedAt = now()
+      refreshedAt = started
       pending = undefined
     })
     return pending
@@ -94,6 +95,13 @@ export function createCodexMetadataService(opts: {
     setHistory(store: ReturnType<typeof createCreditHistory>) { history = store },
     getCodexCredits: () => credits,
     refresh,
+    startPolling() {
+      const tick = () => { void refresh() }
+      tick()
+      const timer = setInterval(tick, opts.cacheMs ?? 60_000)
+      timer.unref()
+      return () => clearInterval(timer)
+    },
     async getLimits(): Promise<UsageLimit[]> { await refresh(); return limits },
   }
 }

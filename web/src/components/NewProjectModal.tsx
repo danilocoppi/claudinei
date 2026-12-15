@@ -294,11 +294,13 @@ export function NewProjectModal({ onClose, editProject }: { onClose: () => void;
                 <span>{t('project.profileSubagents')}</span>
                 <select value={profile.subagentModel} onChange={(e) => setProfile((p) => ({ ...p, subagentModel: e.target.value }))}>
                   {SUBAGENT_MODELS.map((m) => <option key={m || 'inherit'} value={m}>{m ? modelLabel(m) : t('project.profileInherit')}</option>)}
+                  <option value="adaptive">{t('project.adaptive')}</option>
                 </select>
               </label>
               {profile.subagentModel && (
                 <span className="project-profile__warn" data-testid="profile-subagent-warning">{t('project.profileSubagentWarning')}</span>
               )}
+              {profile.subagentModel === 'adaptive' && <small>{t('project.adaptiveHelp')}</small>}
             </div>
           )}
 

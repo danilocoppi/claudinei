@@ -4,6 +4,7 @@ import type { Db } from '../db.js'
 import type { Project } from '../projects.js'
 import { asksPermission, isPermissionMode, type SessionStatus, type PermissionMode, type PendingQuestion, type PendingPermission, type PermissionDecision } from './session.js'
 import type { ClaudeEvent } from './events.js'
+import { taskSpent } from '../delegate/usage.js'
 import { getEngine, DEFAULT_ENGINE_ID, type EngineId, type EngineSession, type EngineSessionOptions } from '../engine/index.js'
 import { userEchoEvent } from '../engine/echo.js'
 import { contextWindowFor, windowFromModelUsage, DEFAULT_CONTEXT_WINDOW } from './context-window.js'
@@ -219,7 +220,7 @@ type TurnEnd =
    * `limited`: o turno bateu no limite de uso; `resetsAt` em epoch segundos, null = desconhecido.
    * `interrupted`: o operador interrompeu o turno (o result é o do turno cortado).
    */
-  | { kind: 'result'; text: string; limited?: { resetsAt: number | null }; interrupted?: true }
+  | { kind: 'result'; text: string; spent?: number; limited?: { resetsAt: number | null }; interrupted?: true }
   /** O turno interrompido pelo operador fechou sem result (Kimi, OpenCode, ou o result póstumo descartado). */
   | { kind: 'interrupted' }
   | { kind: 'dead' | 'stopped' | 'timeout' | 'shutdown' }
@@ -277,7 +278,7 @@ function watchTurnEnd(
     if (evt.kind === 'result') {
       const limited = ctx.limitOf(session)
       const interrupted = ctx.wasInterrupted(session)
-      finish({ kind: 'result', text: evt.resultText, ...(limited ? { limited } : {}), ...(interrupted ? { interrupted: true as const } : {}) })
+      finish({ kind: 'result', text: evt.resultText, spent: taskSpent(evt), ...(limited ? { limited } : {}), ...(interrupted ? { interrupted: true as const } : {}) })
     }
   }
   const onStatus = (status: SessionStatus) => {
@@ -332,15 +333,17 @@ function waitForResult(session: EngineSession, timeoutMs: number, ctx: TurnCtx):
  */
 function watchTask(
   session: EngineSession, timeoutMs: number | undefined, ctx: TurnCtx,
-  onComplete: (status: 'completed' | 'failed', result: string) => void,
+  onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
 ): () => void {
   return watchTurnEnd(session, timeoutMs, ctx, (end) => {
     if (end.kind === 'shutdown') return
     if (end.kind === 'result') {
-      if (end.limited) onComplete('failed', usageLimitFailText(end.limited.resetsAt))
+      const complete = (status: 'completed' | 'failed', text: string) => end.spent === undefined
+        ? onComplete(status, text) : onComplete(status, text, end.spent)
+      if (end.limited) complete('failed', usageLimitFailText(end.limited.resetsAt))
       // Interrompido no encerramento: a tarefa fica in_progress para ser religada.
-      else if (end.interrupted) { if (!ctx.isShuttingDown()) onComplete('failed', TASK_INTERRUPTED_TEXT) }
-      else onComplete('completed', end.text)
+      else if (end.interrupted) { if (!ctx.isShuttingDown()) complete('failed', TASK_INTERRUPTED_TEXT) }
+      else complete('completed', end.text)
     }
     else onComplete('failed', end.kind === 'dead' ? 'target agent exited'
       : end.kind === 'stopped' ? 'target agent was stopped'
@@ -1187,7 +1190,7 @@ export function createSessionManager(deps: Deps) {
      * Serve para reanexar uma tarefa encaminhada depois do boot. Devolve false se
      * a sessão não está viva (nada a acompanhar). Sem `timeoutMs`, sem prazo.
      */
-    watchTurn(localId: string, onComplete: (status: 'completed' | 'failed', result: string) => void, timeoutMs?: number): boolean {
+    watchTurn(localId: string, onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void, timeoutMs?: number): boolean {
       const entry = live.get(localId)
       if (!entry) return false
       watchTask(entry.session, timeoutMs, turnCtx, onComplete)
@@ -1738,7 +1741,7 @@ export function createSessionManager(deps: Deps) {
       toProjectId: number,
       fromLabel: string,
       description: string,
-      onComplete: (status: 'completed' | 'failed', result: string) => void,
+      onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
       timeoutMs?: number,
       opts?: TaskTarget,
     ): EngineId | null {

@@ -1,4 +1,5 @@
 import type { Db } from '../db.js'
+import type { AgentUsage } from '../../../shared/agent-usage.js'
 import type { Project } from '../projects.js'
 import { costUsd, priceFor } from './prices.js'
 
@@ -10,6 +11,8 @@ export interface UsageTotals { input: number; output: number; cacheRead: number;
 export interface UsageCost { total: number; main: number; sub: number; cold: number }
 
 export interface UsageReport {
+  agents: AgentUsage[]
+  topAgents: Array<{ file: number; spent: number; cacheWrite: number; models: string; cwd: string }>
   period: UsagePeriod
   totals: UsageTotals
   cost: UsageCost & { byType: { read: number; write: number; output: number; input: number } }
@@ -138,6 +141,21 @@ export function buildUsageReport(
     GROUP BY hour, engine, model, cwd
   `).all(start) as AggRow[]
   const rows: Array<AggRow | ClaudeAgg> = [...claudeRows, ...otherRows]
+  const agents = db.prepare(`
+    SELECT kind AS role, 'claude' AS engine, model, COUNT(DISTINCT file) AS sessions,
+      SUM(input+output+write_5m+write_1h) AS spent, SUM(write_5m+write_1h) AS cacheWrite, SUM(cache_read) AS cacheRead
+    FROM usage_index_claude WHERE hour >= ? GROUP BY kind, model
+    UNION ALL
+    SELECT 'unknown', engine, model, COUNT(DISTINCT file), SUM(input+output+cache_write), SUM(cache_write), SUM(cache_read)
+    FROM usage_index_hourly WHERE hour >= ? AND engine <> 'claude' GROUP BY engine, model
+    ORDER BY spent DESC
+  `).all(start, start) as AgentUsage[]
+  const topAgents = db.prepare(`
+    SELECT file, SUM(input+output+write_5m+write_1h) AS spent, SUM(write_5m+write_1h) AS cacheWrite,
+      GROUP_CONCAT(DISTINCT model) AS models, MIN(cwd) AS cwd
+    FROM usage_index_claude WHERE hour >= ? AND kind = 'sub'
+    GROUP BY file ORDER BY spent DESC, file LIMIT 10
+  `).all(start) as UsageReport['topAgents']
   const oldest = db.prepare(`SELECT MIN(h) AS h FROM (SELECT MIN(hour) AS h FROM usage_index_claude
     UNION ALL SELECT MIN(hour) FROM usage_index_hourly WHERE engine <> 'claude')`).get() as { h: string | null }
 
@@ -216,6 +234,7 @@ export function buildUsageReport(
   const cacheBase = totals.input + totals.cacheRead + totals.cacheWrite
   return {
     period,
+    agents, topAgents,
     totals,
     cost,
     unpriced: { tokens: unpricedTokens, models: [...unpricedModels].sort() },

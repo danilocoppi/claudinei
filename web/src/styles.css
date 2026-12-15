@@ -932,6 +932,10 @@ button.usage-page__period.on { background: var(--surface-strong); border-color: 
   padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0;
 }
 .usage-page__block h3 { margin: 0; }
+.agent-usage { overflow-wrap: anywhere; font-size: 13px; }
+.agent-usage label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.agent-usage input { max-width: 14ch; padding: 4px 8px; }
+.agent-usage summary { cursor: pointer; color: var(--accent); }
 .usage-page__totals { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 12px 24px; }
 .usage-page__stat { display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
 .usage-page__big { font-size: 26px; font-weight: 600; line-height: 1.1; }

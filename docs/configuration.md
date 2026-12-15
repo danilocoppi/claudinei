@@ -26,6 +26,9 @@ The frontend talks to the backend via REST + WebSocket (`/ws` for session events
 | `CLAUDINEI_DB` | `~/.claudinei/claudinei.db` | SQLite path |
 | `CLAUDINEI_CLAUDE_BIN` | `claude` | Claude Code binary (useful on Windows/out-of-PATH installs) |
 | `CLAUDINEI_CODEX_BIN` | `codex` | Codex CLI binary |
+| `CLAUDINEI_CODEX_SANDBOX` | `danger-full-access` | Codex shell profile. Also accepts `workspace-write` or `read-only`. |
+| `CLAUDINEI_CODEX_PROJECT_SANDBOX` | `{}` | JSON object mapping exact absolute project paths to Codex shell profiles, e.g. `{"/srv/docs":"read-only"}`. |
+| `CLAUDINEI_CHAIN_TOKEN_BUDGET` | `0` | Integer token threshold for new Hermes delegations in a chain. Zero disables the check. Running and queued tasks continue. |
 | `CLAUDINEI_OPENCODE_BIN` | `opencode` | OpenCode CLI binary |
 | `CLAUDINEI_KIMI_BIN` | `kimi` | Kimi Code CLI binary |
 | `CLAUDINEI_KIMI_HOMES` | `~/.claudinei/kimi-homes` | per-project Kimi data folders |

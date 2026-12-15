@@ -241,6 +241,7 @@ export const en = {
     placementFailed: 'The terminal was created, but it could not be placed where you chose: {{msg}}. Try again or close — it stays loose in the sidebar.', retry: 'Try again',
   },
   project: {
+    adaptive: 'Adaptive (Sonnet / Haiku)', adaptiveHelp: 'At launch, uses Haiku with at least 5 subagent histories in this folder over 7 days averaging at most 30k tokens. Otherwise uses Sonnet.',
     engines: 'Engines', enginesHint: 'Only the checked ones get a tab and show up in this terminal\'s pickers.', enginesRequired: 'Check at least one engine.',
     profile: 'Profile (Claude)',
     profileHint: 'Applies to new conversations in this terminal that do not ask for another; open ones do not change.',
@@ -479,6 +480,7 @@ export const en = {
     errTranscribe: 'Transcription failed — is the server running with the model installed?',
   },
   usage: {
+    stale: 'Outdated data',
     credits: 'Available credits', unlimited: 'Unlimited', noFiveHours: '5h quota not reported by Codex',
     spendBlocked: 'Spending limit reached', lowBalance: 'Low balance', alertAt: 'Alert at or below',
     decrease: 'Account balance drops over {{hours}}h · {{n}} credits',
@@ -489,6 +491,8 @@ export const en = {
     resets: 'resets {{when}}', updatedAt: 'updated at {{time}}', idle: 'No engine used in the last 24 h', pace: '{{percent}}% used · pace {{ratio}}× sustainable',
   },
   usagePage: {
+    agents: 'Tokens by agent and model', subBudget: 'Local Claude subagent alert for {{period}} (tokens)', budgetAlert: '· Warning',
+    noRole: 'Unclassified', sessionsCount: '{{n}} session files', topAgents: 'Top Claude subagents by usage',
     deletedNote: 'Conversations Claude Code already deleted are not in the cost or the Claude tokens.',
     noPrice: 'no price',
     partMain: 'Main conversation',

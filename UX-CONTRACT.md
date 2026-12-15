@@ -107,6 +107,18 @@ Custo e interruptor: com a superfície anexada, o plugin passa a fazer o que faz
 
 ## Uso e créditos do Codex
 
+O servidor consulta os metadados a cada minuto mesmo sem navegador. O cálculo exige pelo menos 24 horas, queda positiva e cobertura de 80% do período, contando no máximo três minutos por intervalo entre amostras. O alerta de saldo baixo fica visível mesmo com o Codex inativo.
+
+## Uso por agente e delegação
+
+Em Ctrl+U, cada linha agrupa motor, modelo e papel. Um arquivo com dois modelos entra na contagem de arquivos de ambos. O ranking usa os dez arquivos de subagentes Claude com maior gasto. O alerta de 70%, 90% e 100% fica no navegador e vale para o período selecionado. A leitura de cache fica separada.
+
+No perfil Claude, o modo adaptativo é opcional. Na abertura do processo, usa Haiku com pelo menos cinco arquivos de subagentes na pasta exata e média de até 30 mil tokens nos últimos sete dias. Nos demais casos escolhe Sonnet. O histórico de volume não mede qualidade.
+
+O painel de tarefas mostra os tokens informados no resultado do turno. O limite da cadeia Hermes considera apenas medições conhecidas ao receber outra delegação. Ele não limita o consumo interno de uma CLI. Uma tarefa idêntica ainda aberta do mesmo terminal para o mesmo destino é recusada. A ferramenta `list_tasks` traz dez resumos e aceita um ID para consultar o resultado inteiro. A memória `project_memory` pesquisa as últimas 200 tarefas concluídas do projeto e retorna até cinco trechos datados sob demanda. Não há injeção automática de resultados antigos.
+
+## Histórico do saldo
+
 O cartão de Uso mostra o saldo da conta quando disponível. O modo simples mantém a cota com maior percentual usado. O avançado mostra todas as janelas informadas pelo Codex e indica quando a cota de 5h não veio na consulta. Nunca deduzimos a cota a partir de tokens.
 
 Cada consulta nova com saldo e identificador de conta alimenta o histórico local dos últimos sete dias. A média soma quedas entre leituras e só projeta dias restantes após 24h com alguma queda. Recargas, vencimentos e uso fora do Claudinei podem afetar a estimativa. O aviso de saldo baixo é configurado por navegador, aparece no cartão e não interrompe sessões.

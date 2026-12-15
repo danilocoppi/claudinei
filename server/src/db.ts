@@ -228,6 +228,9 @@ export function openDb(path: string): Db {
   try { db.exec(`ALTER TABLE tasks ADD COLUMN parent_task_id INTEGER`) } catch { /* já migrado */ }
   try { db.exec(`ALTER TABLE tasks ADD COLUMN root_task_id INTEGER`) } catch { /* já migrado */ }
   try { db.exec(`ALTER TABLE tasks ADD COLUMN depth INTEGER`) } catch { /* já migrado */ }
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='spent_tokens'").get()) {
+    db.exec('ALTER TABLE tasks ADD COLUMN spent_tokens INTEGER')
+  }
   db.exec(`CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id)`)
   try { db.exec(`ALTER TABLE mural RENAME COLUMN titulo TO title`) } catch { /* já migrado */ }
   try { db.exec(`ALTER TABLE mural RENAME COLUMN conteudo TO content`) } catch { /* já migrado */ }

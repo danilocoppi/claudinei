@@ -95,7 +95,7 @@ describe('manager no reinício do serviço', () => {
     expect(mgr.watchTurn(localId, cb)).toBe(true)
     mgr.sendAsClaudinei(localId, 'oi')
     await waitUntil(() => cb.mock.calls.length > 0)
-    expect(cb).toHaveBeenCalledWith('completed', 'eco: oi')
+    expect(cb).toHaveBeenCalledWith('completed', 'eco: oi', 45)
     expect(cb).toHaveBeenCalledTimes(1)
   })
 

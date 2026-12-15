@@ -126,13 +126,18 @@ exposing anything to the internet.
 
 ## Agent permissions
 
-Only Claude Code asks before acting: outside bypass mode its permission requests become
-approval cards in the chat, denied on their own after the timeout. Codex, Kimi and
-OpenCode run with their own approvals turned off (Codex with
-`--dangerously-bypass-approvals-and-sandbox`, OpenCode with `--auto`, Kimi in headless
-mode, which runs tools without asking), so they edit files and run commands with the
-rights of the user who runs Claudinei; the terminal's folder is where they start, not a
-boundary.
+Claude Code can ask for approval through chat cards outside bypass mode. Kimi and
+OpenCode run unattended. Codex keeps its full-access default for existing installations.
+Set `CLAUDINEI_CODEX_SANDBOX=read-only` or `workspace-write` for more restrictive
+shell execution. Per-folder overrides use `CLAUDINEI_CODEX_PROJECT_SANDBOX` in
+[Configuration](configuration.md). They apply to new and resumed Codex processes,
+including terminal mode. Read-only side conversations retain their restriction.
+Treat MCP integrations and other engines separately. A shell profile alone cannot
+provide isolation between operating system users.
+
+On Unix, startup restricts the default data and upload directories to their owner
+(0700) and the default database and its WAL and SHM files to 0600. New uploads use
+0600. Administrators manage custom storage directories and Windows ACLs separately.
 
 ## Rendered HTML previews
 

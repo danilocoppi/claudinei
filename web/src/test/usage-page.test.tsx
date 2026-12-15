@@ -65,6 +65,16 @@ afterEach(() => {
 const reportCalls = () => fetchSpy.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage/report'))
 
 describe('UsagePage', () => {
+  it('o orçamento local usa apenas tokens dos subagentes e persiste por período', async () => {
+    reportBody = () => report({ agents: [
+      { engine: 'claude', role: 'sub', spent: 700, sessions: 4, model: 'sonnet', cacheRead: 30, cacheWrite: 5 },
+      { engine: 'codex', role: 'unknown', spent: 500, sessions: 1, model: 'sol', cacheRead: 40, cacheWrite: 0 },
+    ] })
+    render(<UsagePage />)
+    fireEvent.change(await screen.findByRole('spinbutton'), { target: { value: '1000' } })
+    expect(screen.getByRole('status').textContent).toContain('70%')
+    expect(localStorage.getItem('claudinei.agentBudget.7d')).toBe('1000')
+  })
   it('mostra totais, percentual do cache e as duas listas ordenadas', async () => {
     render(<UsagePage />)
     expect(await screen.findByText('75% da entrada veio do cache')).toBeTruthy()

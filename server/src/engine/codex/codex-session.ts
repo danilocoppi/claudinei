@@ -4,6 +4,7 @@ import type { EngineSession, EngineSessionOptions, AgentEvent } from '../types.j
 import type { SessionStatus } from '../../claude/session.js'
 import { userEchoEvent } from '../echo.js'
 import { buildAppServerArgs } from './codex-args.js'
+import { codexSandbox } from './sandbox.js'
 import { CodexRpc, CodexRpcError } from './codex-rpc.js'
 import { codexItemEvents, tokenNumber, usageTotals, type CodexUsage } from './codex-items.js'
 import { latestThreadForCwd, sessionsRoot } from './rollout.js'
@@ -98,7 +99,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
       const developerInstructions = rule && own ? `${own}\n\n${rule}` : rule
       const params = {
         ...(developerInstructions ? { developerInstructions } : {}),
-        cwd: this.opts.projectPath, approvalPolicy: 'never', sandbox: this.opts.readOnly ? 'read-only' : 'danger-full-access',
+        cwd: this.opts.projectPath, approvalPolicy: 'never', sandbox: codexSandbox(this.opts.projectPath, this.opts.readOnly),
         ...(this.model ? { model: this.model } : {}),
         config: this.effort ? { model_reasoning_effort: this.effort } : {},
         ...(resumed ? { threadId: this.sessionId, excludeTurns: true } : {}),
@@ -346,7 +347,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
     // excludeTurns: conversa paginada recusa o fork sem ele (CLI 0.159.2).
     const response = await rpc.request('thread/fork', {
       threadId: this.sessionId, lastTurnId, excludeTurns: true,
-      cwd: this.opts.projectPath, approvalPolicy: 'never', sandbox: 'danger-full-access',
+      cwd: this.opts.projectPath, approvalPolicy: 'never', sandbox: codexSandbox(this.opts.projectPath, this.opts.readOnly),
     })
     if (!response?.thread?.id) throw new Error('codex: fork sem identificador')
     return response.thread.id

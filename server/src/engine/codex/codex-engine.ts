@@ -4,11 +4,12 @@ import { CodexSession } from './codex-session.js'
 import { sessionsRoot, findRollout, findRolloutCached, parseRollout, readRolloutPage, latestThreadForCwd } from './rollout.js'
 import type { HistoryPage, HistoryPageOptions } from '../../history-page.js'
 import { codexMetadata } from './codex-metadata.js'
+import { codexSandbox } from './sandbox.js'
 
 const CAPABILITIES: EngineCapabilities = {
   ...codexMetadata.catalog(),
   contextManagement: true,
-  permissions: [], // full-access fixo; sem seletor
+  permissions: [], // perfil definido pelo servidor
   slashSource: 'curated',
   label: 'Codex',
   icon: 'openai', // token → o frontend renderiza o logomark oficial da OpenAI (EngineIcon)
@@ -64,9 +65,10 @@ export const codexEngine: Engine = {
     const file = opts.bin ?? process.env.CLAUDINEI_CODEX_BIN ?? 'codex'
     // Com thread → retoma; sem thread (sessão Codex idle sem 1º turno) → sessão nova.
     const subcommand = opts.resumeSessionId ? ['resume'] : []
-    const args = opts.resumeSessionId
-      ? ['resume', opts.resumeSessionId, '--dangerously-bypass-approvals-and-sandbox']
-      : ['--dangerously-bypass-approvals-and-sandbox']
+    const sandbox = codexSandbox(opts.projectPath)
+    const flags = sandbox === 'danger-full-access' ? ['--dangerously-bypass-approvals-and-sandbox']
+      : ['--sandbox', sandbox, '--ask-for-approval', 'never']
+    const args = opts.resumeSessionId ? ['resume', opts.resumeSessionId, ...flags] : flags
     return { file, args: supportsNoDaemon(file, subcommand) ? [...args, '--no-daemon'] : args }
   },
   capabilities(): EngineCapabilities { return { ...CAPABILITIES, ...codexMetadata.catalog() } },

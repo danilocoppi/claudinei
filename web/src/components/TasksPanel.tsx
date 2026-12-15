@@ -77,6 +77,7 @@ export function TasksPanel() {
               <span>→</span>
               <span>{task.toProjectName}</span>
               <EngineTag id={task.toEngine} />
+              {task.spentTokens != null && <span>· {task.spentTokens.toLocaleString()} tokens</span>}
             </div>
             <div style={{ color: 'var(--text)' }}>{task.description}</div>
             {task.result && (

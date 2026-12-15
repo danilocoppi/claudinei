@@ -10,9 +10,10 @@ import type { CodexCredits } from '../../../shared/codex-credits'
 
 const ALERT_KEY = 'claudinei.codexLowBalance'
 
-function CreditBalance({ credits, advanced }: { credits: CodexCredits; advanced: boolean }) {
+function CreditBalance({ credits, advanced, threshold, setThreshold }: {
+  credits: CodexCredits; advanced: boolean; threshold: string; setThreshold: (n: string) => void
+}) {
   const { t, i18n } = useTranslation()
-  const [threshold, setThreshold] = useState(() => localStorage.getItem(ALERT_KEY) ?? '')
   const { balance, unlimited, blocked, history } = credits
   const fmt = (n: number) => n.toLocaleString(i18n.language, { maximumFractionDigits: 2 })
   const low = balance !== null && balance <= Math.max(0, Number(threshold))
@@ -101,6 +102,8 @@ export function UsageCard() {
   const { t, i18n } = useTranslation()
   const [limits, setLimits] = useState<UsageLimit[]>([])
   const [credits, setCredits] = useState<CodexCredits>()
+  const [threshold, setThreshold] = useState(() => localStorage.getItem(ALERT_KEY) ?? '')
+  const [stale, setStale] = useState(false)
   const [tokens, setTokens] = useState<Record<string, EngineUsage>>({})
   // Motores usados nas últimas 24 h ou com plano acima de 0% (o servidor decide).
   // null = servidor sem o campo: mostra todos, como antes.
@@ -119,16 +122,19 @@ export function UsageCard() {
 
   useEffect(() => {
     let alive = true
+    let request = 0
     const load = () => {
+      const id = ++request
       fetchUsage()
         .then((r) => {
-          if (!alive) return
+          if (!alive || id !== request) return
+          setStale(false)
           setLimits(Array.isArray(r?.limits) ? r.limits : [])
           setCredits(r.codexCredits)
           setTokens(r?.tokens && typeof r.tokens === 'object' ? r.tokens : {})
           setActive(Array.isArray(r?.active) ? r.active : null)
         })
-        .catch(() => {})
+        .catch(() => { if (alive && id === request) setStale(true) })
     }
     load()
     const timer = setInterval(load, POLL_MS)
@@ -167,7 +173,8 @@ export function UsageCard() {
   // Uma engine entra na lista se tem tokens OU barras: sem isso, o Kimi que
   // ainda não reportou token nenhum perderia as barras que acabou de ganhar.
   // O cartão só mostra o que está em uso; a página de uso (Ctrl+U) segue com todos.
-  const shown = (id: string) => active === null || active.includes(id)
+  const alert = credits && (credits.blocked || (credits.balance !== null && credits.balance <= Math.max(0, Number(threshold))))
+  const shown = (id: string) => active === null || active.includes(id) || (id === 'codex' && alert)
   const engineIds = [...new Set([...tokenEntries.map(([id]) => id), ...barsByEngine.keys(), ...(credits ? ['codex'] : [])])].filter(shown)
   const claudeBars = shown('claude') ? visibleClaudeBars : []
   if (claudeBars.length === 0 && engineIds.length === 0) {
@@ -263,7 +270,8 @@ export function UsageCard() {
             })}
             {id === 'codex' && advanced && (bars.length > 0 || credits) && !bars.some(l => l.windowMinutes === 300) &&
               <div className="usage-row__reset">{t('usage.noFiveHours')}</div>}
-            {id === 'codex' && credits && <CreditBalance credits={credits} advanced={advanced} />}
+            {id === 'codex' && stale && <div role="status" className="usage-credit-warning">{t('usage.stale')}</div>}
+            {id === 'codex' && credits && <CreditBalance credits={credits} advanced={advanced} threshold={threshold} setThreshold={setThreshold} />}
             {tk && (
             <div className="usage-tokens" title={t('usage.tokensTip')}>
             <div className="usage-tokens__total">

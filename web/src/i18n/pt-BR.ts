@@ -243,6 +243,7 @@ export const ptBR: typeof en = {
     placementFailed: 'O terminal foi criado, mas não deu para colocá-lo no lugar escolhido: {{msg}}. Tente de novo ou feche — ele fica solto na lateral.', retry: 'Tentar de novo',
   },
   project: {
+    adaptive: 'Adaptativo (Sonnet / Haiku)', adaptiveHelp: 'Ao abrir a sessão, usa Haiku se houver pelo menos 5 históricos de subagentes na pasta em 7 dias e a média for de até 30 mil tokens. Caso contrário, usa Sonnet.',
     engines: 'Engines', enginesHint: 'Só as marcadas ganham aba e aparecem nas listas de escolha deste terminal.', enginesRequired: 'Marque pelo menos uma engine.',
     profile: 'Perfil (Claude)',
     profileHint: 'Vale para as conversas novas deste terminal que não pedem outro; as já abertas não mudam.',
@@ -482,6 +483,7 @@ export const ptBR: typeof en = {
     errTranscribe: 'A transcrição falhou — o servidor está no ar com o modelo instalado?',
   },
   usage: {
+    stale: 'Dados desatualizados',
     credits: 'Créditos disponíveis', unlimited: 'Ilimitados', noFiveHours: 'Cota de 5h não informada pelo Codex',
     spendBlocked: 'Limite de gastos atingido', lowBalance: 'Saldo baixo', alertAt: 'Avisar com saldo de até',
     decrease: 'Queda do saldo da conta em {{hours}}h · {{n}} créditos',
@@ -492,6 +494,8 @@ export const ptBR: typeof en = {
     resets: 'reseta {{when}}', updatedAt: 'atualizado às {{time}}', idle: 'Nenhum motor usado nas últimas 24 h', pace: '{{percent}}% usado · ritmo {{ratio}}× do sustentável',
   },
   usagePage: {
+    agents: 'Tokens por agente e modelo', subBudget: 'Alerta local para subagentes Claude em {{period}} (tokens)', budgetAlert: '· Atenção',
+    noRole: 'Sem classificação', sessionsCount: '{{n}} arquivos de sessão', topAgents: 'Subagentes Claude com maior consumo',
     deletedNote: 'Conversas que o Claude Code já apagou não entram no custo nem nos tokens do Claude.',
     noPrice: 'sem preço',
     partMain: 'Conversa principal',

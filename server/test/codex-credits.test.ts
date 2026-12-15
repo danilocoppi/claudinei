@@ -21,6 +21,8 @@ describe('Créditos do Codex', () => {
     expect(record('b', 500, hour)).toBeUndefined()
     expect(record('a', 90, hour)).toEqual({ hours: 1, decrease: 10 })
     record('a', 110, 2 * hour)
+    expect(record('a', 100, 24 * hour)?.daysLeft).toBeUndefined()
+    for (let i = 1; i < 22 * 20; i++) record('a', 110, 2 * hour + i * 180000)
     expect(record('a', 100, 24 * hour)).toEqual({ hours: 24, decrease: 20, perDay: 20, daysLeft: 5 })
     expect(record('a', 0, 200 * hour)).toBeUndefined()
     db.close()

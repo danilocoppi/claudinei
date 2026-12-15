@@ -43,6 +43,12 @@ const blocos = () => [...document.querySelectorAll('.usage-engine .usage-tokens_
 
 /** O cartão da lateral só mostra os motores que o servidor marcou em `active`. */
 describe('UsageCard — só motores usados nas últimas 24 h', () => {
+  it('mostra o alerta mesmo com o Codex inativo', async () => {
+    localStorage.setItem('claudinei.codexLowBalance', '10')
+    vi.mocked(fetchUsage).mockResolvedValueOnce({ active: [], limits: [], codexCredits: { balance: 4, blocked: false, unlimited: false } })
+    render(<UsageCard />)
+    expect(await screen.findByText('Saldo baixo')).toBeTruthy()
+  })
   it('esconde os blocos dos motores fora de `active` (Kimi e OpenCode parados)', async () => {
     render(<UsageCard />)
     await waitFor(() => expect(screen.getByText('Codex')).toBeTruthy())

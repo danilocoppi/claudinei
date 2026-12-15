@@ -11,6 +11,7 @@ export type TaskStatus = 'queued' | 'in_progress' | 'completed' | 'failed'
 export type TaskNotify = 'pending' | 'delivered' | 'dismissed' | 'none'
 
 export interface Task {
+  spentTokens?: number | null
   id: number
   fromProjectId: number | null
   fromProjectName: string | null
@@ -37,7 +38,7 @@ const SELECT_TASK = `SELECT t.id as id,
        t.to_project_id as toProjectId, tp.name as toProjectName,
        t.from_engine as fromEngine, t.to_engine as toEngine,
        t.description as description, t.status as status, t.result as result,
-       t.notify as notify,
+       t.notify as notify, t.spent_tokens as spentTokens,
        t.parent_task_id as parentTaskId, t.root_task_id as rootTaskId, t.depth as depth,
        t.created_at as createdAt, t.updated_at as updatedAt
   FROM tasks t
@@ -124,10 +125,13 @@ export function createTasksService(db: Db) {
         .get(toProjectId) as Task | undefined
     },
 
-    setResult(id: number, status: 'completed' | 'failed', result: string): void {
+    spentInRoot(id: number): number {
+      return (db.prepare('SELECT COALESCE(SUM(spent_tokens),0) AS n FROM tasks WHERE root_task_id=?').get(id) as { n: number }).n
+    },
+    setResult(id: number, status: 'completed' | 'failed', result: string, spent?: number): void {
       db.prepare(
-        `UPDATE tasks SET status=?, result=?, updated_at=datetime('now') WHERE id=?`,
-      ).run(status, result, id)
+        `UPDATE tasks SET status=?, result=?, spent_tokens=?, updated_at=datetime('now') WHERE id=?`,
+      ).run(status, result, spent ?? null, id)
     },
 
     /** Grava o estado do aviso de resultado de várias tarefas de uma vez. */

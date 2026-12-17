@@ -1,3 +1,4 @@
+import { registerRemote } from './remote.js'
 import Fastify, { type FastifyInstance } from 'fastify'
 import websocket from '@fastify/websocket'
 import type { Config } from './config.js'
@@ -233,6 +234,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.auth) {
     await registerAuth(app, { auth: deps.auth, insecure: deps.insecure, behindProxy: deps.behindProxy, secureTransport: seguro })
     registerAuthRoutes(app, { auth: deps.auth, onRevokeAll: deps.onRevokeAll, onUserInvalidated: deps.onUserInvalidated, secureTransport: seguro })
+    registerRemote(app, deps.auth, deps.manager, createProjectsService(deps.db), deps.config.remoteOrigin,
+      deps.config.remoteTunnel, deps.webDist, deps.config.dbPath, deps.config.remoteOwner)
   }
 
   app.get('/api/health', async () => ({ ok: true }))

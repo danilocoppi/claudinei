@@ -1,3 +1,4 @@
+import { RemotePhone } from './components/RemoteControl'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import './i18n'
@@ -22,6 +23,6 @@ window.addEventListener('appinstalled', () => useStore.getState().clearInstallPr
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    {location.pathname === "/remote" ? <RemotePhone /> : <App />}
   </React.StrictMode>,
 )

@@ -1,6 +1,9 @@
 node_modules/
 dist/
 *.db
+*.remote/
+claudinei_tunnel
+claudinei_tunnel.pub
 .claude-flow/
 .swarm/
 .playwright-mcp/

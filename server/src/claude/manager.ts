@@ -1148,6 +1148,7 @@ export function createSessionManager(deps: Deps) {
         entry.compactTurn = true
       } else sendVia(entry, localId, text, 'operator', (t) => opts?.echo ? entry.session.send(t, { echoToClients: true }) : entry.session.send(t))
       entry.origin = 'operator'
+      if (!opts?.echo) entry.session.emit('operatorText', text)
       // Só depois do envio aceito: mensagem recusada não conta como o operador agindo.
       try { deps.onOperatorMessage?.(entry.projectId, entry.engine, { queued: !!opts?.queued, localId, text }) } catch {}
     },

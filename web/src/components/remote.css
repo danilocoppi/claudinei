@@ -1,0 +1,33 @@
+.rc-overlay { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 80%, transparent); }
+.rc { display: flex; flex-direction: column; gap: 12px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.rc-dialog { width: min(460px, 94vw); max-height: 92dvh; overflow-y: auto; background: var(--surface-solid); border: 1px solid var(--border); border-radius: 18px; padding: 20px; }
+.rc header, .rc form, .rc-options label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rc header strong { font-size: 17px; }
+.rc p, .rc small { margin: 0; color: var(--text-dim); }
+.rc button, .rc select, .rc textarea, .rc input[type=url] { font: inherit; color: var(--text); border-radius: 10px; padding: 9px 12px; border: 1px solid var(--border); background: var(--surface); min-height: 44px; max-width: 100%; }
+.rc input[type=url] { width: 100%; margin-top: 6px; }
+.rc button { cursor: pointer; flex-shrink: 0; }
+.rc button:disabled { cursor: default; opacity: .55; }
+.rc .rc-primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.rc .rc-danger, .rc [role=alert] { color: var(--err); }
+.rc-options { max-height: 32dvh; overflow: auto; flex-shrink: 0; }
+.rc-options label { border-bottom: 1px solid var(--border); min-height: 46px; cursor: pointer; }
+.rc-options span { flex: 1; }
+.rc-options input { width: 18px; height: 18px; accent-color: var(--accent); }
+.rc-code { display: grid; justify-items: center; gap: 8px; }
+.rc-phone { max-width: 740px; margin: auto; height: 100dvh; font-size: 16px; padding: max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left)); }
+.rc-chat { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.rc-chat article { white-space: pre-wrap; margin-bottom: 12px; padding: 12px 14px; border-radius: 15px 15px 15px 3px; background: var(--surface); max-width: 96%; width: fit-content; }
+.rc-chat .rc-user { margin-left: auto; border-radius: 15px 15px 3px; background: color-mix(in srgb, var(--accent) 25%, var(--surface-solid)); }
+.rc-phone textarea { resize: none; flex: 1; min-width: 0; }
+.rc-online { color: var(--ok); }
+.rc-dialog summary { cursor: pointer; padding: 8px 0; }
+.rc-dialog details p { margin: 10px 0; }
+.rc-dialog details button { width: 100%; }
+.rc form.rc-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.rc-setup .rc-pair { display: grid; grid-template-columns: minmax(0, 1fr) 100px; gap: 10px; }
+.rc-setup input, .rc-setup textarea { display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 4px; padding: 8px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.rc-setup code { display: block; font-size: 13px; padding: 10px; border-radius: 8px; background: var(--surface); }
+.rc-setup .rc-downloads { display: flex; flex-wrap: wrap; gap: 8px; }
+.rc-setup .rc-downloads button { flex: 1 1 auto; font-size: 14px; }
+.rc-setup label, .rc-setup small { font-size: 14px; }

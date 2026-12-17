@@ -1,3 +1,4 @@
+import { RemoteDialog } from './RemoteControl'
 import { useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -59,7 +60,8 @@ export function TerminalMenu({ project, localId, x, y, onDone }: {
   onDone: () => void
 }) {
   const { t, i18n } = useTranslation()
-  const [phase, setPhase] = useState<'menu' | 'edit' | 'delete' | 'action' | 'pages' | 'plugins'>('menu')
+  const [phase, setPhase] = useState<'menu' | 'edit' | 'delete' | 'action' | 'pages' | 'plugins' | 'remote'>('menu')
+  const admin = useStore(s => s.me?.isAdmin)
   // Todas as páginas da conversa, inclusive as que já têm lugar nela.
   const pageCount = usePagesStore((s) => (localId ? s.byLocal[localId]?.length ?? 0 : 0))
   const [newGroupName, setNewGroupName] = useState('')
@@ -155,6 +157,7 @@ export function TerminalMenu({ project, localId, x, y, onDone }: {
       />
     )
   }
+  if (admin && phase === 'remote') return <RemoteDialog projectId={project.id} localId={localId} close={onDone} />
   if (phase === 'edit') return <NewProjectModal editProject={project} onClose={onDone} />
   if (phase === 'delete') return <DeleteProjectDialog project={project} onDeleted={onDone} onClose={onDone} />
   if (phase === 'pages' && localId) return <PagesListDialog localId={localId} onClose={onDone} />
@@ -166,6 +169,9 @@ export function TerminalMenu({ project, localId, x, y, onDone }: {
         <div className="sess-pop__item" onClick={() => setPhase('edit')}>
           <EditIcon /><span>{t('sidebar.editTerminal')}</span>
         </div>
+        {admin && <div className="sess-pop__item" onClick={() => setPhase('remote')}>
+          <TerminalIcon /><span>{t('remote.title')}</span>
+        </div>}
         {hasClaude && (
           <div className="sess-pop__item" data-testid="menu-plugins" onClick={() => setPhase('plugins')}>
             <CodeIcon />

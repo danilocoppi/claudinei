@@ -83,6 +83,7 @@ export function shouldRefresh(iat: number, exp: number, nowSec: number): boolean
 // se houver, mas responde 401 amigável em vez de ser barrado no hook).
 const PUBLIC = new Set([
   'POST /api/auth/login',
+  'POST /api/remote/phone', // ephemeral one-use invite or paired token, checked in the route
   'POST /api/auth/setup',
   'POST /api/auth/logout',
   'GET /api/auth/me',

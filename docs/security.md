@@ -160,3 +160,146 @@ Since that token rides in the URL, every subresource is pinned to the serving
 origin — otherwise a single `<img src="https://elsewhere/?t=…">` would carry the
 capability away. Practical consequence: **a page that pulls CSS, fonts or
 scripts from a CDN renders without them.** Local assets are unaffected.
+
+## Temporary phone control
+
+An administrator can open **⋯ → Remote control**, select active agent chats,
+choose 1, 4 or 8 hours, and scan the QR code with a personal phone. The invitation
+expires after five minutes or first use. Keep it private. One paired browser tab
+per admin can switch chats, read recent text and send instructions. Reloading
+the tab keeps its credential in session storage. Use **Leave** to revoke it.
+Closing the tab alone leaves the grant active until it expires or is revoked.
+
+The QR code needs a trusted HTTPS origin serving this instance, reachable from
+the phone. Set `CLAUDINEI_REMOTE_ORIGIN` or enter it in the dialog. A loopback
+address on a phone points to the phone itself. Keep the server on loopback and
+use an authenticated private network with an HTTPS reverse proxy. For a dedicated
+phone hostname, allow only GET /remote, static assets under /assets/ and POST
+/api/remote/phone. Preserve Host and follow the proxy settings above. Do not log
+the X-Remote-Token header or response bodies. Test connectivity over cellular
+before leaving. Direct pairing leaves the network configuration unchanged. For a manual tunnel, see below.
+
+Only the pairing endpoint accepts the invitation or the temporary token.
+A phone can see up to 60 recent text messages per chat plus streamed text,
+with long messages truncated to the last 16,000 characters. Tool results,
+approvals, shell and file browsing are unavailable in this view. The selected
+agents retain their existing host, tool and delegation privileges. Limiting
+the chat list does not sandbox those agents. Use a trusted device.
+
+Remove a single chat or end access from the same menu. Replacing a live
+session, revoking the account sessions, or restarting the service invalidates
+the corresponding access. Revocation prevents further requests. Instructions
+already sent continue running, and text already delivered cannot be recalled.
+
+### Optional SSH tunnel through a VPS
+
+**Off at startup, including after a crash or upgrade.** Only the administrator's
+**Start tunnel and create QR code** button opens a tunnel. A status check, direct
+pairing, or reopening the dialog never starts SSH. There is one tunnel slot per
+instance. Select all the desired chats together. To change the selection beyond
+removing chats, end the grant and start a new one.
+
+#### Set up your own VPS
+
+Each installation starts without a provider, domain or client key. Choose
+**⋯ → Remote control → Set up my VPS** as an admin on localhost, without a
+reverse proxy. This wizard requires the built web app, a Linux host with
+OpenSSH client tools and setpriv, and a persistent database. You can save a
+profile before selecting an active chat.
+
+1. Point a dedicated DNS name at **your own VPS**. Use DNS only if your DNS
+   provider's proxy does not support the selected HTTPS port. Enter the VPS
+   SSH hostname or IPv4 address, SSH port and the phone DNS name.
+2. Generate a dedicated Ed25519 key. Download and review the two scripts,
+   then transfer them to your VPS using a trusted administrative connection.
+   The SSH script contains the client public key. The HTTPS script contains
+   the phone hostname. The private key stays on the Claudinei host.
+3. On a Debian or Ubuntu VPS with systemd, OpenSSH server, Apache, Certbot,
+   OpenSSL, curl and iproute2, run `sudo bash claudinei-ssh.sh` once. It
+   adds a restricted `claudinei-tunnel` user, validates and reloads sshd,
+   and prints the Ed25519 **server** public key. Verify that line using the
+   VPS provider's trusted console. You can retrieve it again with
+   `cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub`.
+4. Run `sudo bash claudinei-https.sh` on the VPS. The script uses an existing
+   certificate for the domain or requests one through Certbot standalone,
+   which needs public TCP port 80 free for issuance and renewal. The script
+   installs an independent Apache service and a renewal hook. Allow the
+   printed HTTPS port through the firewall (first free of 9443, 10443,
+   11443, 12443, 13443). Keep 19105 private. The proxy can start at boot
+   and normally responds with HTTP 503 on `/remote/check` while SSH is off.
+5. Paste the verified server public key, enter the selected HTTPS port and
+   choose **Save without starting**. This validates local fields and files.
+   Only explicit activation connects to the VPS and checks the HTTPS path.
+
+The scripts expect a fresh setup and stop if the account or service files
+already exist. To use an existing proxy, authorize the generated public key
+on the dedicated account and use the proxy rules below. In the wizard, the
+account is always `claudinei-tunnel` and the reverse port is always 19105.
+
+Each admin's profile lives under `<database path>.remote/<user id>/`.
+Protect this directory like the database. Deleting a profile removes its
+local key and configuration. Remove the corresponding VPS authorization
+separately when retiring access. To re-pair after deleting the key, replace
+the authorized public key on the VPS, preserving its restrictions.
+
+#### Service-managed setup
+
+For custom users, ports or keys, use environment variables. A service-managed
+tunnel takes precedence for its designated admin (`CLAUDINEI_REMOTE_OWNER_ID`,
+default user ID 1). Other admins can configure their own profiles. The UI
+does not overwrite service settings. Only one tunnel may run at a time.
+
+Use a dedicated HTTPS hostname pointing at a VPS you trust. Its proxy terminates
+TLS and can see chat messages and tokens. Keep request headers and bodies out of
+logs. Configure a dedicated, unprivileged SSH account with a pinned host key
+(verify the fingerprint separately) and its own client key. For OpenSSH on the
+VPS, a sample sshd configuration for this account is
+
+```text
+Match User claudinei-tunnel
+    AuthenticationMethods publickey
+    AllowTcpForwarding remote
+    PermitListen 127.0.0.1:19105
+    GatewayPorts no
+    AllowStreamLocalForwarding no
+    AllowAgentForwarding no
+    X11Forwarding no
+    PermitTTY no
+    MaxSessions 0
+Match all
+```
+
+Validate the SSH configuration before reloading it. Keep port 19105 private.
+For example, on a dedicated Caddy hostname with a valid certificate
+
+```caddyfile
+phone.example.org {
+    @phone path /remote /remote/check /assets/* /api/remote/phone
+    handle @phone {
+        reverse_proxy 127.0.0.1:19105
+    }
+    handle {
+        respond 404
+    }
+}
+```
+
+Preserve the public Host header. On the Claudinei machine, set the following
+service environment variables, replacing the example host and absolute path.
+
+```ini
+CLAUDINEI_REMOTE_ORIGIN=https://phone.example.org
+CLAUDINEI_REMOTE_SSH=claudinei-tunnel@vps.example.org
+CLAUDINEI_REMOTE_KEY=/home/operator/.ssh/claudinei_tunnel
+CLAUDINEI_REMOTE_SSH_PORT=22
+CLAUDINEI_REMOTE_VPS_PORT=19105
+```
+
+The Linux service uses /usr/bin/setpriv and /usr/bin/ssh with an explicit key,
+strict known_hosts checking, no SSH config inheritance and no password prompt.
+SSH forwards to a temporary loopback-only listener serving the phone routes.
+The main UI and its API remain separate. A fresh challenge at /remote/check
+verifies the complete HTTPS path before the QR code is shown. The grant ends on
+disconnect, failed startup, revocation, expiry, service shutdown or removal of
+the last session. Idle cleanup runs every 15 seconds. Each request also checks
+expiry. To reconnect after SSH exits, explicitly start a new tunnel.

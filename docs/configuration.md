@@ -19,6 +19,10 @@ The frontend talks to the backend via REST + WebSocket (`/ws` for session events
 | Variable | Default | What it does |
 |---|---|---|
 | `CLAUDINEI_PORT` | `9105` | backend/app port |
+| `CLAUDINEI_REMOTE_ORIGIN` | current HTTPS origin | Trusted HTTPS address for [phone pairing](security.md#temporary-phone-control), without a path. Does not change listeners or create a tunnel. |
+| `CLAUDINEI_REMOTE_SSH`, `CLAUDINEI_REMOTE_KEY` | unset | Dedicated SSH user@host and absolute private key path for the [manual VPS tunnel](security.md#optional-ssh-tunnel-through-a-vps). |
+| `CLAUDINEI_REMOTE_OWNER_ID` | `1` | Numeric admin ID allowed to use the service-managed SSH tunnel. Other admins can [set up their own VPS](security.md#set-up-your-own-vps) locally. |
+| `CLAUDINEI_REMOTE_SSH_PORT`, `CLAUDINEI_REMOTE_VPS_PORT` | 22, 19105 | VPS SSH port and loopback-only reverse forwarding port. |
 | `CLAUDINEI_TLS_CERT` | — | certificate (PEM) to serve HTTPS directly; needs `CLAUDINEI_TLS_KEY` too — see [HTTPS served by Claudinei itself](security.md#https-served-by-claudinei-itself-optional) |
 | `CLAUDINEI_TLS_KEY` | — | private key (PEM) that goes with the certificate |
 | `CLAUDINEI_TRUSTED_PROXY` | — | `1` when a reverse proxy sits in front — see [Behind a reverse proxy](security.md#behind-a-reverse-proxy--use---behind-proxy) |

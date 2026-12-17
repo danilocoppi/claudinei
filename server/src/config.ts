@@ -1,3 +1,4 @@
+import { tunnelOptions, type TunnelConfig } from './remote-tunnel.js'
 import { homedir } from 'node:os'
 import { existsSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -8,6 +9,9 @@ const __dirname = moduleDirname(import.meta.url)
 export interface Config {
   port: number
   host: string
+  remoteOrigin?: string
+  remoteTunnel?: TunnelConfig
+  remoteOwner?: number
   dbPath: string
   claudeBin: string
   codexBin: string
@@ -54,6 +58,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   return {
     port,
     host: env.CLAUDINEI_HOST ?? '127.0.0.1',
+    remoteOrigin: env.CLAUDINEI_REMOTE_ORIGIN,
+    remoteTunnel: tunnelOptions(env),
+    remoteOwner: Number(env.CLAUDINEI_REMOTE_OWNER_ID ?? 1),
     dbPath,
     claudeBin: env.CLAUDINEI_CLAUDE_BIN ?? 'claude',
     codexBin: env.CLAUDINEI_CODEX_BIN ?? 'codex',

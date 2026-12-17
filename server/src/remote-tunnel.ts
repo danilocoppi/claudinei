@@ -1,3 +1,4 @@
+import type { TunnelIssue } from '../../shared/remote.js'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -55,6 +56,39 @@ export async function phoneGateway(origin: string, webDist: string, register: (a
   return app
 }
 
+export class TunnelFailure extends Error {
+  constructor(readonly issue: TunnelIssue) { super(issue) }
+}
+
+// No SSH, redirects, credentials or pairing secrets. A stopped reverse proxy
+// commonly responds with 502/503 until the user explicitly starts the tunnel.
+export async function checkHttps(origin: string, signal: AbortSignal, nonce?: string): Promise<TunnelIssue | undefined> {
+  try {
+    const response = await fetch(origin + '/remote/check', { redirect: 'manual', signal })
+    if (nonce && response.ok && response.body) {
+      const reader = response.body.getReader()
+      let text = ''
+      try {
+        while (text.length <= nonce.length) {
+          const part = await reader.read()
+          if (part.done) return text === nonce ? undefined : 'proxyFailed'
+          if (part.value.length > nonce.length - text.length) break
+          text += Buffer.from(part.value).toString()
+        }
+      } finally { await reader.cancel() }
+      return 'proxyFailed'
+    }
+    await response.body?.cancel()
+    if (!nonce && [502, 503, 504].includes(response.status)) return
+    return 'proxyFailed'
+  } catch (error) {
+    const code = (error as { cause?: { code?: string } }).cause?.code ?? ''
+    if (['ENOTFOUND', 'EAI_AGAIN'].includes(code)) return 'dnsFailed'
+    if (/CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) return 'tlsFailed'
+    return 'httpsFailed'
+  }
+}
+
 export interface Tunnel { ready: Promise<void>; close: () => void }
 
 export function openTunnel(config: TunnelConfig, origin: string, webDist: string,
@@ -90,16 +124,18 @@ export function openTunnel(config: TunnelConfig, origin: string, webDist: string
     ssh.once('error', lost)
     ssh.once('exit', lost)
     // Confirm the public hostname, certificate and proxy reach this exact listener.
-    const deadline = Date.now() + 9500
+    let issue: TunnelIssue = 'httpsFailed'
+    const deadline = Date.now() + 10500
     while (!closed && Date.now() < deadline) {
       await delay(350, undefined, { signal: cancel.signal })
-      try {
-        const response = await fetch(origin + '/remote/check', { redirect: 'error',
-          signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(1400)]) })
-        if (response.ok && await response.text() === nonce && !closed) return
-      } catch { /* SSH may still be connecting */ }
+      const failure = await checkHttps(origin, AbortSignal.any([cancel.signal, AbortSignal.timeout(3000)]), nonce)
+      if (!failure && !closed) return
+      if (failure) issue = failure
     }
-    throw Error('tunnel_unreachable')
+    throw new TunnelFailure(issue)
   }
-  return { ready: start().catch(err => { close(); throw err }), close }
+  return { ready: start().catch(err => {
+    close()
+    throw err instanceof TunnelFailure ? err : new TunnelFailure('sshFailed')
+  }), close }
 }

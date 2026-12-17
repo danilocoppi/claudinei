@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import Fastify from 'fastify'
+import { createSettingsService } from '../src/settings.js'
 import { openDb } from '../src/db.js'
 import { createAuthService } from '../src/auth/index.js'
 import { registerRemote } from '../src/remote.js'
@@ -18,13 +19,16 @@ const path = join(root, 'instance.db')
 const db = openDb(path)
 const auth = createAuthService({ db })
 const app = Fastify()
+const settings = createSettingsService(db)
+const serviceKey = join(root, 'service-key')
+const service = { destination: 'owner@example.org', port: 22, key: serviceKey, reversePort: 19105 }
 let id = 2
 let isAdmin = true
 app.addHook('onRequest', async req => {
   req.authUser = { kind: 'user', username: 'test', id, isAdmin, projectIds: [] }
 })
 registerRemote(app, auth, {} as SessionManager, createProjectsService(db), 'https://owner.example.org',
-  { destination: 'owner@example.org', port: 22, key: '/private', reversePort: 19105 }, root, path, 1)
+  service, root, path, 1, settings)
 const post = (payload: object, remoteAddress = '127.0.0.1', route = 'setup') =>
   app.inject({ method: 'POST', url: '/api/remote/' + route, payload, remoteAddress })
 const status = async () => (await post({ action: 'status' }, undefined, 'manage')).json()
@@ -48,15 +52,28 @@ it('keeps locally provisioned keys per admin, preserves managed settings and nev
     expect((await save(patch)).statusCode).toBe(400)
   expect((await save({})).json()).toEqual({ publicKey, profile })
   expect(await status()).toMatchObject({ origin: profile.origin, tunnelAvailable: true, tunnelActive: false })
-  const instance = remoteProfile(path, id)
+  const instance = remoteProfile(path, id, settings)
   expect(instance.load().profile).toEqual(profile)
   const cfg = instance.config(profile)
   expect(statSync(cfg.key).mode & 0o077).toBe(0)
   expect(readFileSync(cfg.knownHosts!, 'utf8')).toBe('[vps.example.org]:2222 ' + publicKey + '\n')
   expect(sshArgs(cfg, 12345)).toContain('IdentityAgent=none')
+  const { copyFileSync } = await import('node:fs')
+  copyFileSync(cfg.key, serviceKey)
+  copyFileSync(cfg.key + '.pub', serviceKey + '.pub')
   id = 1
-  expect(await status()).toMatchObject({ origin: 'https://owner.example.org', setup: 'managed' })
-  expect((await post({ action: 'clear' })).statusCode).toBe(409)
+  expect(await status()).toMatchObject({ origin: 'https://owner.example.org', setup: 'local' })
+  expect((await post({ action: 'get' })).json()).toMatchObject({ external: true, publicKey,
+    profile: { host: 'example.org', port: 22, origin: 'https://owner.example.org' } })
+  expect((await save({})).statusCode).toBe(200)
+  expect(await status()).toMatchObject({ origin: profile.origin, tunnelAvailable: true, tunnelActive: false })
+  expect(settings.get('remote.vps.1')).toContain('phone.example.org')
+  const migrated = remoteProfile(path, id, settings, service)
+  expect(migrated.load().profile).toEqual(profile)
+  expect(migrated.config(profile).key).toBe(serviceKey)
+  expect((await post({ action: 'clear' })).statusCode).toBe(200)
+  expect((await status()).tunnelAvailable).toBe(false)
+  expect(existsSync(serviceKey)).toBe(true)
   id = 3
   expect((await post({ action: 'get' })).json()).toEqual({})
   expect(await status()).toMatchObject({ setup: 'local', tunnelAvailable: false })

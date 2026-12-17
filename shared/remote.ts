@@ -14,7 +14,7 @@ export interface RemoteState {
   lines?: RemoteLine[]
 }
 export interface RemoteAdmin {
-  setup?: "local" | "managed" | "unavailable" | "localhost"
+  setup?: "local" | "unavailable" | "localhost"
   tunnelAvailable?: boolean
   tunnelActive?: boolean
   origin?: string
@@ -31,6 +31,9 @@ export interface VpsProfile {
   hostKey: string
 }
 export interface VpsSetup {
+  external?: boolean
   profile?: VpsProfile
   publicKey?: string
 }
+
+export type TunnelIssue = 'sshFailed' | 'httpsFailed' | 'dnsFailed' | 'tlsFailed' | 'proxyFailed'

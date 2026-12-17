@@ -1,6 +1,7 @@
+import type { SettingsService } from './settings.js'
 import { isTrustedLocal } from './auth/plugin.js'
 import { remoteProfile, setupRequest } from './remote-profile.js'
-import { openTunnel, type Tunnel, type TunnelConfig } from './remote-tunnel.js'
+import { checkHttps, TunnelFailure, openTunnel, type Tunnel, type TunnelConfig } from './remote-tunnel.js'
 import { randomBytes } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -107,9 +108,13 @@ const mobile = z.discriminatedUnion('action', [
 ])
 
 export function registerRemote(app: FastifyInstance, auth: AuthService, manager: SessionManager, projects: ProjectsService,
-  defaultOrigin?: string, managedConfig?: TunnelConfig, webDist?: string, dbPath?: string, ownerId = 1) {
+  defaultOrigin?: string, managedConfig?: TunnelConfig, webDist?: string, dbPath?: string, ownerId = 1, settings?: SettingsService) {
   const enabled = !!webDist && !!dbPath && dbPath !== ':memory:' && process.platform === 'linux'
   const managed = (id: number) => !!managedConfig && id === ownerId
+  function profileFor(id: number) {
+    return enabled && dbPath && settings ? remoteProfile(dbPath, id, settings,
+      managed(id) ? managedConfig : undefined, managed(id) ? defaultOrigin : undefined) : undefined
+  }
   // One phone per admin. Replacing a grant also closes its listeners.
   const grants = new Map<number, Grant>()
   function remove(g: Grant, id: string) {
@@ -152,11 +157,17 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
     reply.header('Cache-Control', 'no-store')
     const user = req.authUser
     if (user?.kind !== 'user' || !user.isAdmin || !isTrustedLocal(req)) return reply.code(403).send({})
-    if (!enabled || !dbPath || managed(user.id) || grants.has(user.id)) return reply.code(409).send({})
+    const local = profileFor(user.id)
+    if (!local) return reply.code(409).send({ error: 'unavailable' })
+    if (grants.has(user.id)) return reply.code(409).send({ error: 'active' })
     const parsed = setupRequest.safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({})
     try {
-      return remoteProfile(dbPath, user.id).update(parsed.data)
+      if (parsed.data.action === 'check') {
+        const issue = await checkHttps(parsed.data.origin, AbortSignal.timeout(5500))
+        return { issue }
+      }
+      return local.update(parsed.data)
     } catch { return reply.code(422).send({ error: 'setup_failed' }) }
   })
 
@@ -167,17 +178,18 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
     const parsed = manage.safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({})
     const body = parsed.data
-    const local = enabled && dbPath && !managed(user.id) ? remoteProfile(dbPath, user.id) : undefined
+    const local = profileFor(user.id)
+    const inherited = managed(user.id) && (!local || local.fromService())
     let profile
-    try { profile = local?.load().profile } catch { /* allow clearing an unreadable profile */ }
-    const origin = profile?.origin ?? (!managedConfig || managed(user.id) ? defaultOrigin : undefined)
+    try { if (!inherited) profile = local?.load().profile } catch { /* allow clearing an unreadable profile */ }
+    const origin = profile?.origin ?? (!managedConfig || inherited ? defaultOrigin : undefined)
     let publicUrl: string | undefined
     try {
       const url = new URL(origin ?? '')
       if (url.protocol === 'https:' && url.href === url.origin + '/') publicUrl = url.origin
     } catch { /* no HTTPS origin configured */ }
-    const setup = managed(user.id) ? 'managed' : !enabled ? 'unavailable' : isTrustedLocal(req) ? 'local' : 'localhost'
-    const tunnelAvailable = !!(publicUrl && webDist && (managed(user.id) || profile))
+    const setup = !local ? 'unavailable' : isTrustedLocal(req) ? 'local' : 'localhost'
+    const tunnelAvailable = !!(publicUrl && webDist && (inherited || profile))
     let g = grants.get(user.id)
     if (g) targets(g)
     g = grants.get(user.id)
@@ -202,14 +214,14 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
       if (body.tunnel && publicUrl && webDist) {
         const grant = g
         try {
-          const config = local && profile ? local.config(profile) : managedConfig
+          const config = local && profile ? local.config(profile) : inherited ? managedConfig : undefined
           if (!config) throw Error('missing_config')
           grant.tunnel = openTunnel(config, publicUrl, webDist, gateway => registerPhone(gateway, grant), () => stop(grant))
           await grant.tunnel.ready
           if (grants.get(user.id) !== grant || !targets(grant).length) throw Error('cancelled')
-        } catch {
+        } catch (err) {
           stop(grant)
-          return reply.code(502).send({ error: 'tunnel_failed' })
+          return reply.code(502).send({ error: err instanceof TunnelFailure ? err.issue : 'tunnel_failed' })
         }
       }
     } else if (g && body.action === 'stop') stop(g)

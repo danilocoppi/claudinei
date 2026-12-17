@@ -15,7 +15,10 @@ async function post<T>(body: object, token?: string): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...(phone ? { 'X-Remote-Token': token } : {}) },
     body: JSON.stringify(body), signal: AbortSignal.timeout(16000), redirect: 'error',
   })
-  if (!response.ok) throw response.status
+  if (!response.ok) {
+    if (!phone && response.status === 502) throw (await response.json()).error
+    throw response.status
+  }
   return response.json()
 }
 
@@ -34,6 +37,11 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
   const sessions = useStore(s => s.sessions)
   const options = Object.values(sessions).filter(s => ['starting', 'idle', 'working', 'needs_attention'].includes(s.status))
     .sort((a, b) => Number(b.projectId === projectId) - Number(a.projectId === projectId))
+  const projectName = (id: number) => projects.find(p => p.id === id)?.name ?? ''
+  const [filter, setFilter] = useState<string>()
+  const query = filter ?? projectName(projectId)
+  const visible = options.filter(s => filter === undefined ? s.projectId === projectId
+    : projectName(s.projectId).toLowerCase().includes(query.trim().toLowerCase()))
   const initial = options.filter(s => s.projectId === projectId)
   const [selected, select] = useState<string[]>(localId ? [localId] : initial.length === 1 ? [initial[0].localId] : [])
   const [hours, duration] = useState(4)
@@ -43,24 +51,24 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
   const [busy, wait] = useState(false)
   const [error, fail] = useState(false)
   const [opening, openingTunnel] = useState(false)
-  const [tunnelError, showTunnelError] = useState(false)
+  const [tunnelError, showTunnelError] = useState('')
   const [copied, copy] = useState(false)
   const seq = useRef(0)
   async function update(action: string, id?: string, tunnel = false) {
     const n = ++seq.current
     wait(true)
     openingTunnel(tunnel)
-    if (action !== 'status') showTunnelError(false)
+    if (action !== 'status') showTunnelError('')
     try {
       const next = await post<RemoteAdmin>({ action, id, hours, ids, tunnel })
       if (seq.current !== n) return
-      if (state?.tunnelActive && !next.tunnelActive && action === 'status') showTunnelError(true)
+      if (state?.tunnelActive && !next.tunnelActive && action === 'status') showTunnelError('tunnelError')
       set(prev => ({ ...next, invite: next.invite ?? (!next.paired && next.expires === prev?.expires ? prev?.invite : undefined) }))
       fail(false)
       if (action !== 'status') copy(false)
-    } catch {
+    } catch (issue) {
       if (seq.current === n) {
-        if (tunnel) showTunnelError(true)
+        if (tunnel) showTunnelError(typeof issue === 'string' && issue !== 'tunnel_failed' ? issue : 'tunnelError')
         else fail(true)
       }
     } finally {
@@ -81,15 +89,16 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
   }, [busy, state])
   const origin = state?.tunnelActive ? state.origin! : address ?? (state?.tunnelAvailable ? undefined : state?.origin) ?? httpsOrigin(location.origin)
   const ids = selected.filter(id => options.some(s => s.localId === id))
+  const hidden = ids.filter(id => !visible.some(s => s.localId === id))
   const link = state?.invite && httpsOrigin(origin) && httpsOrigin(origin) + '/remote#' + state.invite + '.' + i18n.language
   return createPortal(<div className="rc-overlay" onClick={close}>
     <section className="rc rc-dialog" role="dialog" aria-modal aria-label={t('remote.title')} onClick={e => e.stopPropagation()}>
       <header><strong>{t('remote.title')}</strong><button onClick={close}>{t('common.close')}</button></header>
       {error && <p role="alert">{t('remote.error')}</p>}
-      {tunnelError && <p role="alert">{t('remote.tunnelError')}</p>}
+      {tunnelError && <p role="alert">{t('remote.' + tunnelError, { origin: state?.origin, defaultValue: t('remote.tunnelError') })}</p>}
       {setup ? <VpsSetup back={changed => {
         configure(false)
-        if (changed) { edit(undefined); showTunnelError(false); set(undefined); void update('status') }
+        if (changed) { edit(undefined); showTunnelError(''); set(undefined); void update('status') }
       }} /> : state?.expires ? <>
         {state.tunnelActive && <strong className="rc-online">{t('remote.tunnelOn')}</strong>}
         <p>{t(state.paired ? 'remote.connected' : 'remote.scan', { time: time(state.expires) })}</p>
@@ -105,14 +114,20 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
         <button className="rc-danger" disabled={busy} onClick={() => update('stop')}>{t('remote.stop')}</button>
       </> : state ? <>
         <p>{t('remote.choose')}</p>
+        <div className="rc-filter">
+          <input aria-label={t('remote.filter')} placeholder={t('remote.filter')} value={query}
+            onChange={e => setFilter(e.target.value)} />
+          {query && <button type="button" aria-label={t('remote.clearFilter')} onClick={() => setFilter('')}>×</button>}
+        </div>
+        {hidden.length > 0 && <button type="button" onClick={() => setFilter('')}>{t('remote.hidden', { count: hidden.length })}</button>}
         <div className="rc-options">
-          {options.map(s => <label key={s.localId}>
+          {visible.map(s => <label key={s.localId}>
             <input type="checkbox" checked={selected.includes(s.localId)} onChange={e => select(e.target.checked
               ? [...selected, s.localId] : selected.filter(i => i !== s.localId))} />
-            <span>{projects.find(p => p.id === s.projectId)?.name} · {s.engine}</span>
+            <span>{projectName(s.projectId)} · {s.engine}</span>
             <small>{t('status.' + s.status, { defaultValue: s.status })}</small>
           </label>)}
-          {!options.length && <p>{t('remote.inactive')}</p>}
+          {!visible.length && <p>{t(options.length ? 'remote.noMatch' : 'remote.inactive')}</p>}
         </div>
         <header><span>{t('remote.duration')}</span><select value={hours} onChange={e => duration(Number(e.target.value))}>
           {[1,4,8].map(n => <option key={n} value={n}>{n} h</option>)}
@@ -124,7 +139,7 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
             onClick={() => update('start', undefined, true)}>{t(opening ? 'remote.opening' : 'remote.tunnelStart')}</button>
         </> : null}
         {state.setup === 'local' ? <button disabled={busy} onClick={() => configure(true)}>{t('remote.setup')}</button>
-          : <small>{t(state.setup === 'managed' ? 'remote.managed' : state.setup === 'localhost' ? 'remote.localOnly' : 'remote.tunnelSetup')}</small>}
+          : <small>{t(state.setup === 'localhost' ? 'remote.localOnly' : 'remote.tunnelSetup')}</small>}
         <details open={!state.tunnelAvailable}><summary>{t('remote.direct')}</summary>
         <label>{t('remote.address')}<input type="url" value={origin} onChange={e => edit(e.target.value.trim())} placeholder="https://…" /></label>
         <p>{t('remote.network')}</p>

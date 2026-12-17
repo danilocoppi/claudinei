@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { chooseTerminal, fetchTerminals, savePrefs } from '../api'
 import { isAdminMe, useStore } from '../store'
 import { GearIcon } from './MenuIcons'
+import { VpsSetup } from './VpsSetup'
 import { DefaultFolderField } from './DefaultFolderField'
 import { ShortcutsTab } from './ShortcutsTab'
 import { isMac } from '../shortcuts/combo'
@@ -73,7 +74,7 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
   const [draft, setDraft] = useState<Appearance>(current)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [tab, setTab] = useState<'appearance' | 'shortcuts'>('appearance')
+  const [tab, setTab] = useState<'appearance' | 'shortcuts' | 'remote'>('appearance')
   // Atalhos: rascunho SEM prévia ao vivo — só valem depois do Salvar. As escolhas
   // de abertura são a régua do "mudou?" e do que vai no PUT.
   const setKeybindings = useStore((s) => s.setKeybindings)
@@ -132,7 +133,7 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
       <div className="glass ap-panel" data-testid="appearance-panel" onClick={(e) => e.stopPropagation()}>
         <header className="ap-panel__head">
           <GearIcon size={16} />
-          <h3>{t('appearance.title')}</h3>
+          <h3>{t('remote.settings')}</h3>
         </header>
 
         <div className="ap-tabs" role="tablist">
@@ -144,9 +145,14 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
                   className={`ap-tab ${tab === 'shortcuts' ? 'on' : ''}`} onClick={() => setTab('shortcuts')}>
             {t('shortcuts.tabShortcuts')}
           </button>
+          {isAdmin && <button type="button" role="tab" data-testid="ap-tab-remote" aria-selected={tab === 'remote'}
+                  className={`ap-tab ${tab === 'remote' ? 'on' : ''}`} onClick={() => setTab('remote')}>
+            {t('remote.title')}
+          </button>}
         </div>
 
-        <div className="ap-panel__body">
+        <div className="ap-panel__body" key={tab}>
+          {isAdmin && tab === 'remote' && <div className="rc"><VpsSetup /></div>}
           {tab === 'shortcuts' && <ShortcutsTab draft={kbDraft} onChange={setKbDraft} admin={kbAdmin} mac={isMac()} />}
           {tab === 'appearance' && (<>
             <div className="ap-field">
@@ -249,7 +255,9 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
           {error && <div className="ap-error" role="alert">{error}</div>}
         </div>
 
-        <footer className="ap-panel__foot">
+        {tab === 'remote' ? <footer className="ap-panel__foot">
+          <button className="ghost" onClick={cancel}>{t('common.close')}</button>
+        </footer> : <footer className="ap-panel__foot">
           {tab === 'appearance' ? (
             <button className="ghost" onClick={() => { setDraft(DEFAULT_APPEARANCE); apply(DEFAULT_APPEARANCE) }}>
               {t('appearance.restore')}
@@ -263,7 +271,7 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
             <button className="ghost" onClick={cancel}>{t('common.cancel')}</button>
             <button disabled={saving} onClick={() => void save()}>{t('common.save')}</button>
           </div>
-        </footer>
+        </footer>}
       </div>
     </div>,
     document.body,

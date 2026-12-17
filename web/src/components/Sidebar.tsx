@@ -874,8 +874,8 @@ export function Sidebar() {
           <button className="sidebar__icon-btn sidebar__rail-btn"
                   title={t(railMode ? 'sidebar.expandSidebar' : 'sidebar.collapseSidebar')}
                   onClick={toggleRail}>{railMode ? '»' : '«'}</button>
-          <button className="sidebar__icon-btn" title={t('appearance.title')}
-                  aria-label={t('appearance.title')} onClick={() => setShowAppearance(true)}><GearIcon size={14} /></button>
+          <button className="sidebar__icon-btn" title={t('remote.settings') + ' · ' + t('appearance.title')}
+                  aria-label={t('remote.settings') + ' · ' + t('appearance.title')} onClick={() => setShowAppearance(true)}><GearIcon size={14} /></button>
           <UserMenu />
           <LanguageSwitcher />
         </div>

@@ -31,3 +31,10 @@
 .rc-setup .rc-downloads { display: flex; flex-wrap: wrap; gap: 8px; }
 .rc-setup .rc-downloads button { flex: 1 1 auto; font-size: 14px; }
 .rc-setup label, .rc-setup small { font-size: 14px; }
+.rc-setup summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.rc-setup details[open] { display: grid; gap: 10px; }
+.rc-setup [role=status] { color: var(--ok); }
+.ap-tabs { flex-wrap: wrap; }
+.rc-filter { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.rc-filter input { flex: 1; min-width: 0; font: inherit; padding: 10px 12px; background: transparent; border: 0; color: var(--text); }
+.rc-filter button { width: 44px; padding: 0; border: 0; font-size: 23px; background: transparent; }

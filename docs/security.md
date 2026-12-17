@@ -202,7 +202,7 @@ removing chats, end the grant and start a new one.
 #### Set up your own VPS
 
 Each installation starts without a provider, domain or client key. Choose
-**⋯ → Remote control → Set up my VPS** as an admin on localhost, without a
+**Settings → Remote control** (also accessible from the terminal menu) as an admin on localhost, without a
 reverse proxy. This wizard requires the built web app, a Linux host with
 OpenSSH client tools and setpriv, and a persistent database. You can save a
 profile before selecting an active chat.
@@ -229,14 +229,16 @@ profile before selecting an active chat.
    and normally responds with HTTP 503 on `/remote/check` while SSH is off.
 5. Paste the verified server public key, enter the selected HTTPS port and
    choose **Save without starting**. This validates local fields and files.
-   Only explicit activation connects to the VPS and checks the HTTPS path.
+   Use **Test HTTPS without opening a tunnel** to check the public endpoint.
+   Only explicit activation starts SSH and verifies the full route.
 
 The scripts expect a fresh setup and stop if the account or service files
 already exist. To use an existing proxy, authorize the generated public key
 on the dedicated account and use the proxy rules below. In the wizard, the
 account is always `claudinei-tunnel` and the reverse port is always 19105.
 
-Each admin's profile lives under `<database path>.remote/<user id>/`.
+The local database stores each admin's profile. Older profiles move to the
+database when saved. Generated SSH keys remain under `<database path>.remote/<user id>/`.
 Protect this directory like the database. Deleting a profile removes its
 local key and configuration. Remove the corresponding VPS authorization
 separately when retiring access. To re-pair after deleting the key, replace
@@ -245,9 +247,10 @@ the authorized public key on the VPS, preserving its restrictions.
 #### Service-managed setup
 
 For custom users, ports or keys, use environment variables. A service-managed
-tunnel takes precedence for its designated admin (`CLAUDINEI_REMOTE_OWNER_ID`,
-default user ID 1). Other admins can configure their own profiles. The UI
-does not overwrite service settings. Only one tunnel may run at a time.
+tunnel supplies the initial values for its designated admin (`CLAUDINEI_REMOTE_OWNER_ID`,
+default user ID 1). Other admins can configure their own profiles. Saving in the
+UI overrides the server settings and reuses the service's SSH identity.
+Forgetting the server disables that fallback and leaves the original key intact. Only one tunnel may run at a time.
 
 Use a dedicated HTTPS hostname pointing at a VPS you trust. Its proxy terminates
 TLS and can see chat messages and tokens. Keep request headers and bodies out of

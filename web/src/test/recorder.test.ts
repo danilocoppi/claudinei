@@ -103,3 +103,20 @@ describe('startMicCapture (M17: buffer incremental + teto de gravação)', () =>
     expect(handle.stop().length).toBe(MAX_CAPTURE_SAMPLES)
   })
 })
+
+it('libera o dispositivo quando a permissão chega depois de cancelar a abertura', async () => {
+  const controller = new AbortController()
+  const stop = vi.fn()
+  const original = navigator.mediaDevices
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) },
+  })
+  try {
+    const opening = startMicCapture(vi.fn(), 100, { signal: controller.signal, preview: true })
+    controller.abort()
+    await expect(opening).rejects.toMatchObject({ name: 'AbortError' })
+    expect(stop).toHaveBeenCalledOnce()
+  } finally {
+    Object.defineProperty(navigator, 'mediaDevices', { value: original, configurable: true })
+  }
+})

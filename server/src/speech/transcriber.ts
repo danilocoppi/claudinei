@@ -3,6 +3,8 @@ import { createInterface } from 'node:readline'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { createRequire } from 'node:module'
+import { turboBackend } from './turbo.js'
+import type { SpeechOptions, SpeechResult } from '../../../shared/speech.js'
 import { speechPaths, speechInstalled } from './paths.js'
 import { moduleDirname, moduleFilename } from '../dirname.js'
 import { placeInLeaf } from '../cgroup/terminal-cgroups.js'
@@ -12,6 +14,8 @@ const __dirname = moduleDirname(import.meta.url)
 export interface SpeechService {
   installed(): boolean
   transcribe(wavPath: string): Promise<string>
+  turboInstalled(): boolean
+  dictate(wavPath: string, options: SpeechOptions): Promise<SpeechResult>
   stop(): Promise<void>
 }
 
@@ -23,6 +27,8 @@ interface Opts {
   workerPath?: string
   nodeBin?: string
   timeoutMs?: number
+  turbo?: ReturnType<typeof turboBackend>
+  turboIdleMs?: number
   workerArgs?: string[]
   /** Dir real onde o sherpa-onnx.node foi extraído (binário empacotado — ver
    *  pkg-runtime.ts). Quando setado, sobrepõe a resolução via require.resolve,
@@ -32,10 +38,10 @@ interface Opts {
 
 interface Pending { resolve: (t: string) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }
 
-export function createSpeechService(opts: Opts): SpeechService {
+function parakeetSpawner(opts: Opts) {
   const workerPath = opts.workerPath ?? join(__dirname, 'worker.mjs')
   const nodeBin = opts.nodeBin ?? process.execPath
-  const timeoutMs = opts.timeoutMs ?? 30_000
+
   // Resolve o dir real dos binários do sherpa (npm workspace faz hoisting p/ a raiz).
   // Falha silenciosa (string vazia) se o pacote não estiver instalado — o RUNPATH
   // $ORIGIN dos .so cobre as deps internas; o crítico no LD_LIBRARY_PATH é o stdcxx.
@@ -61,22 +67,9 @@ export function createSpeechService(opts: Opts): SpeechService {
       sherpaLibDir = join(opts.serverDir, 'node_modules', 'sherpa-onnx-linux-x64') // fallback: layout sem hoisting
     }
   }
-  let proc: ChildProcessWithoutNullStreams | null = null
-  let readyPromise: Promise<void> | null = null
-  let seq = 0
-  const pending = new Map<number, Pending>()
-  // fila: uma transcrição por vez (o decode é rápido; simplicidade > paralelismo)
-  let tail: Promise<unknown> = Promise.resolve()
-
-  function killPending(msg: string) {
-    for (const [, p] of pending) { clearTimeout(p.timer); p.reject(new Error(msg)) }
-    pending.clear()
-  }
-
-  function ensureWorker(): Promise<void> {
-    if (proc && readyPromise) return readyPromise
+  return () => {
     const p = speechPaths(opts.speechDir)
-    const child = spawn(nodeBin, [workerPath, ...(opts.workerArgs ?? [])], {
+    return spawn(nodeBin, [workerPath, ...(opts.workerArgs ?? [])], {
       cwd: opts.serverDir,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
@@ -114,7 +107,29 @@ export function createSpeechService(opts: Opts): SpeechService {
         ...(opts.nativeDirOverride ? { NODE_PATH: [opts.nativeDirOverride, process.env.NODE_PATH ?? ''].filter(Boolean).join(':') } : {}),
       },
     })
-    // O modelo carregado ocupa ~1,2 GiB: folha própria, fora do servidor.
+  }
+}
+
+// Each engine has an independent queue and lifecycle. A final on the GPU can
+// start while the CPU is still producing the last preview.
+function createWorker(start: () => ChildProcessWithoutNullStreams, timeoutMs: number) {
+  let proc: ChildProcessWithoutNullStreams | null = null
+  let readyPromise: Promise<void> | null = null
+  let seq = 0
+  let generation = 0
+  const pending = new Map<number, Pending>()
+  // fila: uma transcrição por vez (o decode é rápido; simplicidade > paralelismo)
+  let tail: Promise<unknown> = Promise.resolve()
+
+  function killPending(msg: string) {
+    for (const [, p] of pending) { clearTimeout(p.timer); p.reject(new Error(msg)) }
+    pending.clear()
+  }
+
+  function ensureWorker(): Promise<void> {
+    if (proc && readyPromise) return readyPromise
+    const child = start()
+
     placeInLeaf(child.pid, 'fala')
     proc = child
     const stderrTail: string[] = []
@@ -126,6 +141,7 @@ export function createSpeechService(opts: Opts): SpeechService {
     child.stdin.on('error', () => { /* write pós-morte — o exit/error já limpa as pendências */ })
     readyPromise = new Promise<void>((resolve, reject) => {
       const bootTimer = setTimeout(() => {
+        if (proc !== child) { reject(new Error('worker encerrado')); return }
         // espelha o handler de exit: sem isso o serviço fica preso numa readyPromise
         // rejeitada para sempre e o filho (carregando o modelo) vira órfão
         proc = null
@@ -150,7 +166,7 @@ export function createSpeechService(opts: Opts): SpeechService {
       })
       child.once('exit', () => {
         clearTimeout(bootTimer)
-        if (proc !== child) return // um worker novo já assumiu (ex.: morte pós-timeout de boot)
+        if (proc !== child) { reject(new Error('worker encerrado')); return } // um worker novo já assumiu (ex.: morte pós-timeout de boot)
         proc = null
         readyPromise = null
         const tail = tailStr()
@@ -159,7 +175,7 @@ export function createSpeechService(opts: Opts): SpeechService {
       })
       child.on('error', () => {
         clearTimeout(bootTimer)
-        if (proc !== child) return
+        if (proc !== child) { reject(new Error('worker encerrado')); return }
         proc = null
         readyPromise = null
         const tail = tailStr()
@@ -172,9 +188,10 @@ export function createSpeechService(opts: Opts): SpeechService {
     return readyPromise
   }
 
-  function transcribeOnce(wavPath: string): Promise<string> {
+  function transcribeOnce(wavPath: string, language?: SpeechOptions['language']): Promise<string> {
     return ensureWorker().then(() => new Promise<string>((resolve, reject) => {
-      const child = proc!
+      const child = proc
+      if (!child) return reject(new Error('serviço de fala parado'))
       const id = ++seq
       // Timeout proporcional ao áudio: a rota aceita WAV de até 30 MB (~15 min
       // a 16 kHz/16-bit) e o decode pode levar bem mais que o base de 30 s —
@@ -195,18 +212,24 @@ export function createSpeechService(opts: Opts): SpeechService {
         reject(new Error('transcrição excedeu o tempo limite'))
       }, timeoutMs + extraMs)
       pending.set(id, { resolve, reject, timer })
-      child.stdin.write(JSON.stringify({ id, wav: wavPath }) + '\n')
+      child.stdin.write(JSON.stringify({ id, wav: wavPath, language }) + '\n')
     }))
   }
 
   return {
-    installed: () => speechInstalled(opts.speechDir),
-    transcribe(wavPath: string) {
-      const run = tail.then(() => transcribeOnce(wavPath))
+    started: () => !!proc,
+    prepare: ensureWorker,
+    transcribe(wavPath: string, language?: SpeechOptions['language']) {
+      const current = generation
+      const run = tail.then(() => {
+        if (generation !== current) throw new Error('serviço de fala parado')
+        return transcribeOnce(wavPath, language)
+      })
       tail = run.catch(() => {}) // fila sobrevive a falhas
       return run
     },
     async stop() {
+      generation++
       const child = proc
       proc = null
       readyPromise = null
@@ -218,6 +241,74 @@ export function createSpeechService(opts: Opts): SpeechService {
           child.once('exit', () => { clearTimeout(t); resolve() })
         })
       }
+    },
+  }
+}
+
+export function createSpeechService(opts: Opts): SpeechService {
+  const backend = opts.turbo ?? turboBackend(opts.speechDir)
+  const cpu = createWorker(parakeetSpawner(opts), opts.timeoutMs ?? 30_000)
+  const gpu = createWorker(backend.spawn, opts.timeoutMs ?? 12_000)
+  let idle: NodeJS.Timeout | undefined
+  let retryAt = 0
+  let stopped = false
+  let pending = 0
+  let decoding = 0
+  let preparing: Promise<boolean> | undefined
+
+  async function prepareGPU() {
+    if (stopped || Date.now() < retryAt || !backend.installed()) return false
+    if (!await backend.available(gpu.started()) || stopped) {
+      // A busy GPU should get its memory back even during repeated CPU fallbacks.
+      if (gpu.started() && !decoding) await gpu.stop()
+      return false
+    }
+    await gpu.prepare()
+    return true
+  }
+
+  async function turbo(wav: string, options: SpeechOptions, warmOnly: boolean) {
+    clearTimeout(idle)
+    pending++
+    try {
+      // A quick stop can arrive while the first preview is warming the model.
+      if (!preparing) preparing = prepareGPU().finally(() => { preparing = undefined })
+      if (!await preparing || warmOnly || stopped) return
+      decoding++
+      try { return await gpu.transcribe(wav, options.language) }
+      finally { decoding-- }
+    } catch {
+      retryAt = Date.now() + 60_000
+      await gpu.stop()
+    } finally {
+      if (--pending === 0 && !stopped && gpu.started()) {
+        idle = setTimeout(() => { void gpu.stop() }, opts.turboIdleMs ?? 120_000)
+        idle.unref()
+      }
+    }
+  }
+
+  return {
+    installed: () => speechInstalled(opts.speechDir),
+    turboInstalled: backend.installed,
+    async transcribe(wav) {
+      if (stopped) throw new Error('serviço de fala parado')
+      return cpu.transcribe(wav)
+    },
+    async dictate(wav, options) {
+      if (options.mode === 'hybrid' && options.phase === 'live') {
+        if (!gpu.started() && !preparing) void turbo(wav, options, true)
+      } else if (options.mode !== 'economy') {
+        const text = await turbo(wav, options, false)
+        if (text?.trim()) return { text, engine: 'turbo' }
+      }
+      if (stopped) throw new Error('serviço de fala parado')
+      return { text: await cpu.transcribe(wav), engine: 'parakeet' }
+    },
+    async stop() {
+      stopped = true
+      clearTimeout(idle)
+      await Promise.all([cpu.stop(), gpu.stop()])
     },
   }
 }

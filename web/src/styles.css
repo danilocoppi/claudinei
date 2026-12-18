@@ -2772,7 +2772,7 @@ button.usage-info-btn:hover { color: var(--accent); filter: none; background: tr
 .ap-panel__head h3 { margin: 0; font-size: 15px; }
 .ap-panel__body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px; }
 .ap-panel__foot {
-  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
   padding: 12px 20px 16px; border-top: 1px solid var(--border);
 }
 .ap-panel__foot-right { display: flex; gap: 8px; }
@@ -2857,8 +2857,18 @@ button.usage-info-btn:hover { color: var(--accent); filter: none; background: tr
   border-radius: var(--radius-sm); padding: 8px 10px;
 }
 
-/* Abas do painel (Aparência · Atalhos): estáticas, sem transição. */
+.voice-test { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.voice-test meter { flex: 1; min-width: 80px; height: 18px; }
+.ap-panel__body .ap-hint { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .ap-panel .ap-tabs { padding-inline: 10px; }
+  .ap-panel .ap-tab { padding-inline: 5px; font-size: 12px; }
+  .ap-panel__foot { padding-inline: 10px; }
+  .ap-panel__foot button { padding-inline: 8px; font-size: 12px; }
+  .ap-panel__foot-right { margin-left: auto; }
+}
 .ap-tabs {
+  flex-wrap: wrap;
   flex: none; display: flex; gap: 4px; padding: 8px 20px 0; border-bottom: 1px solid var(--border);
 }
 .ap-tab {

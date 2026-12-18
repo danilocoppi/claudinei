@@ -1,9 +1,9 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { execSync } from 'node:child_process'
+import { execSync, spawn } from 'node:child_process'
 import { speechPaths, speechInstalled } from '../src/speech/paths.js'
 import { createSpeechService, type SpeechService } from '../src/speech/transcriber.js'
 
@@ -119,5 +119,71 @@ describe('createSpeechService (com fake worker)', () => {
     // readyPromise rejeitada para sempre e falharia
     writeFileSync(flag, '')
     await expect(svc.transcribe('/t/b.wav')).resolves.toBe('transcrito:/t/b.wav')
+  })
+})
+
+describe('ditado híbrido', () => {
+  function hybrid(available = true, installed = true) {
+    const gpu = {
+      installed: vi.fn(() => installed),
+      available: vi.fn(async () => available),
+      spawn: vi.fn(() => spawn(process.execPath, [FAKE_WORKER], { env: { ...process.env, FAKE_TURBO: '1' } })),
+    }
+    const svc = createSpeechService({
+      speechDir: makeInstalled(), serverDir: join(__dirname, '..'), workerPath: FAKE_WORKER,
+      turbo: gpu, turboIdleMs: 1000, timeoutMs: 2000,
+    })
+    services.push(svc)
+    return { svc, gpu }
+  }
+  const final = { mode: 'hybrid', language: 'pt', phase: 'final' } as const
+
+  it('econômico ignora a GPU, híbrido aquece uma vez e só usa o Turbo na final', async () => {
+    const { svc, gpu } = hybrid()
+    expect(await svc.dictate('x', { ...final, mode: 'economy' })).toEqual({ text: 'transcrito:x', engine: 'parakeet' })
+    expect(gpu.available).not.toHaveBeenCalled()
+    const partial = svc.dictate('x', { ...final, phase: 'live' })
+    const full = svc.dictate('xyz', final)
+    expect(await partial).toEqual({ text: 'transcrito:x', engine: 'parakeet' })
+    expect(await full).toEqual({ text: 'pt:xyz', engine: 'turbo' })
+    expect(gpu.spawn).toHaveBeenCalledOnce()
+  })
+
+  it('equilibrado usa o Turbo nas prévias e encerra o processo ocioso', async () => {
+    const { svc, gpu } = hybrid()
+    const opts = { ...final, mode: 'balanced', language: 'auto' } as const
+    expect((await svc.dictate('x', { ...opts, phase: 'live' })).text).toBe('auto:x')
+    expect((await svc.dictate('xy', opts)).text).toBe('auto:xy')
+    const child = gpu.spawn.mock.results[0].value
+    await new Promise<void>(resolve => child.once('exit', () => resolve()))
+    expect(gpu.spawn).toHaveBeenCalledOnce()
+  })
+
+  it('libera a memória quando a GPU fica ocupada e evita reabrir o worker ao encerrar', async () => {
+    const { svc, gpu } = hybrid()
+    expect((await svc.dictate('voz', final)).engine).toBe('turbo')
+    const child = gpu.spawn.mock.results[0].value
+    gpu.available.mockResolvedValue(false)
+    expect((await svc.dictate('voz', final)).engine).toBe('parakeet')
+    expect(child.exitCode).toBe(0)
+    const queued = Promise.allSettled([svc.transcribe('first'), svc.transcribe('second')])
+    await svc.stop()
+    expect((await queued).map(r => r.status)).toEqual(['rejected', 'rejected'])
+    await expect(svc.transcribe('after')).rejects.toThrow('parado')
+  })
+
+  it.each([[false, true], [true, false]])('GPU ocupada ou ausente (%s, %s) preserva o áudio', async (available, installed) => {
+    const { svc, gpu } = hybrid(available, installed)
+    expect(await svc.dictate('voz', final)).toEqual({ text: 'transcrito:voz', engine: 'parakeet' })
+    expect(gpu.spawn).not.toHaveBeenCalled()
+  })
+
+  it.each(['fail', 'exit', 'empty'])('recupera com Parakeet quando o Turbo retorna %s', async wav => {
+    const { svc, gpu } = hybrid()
+    expect(await svc.dictate(wav, final)).toEqual({ text: 'transcrito:' + wav, engine: 'parakeet' })
+    if (wav !== 'empty') {
+      expect((await svc.dictate('again', final)).engine).toBe('parakeet')
+      expect(gpu.spawn).toHaveBeenCalledOnce()
+    }
   })
 })

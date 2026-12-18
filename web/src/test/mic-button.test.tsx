@@ -261,3 +261,32 @@ describe('MicButton (transcrição no servidor)', () => {
     expect(onError).not.toHaveBeenCalled()
   })
 })
+
+it('mantém modelo e idioma da abertura até o fim e ignora a prévia atrasada', async () => {
+  const { defaultVoice, saveVoice } = await import('../speech/preferences')
+  const { useStore } = await import('../store')
+  const id = useStore.getState().me?.id
+  saveVoice({ ...defaultVoice, mode: 'hybrid', language: 'pt' }, id)
+  const { deps } = makeDeps()
+  const onText = vi.fn()
+  let resolve!: (value: { text: string }) => void
+  const transcribe = vi.mocked(deps.transcribeAudio)
+  transcribe.mockImplementationOnce(() => new Promise(r => { resolve = r }))
+  transcribe.mockResolvedValueOnce({ text: 'completo', engine: 'turbo' })
+  try {
+    render(<MicButton onText={onText} onDone={vi.fn()} onError={vi.fn()} deps={deps} />)
+    fireEvent.click(screen.getByRole('button'))
+    await waitFor(() => expect(screen.getByRole('button').textContent).toContain('⏺'))
+    const feed = vi.mocked(deps.startMicCapture).mock.calls[0][0]
+    feed(SPEECH)
+    expect(transcribe.mock.calls[0][1]).toEqual({ mode: 'hybrid', language: 'pt', phase: 'live' })
+    saveVoice(defaultVoice, id)
+    fireEvent.click(screen.getByRole('button'))
+    await waitFor(() => expect(onText).toHaveBeenCalledWith('completo'))
+    expect(transcribe.mock.calls[1][1]).toEqual({ mode: 'hybrid', language: 'pt', phase: 'final' })
+    resolve({ text: 'prévia' })
+    await Promise.resolve()
+    expect(onText).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button').title).toContain('Whisper Turbo')
+  } finally { localStorage.clear() }
+})

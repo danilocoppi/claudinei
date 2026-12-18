@@ -1,3 +1,4 @@
+import type { SpeechOptions, SpeechResult } from '../../shared/speech'
 import type { ContextAlertLimits, EngineMeta, PluginAnalysis, HistoryPage, OperatorQueue, QueueVia, SearchSlice, PermissionMode, Progress, Project, ProjectProfile, SessionInfo, TerminalState, TriageItem } from './types'
 import type { IconBody } from './icons'
 import type { AccessHours, AccessStatus } from '../../shared/access-hours'
@@ -310,8 +311,11 @@ export const fetchTasks = (limit?: number) =>
   req<Task[]>(`/api/orchestrator/tasks${limit ? `?limit=${limit}` : ''}`)
 
 /** Envia o WAV do microfone para transcrição no backend. Devolve o texto completo. */
-export async function transcribeAudio(wav: Blob): Promise<{ text: string }> {
-  const res = await fetch('/api/transcribe', { method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav' } })
+export async function transcribeAudio(wav: Blob, options?: SpeechOptions): Promise<SpeechResult> {
+  const query = options ? '?' + new URLSearchParams({
+    mode: options.mode, language: options.language, phase: options.phase,
+  }) : ''
+  const res = await fetch('/api/transcribe' + query, { method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav' } })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     // fetch cru (corpo binário), mas o 401 recebe o mesmo tratamento do req():
@@ -320,7 +324,7 @@ export async function transcribeAudio(wav: Blob): Promise<{ text: string }> {
     reportAccessRestriction(res.status, (data as { error?: string }).error)
     throw new Error((data as { error?: string }).error ?? `transcrição falhou (${res.status})`)
   }
-  return data as { text: string }
+  return data as SpeechResult
 }
 
 export interface UsageLimit {

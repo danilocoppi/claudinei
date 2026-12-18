@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { chooseTerminal, fetchTerminals, savePrefs } from '../api'
 import { isAdminMe, useStore } from '../store'
 import { GearIcon } from './MenuIcons'
+import { VoiceTab } from './VoiceTab'
+import { readVoice, saveVoice, defaultVoice } from '../speech/preferences'
 import { VpsSetup } from './VpsSetup'
 import { DefaultFolderField } from './DefaultFolderField'
 import { ShortcutsTab } from './ShortcutsTab'
@@ -74,7 +76,10 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
   const [draft, setDraft] = useState<Appearance>(current)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [tab, setTab] = useState<'appearance' | 'shortcuts' | 'remote'>('appearance')
+  const [tab, setTab] = useState<'appearance' | 'shortcuts' | 'remote' | 'voice'>('appearance')
+  const userId = useStore(s => s.me?.id)
+  const [voiceBefore] = useState(() => readVoice(userId))
+  const [voice, setVoice] = useState(voiceBefore)
   // Atalhos: rascunho SEM prévia ao vivo — só valem depois do Salvar. As escolhas
   // de abertura são a régua do "mudou?" e do que vai no PUT.
   const setKeybindings = useStore((s) => s.setKeybindings)
@@ -97,7 +102,15 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
     const appearanceChanged = JSON.stringify(draft) !== JSON.stringify(before.current)
     const kbNext = pruneOverrides(kbDraft)
     const kbChanged = !sameOverrides(kbNext, kbBefore.current)
-    if (!appearanceChanged && !kbChanged) { onClose(); return }
+    const voiceChanged = JSON.stringify(voice) !== JSON.stringify(voiceBefore)
+    const finish = () => {
+      if (voiceChanged) {
+        try { saveVoice(voice, userId) }
+        catch { setSaving(false); setError(t('voice.saveError')); return }
+      }
+      onClose()
+    }
+    if (!appearanceChanged && !kbChanged) { finish(); return }
     setSaving(true)
     setError('')
     try {
@@ -109,7 +122,7 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
       // sem `keybindings` na resposta: vale o que foi mandado.
       if (appearanceChanged) apply(saved.appearance)
       if (kbChanged) setKeybindings(saved.keybindings ?? kbNext)
-      onClose()
+      finish()
     } catch (err) {
       // Manter o visual escolhido: reverter porque a rede caiu seria pior que o
       // problema — a escolha continua na tela e no cache, só não foi guardada.
@@ -145,6 +158,10 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
                   className={`ap-tab ${tab === 'shortcuts' ? 'on' : ''}`} onClick={() => setTab('shortcuts')}>
             {t('shortcuts.tabShortcuts')}
           </button>
+          <button type="button" role="tab" data-testid="ap-tab-voice" aria-selected={tab === 'voice'}
+                  className={`ap-tab ${tab === 'voice' ? 'on' : ''}`} onClick={() => setTab('voice')}>
+            {t('voice.tab')}
+          </button>
           {isAdmin && <button type="button" role="tab" data-testid="ap-tab-remote" aria-selected={tab === 'remote'}
                   className={`ap-tab ${tab === 'remote' ? 'on' : ''}`} onClick={() => setTab('remote')}>
             {t('remote.title')}
@@ -153,6 +170,7 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
 
         <div className="ap-panel__body" key={tab}>
           {isAdmin && tab === 'remote' && <div className="rc"><VpsSetup /></div>}
+          {tab === 'voice' && <VoiceTab value={voice} onChange={setVoice} />}
           {tab === 'shortcuts' && <ShortcutsTab draft={kbDraft} onChange={setKbDraft} admin={kbAdmin} mac={isMac()} />}
           {tab === 'appearance' && (<>
             <div className="ap-field">
@@ -262,6 +280,8 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
             <button className="ghost" onClick={() => { setDraft(DEFAULT_APPEARANCE); apply(DEFAULT_APPEARANCE) }}>
               {t('appearance.restore')}
             </button>
+          ) : tab === 'voice' ? (
+            <button className="ghost" onClick={() => setVoice(defaultVoice)}>{t('appearance.restore')}</button>
           ) : (
             <button className="ghost" data-testid="sc-reset-all" onClick={() => setKbDraft({})}>
               {t('shortcuts.resetAll')}

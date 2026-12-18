@@ -129,10 +129,12 @@ To install it, see [Installation](install.md).
 - **Four engines, chosen per terminal.** Claude Code, Codex, Kimi and OpenCode. Each
   terminal checks the engines it uses, and only those get a tab, so the header is not
   crowded with engines you never open there.
-- **Local voice transcription.** The microphone records and transcribes on your server
-  with NVIDIA Parakeet v3 (25 European languages, with punctuation, per the model
-  card; about 30× realtime on CPU in the project's own test); text appears while you
-  speak, and audio never leaves your server.
+- **Local voice transcription.** The browser sends dictated audio to your Claudinei
+  server. Use Parakeet v3 on CPU, optional Whisper Turbo on GPU or hybrid
+  dictation with Parakeet previews and a Turbo final pass. In **Settings → Voice**,
+  choose your microphone and test its level for up to 15 seconds. Test audio stays
+  in the browser. Your choices are saved per account in this browser. See
+  [voice settings](install.md#3-voice-transcription-optional-recommended).
 - **Attachments and references.** Drag or paste files into the message; pick a project
   file to reference it; type `@@` to name another terminal for the agent to talk to.
 - **Slash commands.** Autocomplete for each engine's commands, plus Claudinei's own:

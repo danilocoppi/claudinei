@@ -107,6 +107,51 @@ cd ..
 - The "portable libstdc++" exists because the sherpa-onnx runtime requires `GLIBCXX_3.4.29` (GCC 11+), which Ubuntu 20.04/Zorin 16 doesn't have — the setup solves it **without touching your system** (the lib is loaded only inside the transcription process).
 - Without the setup the app works normally — the 🎤 just tells you the model isn't installed.
 
+Open **Settings → Voice** over HTTPS or localhost. Click **Test microphone**
+to grant permission and see which input the browser actually opened. Select
+your microphone, test it again and save. Echo cancellation, noise suppression
+and automatic gain depend on browser support. Speech detection skips live
+previews during pauses. Stopping dictation still transcribes the full recording.
+
+#### Optional Whisper Large v3 Turbo
+
+Keep Parakeet installed for previews and recovery. For GPU transcription, use
+a Linux x86_64 server with a CUDA 12 compatible NVIDIA driver, `/usr/bin/nvidia-smi`
+and `uv`. Run this once from the repository root as the service user.
+
+```bash
+npm run setup:turbo -w server
+```
+
+The installer creates a dedicated Python 3.12 environment with faster-whisper
+and CUDA libraries under `~/.claudinei/speech/turbo` (or `$CLAUDINEI_SPEECH/turbo`).
+It downloads the pinned Turbo weights (~1.6 GB) and dependencies if missing.
+Allow several GB for libraries and caches. The server only loads local files.
+Browser graphics acceleration is independent of the server GPU.
+
+In **Settings → Voice**, choose a mode and save it in the current browser.
+
+| Mode | Live previews | After stopping |
+|---|---|---|
+| Economy (default) | Parakeet on CPU | Parakeet on CPU |
+| Hybrid | Parakeet on CPU | Whisper Turbo on GPU |
+| Balanced | Whisper Turbo on GPU | Whisper Turbo on GPU |
+
+Hybrid starts loading Turbo during the first preview. Select the spoken language
+for Whisper or leave automatic detection enabled. Parakeet always detects the
+language. If the GPU is busy, memory is low, or Turbo fails or returns empty text,
+Parakeet processes the same recording. Hover over the microphone after dictation
+to check the final engine. The GPU worker exits after two idle minutes.
+
+#### Optional music control
+
+**Lower music during dictation** is off by default. It requires an administrator
+using the server locally on Linux with PipeWire and `/usr/bin/pactl`. It lowers
+active streams tagged as music to a quarter of their current volume setting
+and restores them when dictation stops, unless you changed the volume yourself.
+Generic browser audio and calls are left alone. This option has no effect on
+music playing on another device.
+
 ### 4. Broken emojis (□) in the UI?
 
 ```bash

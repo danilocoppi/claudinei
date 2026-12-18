@@ -6,7 +6,6 @@ import type { Db } from './db.js'
 import type { SessionManager } from './claude/manager.js'
 import type { WsHub } from './routes/ws.js'
 import type { TerminalManager } from './terminal/manager.js'
-import type { SpeechService } from './speech/transcriber.js'
 import type { UsageService } from './usage.js'
 import type { EngineUsageService } from './engine-usage.js'
 import type { UsageIndexer } from './usage-index/indexer.js'
@@ -29,7 +28,7 @@ import { registerFileRoutes } from './routes/files.js'
 import { createProjectsService } from './projects.js'
 import { registerTerminalRoutes } from './routes/terminal.js'
 import { registerUploadRoutes } from './routes/uploads.js'
-import { registerTranscribeRoutes } from './routes/transcribe.js'
+import { registerTranscribeRoutes, type TranscribeDeps } from './routes/transcribe.js'
 import { registerUsageRoutes } from './routes/usage.js'
 import { registerUsageReportRoutes } from './routes/usage-report.js'
 import { registerPluginRoutes } from './routes/plugins.js'
@@ -76,7 +75,7 @@ export interface AppDeps {
   manager: SessionManager
   wsHub?: WsHub
   terminalManager?: TerminalManager
-  speech?: Pick<SpeechService, 'installed' | 'transcribe'>
+  speech?: TranscribeDeps['speech']
   usage?: Pick<UsageService, 'getLimits'>
   /** Limites de plano de outros provedores (Kimi) — misturados na mesma lista do /api/usage. */
   extraUsage?: Array<Pick<UsageService, 'getLimits'>>

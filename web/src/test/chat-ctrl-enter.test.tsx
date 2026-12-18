@@ -144,3 +144,15 @@ describe('enviar enquanto dita', () => {
     expect(enviados(send)).toEqual([])
   })
 })
+
+it('resposta final vazia preserva o rascunho e cancela o envio pendente', async () => {
+  transcribeAudio.mockResolvedValue({ text: '   ' })
+  const send = renderInput()
+  fireEvent.change(campo(), { target: { value: 'texto inicial' } })
+  fireEvent.click(mic())
+  await waitFor(() => expect(mic().textContent).toContain('⏺'))
+  ctrlEnter(document.body)
+  await screen.findByText(/Nenhuma fala reconhecida/)
+  expect(enviados(send)).toEqual([])
+  expect(campo().value).toBe('texto inicial')
+})

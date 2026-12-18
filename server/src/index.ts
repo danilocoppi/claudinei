@@ -26,6 +26,9 @@ if (process.argv.includes('--hermes')) {
     serviceTokenFile: process.env.CLAUDINEI_SERVICE_TOKEN_FILE,
     engine: process.env.CLAUDINEI_ENGINE,
   })
+} else if (process.argv.includes('--music-guard')) {
+  const { runMusicGuard } = await import('./speech/music.js')
+  await runMusicGuard()
 } else if (process.argv.includes('--speech-worker')) {
   // Modo worker de fala: mesma ideia do --hermes acima — dispatch por flag
   // dentro do PRÓPRIO bundle, em vez de extrair+spawnar um script real (ver

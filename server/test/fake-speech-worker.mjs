@@ -16,6 +16,12 @@ if (!readyFlag || existsSync(readyFlag)) {
 const rl = createInterface({ input: process.stdin })
 rl.on('line', (line) => {
   const req = JSON.parse(line)
+  if (process.env.FAKE_TURBO) {
+    if (req.wav === 'exit') process.exit(1)
+    const result = req.wav === 'fail' ? { error: 'CUDA' } : { text: req.wav === 'empty' ? ' ' : req.language + ':' + req.wav }
+    process.stdout.write(JSON.stringify({ id: req.id, ...result }) + '\n')
+    return
+  }
   if (req.wav.includes('MORRE')) process.exit(1)
   if (req.wav.includes('PENDURA')) return
   if (req.wav.includes('ENV')) {

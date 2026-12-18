@@ -3,12 +3,12 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { registerTranscribeRoutes } from '../src/routes/transcribe.js'
+import { registerTranscribeRoutes, type TranscribeDeps } from '../src/routes/transcribe.js'
 
 let app: FastifyInstance
 let uploadsDir: string
 
-function build(speech: { installed(): boolean; transcribe(p: string): Promise<string> }) {
+function build(speech: TranscribeDeps['speech']) {
   app = Fastify()
   uploadsDir = mkdtempSync(join(tmpdir(), 'tr-'))
   return registerTranscribeRoutes(app, { speech, uploadsDir })
@@ -58,4 +58,22 @@ describe('POST /api/transcribe', () => {
     const res = await app.inject({ method: 'POST', url: '/api/transcribe', payload: Buffer.alloc(0), headers: { 'content-type': 'audio/wav' } })
     expect(res.statusCode).toBe(400)
   })
+})
+
+it('publica as capacidades, valida os parâmetros e informa o modelo utilizado', async () => {
+  await build({
+    installed: () => true, turboInstalled: () => true, transcribe: async () => '',
+    dictate: async (_, options) => ({ text: JSON.stringify(options), engine: 'turbo' }),
+  })
+  expect((await app.inject({ url: '/api/speech/models' })).json()).toEqual({ parakeet: true, turbo: true })
+  const send = (query: string) => app.inject({
+    method: 'POST', url: '/api/transcribe?' + query, payload: WAV, headers: { 'content-type': 'audio/wav' },
+  })
+  for (const query of ['mode=x&phase=live', 'mode=hybrid&phase=x', 'mode=balanced&phase=live&language=xx']) {
+    expect((await send(query)).statusCode).toBe(400)
+  }
+  const response = (await send('mode=hybrid&phase=final&language=pt')).json()
+  expect(response.engine).toBe('turbo')
+  expect(JSON.parse(response.text)).toEqual({ mode: 'hybrid', phase: 'final', language: 'pt' })
+  expect(readdirSync(uploadsDir)).toHaveLength(0)
 })

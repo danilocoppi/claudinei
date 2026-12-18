@@ -1,4 +1,6 @@
-/** Captura do microfone como PCM 16kHz mono para o Whisper. */
+import workletUrl from './pcm-worklet.js?url&no-inline'
+import { defaultVoice, micConstraints, type VoicePrefs } from './preferences'
+import { createDetector } from './vad'
 
 export interface MicHandle {
   /** Encerra a captura e devolve o buffer final acumulado. Idempotente. */
@@ -28,76 +30,117 @@ export function concatFloat32(chunks: Float32Array[]): Float32Array {
   return out
 }
 
-/**
- * Começa a capturar o microfone. A cada `intervalMs`, chama `onBuffer` com o
- * buffer PCM acumulado (16kHz mono). Retorna um handle cujo `stop()` encerra
- * tudo e devolve o buffer final. Camada fina sobre Web Audio — smoke manual.
- *
- * O acúmulo é INCREMENTAL: um único Float32Array com capacidade dobrada sob
- * demanda, copiando só o chunk novo (concatenar tudo a cada tick era O(n²)).
- * Os callbacks recebem `subarray` do cumulativo — os consumidores só leem.
- * Ao atingir MAX_CAPTURE_SAMPLES a captura para como o stop() pararia e o
- * buffer final é entregue num último `onBuffer`.
- */
+interface CaptureOptions {
+  prefs?: VoicePrefs
+  onEnd?: (interrupted: boolean) => void
+  onInput?: (track: MediaStreamTrack) => void
+  preview?: boolean
+  signal?: AbortSignal
+}
+
+/** PCM mono de 16 kHz. Apenas a prévia do ditado pode ser pulada pelo VAD.
+ * O teste do painel nunca acumula mais de um intervalo nem envia áudio. */
 export async function startMicCapture(
   onBuffer: (pcm: Float32Array) => void,
   intervalMs = 1500,
+  { prefs = defaultVoice, onEnd, onInput, signal, preview = false }: CaptureOptions = {},
 ): Promise<MicHandle> {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-  const ac = new Ctx({ sampleRate: 16000 })
-  const source = ac.createMediaStreamSource(stream)
-  const processor = ac.createScriptProcessor(4096, 1, 1)
-  const mute = ac.createGain()
-  mute.gain.value = 0 // evita eco: processa sem tocar o som de volta
-
-  let buf = new Float32Array(16000 * 60) // capacidade inicial ~1 min; dobra sob demanda
+  signal?.throwIfAborted()
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(prefs) })
+  const track = stream.getTracks()[0]
+  let ac: AudioContext | undefined
+  let source: MediaStreamAudioSourceNode | undefined
+  let processor: AudioWorkletNode | ScriptProcessorNode | undefined
+  let mute: GainNode | undefined
+  let detector: Awaited<ReturnType<typeof createDetector>> | undefined
+  let timer: ReturnType<typeof setInterval> | undefined
+  let buf = new Float32Array(preview ? 8192 : 16000 * 60)
   let len = 0
-  const append = (chunk: Float32Array) => {
-    if (len + chunk.length > buf.length) {
-      let cap = buf.length * 2
-      while (cap < len + chunk.length) cap *= 2
-      const bigger = new Float32Array(cap)
+  let stopped = false
+
+  function teardown() {
+    if (stopped) return
+    stopped = true
+    signal?.removeEventListener('abort', teardown)
+    clearInterval(timer)
+    track?.removeEventListener?.('ended', interrupted)
+    detector?.close()
+    source?.disconnect()
+    processor?.disconnect()
+    if (processor && 'port' in processor) processor.port.close()
+    mute?.disconnect()
+    stream.getTracks().forEach((t) => t.stop())
+    void ac?.close().catch(() => {})
+  }
+
+  function interrupted() {
+    if (stopped) return
+    teardown()
+    onEnd?.(true)
+  }
+
+  function append(chunk: Float32Array) {
+    if (stopped) return
+    if (preview && len + chunk.length > buf.length) len = 0
+    const data = chunk.subarray(0, MAX_CAPTURE_SAMPLES - len)
+    if (len + data.length > buf.length) {
+      const bigger = new Float32Array(Math.min(MAX_CAPTURE_SAMPLES, Math.max(buf.length * 2, len + data.length)))
       bigger.set(buf.subarray(0, len))
       buf = bigger
     }
-    buf.set(chunk, len)
-    len += chunk.length
-  }
-
-  let stopped = false
-  const teardown = () => {
-    if (stopped) return
-    stopped = true
-    clearInterval(timer)
-    processor.disconnect()
-    source.disconnect()
-    mute.disconnect()
-    stream.getTracks().forEach((t) => t.stop())
-    void ac.close()
-  }
-
-  processor.onaudioprocess = (e) => {
-    if (stopped) return
-    const data = e.inputBuffer.getChannelData(0)
-    const room = MAX_CAPTURE_SAMPLES - len
-    append(room < data.length ? data.subarray(0, room) : data)
-    if (len >= MAX_CAPTURE_SAMPLES) {
-      // teto atingido: libera mic/áudio como o stop() faria e sinaliza pelo
-      // mesmo canal dos ticks — o operador ainda transcreve tudo ao parar.
+    buf.set(data, len)
+    len += data.length
+    if (len === MAX_CAPTURE_SAMPLES) {
       teardown()
-      onBuffer(buf.subarray(0, len))
+      if (onEnd) onEnd(false)
+      else onBuffer(buf.subarray(0, len))
     }
   }
-  source.connect(processor)
-  processor.connect(mute)
-  mute.connect(ac.destination)
-  const timer = setInterval(() => onBuffer(buf.subarray(0, len)), intervalMs)
 
-  return {
-    stop() {
-      teardown()
-      return buf.subarray(0, len)
-    },
+  try {
+    signal?.throwIfAborted()
+    signal?.addEventListener('abort', teardown, { once: true })
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    ac = new Ctx({ sampleRate: 16000 })
+    if (ac.state === 'suspended') await ac.resume()
+    signal?.throwIfAborted()
+    source = ac.createMediaStreamSource(stream)
+    mute = ac.createGain()
+    mute.gain.value = 0
+    if (ac.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+      try {
+        await ac.audioWorklet.addModule(workletUrl)
+        signal?.throwIfAborted()
+        processor = new AudioWorkletNode(ac, 'pcm-capture', { channelCount: 1, channelCountMode: 'explicit' })
+        processor.port.onmessage = (e) => append(e.data)
+        processor.onprocessorerror = interrupted
+      } catch { /* WebViews antigos e navegadores sem suporte usam o caminho abaixo */ }
+    }
+    signal?.throwIfAborted()
+    if (!processor) {
+      processor = ac.createScriptProcessor(2048, 1, 1)
+      processor.onaudioprocess = (e) => append(e.inputBuffer.getChannelData(0))
+    }
+    if (track?.readyState === 'ended') throw new Error('Microfone desconectado')
+    track?.addEventListener?.('ended', interrupted)
+    onInput?.(track)
+    source.connect(processor)
+    processor.connect(mute)
+    mute.connect(ac.destination)
+    if (!preview && prefs.detectSpeech) {
+      void createDetector().then(d => {
+        if (stopped) d.close()
+        else detector = d
+      }).catch(() => { /* a falha do detector não impede o ditado */ })
+    }
+    timer = setInterval(() => {
+      const pcm = buf.subarray(0, len)
+      if (!detector || detector.hasNewSpeech(pcm)) onBuffer(pcm)
+      if (preview) len = 0
+    }, intervalMs)
+    return { stop() { teardown(); return buf.subarray(0, len) } }
+  } catch (error) {
+    teardown()
+    throw error
   }
 }

@@ -5,11 +5,15 @@ import { startMicCapture as defaultCapture, micSupported, type MicHandle } from 
 import { rmsOf, normalizePeak } from '../speech/audio'
 import { pcmToWav } from '../speech/wav'
 import { transcribeAudio as defaultTranscribe } from '../api'
+import { lowerMusicUntilStop } from '../speech/music'
+import type { SpeechOptions } from '../../../shared/speech'
+import { readVoice } from '../speech/preferences'
+import { useStore } from '../store'
 import { useMicShortcut } from '../speech/shortcut'
 
 export interface MicDeps {
-  startMicCapture: (onBuffer: (pcm: Float32Array) => void, intervalMs?: number) => Promise<MicHandle>
-  transcribeAudio: (wav: Blob) => Promise<{ text: string }>
+  startMicCapture: typeof defaultCapture
+  transcribeAudio: typeof defaultTranscribe
   /** Relógio do atalho (toque × segurar). Injetável nos testes. */
   now?: () => number
 }
@@ -26,7 +30,7 @@ function fmt(s: number): string {
 }
 
 /**
- * Botão de microfone: grava → parar → transcreve NO SERVIDOR (Parakeet) → preenche
+ * Botão de microfone: grava → parar → transcreve no servidor → preenche
  * o campo via `onText` com o texto completo. Só edita texto; o envio é do ChatInput.
  */
 /** O que o ChatInput pode pedir ao microfone. */
@@ -62,9 +66,11 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
   const atalho = useShortcutLabel('chat.voice')
   const [state, setState] = useState<'idle' | 'recording' | 'transcribing'>('idle')
   const [secs, setSecs] = useState(0)
+  const [lastEngine, setLastEngine] = useState('')
+  const finalOptions = useRef<SpeechOptions | undefined>(undefined)
   const handleRef = useRef<MicHandle | null>(null)
   const genRef = useRef(0) // id da sessão de gravação; invalida resultados de sessões antigas
-  const startingRef = useRef(false) // microfone abrindo (getUserMedia em curso)
+  const startingRef = useRef<AbortController | null>(null) // microfone abrindo (getUserMedia em curso)
 
   useEffect(() => {
     if (state !== 'recording') return
@@ -76,6 +82,7 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
   // Ao desmontar: invalida a sessão em voo e libera o microfone.
   useEffect(() => () => {
     genRef.current++
+    startingRef.current?.abort()
     handleRef.current?.stop()
     handleRef.current = null
   }, [])
@@ -83,7 +90,7 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
   // Antes do `return null`: hook não pode ser condicional.
   useMicShortcut({
     enabled: !disabled && micSupported(),
-    active: () => !!handleRef.current || startingRef.current,
+    active: () => !!handleRef.current || !!startingRef.current,
     start: () => { field?.current?.focus(); void startRecording() },
     stop: () => encerrar(),
     field: () => field?.current ?? null,
@@ -99,44 +106,64 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
     if (handleRef.current) void stopRecording()
     // Soltou antes de o microfone abrir: invalida a abertura, que libera o
     // microfone assim que chegar em vez de começar a gravar sozinha.
-    else if (startingRef.current) { genRef.current++; startingRef.current = false }
+    else if (startingRef.current) {
+      genRef.current++
+      startingRef.current.abort()
+      startingRef.current = null
+    }
   }
 
   async function startRecording() {
     const gen = ++genRef.current
-    startingRef.current = true
+    startingRef.current?.abort()
+    const opening = new AbortController()
+    startingRef.current = opening
     try {
       // Ao vivo: a cada tick do recorder (buffer ACUMULADO), transcreve e atualiza o
       // campo. Backpressure: com uma parcial em voo, o tick é ignorado — o próximo
       // pega o buffer maior. Falha de parcial é silenciosa (a FINAL do stop reporta).
+      const prefs = readVoice(useStore.getState().me?.id)
+      const { mode, language } = prefs
       let liveBusy = false
       const onLiveBuffer = async (pcm: Float32Array) => {
         if (genRef.current !== gen || liveBusy || pcm.length === 0) return
         if (rmsOf(pcm) < LOW_SIGNAL_RMS) return // só ruído até aqui — não alucinar ao vivo
         liveBusy = true
         try {
-          const { text } = await deps.transcribeAudio(pcmToWav(normalizePeak(pcm)))
-          if (genRef.current === gen) onText(text) // só aplica se a gravação ainda é a atual
+          const { text } = await deps.transcribeAudio(pcmToWav(normalizePeak(pcm)), { mode, language, phase: 'live' })
+          if (genRef.current === gen && text.trim()) onText(text) // só aplica se a gravação ainda é a atual
         } catch {
           /* parcial falhou — silêncio; o próximo tick tenta e a final reporta se persistir */
         } finally {
           liveBusy = false
         }
       }
-      const handle = await deps.startMicCapture(onLiveBuffer)
-      if (genRef.current === gen) startingRef.current = false
+      const handle = await deps.startMicCapture(onLiveBuffer, 1500, {
+        prefs, signal: opening.signal,
+        onEnd: interrupted => {
+          if (genRef.current !== gen) return
+          if (interrupted) onError(t('mic.errCapture'))
+          void stopRecording()
+        },
+      })
+      if (genRef.current === gen) startingRef.current = null
       if (genRef.current !== gen) {
         handle.stop() // sessão abandonada durante o start → libera o microfone
         return
       }
-      handleRef.current = handle
+      finalOptions.current = { mode, language, phase: 'final' }
+      if (prefs.lowerMusic && useStore.getState().me?.isAdmin) {
+        const restore = lowerMusicUntilStop()
+        handleRef.current = { stop: () => { restore(); return handle.stop() } }
+      } else handleRef.current = handle
       setState('recording')
       onStart?.()
     } catch (err) {
       if (genRef.current !== gen) return
-      startingRef.current = false
+      startingRef.current = null
       const name = (err as { name?: string })?.name
-      onError(name === 'NotAllowedError' || name === 'SecurityError' ? t('mic.errPermission') : t('mic.errCapture'))
+      onError(name === 'OverconstrainedError' ? t('voice.missing')
+        : name === 'NotAllowedError' || name === 'SecurityError' ? t('mic.errPermission') : t('mic.errCapture'))
     }
   }
 
@@ -147,7 +174,6 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
     const gen = genRef.current
     genRef.current++
     const pcm = handle.stop()
-    if (pcm.length === 0) { setState('idle'); onDone(); return }
     if (rmsOf(pcm) < LOW_SIGNAL_RMS) {
       setState('idle')
       onError(t('mic.errLowSignal'))
@@ -156,8 +182,12 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
     }
     setState('transcribing')
     try {
-      const { text } = await deps.transcribeAudio(pcmToWav(normalizePeak(pcm)))
-      if (genRef.current === gen + 1) onText(text)
+      const { text, engine } = await deps.transcribeAudio(pcmToWav(normalizePeak(pcm)), finalOptions.current)
+      if (genRef.current === gen + 1) {
+        setLastEngine(engine === 'turbo' ? 'Whisper Turbo' : engine === 'parakeet' ? 'Parakeet' : '')
+        if (text.trim()) onText(text)
+        else onError(t('voice.empty'))
+      }
     } catch {
       if (genRef.current === gen + 1) onError(t('mic.errTranscribe'))
     } finally {
@@ -174,11 +204,12 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
   }
 
   const label = state === 'recording' ? t('mic.stop') : state === 'transcribing' ? t('mic.transcribing') : t('mic.start')
+  const title = atalho === null ? label : `${label} — ${t('mic.shortcut', { combo: atalho })}`
   return (
     <button
       type="button"
       aria-label={label}
-      title={atalho === null ? label : `${label} — ${t('mic.shortcut', { combo: atalho })}`}
+      title={state === 'idle' && lastEngine ? title + '\n' + t('voice.lastEngine', { engine: lastEngine }) : title}
       disabled={disabled}
       className={state === 'recording' ? 'input-action mic-btn--rec' : 'input-action'}
       onClick={onClick}

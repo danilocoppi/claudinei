@@ -1,16 +1,29 @@
+import { registerMusicRoutes } from './music.js'
 import type { FastifyInstance } from 'fastify'
 import { writeFile, unlink, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { z } from 'zod'
+import { speechLanguages, speechModes, type SpeechResult } from '../../../shared/speech.js'
 import type { SpeechService } from '../speech/transcriber.js'
 
 export interface TranscribeDeps {
-  speech: Pick<SpeechService, 'installed' | 'transcribe'>
+  speech: Pick<SpeechService, 'installed' | 'transcribe'> & Partial<Pick<SpeechService, 'dictate' | 'turboInstalled'>>
   uploadsDir: string
 }
+
+const options = z.object({
+  mode: z.enum(speechModes),
+  phase: z.enum(['live', 'final']),
+  language: z.enum(speechLanguages).default('auto'),
+}).strict()
 
 const MAX_WAV_BYTES = 30 * 1024 * 1024 // ~15 min de PCM16 16kHz mono
 
 export async function registerTranscribeRoutes(app: FastifyInstance, deps: TranscribeDeps): Promise<void> {
+  registerMusicRoutes(app)
+  app.get('/api/speech/models', async () => ({
+    parakeet: deps.speech.installed(), turbo: deps.speech.turboInstalled?.() ?? false,
+  }))
   // WAV cru no corpo — sem multipart, o navegador manda o Blob direto
   app.addContentTypeParser('audio/wav', { parseAs: 'buffer', bodyLimit: MAX_WAV_BYTES }, (_req, body, done) => done(null, body))
 
@@ -18,6 +31,8 @@ export async function registerTranscribeRoutes(app: FastifyInstance, deps: Trans
     if (!deps.speech.installed()) {
       return reply.code(503).send({ error: 'modelo de transcrição não instalado — rode "npm run setup:speech" no server' })
     }
+    const parsed = Object.keys(req.query as object).length ? options.safeParse(req.query) : undefined
+    if (parsed && !parsed.success) return reply.code(400).send({ error: 'invalid_speech_options' })
     const body = req.body as Buffer
     if (!Buffer.isBuffer(body) || body.length === 0) {
       return reply.code(400).send({ error: 'corpo vazio — envie o WAV como audio/wav' })
@@ -26,13 +41,15 @@ export async function registerTranscribeRoutes(app: FastifyInstance, deps: Trans
     // resposta é montada aqui e só enviada após o `finally` limpar o tmp —
     // chamar reply.send() antes do unlink terminar cria uma corrida (o
     // response pode fechar antes do arquivo sumir do disco).
-    let result: { code: number; body: { text: string } | { error: string } }
+    let result: { code: number; body: SpeechResult | { error: string } }
     try {
       // instalação nova pode não ter a pasta ainda (o upload de chat cria a dele sob demanda)
       await mkdir(deps.uploadsDir, { recursive: true })
-      await writeFile(tmp, body)
-      const text = await deps.speech.transcribe(tmp)
-      result = { code: 200, body: { text } }
+      await writeFile(tmp, body, { mode: 0o600 })
+      const transcript = parsed && deps.speech.dictate
+        ? await deps.speech.dictate(tmp, parsed.data)
+        : { text: await deps.speech.transcribe(tmp) }
+      result = { code: 200, body: transcript }
     } catch (err) {
       const msg = (err as Error).message
       const code = /tempo limite/.test(msg) ? 504 : 500

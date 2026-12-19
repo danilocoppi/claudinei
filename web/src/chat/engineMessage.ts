@@ -1,6 +1,6 @@
 // O rollout concatena blocos sem separador. Consome só os avisos conhecidos
 // no início, sem procurar tags dentro de exemplos ou instruções.
-const INTERNAL_NOTICE = /^\s*(?:<command_sessions>[^<>]*<\/command_sessions>|<tools>\s*(?:(?:Added|Removed) deferred tool namespaces:|Deferred tool namespaces:)[\s\S]*?<\/tools>)\s*/
+const INTERNAL_NOTICE = /^\s*(?:<(command_sessions|current_time_reminder)>[^<>]*<\/\1>|<tools>\s*(?:(?:Added|Removed) deferred tool namespaces:|Deferred tool namespaces:)[\s\S]*?<\/tools>)\s*/
 
 export function stripEngineNotices(text: string): string {
   if (/^\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+(?:\.\d+)? to map to original image\.\]$/.test(text)) return ''

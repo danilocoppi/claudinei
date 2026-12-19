@@ -75,6 +75,21 @@ describe('instruções de skills do Codex no chat', () => {
     expect(applyEvent([], event('Exemplo: ' + text))).toHaveLength(1)
   })
 
+  it('omite lembretes de horário do Codex ao vivo e ao carregar o histórico', () => {
+    const clock = '<current_time_reminder>It is 2026-12-19 19:48:22 UTC.</current_time_reminder>'
+    const commands = '<command_sessions>none</command_sessions>'
+    const live = applyEvent([], event('Olá', false))
+    expect(applyEvent(live, event(clock))).toEqual(live)
+    expect(applyEvent([], event(commands + clock + clock + skill))).toMatchObject([{ text: skill }])
+    expect(applyEvent([], event('Exemplo: ' + clock))).toMatchObject([{ text: 'Exemplo: ' + clock }])
+
+    const events = [event(clock), event(clock + commands), event(clock, false)].map((e, pos) => ({ ...e, pos }))
+    useStore.getState().setHistoryTail('codex', { events, before: 0, atStart: true })
+    const items = useStore.getState().chat.codex
+    expect(items).toHaveLength(1)
+    expect(lastUserTexts(items)).toEqual([clock])
+  })
+
   it('mostra interrupção do Codex sem XML, edição ou encaminhamento', () => {
     const text = '<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>'
     const { container } = show(applyEvent([], event(text))[0])

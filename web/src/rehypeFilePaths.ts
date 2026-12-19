@@ -23,6 +23,7 @@ export default function rehypeFilePaths() {
       if (ancestors.some((a) => a.type === 'element' && SKIP_TAGS.has(a.tagName))) return
 
       const text = (node as Text).value
+      if (text.includes(':codex-file-citation{') && ancestors.some(a => a.type === 'element' && a.tagName === 'code')) return
       // As faixas reais do detector, não `indexOf` de cada candidato: a pasta
       // `docs/x/` citada antes de `docs/x/a.tsx` casava DENTRO do arquivo, no
       // mesmo início, e o arquivo sumia como sobreposição.

@@ -20,6 +20,7 @@ import { extractCandidatePaths, kindOfPath, resolveFiles, resolvedKey, splitCand
 import { isInterruptMarker, isToolUseInterrupt } from '../chat/history'
 import { COPY_NOTICE_PREFIX } from '../chat/applyEvent'
 import rehypeFilePaths from '../rehypeFilePaths'
+import { fileCitations, remarkFileCitations } from '../chat/fileCitations'
 import { MarkdownPre } from './MarkdownPre'
 import { fmtK } from './ContextMeter'
 import { collapseMarkdown, engineInstruction, formatEngineMessage, isAbortedTurn } from '../chat/engineMessage'
@@ -688,10 +689,13 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
   const openFileMenu = useStore((s) => s.openFileMenu)
   const openExternalLink = useStore((s) => s.openExternalLink)
 
-  const candidates = useMemo(
-    () => [...new Set([...extractCandidatePaths(text), ...linkHrefCandidates(text)])],
-    [text],
-  )
+  const { candidates, citations } = useMemo(() => {
+    const parsed = text.includes(':codex-file-citation{') ? fileCitations(text) : undefined
+    const plain = parsed?.plain ?? text
+    const paths = new Set([...extractCandidatePaths(plain), ...linkHrefCandidates(plain)])
+    parsed?.ranges.forEach(({ path }) => paths.add(path))
+    return { candidates: [...paths], citations: parsed?.ranges }
+  }, [text])
   useResolveFileCandidates(candidates, projectId)
   const fileResolved = useResolvedFor(candidates, projectId)
 
@@ -712,7 +716,7 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
         const confirmed = resolved?.exists && resolved.inScope && resolved.kind
         // Path detectado em TEXTO puro (data-file): só vira link quando confirmado
         // (sem links quebrados no meio da prosa).
-        if (dataFile && !confirmed) return <>{children}</>
+        if (dataFile && !confirmed) return props.title ? <span title={fileTarget}>{children}</span> : <>{children}</>
         // LINK com caminho local: abre o popup SEMPRE — navegar levaria a
         // localhost:9105/<path>, que é sempre uma página quebrada. Sem confirmação
         // ainda, o tipo é palpite por extensão e o modal mostra o erro amigável
@@ -721,6 +725,7 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
         return (
           <a
             className="file-link"
+            title={props.title}
             href="#"
             // menu de contexto na posição do clique: abrir em popup ou inline
             onClick={(e) => {
@@ -751,7 +756,7 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
 
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={citations?.size ? [remarkGfm, [remarkFileCitations, citations]] : [remarkGfm]}
       rehypePlugins={[rehypeHighlight, rehypeFilePaths]}
       components={components}
       // O sanitizador padrão ZERA hrefs file:// (protocolo não-permitido) e o link

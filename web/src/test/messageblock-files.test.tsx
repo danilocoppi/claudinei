@@ -428,3 +428,85 @@ describe('cache de resolução — mensagem remontada com o pedido em voo', () =
     expect(fetchSpy).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('citações de arquivo do Codex', () => {
+  beforeEach(() => {
+    useStore.setState({
+      sessions: { s1: { localId: 's1', projectId: 7, status: 'idle', engineSessionId: 'c', updatedAt: 'x', engine: 'codex' } },
+      openFile: vi.fn(),
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, opts) => {
+      const { paths } = JSON.parse(opts?.body as string)
+      return okJson(paths.map((path: string) => ({
+        path, exists: true, inScope: !path.startsWith('/fora/'), kind: 'binary',
+      })))
+    })
+  })
+
+  const cite = (path: string) => ':codex-file-citation{path=' + JSON.stringify(path) + ' purpose="output"}'
+  const message = (text: string) => <MessageBlock item={{ kind: 'assistant_text', text }} currentLocalId="s1" />
+
+  it('exibe o nome, preserva o caminho no título e abre o documento no projeto certo', async () => {
+    const path = '/home/user/proj/docs/levantamento/Questionario-Exemplo.docx'
+    const { container } = render(<>{message('**Documento Word atualizado**: ' + cite(path))}<FileOpenMenu /></>)
+    const link = await screen.findByRole('link', { name: 'Questionario-Exemplo.docx' })
+    expect(link.title).toBe(path)
+    expect(container.querySelector('[data-msg-text]')?.textContent).toBe('Documento Word atualizado: Questionario-Exemplo.docx')
+    expect(fetch).toHaveBeenCalledWith('/api/files/resolve', expect.objectContaining({
+      body: JSON.stringify({ paths: [path], projectId: 7 }),
+    }))
+    clickAndChoosePopup(link)
+    expect(useStore.getState().openFile).toHaveBeenCalledWith(path, 'binary', 7)
+  })
+
+  it('lê múltiplas citações com atributos em outra ordem e protege caracteres de Markdown', async () => {
+    const path = 'docs/Ação "nova" [1] **x** (2026) {a}.docx'
+    const { container } = render(message('📎 ' + cite(path) + " e :codex-file-citation{purpose='input' path='README'}!"))
+    const links = await screen.findAllByRole('link')
+    expect(links.map(link => link.title)).toEqual([path, 'README'])
+    expect(container.querySelector('[data-msg-text]')?.textContent).toBe('📎 ' + path.slice(5) + ' e README!')
+    expect(container.querySelector('strong')).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('reconhece a citação ao completar o streaming, sem liberar arquivo fora do escopo', async () => {
+    const raw = cite('/fora/privado.docx')
+    const { container, rerender } = render(message(raw.slice(0, -1)))
+    expect(container.textContent).toContain(':codex-file-citation')
+    rerender(message(raw))
+    await waitFor(() => expect(useStore.getState().fileResolved['/fora/privado.docx']?.inScope).toBe(false))
+    expect(container.querySelector('[data-msg-text]')?.textContent).toBe('privado.docx')
+    expect(container.querySelector('a')).toBeNull()
+  })
+
+  it('mantém a formatação em listas e tabelas, sem repetir a resolução do mesmo caminho', async () => {
+    const raw = cite('relatórios/Mês 12.pdf')
+    const { container } = render(message('- **' + raw + '**\n\n| Arquivo |\n|---|\n| ' + raw + ' |'))
+    await waitFor(() => expect(container.querySelectorAll('a.file-link')).toHaveLength(2))
+    expect(container.querySelector('li strong a')?.textContent).toBe('Mês 12.pdf')
+    expect(container.querySelector('td a')?.textContent).toBe('Mês 12.pdf')
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('não interpreta um atributo como HTML nem transforma uma URL em caminho local', async () => {
+    const path = 'docs/ata [1](notas) <b>.pdf'
+    const { container } = render(message(cite(path) + ' ' + cite('https://example.org/arquivo.pdf')))
+    const link = await screen.findByRole('link', { name: 'ata [1](notas) <b>.pdf' })
+    expect(link.title).toBe(path)
+    expect(container.querySelector('b')).toBeNull()
+    expect(container.querySelectorAll('a.file-link')).toHaveLength(1)
+    expect(fetch).toHaveBeenCalledWith('/api/files/resolve', expect.objectContaining({
+      body: JSON.stringify({ paths: [path], projectId: 7 }),
+    }))
+  })
+
+  it('preserva exemplos literais, não aninha links nem confunde citações com links web', async () => {
+    const raw = cite('docs/guia.md')
+    const { container } = render(message('`' + raw + '`\n\n~~~\n' + raw + '\n~~~\n\n[' + raw + '](https://example.org)'))
+    await waitFor(() => expect(useStore.getState().fileResolved['7:docs/guia.md']?.exists).toBe(true))
+    expect(container.querySelector('code')?.textContent).toBe(raw)
+    expect(container.querySelector('pre code')?.textContent).toContain(raw)
+    expect(container.querySelectorAll('a')).toHaveLength(1)
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://example.org')
+  })
+})

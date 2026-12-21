@@ -11,6 +11,7 @@ export function Diagnostics() {
   const engines = useStore(s => s.engines)
   const admin = useStore(s => isAdminMe(s.me))
   const sessions = useStore(s => s.sessions)
+  const [checked,stamp] = useState<number>()
   const [rows, update] = useState<Info[]>([])
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState('')
@@ -23,6 +24,7 @@ export function Diagnostics() {
       if (me !== useStore.getState().me) return
       useStore.getState().setEngines(catalog)
       update(result)
+      stamp(Date.now())
     } catch (e) { fail((e as Error).message) } finally { setBusy(false) }
   }
   if (!admin) return null
@@ -39,6 +41,7 @@ export function Diagnostics() {
         const live = Object.values(sessions).filter(s => s.engine === e.id && !['dead','stopped'].includes(s.status))
         return <section key={e.id} className="studio studio-box">
           <b>{e.label} · {e.available === false ? t('studio.missing') : d?.version ?? t('studio.unknown')}</b>
+          {checked && <small>{t('studio.catalogAt')} · {new Date(checked).toLocaleString()} · {t('studio.accessHint')}</small>}
           {e.id === 'codex' && d && <>
             <div>{t(d.liveCatalog ? 'studio.liveCatalog' : 'studio.backupCatalog')} · {t(d.account ? 'studio.account' : 'studio.noAccount')}</div>
             <small>{t('studio.unmapped')} · {d.unknown} {d.checked ? ' · ' + new Date(d.checked).toLocaleString() : ''}</small>

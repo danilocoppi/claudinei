@@ -1,4 +1,6 @@
-import { useMemo } from 'react'
+import { PermissionCard } from './PermissionCard'
+import { QuestionPanel } from './QuestionPanel'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { progressKey, useStore } from '../store'
@@ -13,6 +15,8 @@ type Decision = {
   project: string
   engine: string
   preview: string
+  question?: SessionInfo['pendingQuestion']
+  permission?: NonNullable<SessionInfo['pendingPermissions']>[number]
   expiresAt?: number
 }
 
@@ -34,11 +38,11 @@ function useDecisions() {
       const { localId, projectId, engine, pendingQuestion, pendingPermissions } = session
       const base = { localId, project: names.get(projectId)!, engine: engines.find(e => e.id === engine)?.label ?? engine }
       for (const p of pendingPermissions ?? []) {
-        rows.push({ ...base, type: 'permission', id: localId + ':p:' + p.requestId,
+        rows.push({ ...base, type: 'permission', permission: p, id: localId + ':p:' + p.requestId,
           preview: [p.toolName, p.description || p.blockedPath].filter(Boolean).join(' · '), expiresAt: p.expiresAt })
       }
       if (pendingQuestion?.questions.length) {
-        rows.push({ ...base, type: 'question', id: localId + ':q:' + pendingQuestion.toolUseId,
+        rows.push({ ...base, type: 'question', question: pendingQuestion, id: localId + ':q:' + pendingQuestion.toolUseId,
           preview: pendingQuestion.questions.map(q => q.question || q.header).join(' · ') })
       }
     }
@@ -88,6 +92,7 @@ function goToDecision(row: Decision) {
 export function Decisions() {
   const { t } = useTranslation()
   const rows = useDecisions()
+  const [expanded, setExpanded] = useState<string>()
   if (!rows.length) return null
   return (
     <section className="decisions" aria-labelledby="decisions-title">
@@ -95,7 +100,7 @@ export function Decisions() {
       <ul>
         {rows.map(row => (
           <li key={row.id}>
-            <button type="button" className="decision-row" onClick={() => goToDecision(row)}>
+            <div className="decision-head"><button type="button" className="decision-row" onClick={() => goToDecision(row)}>
               <span className="decision-row__source">
                 <strong>{row.project}</strong>
                 <span>{row.engine}</span>
@@ -106,6 +111,14 @@ export function Decisions() {
               </span>
               <span className="decision-row__open">{t(row.type === 'waiting' ? 'dashboard.seeProgress' : 'dashboard.seeChat')} ›</span>
             </button>
+            {row.type !== 'waiting' && <button className="ghost" aria-expanded={expanded === row.id}
+              onClick={() => setExpanded(expanded === row.id ? undefined : row.id)}>
+              {expanded === row.id ? t('common.close') : t('studio.resolveHere')}</button>}
+            </div>
+            {expanded === row.id && <div className="decision-detail">
+              {row.question && <QuestionPanel onChat={() => goToDecision(row)} pending={row.question} localId={row.localId} />}
+              {row.permission && <PermissionCard pending={row.permission} localId={row.localId} />}
+            </div>}
           </li>
         ))}
       </ul>

@@ -8,6 +8,7 @@ import { binAvailableCached } from '../engine/available.js'
 import { UserError } from '../user-error.js'
 import { buildHandoff, collectHandoff, type Handoff } from './handoff.js'
 import type { PermissionMode } from '../claude/session.js'
+import { lastClosed, recordLink } from './lineage.js'
 import { originOf, SAFE_ID } from './fork.js'
 import type { BranchDelivery } from './deliver.js'
 
@@ -106,6 +107,7 @@ export async function switchEngine(deps: SwitchDeps, req: { projectId: number; f
 
   checkTarget(deps, projectId, to)
 
+  const sourceTurn = lastClosed(deps.db, origin.localId, projectId)
   // Nunca com `before`: o pacote vai até o último turno fechado de agora.
   const collect = deps.collect ?? collectHandoff
   let pack: Handoff | null
@@ -159,5 +161,6 @@ export async function switchEngine(deps: SwitchDeps, req: { projectId: number; f
     ...(prefs.permissionMode ? { permissionMode: prefs.permissionMode as PermissionMode } : {}),
   })
   deps.deliver(session.localId, projectId, to, [{ text: pack.text, as: 'claudinei' }])
+  if (origin.localId) recordLink(deps.db, origin.localId, session.localId, 'handoff', projectId, projectId, sourceTurn)
   return deps.manager.get(session.localId) ?? session
 }

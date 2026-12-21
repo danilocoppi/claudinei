@@ -14,6 +14,11 @@ export function migrateBranch(db: Db): void {
   try { db.exec(`ALTER TABLE projects ADD COLUMN forked_cut_at TEXT`) } catch { /* já existe */ }
   try { db.exec(`ALTER TABLE sessions ADD COLUMN fork_source TEXT`) } catch { /* já existe */ }
   db.exec(`
+    CREATE TABLE IF NOT EXISTS conversation_links (
+      child TEXT PRIMARY KEY, parent TEXT NOT NULL, kind TEXT NOT NULL,
+      source_project INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+      destination INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+      turn INTEGER, at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS side_threads (
       id TEXT PRIMARY KEY,
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

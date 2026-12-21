@@ -21,3 +21,33 @@
 .review-note { margin-top: 8px; position: sticky; bottom: 0; background: var(--surface-solid); padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .send-modes { margin-bottom: 6px; gap: 4px; }
 .send-modes button.ghost { font-size: 12px; padding: 5px 8px; }
+.project-home {padding:clamp(12px,2vw,24px);overflow:auto;min-width:0;flex:1}
+.studio.context-tools {font-size:12px;color:var(--text-dim);margin-block:4px;display:block}
+.context-tools > summary {cursor:pointer;width:fit-content}
+.context-tools > div, .attempts {max-height:35dvh;overflow:auto}
+.attempts {display:grid;gap:6px}
+.delivery fieldset {min-width:0;border:0;padding:6px 0}
+.pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.task-board .task-description {font-size:14px;line-height:1.45;font-weight:550;margin-block:8px 4px}
+.task-board .task-spent {flex-basis:100%;font-variant-numeric:tabular-nums}
+.task-board .task-lane h3::first-letter {text-transform:uppercase}
+.task-board .task-lane h3 small {color:var(--text-dim);font:12px var(--font-code);padding:4px 7px;background:var(--surface-strong);border-radius:var(--radius-sm)}
+.task-lane input[type="checkbox"], .tree-row input[type="checkbox"] {accent-color:var(--accent);width:16px;height:16px;margin:0;cursor:pointer}
+.task-board {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.task-lane {display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere;min-width:0;padding:12px 0}
+.task-lane > .glass > div {flex-wrap:wrap;min-width:0}
+.task-lane h3 {font-size:14px;display:flex;justify-content:space-between;align-items:center;margin:8px 0;border-top:3px solid var(--status-off);padding-top:9px}
+.task-lane[data-lane=in_progress] h3 {border-color:var(--accent)}
+.task-lane[data-lane=completed] h3 {border-color:var(--ok)}
+.task-lane[data-lane=failed] h3 {border-color:var(--err)}
+.task-lane summary {cursor:pointer;color:var(--accent);font-size:13px;margin-top:8px}
+.tree-row {display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--border);padding:10px 0}
+.tree-row>div {flex:1;min-width:0}
+.tree-row small {display:block}
+.tree-row>span {color:var(--accent)}
+.tree-view .tree-row button {font-size:12px}
+.studio button[aria-pressed=true],.project-home button[aria-pressed=true] {color:var(--on-accent);background:var(--accent)}
+.task-home {container-type:inline-size}
+@container (max-width:950px){.task-board{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:560px){.task-board,.pair{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){.pair{grid-template-columns:minmax(0,1fr)}}

@@ -164,8 +164,15 @@ export function createWsHub() {
             // Pergunta do agente (AskUserQuestion): responder ou dispensar. Ação de
             // chat como send_message/interrupt — sem payload de volta, o status
             // seguinte é a confirmação.
-            else if (msg.type === 'answer_question') deps.manager.answerQuestion(msg.localId, msg.answers)
-            else if (msg.type === 'dismiss_question') deps.manager.dismissQuestion(msg.localId)
+            else if (msg.type === 'answer_question' || msg.type === 'dismiss_question') {
+              // Sem await entre conferir a pergunta viva e consumir a resposta.
+              const current = deps.manager.get(msg.localId)?.pendingQuestion
+              if (!current || !msg.toolUseId || current.toolUseId !== msg.toolUseId) {
+                throw new UserError('question_changed', 'Pergunta pendente mudou. Atualize a página antes de responder.')
+              }
+              if (msg.type === 'answer_question') deps.manager.answerQuestion(msg.localId, msg.answers)
+              else deps.manager.dismissQuestion(msg.localId)
+            }
             // Cartão de permissão: a mesma ação de chat. O payload é conferido aqui,
             // e não só na sessão, porque `decision` e `message` seguem até a CLI.
             else if (msg.type === 'answer_permission') {

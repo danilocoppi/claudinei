@@ -22,6 +22,7 @@ import { IconPicker } from './IconPicker'
 import { ColorField } from './ColorField'
 import { AppearancePanel } from './AppearancePanel'
 import { Icon } from './Icon'
+import { mascotFor } from '../appearance'
 import { AgentFace, faceStateOf } from './AgentFace'
 import { InterruptedCardMarker } from './InterruptedNotice'
 import { TaskResultCardMarker } from './TaskResultNotice'
@@ -172,6 +173,7 @@ export function Sidebar() {
   const searchRef = useRef<HTMLInputElement>(null)
   const [scratchDraft, setScratchDraft] = useState<Pick<Project, 'name' | 'icon' | 'color'> | null>(null)
   const [pendingFavoriteIds, setPendingFavoriteIds] = useState<number[]>([])
+  const mascot = useStore(s => s.appearance.mascot)
   const railMode = useStore((s) => s.railMode)
   const toggleRail = useStore((s) => s.toggleRail)
   const triage = useStore((s) => s.triage)
@@ -500,7 +502,7 @@ export function Sidebar() {
       >
         {waiting && <Sonar />}
         <div className="term-card__title">
-          <AgentFace state={faceStateOf(s)} size={20}
+          <AgentFace mascot={mascotFor(mascot, p.id)} state={faceStateOf(s)} size={20}
                      title={s ? t(`status.${displayStatusKey(s)}` as 'status.in_terminal') : t('sidebar.noSession')} />
           <Icon className="term-card__icon" value={p.icon} size={15} />
           <span className="term-card__name">{p.name}</span>
@@ -826,7 +828,7 @@ export function Sidebar() {
                 o estado continua sendo o que se lê primeiro, e a identidade do
                 terminal vem grudada nele. */}
             <span className="rail-mark">
-              <AgentFace state={faceStateOf(principal)} size={22} />
+              <AgentFace mascot={mascotFor(mascot, p.id)} state={faceStateOf(principal)} size={22} />
               <Icon className="rail-ico" value={p.icon} size={12} />
             </span>
             {badge > 0 && <span className="rail-badge">{badge > 99 ? '99+' : badge}</span>}

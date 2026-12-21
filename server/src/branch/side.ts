@@ -1,3 +1,4 @@
+import { lastClosed, recordLink } from './lineage.js'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import type { Db } from '../db.js'
@@ -415,6 +416,10 @@ export function createSideService(deps: {
     if (side.info.status === 'working') stopping.add(side)
     const owned = sides.get(side.key) === side
     if (owned) sides.delete(side.key)
+    if (!side.hidden && !opts.shutdown) {
+      try { deps.db.prepare("DELETE FROM conversation_links WHERE kind='side' AND child=?").run(side.info.id) }
+      catch (err) { console.warn('[lateral] Falha ao remover vínculo', err) }
+    }
     if (owned && !opts.shutdown) publishNull(side.info.projectId, side.info.engine)
     // Quem esperava a resposta da cópia não espera o prazo (a que já respondeu não muda).
     side.answer?.reject(new Error(COPY_CLOSED_MESSAGE))
@@ -543,6 +548,7 @@ export function createSideService(deps: {
         if (!projectPath) throw noConversation()
         side.projectPath = projectPath
         side.sourceId = main.engineSessionId
+        const sourceTurn = lastClosed(deps.db, main.localId, projectId)
 
         // O modo: cópia nativa até o último turno fechado, ou o pacote.
         const modo = await chooseMode(side, main, vivo)
@@ -562,6 +568,7 @@ export function createSideService(deps: {
         // Com pergunta: no nativo, ela; no `seed`, o pacote e ela num envio só.
         // Sem pergunta, o pacote espera a primeira mensagem.
         if (q !== null) deliver(side, q, { echo: true })
+        recordLink(deps.db, main.localId, side.info.id, 'side', projectId, projectId, sourceTurn)
         return { ...side.info }
       } catch (err) {
         // Para o que chegou a nascer e limpa a anotação. A chave volta a ficar
@@ -614,6 +621,7 @@ export function createSideService(deps: {
     },
 
     async bootCleanup() {
+      deps.db.prepare("DELETE FROM conversation_links WHERE kind='side'").run()
       const abertas = new Set([...sides.values(), ...copies.values()].map((s) => s.info.id))
       for (const row of listSideThreads(deps.db)) {
         if (abertas.has(row.id)) continue

@@ -8,7 +8,22 @@
  * chave desconhecida cai no padrão em vez de virar CSS.
  */
 
+export const families = {
+  grove: ['kitten', 'cub', 'bunny'],
+  reef: ['axolotl', 'whale', 'jelly'],
+  orbit: ['robot', 'alien', 'saturn'],
+} as const
+export type Family = keyof typeof families
+const choices = new Set<string>([...Object.keys(families), ...Object.values(families).flat()])
+
+export function mascotFor(value: string | undefined, projectId: number) {
+  if (!value || !choices.has(value)) return undefined
+  const set = families[value as Family]
+  return set ? set[projectId % set.length] : value
+}
+
 export interface Appearance {
+  mascot?: string
   theme: string
   chatWidth: string
   fontUi: string
@@ -41,18 +56,36 @@ const FROM_THEME: Option = { id: 'theme', label: 'appearance.fromTheme' }
 
 export interface Option { id: string; label: string; css?: string; css2?: string }
 
-export const THEMES: Option[] = [
-  { id: 'dark-fun', label: 'Dark Fun' },
-  { id: 'light-fun', label: 'Light Fun' },
-  { id: 'slate-pro', label: 'Slate Pro' },
-  { id: 'paper-zen', label: 'Paper Zen' },
-  { id: 'nord', label: 'Nord' },
-  { id: 'solarized-dark', label: 'Solarized Dark' },
-  { id: 'phosphor', label: 'Phosphor' },
-  { id: 'sepia', label: 'Sépia' },
-  { id: 'high-contrast', label: 'appearance.themeHighContrast' },
-  { id: 'console', label: 'Console' },
-  { id: 'midnight-ocean', label: 'Midnight Ocean' },
+export interface Theme extends Option {
+  scheme: 'light' | 'dark'
+  // Existing themes keep the original xterm palette.
+  terminalPalette?: boolean
+}
+
+export const THEMES: Theme[] = [
+  { id: 'circuito', label: 'Circuito', scheme: 'dark', terminalPalette: true },
+  { id: 'surto', label: 'Surto', scheme: 'dark', terminalPalette: true },
+  { id: 'relevo', label: 'Relevo 3D', scheme: 'light', terminalPalette: true },
+  { id: 'mochi', label: 'Mochi', scheme: 'light', terminalPalette: true },
+  { id: 'pitanga', label: 'Pitanga', scheme: 'light', terminalPalette: true },
+  { id: 'grafite', label: 'Grafite', scheme: 'dark', terminalPalette: true },
+  { id: 'amber-vt', label: 'Âmbar VT', scheme: 'dark', terminalPalette: true },
+  { id: 'matcha', label: 'Matcha', scheme: 'light', terminalPalette: true },
+  { id: 'arcade', label: 'Arcade', scheme: 'dark', terminalPalette: true },
+  { id: 'caderno', label: 'Caderno', scheme: 'light', terminalPalette: true },
+  { id: 'veludo', label: 'Veludo', scheme: 'dark', terminalPalette: true },
+  { id: 'dark-fun', scheme: 'dark', label: 'Dark Fun' },
+  { id: 'light-fun', scheme: 'light', label: 'Light Fun' },
+  { id: 'slate-pro', scheme: 'dark', label: 'Slate Pro' },
+  { id: 'paper-zen', scheme: 'light', label: 'Paper Zen' },
+  { id: 'nord', scheme: 'dark', label: 'Nord' },
+  { id: 'solarized-dark', scheme: 'dark', label: 'Solarized Dark' },
+  { id: 'phosphor', scheme: 'dark', label: 'Phosphor' },
+  { id: 'sepia', scheme: 'light', label: 'Sépia' },
+  { id: 'high-contrast', scheme: 'dark', label: 'appearance.themeHighContrast' },
+  { id: 'console', scheme: 'dark', label: 'Console' },
+  { id: 'mare', scheme: 'dark', label: 'Maré' },
+  { id: 'midnight-ocean', scheme: 'dark', label: 'Midnight Ocean' },
 ]
 
 export const CHAT_WIDTHS: Option[] = [
@@ -132,6 +165,7 @@ const find = (list: Option[], id: string, fallback: string): Option =>
 export function normalize(input?: Partial<Appearance> | null): Appearance {
   const a = { ...DEFAULT_APPEARANCE, ...(input ?? {}) }
   return {
+    ...(a.mascot && choices.has(a.mascot) ? { mascot: a.mascot } : {}),
     theme: THEMES.some((t) => t.id === a.theme) ? a.theme : DEFAULT_APPEARANCE.theme,
     chatWidth: find(CHAT_WIDTHS, a.chatWidth, 'full').id,
     fontUi: find(UI_FONTS, a.fontUi, 'theme').id,

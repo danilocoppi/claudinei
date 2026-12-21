@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import { readPin, ContextMap } from './ContextMap'
 import { extractCandidatePaths } from '../files'
 import { progressKey, useStore } from '../store'
 import { listedOf } from '../terminalEngines'
@@ -37,6 +38,7 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
   const terminalStates = useStore((s) => s.terminalStates)
   const queues = useStore((s) => s.queues)
   const [short, shorten] = useState(false)
+  const [partial, warn] = useState(false)
   const [brief, edit] = useState('')
   function prepare() {
     if (brief) return
@@ -46,18 +48,30 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
     const progress = state.progress[progressKey(projectId, from)]
     const recent = history.slice().reverse()
     const prompt = recent.find(it => it.kind === 'user_text' && !it.fromEngine && !it.fromSubagent)
+    const first = history.find(it => it.kind === 'user_text' && !it.fromEngine && !it.fromSubagent && !it.compactSummary)
+    const initial = first?.kind === 'user_text' ? first.text : ''
+    const checks = recent.flatMap(it => {
+      if (it.kind !== 'tool_call' || it.fromSubagent || !it.result) return []
+      const input = it.input as {cmd?:string;command?:string}|null
+      const cmd = input?.cmd ?? input?.command
+      return typeof cmd === 'string' && /\b(test|vitest|pytest|jest|tsc|playwright)\b/.test(cmd) ?
+        [(it.isError ? '✗ ' : '')+cmd.slice(0,150)+'\n'+it.result.slice(-240)] : []
+    }).slice(0,3)
     const reply = recent.find(it => it.kind === 'assistant_text' && !it.fromSubagent)
     const result = reply?.kind === 'assistant_text' ? reply.text.slice(0, 2400) : ''
     const fields = [
-      [t('studio.objective'), progress?.title ?? (prompt?.kind === 'user_text' ? prompt.text.slice(0, 1200) : '')],
-      [t('studio.rules'), ''],
+      [t('studio.rules'), session ? readPin(session.localId) : ''],
+      [t('studio.objective'), [progress?.title, prompt?.kind === 'user_text' ? prompt.text.slice(0, 3200) : ''].filter(Boolean).join('\n')],
+      [t('studio.original'), first === prompt ? '' : initial.slice(0,3200)],
       [t('studio.decided'), progress?.tasks.filter(it => it.status === 'done').map(it => it.name).join('\n') ?? ''],
       [t('studio.paths'), extractCandidatePaths(result).slice(0, 12).join('\n')],
       [t('studio.outcome'), result],
-      [t('studio.checks'), ''],
+      [t('studio.checks'), checks.join('\n')],
       [t('studio.next'), [progress?.now.title, ...progress?.waiting ?? []].filter(Boolean).join('\n')],
     ]
-    edit(fields.map(([name, text]) => '## ' + name + '\n' + text).join('\n\n').slice(0, 12000))
+    const prepared = fields.filter(([, text]) => text).map(([name, text]) => '## ' + name + '\n' + text).join('\n\n')
+    warn(!session || !state.historyCursor[session.localId]?.atStart || initial.length>3200 || (prompt?.kind==='user_text' && prompt.text.length>3200) || prepared.length>12000 || history.some(i=>i.kind==='user_text'&&i.compactSummary))
+    edit(prepared.slice(0,12000))
   }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -161,7 +175,9 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
                 }} /> {t('studio.brief')}</label>
                 {short && <>
                   <small>{t('studio.briefHelp')}</small>
+                  {partial && <small role="status" style={{color:'var(--warn)'}}>{t('studio.partialContext')}</small>}
                   <textarea aria-label={t('studio.brief')} rows={11} value={brief} maxLength={12000} disabled={busy} onChange={e => edit(e.target.value)} />
+                  <ContextMap projectId={projectId} query={brief} append={value=>{if(brief.length+value.length<12000) edit(brief+'\n'+value); else setError(t('studio.tooLong'))}} />
                   <small>{brief.length}/12000 · ≈ {Math.ceil(brief.length / 4)} tokens</small>
                 </>}
               </div>

@@ -517,7 +517,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
         this.respondControl(rid, { behavior: 'deny', message: 'AskUserQuestion sem perguntas válidas.' })
         return
       }
-      this.pending = { requestId: rid, toolUseId: String(req.tool_use_id ?? ''), input, questions }
+      this.pending = { requestId: rid, toolUseId: String(req.tool_use_id || rid), input, questions }
       // Reusa o canal de status: é assim que o manager retransmite o SessionInfo.
       this.emit('status', this.status)
       return

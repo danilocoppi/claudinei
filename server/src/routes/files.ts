@@ -9,6 +9,7 @@ import { hashContent } from '../files/hash.js'
 import { writeFileAtomic } from '../files/write.js'
 import { createPreviewStore, pathFromPreviewUrl, previewUrl, type PreviewStore } from '../files/preview.js'
 import { isUnderProjectRoot, resolveInScope } from '../files/scope.js'
+import { contextMap } from '../files/context-map.js'
 import { listProjectFiles } from '../files/list.js'
 import { z } from 'zod'
 import { randomBytes } from 'node:crypto'
@@ -179,6 +180,16 @@ export function registerFileRoutes(
   deps: { projects: ProjectsService; revealInFolder?: (dir: string) => void; previews?: PreviewStore },
 ): void {
   const previews = deps.previews ?? createPreviewStore()
+
+  app.post('/api/projects/:id/context-map', async (req, reply) => {
+    const id = Number((req.params as {id:string}).id)
+    const project = Number.isSafeInteger(id) && projectFor(req, deps.projects, id)
+    if (!project) return reply.code(403).send({error:'forbidden_project'})
+    const parsed = z.object({query:z.string().max(4000)}).safeParse(req.body)
+    if (!parsed.success) return reply.code(400).send({error:'invalid_query'})
+    try {return await contextMap(project.path, parsed.data.query)}
+    catch {return reply.code(422).send({error:'context_unavailable'})}
+  })
 
   app.get('/api/files/list', async (req, reply) => {
     const parsed = z.object({

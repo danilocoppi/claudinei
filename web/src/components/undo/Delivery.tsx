@@ -7,6 +7,7 @@ import { attachTurns } from '../../undo/attachTurns'
 import { useUndoStore } from '../../undo/undoStore'
 import { followupPreview } from '../../chat/fileCitations'
 import { UsageBreakdown } from '../TaskCost'
+import { Acceptance } from './Acceptance'
 import { previewUndo } from '../../undo/api'
 
 export function delivery(items: ChatItem[]) {
@@ -75,6 +76,7 @@ export function Delivery({ localId, id }: { localId: string; id: number }) {
   return <section className="studio delivery">
     <h3>{t('studio.delivery')} #{id} · {turn.engine} {seconds != null && Number.isFinite(seconds) && ' · ' + seconds + 's'}</h3>
     {turn.usage && <UsageBreakdown data={turn.usage} />}
+    {turn.endedAt && <Acceptance key={id} turn={turn} turns={turns??[]} objective={summary.request}/>}
     <p>{summary.request.slice(0, 500)}</p>
     {summary.answer && <details><summary>{t('studio.outcome')}</summary><p>{summary.answer}</p></details>}
     {photos.map(src => <a key={src} href={src} rel="noreferrer" target="_blank"><img src={src} alt={t('studio.capture')} loading="lazy" /></a>)}

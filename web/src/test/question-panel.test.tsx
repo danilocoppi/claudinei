@@ -28,7 +28,7 @@ describe('QuestionPanel', () => {
     fireEvent.click(screen.getByLabelText(/Azul/))
     expect(enviar().disabled).toBe(false)
     fireEvent.click(enviar())
-    expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's1', answers: { 'Qual cor você prefere?': 'Azul' } })
+    expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's1', toolUseId: UMA.toolUseId, answers: { 'Qual cor você prefere?': 'Azul' } })
   })
 
   it('várias perguntas: abas com o header, ✓ na respondida, Enviar só com todas', () => {
@@ -44,7 +44,7 @@ describe('QuestionPanel', () => {
     expect(enviar().disabled).toBe(false)
     fireEvent.click(enviar())
     // múltipla escolha: rótulos separados por ", " — como a CLI faz
-    expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's1',
+    expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's1', toolUseId: DUAS.toolUseId,
       answers: { 'Qual cor você prefere?': 'Verde', 'Quais frutas você gosta?': 'Maçã, Banana' } })
   })
 
@@ -54,13 +54,13 @@ describe('QuestionPanel', () => {
     const campo = screen.getByPlaceholderText(/escreva sua resposta/i)
     fireEvent.change(campo, { target: { value: 'Roxo, na verdade' } })
     fireEvent.keyDown(campo, { key: 'Enter' })
-    expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's1', answers: { 'Qual cor você prefere?': 'Roxo, na verdade' } })
+    expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's1', toolUseId: UMA.toolUseId, answers: { 'Qual cor você prefere?': 'Roxo, na verdade' } })
   })
 
   it('"Responder pelo chat" manda dismiss_question', () => {
     const send = mount(UMA)
     fireEvent.click(screen.getByRole('button', { name: /responder pelo chat/i }))
-    expect(send).toHaveBeenCalledWith({ type: 'dismiss_question', localId: 's1' })
+    expect(send).toHaveBeenCalledWith({ type: 'dismiss_question', localId: 's1', toolUseId: UMA.toolUseId })
   })
 
   // Minor 5 do review final: `pending.questions` vem da engine — um array vazio
@@ -123,7 +123,7 @@ describe('QuestionPanel', () => {
     const campo2 = screen.getByPlaceholderText(/escreva sua resposta/i)
     fireEvent.change(campo2, { target: { value: 'Uva' } })
     fireEvent.keyDown(campo2, { key: 'Enter' })
-    expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's1',
+    expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's1', toolUseId: DUAS.toolUseId,
       answers: { 'Qual cor você prefere?': 'Roxo', 'Quais frutas você gosta?': 'Uva' } })
   })
 

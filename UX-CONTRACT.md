@@ -289,3 +289,23 @@ Verificação: `web/src/test/chat-find.test.tsx` (fatias até o começo, teto de
 
 - Ao voltar a uma aba que ficou oculta por 30 segundos ou recebeu um resultado durante a ausência, **Enquanto você esteve fora** agrupa terminais por falha, decisão, encerramento e execução. O resumo usa o último resultado recebido por sessão e o horário de encerramento do servidor. Após recarregar a página, só o horário de saída sobrevive na aba. **Marcar como visto** limpa o resumo.
 - **Git worktree** no painel ou no menu do terminal permite ao administrador criar um projeto irmão a partir do HEAD confirmado na raiz de um repositório. O nome curto recebe o prefixo de branch `claudinei/`. Alterações locais ficam na origem. Configuração de dependências, portas e bancos é independente. A comparação mostra mudanças locais, até 50 commits exclusivos e estatísticas em relação à branch de origem ou, se ausente, ao commit inicial. Excluir o terminal preserva o checkout e a branch. A integração continua manual.
+
+### Decisões e contexto da conversa
+
+- Em **Precisa de mim**, use **Responder aqui** para resolver uma pergunta ou permissão por vez. A opção de responder pelo chat abre a conversa correspondente. A resposta e a dispensa levam o identificador da pergunta. Uma aba desatualizada precisa recarregar se a pergunta mudou.
+- Em **Contexto e referências**, as restrições ficam na aba do navegador por usuário e sessão. Elas entram na prévia de **Continuar noutro motor**. Para enviá-las na própria conversa, insira no rascunho e revise. O resumo aproveita o primeiro pedido visível, o mais recente, o progresso, a resposta e até três saídas de testes. Confira o aviso de contexto parcial após compactação ou cortes.
+- **Sugerir arquivos e símbolos** pesquisa sob demanda na pasta Git do projeto. A busca usa nomes, alterações e palavras das declarações. Examina até 160 candidatos, lê até 24 mil bytes por arquivo de até 512 mil bytes e oferece até cinco referências. A escolha acrescenta um caminho e eventuais nomes ao texto. A estimativa de tokens usa quatro caracteres por token.
+- **Perfis de execução** sugere uma etapa a partir de palavras no rascunho ou no progresso. Confira o modelo e o esforço antes de aplicar. A sugestão é local e mantém as permissões do terminal.
+
+### Revisão, custo e comparação
+
+- Em **Revisar última entrega → Critérios e aceite**, registre o critério, a evidência e uma imagem opcional. É possível aproveitar o texto depois de **Pronto quando…** no pedido. A captura de tela depende do navegador e da escolha do usuário. Também é possível escolher um arquivo. A prévia é local até salvar, aceitar ou reabrir. Cada usuário tem uma revisão por turno. Se outra aba a alterou, recarregar descarta o rascunho.
+- Inclua até 30 tentativas anteriores da mesma sessão e salve para recalcular. A soma considera turnos únicos e delegações visíveis ligadas à origem. A fração mostra quantas partes têm medição. O custo em dólares só aparece quando informado. O contador de reaberturas registra a saída do estado de aceite.
+- **Projetos → Árvore de conversas** usa até 2 mil vínculos recentes, registrados desde a implantação para ramificações, trocas de motor e conversas laterais abertas. Ambas as pontas precisam estar acessíveis. Atualize a árvore para ver novos vínculos. O número indica o último turno fechado conhecido ao iniciar a operação.
+- Escolha duas sessões disponíveis para comparar pedido, resposta, verificações, mudanças e tokens registrados. A leitura usa os 160 eventos mais recentes. A interface sinaliza quando só dispõe de um trecho. Em **Tarefas**, selecione duas tarefas para comparar resultados. **Kanban** agrupa os estados reais da execução e permite filtrar a lista. Comparar não inicia trabalho nos motores.
+
+### Maré e personagens
+
+- **Configurações → Aparência** permite escolher Maré e, de forma independente, um personagem ou uma família. **Variar por projeto** usa o identificador do projeto para manter a escolha estável nas duas larguras da lateral. **Cancelar** volta à configuração anterior. O clássico continua sendo o padrão.
+- Bosque, Recife e Órbita usam os mesmos estados e animações do clássico. Os detalhes são desenhados no próprio corpo com CSS. Os ícones pequenos dispensam os degradês do corpo e o desfoque da sombra. O controle de movimento mantém a amostragem nativa em cerca de 20 quadros por segundo e a pausa fora da tela.
+- Para repetir a validação em Chromium sem GPU, rode `PLAYWRIGHT_MODULE=playwright-core node scripts/verify-indicator-motion.mjs` e depois repita com `CHECK_COMPANIONS=1` no ambiente.

@@ -1,4 +1,5 @@
 import { ConfirmDialog } from './ConfirmDialog'
+import { ContextTools } from './ContextMap'
 import { listenReview } from '../reviewDraft'
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -780,6 +781,10 @@ export function ChatInput({
         />
       )}
       <RefChips localId={localId} />
+      {session && !disabled && <ContextTools key={localId} localId={localId} projectId={session.projectId} text={text} append={v=>setText(prev=>{
+        const next=acrescentar(prev,v)
+        return next.startsWith('!')||isSlashCommand(next)?'> '+next:next
+      })}/>}
       {session?.status === 'working' && !disabled && !!text.trim() && !text.startsWith('!') && !isSlashCommand(text) &&
         <div className="studio-row send-modes">
           <button className="ghost" type="button" disabled={!!uploading || micBusy} onClick={() => submit('queue')}>
@@ -947,7 +952,7 @@ export function ChatInput({
           field={areaRef}
           deps={micDeps}
         />
-        {session && <SessionControls session={session} />}
+        {session && <SessionControls session={session} draft={text} />}
         <button className="chat-send" onClick={() => submit('enter')} disabled={disabled || uploading > 0}
                 title={dicaEnviar}>{t('common.send')}</button>
       </div>

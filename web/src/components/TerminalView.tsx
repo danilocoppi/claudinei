@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Terminal } from '@xterm/xterm'
+import { THEMES } from '../appearance'
+import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useStore } from '../store'
@@ -8,6 +9,27 @@ import { EngineTabs } from './EngineTabs'
 import { openTerminal as openTerminalApi, closeTerminal as closeTerminalApi, reviveSession } from '../api'
 
 const MAX_RETRIES = 3
+const legacyPalette: ITheme = { background: '#0b1020' }
+
+function terminalPalette(themeId: string): ITheme {
+  const theme = THEMES.find(item => item.id === themeId)
+  if (!theme?.terminalPalette) return legacyPalette
+  const css = getComputedStyle(document.documentElement)
+  const color = (name: string) => css.getPropertyValue('--' + name).trim()
+  const background = color('bg')
+  const foreground = color('text')
+  const light = theme.scheme === 'light'
+  return {
+    background, foreground, cursor: color('accent'), cursorAccent: background,
+    selectionBackground: color('accent') + '55',
+    black: light ? foreground : background, brightBlack: color('text-dim'),
+    white: light ? background : foreground, brightWhite: light ? color('surface-solid') : foreground,
+    red: color('err'), green: color('ok'), blue: color('engine-teal'), yellow: color('warn'),
+    cyan: color('accent-2'), magenta: color('subagent-violet'),
+    brightRed: color('err'), brightGreen: color('ok'), brightBlue: color('engine-teal'),
+    brightYellow: color('task-amber'), brightCyan: color('accent-2'), brightMagenta: color('subagent-violet'),
+  }
+}
 
 type ConnState = 'online' | 'reconnecting' | 'offline'
 
@@ -18,6 +40,9 @@ export function TerminalView() {
   const openDashboard = useStore((s) => s.openDashboard)
   const openSession = useStore((s) => s.openSession)
   const ref = useRef<HTMLDivElement>(null)
+  const terminal = useRef<Terminal | null>(null)
+  const theme = useStore((s) => s.appearance.theme)
+  const accent = useStore((s) => s.appearance.accent)
   const [conn, setConn] = useState<ConnState>('online')
   const retryRef = useRef<() => void>(() => {})
 
@@ -27,7 +52,8 @@ export function TerminalView() {
     let disposed = false
     let attempts = 0
     let retryTimer: ReturnType<typeof setTimeout> | undefined
-    const term = new Terminal({ fontFamily: 'monospace', fontSize: 13, theme: { background: '#0b1020' } })
+    const term = new Terminal({ fontFamily: 'monospace', fontSize: 13, theme: legacyPalette })
+    terminal.current = term
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(ref.current)
@@ -93,9 +119,20 @@ export function TerminalView() {
         ws.onclose = null // fechar no unmount não é queda: não agenda reconexão
         ws.close()
       }
+      terminal.current = null
       term.dispose()
     }
   }, [localId])
+
+  // Uma mudança visual não deve reabrir o WebSocket nem recriar o terminal.
+  useEffect(() => {
+    const term = terminal.current
+    if (!term) return
+    const palette = terminalPalette(theme)
+    term.options.theme = palette
+    // ANSI branco em fundo claro e preto em fundo escuro precisam de contraste.
+    term.options.minimumContrastRatio = palette === legacyPalette ? 1 : 4.5
+  }, [localId, theme, accent])
 
   const voltarAoChat = async () => {
     if (localId) {

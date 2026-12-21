@@ -156,6 +156,26 @@ describe('largura do chat', () => {
 })
 
 describe('as amostras de tema', () => {
+  it('filtrar não troca o tema nem apaga os ajustes do usuário', () => {
+    stubFetch()
+    useStore.getState().applyAppearance({ ...DEFAULT_APPEARANCE, mascot: 'reef', radius: 'square', reducedMotion: true })
+    render(<AppearancePanel onClose={() => {}} />)
+    fireEvent.click(screen.getByText('Claros'))
+    expect(screen.queryByTestId('theme-circuito')).toBeNull()
+    expect(html().dataset.theme).toBe('dark-fun')
+    fireEvent.click(screen.getByTestId('theme-relevo'))
+    expect(screen.getByTestId('theme-relevo').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByText('Escuros'))
+    expect(screen.queryByTestId('theme-relevo')).toBeNull()
+    expect(html().dataset.theme).toBe('relevo')
+    fireEvent.click(screen.getByTestId('theme-surto'))
+    expect(useStore.getState().appearance).toMatchObject({theme:'surto', mascot:'reef', radius:'square', reducedMotion:true})
+    fireEvent.click(screen.getByText('Todos'))
+    expect(screen.getByTestId('theme-mochi')).toBeTruthy()
+    fireEvent.click(screen.getByText(/cancelar/i))
+    expect(html().dataset.theme).toBe('dark-fun')
+  })
+
   /** Nome de tema não diz nada: a amostra mostra o fundo, a superfície e o acento. */
   it('cada tema aparece como amostra com as cores dele, não só o nome', () => {
     stubFetch()

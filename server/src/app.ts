@@ -62,6 +62,7 @@ import { getEngine } from './engine/index.js'
 import { createBranchService, type BranchService, type SideTestDeps } from './branch/service.js'
 import { registerBranchRoutes } from './routes/branch.js'
 import { createUndo, type Undo } from './undo/index.js'
+import { registerReviews } from './routes/reviews.js'
 import { registerUndoRoutes } from './routes/undo.js'
 import { createPagesService, registerPageRoutes, type PagesService } from './pages/service.js'
 import { readNetwork } from './pages/settings.js'
@@ -273,6 +274,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     onTurnsRewound: (ids) => pages?.onTurnsRewound(ids),
     onTurnsRelabeled: (ids, conversationId) => pages?.onTurnsRelabeled(ids, conversationId),
   })
+  registerReviews(app, deps.db)
   registerUndoRoutes(app, { undo, manager: deps.manager, db: deps.db })
   deps.onUndoReady?.(undo)
   const holds = (projectId: number, engine: string): boolean =>

@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
+import { Terminal } from '@xterm/xterm'
+import { act, render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
 
 vi.mock('../api', () => ({
   openTerminal: vi.fn(async () => ({ token: 'tk', wsUrl: 'ws://x' })),
   closeTerminal: vi.fn(async () => undefined),
   reviveSession: vi.fn(async () => ({ localId: 's1', status: 'idle' })),
 }))
-vi.mock('@xterm/xterm', () => ({ Terminal: vi.fn(() => ({ open: vi.fn(), write: vi.fn(), dispose: vi.fn(), onData: vi.fn(() => ({ dispose: vi.fn() })), loadAddon: vi.fn(), focus: vi.fn() })) }))
+vi.mock('@xterm/xterm', () => ({ Terminal: vi.fn(() => ({ options: {}, open: vi.fn(), write: vi.fn(), dispose: vi.fn(), onData: vi.fn(() => ({ dispose: vi.fn() })), loadAddon: vi.fn(), focus: vi.fn() })) }))
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(() => ({ fit: vi.fn(), proposeDimensions: vi.fn() })) }))
 
 class FakeWebSocket {
@@ -22,7 +23,7 @@ class FakeWebSocket {
 }
 
 import { TerminalView } from '../components/TerminalView'
-import { closeTerminal, reviveSession } from '../api'
+import { openTerminal, closeTerminal, reviveSession } from '../api'
 import { useStore } from '../store'
 
 beforeEach(() => {
@@ -33,6 +34,30 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+it('atualiza a paleta sem recriar a sessão ou reabrir o transporte', async () => {
+  const previous = useStore.getState().appearance
+  const style = document.documentElement.style
+  style.setProperty('--bg', '#051316')
+  style.setProperty('--accent', '#47f5c8')
+  try {
+    render(<TerminalView />)
+    await waitFor(() => expect(openTerminal).toHaveBeenCalledTimes(1))
+    const term = vi.mocked(Terminal).mock.results[0].value
+    act(() => useStore.setState({ appearance: { ...previous, theme: 'circuito' } }))
+    expect(term.options.theme).toMatchObject({ background:'#051316',cursor:'#47f5c8' })
+    expect(term.options.minimumContrastRatio).toBe(4.5)
+    act(() => useStore.setState({ appearance: previous }))
+    expect(term.options.theme).toEqual({ background:'#0b1020' })
+    expect(term.options.minimumContrastRatio).toBe(1)
+    expect(Terminal).toHaveBeenCalledTimes(1)
+    expect(openTerminal).toHaveBeenCalledTimes(1)
+    expect(term.dispose).not.toHaveBeenCalled()
+  } finally {
+    style.removeProperty('--bg')
+    style.removeProperty('--accent')
+  }
 })
 
 describe('voltar ao chat', () => {

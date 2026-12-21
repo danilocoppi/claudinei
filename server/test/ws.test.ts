@@ -181,7 +181,13 @@ describe('websocket hub', () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
     const msgs: any[] = collect(ws)
     const localId = await abrirComPergunta(ws, msgs)
-    ws.send(JSON.stringify({ type: 'answer_question', localId, answers: { 'Qual cor você prefere?': 'Azul', 'Quais frutas você gosta?': 'Maçã' } }))
+    const { toolUseId } = msgs.find(m => m.pendingQuestion).pendingQuestion
+    for (const type of ['answer_question', 'dismiss_question']) {
+      const count = msgs.length
+      ws.send(JSON.stringify({ type, localId, toolUseId: 'anterior', answers: { 'Qual cor você prefere?': 'Verde', 'Quais frutas você gosta?': 'Banana' } }))
+      await waitUntil(() => msgs.slice(count).some(m => m.type === 'error' && /pendente/.test(m.message)))
+    }
+    ws.send(JSON.stringify({ type: 'answer_question', localId, toolUseId, answers: { 'Qual cor você prefere?': 'Azul', 'Quais frutas você gosta?': 'Maçã' } }))
     await waitUntil(() => msgs.some((m) => m.type === 'session_event' && m.localId === localId && m.event?.kind === 'result' && /"Azul"/.test(m.event.resultText)))
     const ultimo = msgs.filter((m) => m.type === 'session_status' && m.localId === localId).at(-1)
     expect(ultimo.status).toBe('needs_attention')
@@ -193,7 +199,7 @@ describe('websocket hub', () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
     const msgs: any[] = collect(ws)
     const localId = await abrirComPergunta(ws, msgs)
-    ws.send(JSON.stringify({ type: 'dismiss_question', localId }))
+    ws.send(JSON.stringify({ type: 'dismiss_question', localId, toolUseId: msgs.find(m => m.pendingQuestion).pendingQuestion.toolUseId }))
     await waitUntil(() => msgs.some((m) => m.type === 'session_event' && m.localId === localId && m.event?.kind === 'result' && /negado/.test(m.event.resultText)))
     ws.close()
   })

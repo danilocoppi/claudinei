@@ -449,6 +449,11 @@ export function openDb(path: string): Db {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
     }
   }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_origin_turn ON tasks(origin_turn) WHERE origin_turn IS NOT NULL')
+  db.exec(`CREATE TABLE IF NOT EXISTS delivery_reviews (
+    turn INTEGER REFERENCES undo_turns(id) ON DELETE CASCADE, actor INTEGER NOT NULL,
+    state TEXT NOT NULL, criterion TEXT NOT NULL, evidence TEXT NOT NULL, capture TEXT NOT NULL,
+    attempts TEXT NOT NULL, version INTEGER NOT NULL, reopened INTEGER NOT NULL, PRIMARY KEY(turn,actor))`)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_undo_turns_terminal ON undo_turns(project_id, engine, id)`)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_undo_turns_local ON undo_turns(local_id, id)`)
   db.exec(`CREATE TABLE IF NOT EXISTS undo_runs (

@@ -1,3 +1,4 @@
+import { THEMES } from '../appearance'
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -46,10 +47,37 @@ describe('todo tema declara o conjunto completo', () => {
   // Sem a âncora de início de linha: várias declarações cabem numa linha só, e o
   // regex anterior enxergava apenas a primeira delas.
   const tokensOf = (block: string) => new Set(block.match(/--[a-z0-9-]+(?=:)/g) ?? [])
-  const PACKS = [
-    'light-fun', 'slate-pro', 'paper-zen', 'nord', 'solarized-dark',
-    'phosphor', 'sepia', 'high-contrast', 'console', 'midnight-ocean',
-  ]
+  const PACKS = THEMES.map(theme => theme.id).filter(id => id !== 'dark-fun')
+
+  it('a lista de temas é única e os filtros seguem o esquema do CSS', () => {
+    expect(new Set(THEMES.map(theme => theme.id)).size).toBe(THEMES.length)
+    for (const { id, scheme } of THEMES) {
+      const selector = id === 'dark-fun' ? ':root, [data-theme="dark-fun"]' : `[data-theme="${id}"]`
+      expect(blockOf(selector)).toContain('--scheme: ' + scheme + ';')
+    }
+  })
+
+  it.each(THEMES.filter(theme => theme.terminalPalette))('contraste do tema $label', ({ id }) => {
+    const block = blockOf(`[data-theme="${id}"]`)
+    function luminance(key: string) {
+      const hex = block.match(new RegExp('--' + key + ': #([a-f0-9]{6});'))?.[1]
+      if (!hex) throw new Error('Cor ausente em ' + id + ' / ' + key)
+      const [r, g, b] = [0, 2, 4].map(i => {
+        const c = parseInt(hex.slice(i, i + 2), 16) / 255
+        return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4
+      })
+      return .2126 * r + .7152 * g + .0722 * b
+    }
+    function check(label: string, background: string) {
+      const a = luminance(label), b = luminance(background)
+      expect((Math.max(a,b) + .05) / (Math.min(a,b) + .05), label + ' / ' + background).toBeGreaterThanOrEqual(4.5)
+    }
+    for (const token of ['text', 'text-dim', 'accent', 'accent-2', 'ok', 'warn', 'err', 'engine-teal', 'task-amber', 'subagent-violet']) {
+      for (const bg of ['bg','bg-blob-1','bg-blob-2','bg-blob-3','surface-solid','surface-strong']) check(token,bg)
+    }
+    check('on-accent','accent')
+    check('on-accent','accent-2')
+  })
 
   it('todo pacote declara tudo que o padrão declara', () => {
     const base = [...tokensOf(blockOf(':root, [data-theme="dark-fun"]'))]

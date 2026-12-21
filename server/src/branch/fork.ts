@@ -1,3 +1,4 @@
+import { lastClosed, recordLink } from './lineage.js'
 import { randomUUID } from 'node:crypto'
 import type { Db } from '../db.js'
 import type { SessionInfo, SessionManager } from '../claude/manager.js'
@@ -73,6 +74,7 @@ export const rewindInProgress = () =>
 
 /** As opções da sessão que o ramo herda: motor, modelo, esforço e modo de permissão. */
 export interface Origin {
+  localId?:string
   sourceId: string
   model: string | null
   effort: string | null
@@ -102,20 +104,20 @@ export function originOf(
   const working = live?.status === 'working'
   const turnStartedAt = live && working ? deps.manager.turnStartedAt(live.localId) : undefined
   if (live?.engineSessionId) {
-    return { sourceId: live.engineSessionId, model: live.model, effort: live.effort, permissionMode: live.permissionMode, working, turnStartedAt }
+    return { localId: live.localId, sourceId: live.engineSessionId, model: live.model, effort: live.effort, permissionMode: live.permissionMode, working, turnStartedAt }
   }
   if (live) {
     const cont = deps.db.prepare('SELECT continue_latest FROM sessions WHERE local_id=?').get(live.localId) as { continue_latest: number } | undefined
     if (!cont || cont.continue_latest === 0) return null
   }
   const row = deps.db.prepare(
-    `SELECT claude_session_id, model, effort, permission_mode FROM sessions
+    `SELECT local_id, claude_session_id, model, effort, permission_mode FROM sessions
       WHERE project_id=? AND engine=? AND claude_session_id IS NOT NULL
       ORDER BY updated_at DESC, rowid DESC LIMIT 1`,
-  ).get(projectId, engine) as { claude_session_id: string; model: string | null; effort: string | null; permission_mode: string | null } | undefined
+  ).get(projectId, engine) as { local_id:string; claude_session_id: string; model: string | null; effort: string | null; permission_mode: string | null } | undefined
   if (!row) return null
   // Com "continuar conversa" já trabalhando no primeiro turno, o corte respeita o turno aberto.
-  return { sourceId: row.claude_session_id, model: row.model, effort: row.effort, permissionMode: row.permission_mode, working, turnStartedAt }
+  return { localId:row.local_id, sourceId: row.claude_session_id, model: row.model, effort: row.effort, permissionMode: row.permission_mode, working, turnStartedAt }
 }
 
 /** O que a sessão do ramo leva: a cópia nativa (`forkSource`) ou o pacote a mandar depois (`seed`). */
@@ -234,6 +236,7 @@ export async function forkTerminal(deps: ForkDeps, req: { projectId: number; eng
   if (!original) throw new UserError('project_not_found', 'projeto não existe')
   const origin = originOf(deps, req.projectId, req.engine)
   if (!origin || !SAFE_ID.test(origin.sourceId)) throw noConversation()
+  const sourceTurn = lastClosed(deps.db, origin.localId, req.projectId)
   const plan = await planOf(deps, req.engine, original.path, origin)
 
   const id = createBranchProject(deps.db, req.projectId, req.engine, req.name, plan.cutAt)
@@ -256,5 +259,6 @@ export async function forkTerminal(deps: ForkDeps, req: { projectId: number; eng
   if (plan.seed !== undefined && !plan.forkSource) {
     deps.deliver(session.localId, id, req.engine, [{ text: plan.seed, as: 'claudinei' }])
   }
+  if (origin.localId) recordLink(deps.db, origin.localId, session.localId, 'fork', req.projectId, id, sourceTurn)
   return { project, session: deps.manager.get(session.localId) ?? session }
 }

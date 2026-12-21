@@ -7,6 +7,14 @@ import '../studio.css'
 
 const modes = { quick: 'low', development: 'medium', architecture: 'high', review: 'high', testing: 'low', autonomous: 'high' }
 type Mode = keyof typeof modes
+export function suggestedStage(prompt:string): Mode {
+  const text=prompt.slice(0,1200).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+  if (/\b(revis\w*|review\w*|audit\w*|verific\w*|check)\b/.test(text)) return 'review'
+  if (/\b(test\w*|pytest|vitest|playwright|prueba\w*)\b/.test(text)) return 'testing'
+  if (/\b(plan\w*|arquitet\w*|arquitect\w*|architect\w*|design|analis\w*|analiz\w*)\b/.test(text)) return 'architecture'
+  if (/\b(resum\w*|traduz\w*|translate|summar\w*|explique|explain)\b/.test(text)) return 'quick'
+  return 'development'
+}
 type Choice = { model: string; effort: string }
 type Profiles = Partial<Record<Mode,Choice>>
 function read(key: string): Profiles {
@@ -19,14 +27,16 @@ function read(key: string): Profiles {
   } catch { /* opcional */ }
   return {}
 }
-export function ExecutionProfiles({ engine, model, busy, apply }: {
+export function ExecutionProfiles({ engine, model, busy, apply, prompt='' }: {
+  prompt?: string
   engine: EngineMeta; model: string; busy: boolean; apply: (choice: Choice) => Promise<void>
 }) {
   const { t } = useTranslation()
   const user = useStore(s => s.me?.id ?? 0)
   const key = 'claudinei.profiles.' + user + '.' + engine.id
   const [expanded, expand] = useState(false)
-  const [mode, select] = useState<Mode>('development')
+  const stage = suggestedStage(prompt)
+  const [mode, select] = useState<Mode>(stage)
   const [saved, store] = useState(() => read(key))
   const [draft, change] = useState<Choice>()
   const [pending, sending] = useState(false)
@@ -40,6 +50,9 @@ export function ExecutionProfiles({ engine, model, busy, apply }: {
     <summary>{t('studio.profiles')}</summary>
     {expanded && <div className="studio">
       <small>{engine.label} · {t('studio.profileHelp')}</small>
+      {prompt.trim() && <button type="button" className="ghost" onClick={()=>{select(stage);change(undefined);fail('')}}>
+        {t('studio.suggested')} · {t(`studio.${stage}`)} · {saved[stage]?.model || current || t('studio.default')}
+      </button>}
       <select aria-label={t('studio.profiles')} value={mode} disabled={pending}
         onChange={e => { select(e.target.value as Mode); change(undefined); fail('') }}>
         {(Object.keys(modes) as Mode[]).map(m => <option key={m} value={m}>{t(`studio.${m}`)}{saved[m] && ' ✓'}</option>)}
@@ -53,6 +66,7 @@ export function ExecutionProfiles({ engine, model, busy, apply }: {
         onChange={e => change({...choice, effort:e.target.value})}>
         {options(choice.model).map(v => <option key={v}>{v}</option>)}
       </select>
+      <small>{model || t('studio.default')} → {choice.model || t('studio.default')} · {choice.effort}</small>
       {!valid && <small>{t('studio.mismatch')}</small>}
       <div className="studio-row">
         <button type="button" disabled={!valid || pending} className="ghost" onClick={() => {

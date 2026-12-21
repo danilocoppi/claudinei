@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Db } from '../db.js'
 import { createProjectsService } from '../projects.js'
-import { requireProjectAccess } from '../auth/guards.js'
+import { canAccessProject, requireProjectAccess } from '../auth/guards.js'
 import { hasEngine } from '../engine/index.js'
 import { errorBody, fail, UserError } from '../user-error.js'
 import type { BranchService } from '../branch/service.js'
@@ -47,6 +47,15 @@ export function registerBranchRoutes(app: FastifyInstance, deps: { db: Db; branc
   }
   const body = (req: FastifyRequest) => (req.body ?? {}) as Record<string, unknown>
   const queryEngine = (req: FastifyRequest) => (req.query as { engine?: unknown } | undefined)?.engine
+
+  app.get('/api/conversation-links', async req=>{
+    const rows=deps.db.prepare(`SELECT child,parent,kind,turn,at,source_project AS source,destination
+      FROM conversation_links ORDER BY rowid DESC LIMIT 2000`).all() as Array<{
+        child:string;source:number;destination:number;kind:string;parent:string
+      }>
+    return rows.filter(r=>canAccessProject(req.authUser,r.source)&&canAccessProject(req.authUser,r.destination)
+      ).reverse()
+  })
 
   app.get('/api/projects/:id/side', async (req, reply) => {
     const t = target(req, reply, queryEngine(req))

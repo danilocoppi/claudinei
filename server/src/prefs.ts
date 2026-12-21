@@ -8,6 +8,7 @@ import type { Db } from './db.js'
  * está aqui entra numa regra de CSS sem passar por uma tabela conhecida no front.
  */
 export interface Appearance {
+  mascot?: string
   theme: string
   chatWidth: string
   fontUi: string
@@ -52,6 +53,8 @@ export function sanitizeAppearance(input: unknown): Appearance {
   }
   // Compatibilidade: o vidro já foi booleano. `false` era um desligamento
   // explícito e precisa continuar valendo; `true` vira "o que o pacote quiser".
+  const mascot = validKey(raw.mascot)
+  if (mascot) out.mascot = mascot
   out.glass = typeof raw.glass === 'boolean'
     ? (raw.glass ? 'theme' : 'off')
     : validKey(raw.glass) ?? DEFAULT_APPEARANCE.glass

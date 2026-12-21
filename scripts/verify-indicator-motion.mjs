@@ -11,14 +11,20 @@ const bundle=await require('esbuild').build({entryPoints:[repo+'/web/src/indicat
 const css=await readFile(repo+'/web/src/styles.css','utf8')
 // Render the real component: all sidebar states and both production sizes must
 // keep their artwork and native animation poses when the faces are visible.
-const faceBundle=await require('esbuild').build({entryPoints:[repo+'/web/src/components/AgentFace.tsx'],bundle:true,platform:'node',format:'cjs',jsx:'automatic',external:['react','react-i18next'],write:false})
+const faceBundle=await require('esbuild').build({entryPoints:[repo+'/web/src/components/AgentFace.tsx'],bundle:true,platform:'node',format:'cjs',jsx:'automatic',plugins:[{
+  name:'isolate-face-from-browser-api',
+  setup(build) {
+    build.onLoad({filter:/web\/src\/api\.ts$/},()=>({contents:'export function reviveSession(){};export function startSession(){}'}))
+  }
+}],external:['react','react-i18next'],write:false})
 const faceModule=new Module(repo+'/scripts/agent-face-fixture.cjs')
 faceModule.paths=require.resolve.paths('react')
 faceModule._compile(faceBundle.outputFiles[0].text,repo+'/scripts/agent-face-fixture.cjs')
 await require('i18next').use(require('react-i18next').initReactI18next).init({lng:'en',resources:{en:{translation:{status:{yourTurn:'Your turn'}}}}})
 const states=['idle','working','attention','waiting','uploading','sleeping','terminal','compacting']
-const faces=states.map(state=>`<div style="display:flex;gap:30px;margin:12px">${[20,22].map(size=>require('react-dom/server').renderToStaticMarkup(require('react').createElement(faceModule.exports.AgentFace,{state,size,title:state}))).join('')}</div>`).join('')
-const browser=await chromium.launch({...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),headless:true})
+const companions=['kitten','cub','bunny','axolotl','whale','jelly','robot','alien','saturn']
+const faces=states.map((state,i)=>`<div style="display:flex;gap:30px;margin:12px">${[20,22].map(size=>require('react-dom/server').renderToStaticMarkup(require('react').createElement(faceModule.exports.AgentFace,{state,size,title:state,mascot:process.env.CHECK_COMPANIONS ? companions[(i*2+(size===20?0:1))%companions.length] : undefined}))).join('')}</div>`).join('')
+const browser=await chromium.launch({args:['--disable-gpu'],...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),headless:true})
 try {
  const page=await browser.newPage({viewport:{width:900,height:800}});const errors=[];page.on('pageerror',e=>errors.push(e.message))
  await page.setContent(`<html data-theme="dark-fun" data-motion="full"><style>${css}</style><style>body{padding:30px}.sample{margin:25px;display:flex;gap:40px}.sonar-holder{position:relative;width:180px;height:35px;border-radius:12px} .chat-header{height:50px}</style><div class="chat-header"><span class="status-dot status-working"></span><span class="status-dot status-needs_attention"></span></div><div class="sample"><div class="typing"><span></span><span></span><span></span></div><span class="compacting__spinner"></span></div><div class="sample sonar-holder"><span class="sonar"><i></i><i></i></span></div><div class="sample"><span class="agent-face" data-face="working" style="--face:20px"><span class="agent-face__shadow"></span><span class="agent-face__ring"></span><span class="agent-face__sparks"><i></i><i></i><i></i></span><span class="agent-face__body"><span class="agent-face__eyes"><i class="agent-face__eye"></i><i class="agent-face__eye"></i></span></span></span></div></html>`)

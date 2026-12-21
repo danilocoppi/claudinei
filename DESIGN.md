@@ -99,3 +99,23 @@ Contêineres e controles seguem os raios ajustáveis do tema. O padrão é 16px;
 - Preservar nomes completos, rascunhos, cursor e acesso por teclado/toque.
 - Não trocar as animações dos terminais por estados estáticos.
 - Não mudar navegação, tema ou permissões de outros fluxos para acomodar este popup.
+
+## Coleção de temas e terminal integrado
+
+Em **Configurações → Aparência**, as miniaturas reproduzem a lateral, a mensagem e a tipografia do pacote. **Todos**, **Claros** e **Escuros** filtram as opções e preservam a seleção. A prévia entra em vigor no clique. **Cancelar** recupera a configuração anterior. Os personagens continuam independentes do tema.
+
+| Tema | Direção visual |
+| --- | --- |
+| Circuito | Malha digital, trilhas turquesa e tipografia monoespaçada |
+| Surto | Retícula violeta, títulos de cartaz, cantos alternados e sombras em duas cores |
+| Relevo 3D | Painéis claros com chanfro, teclas elevadas e campos rebaixados |
+| Mochi | Rosa suave, ameixa e formas arredondadas |
+| Pitanga | Amarelo, vermelho e contornos de ilustração |
+| Grafite | Interface compacta em cinza frio |
+| Âmbar VT | Terminal âmbar com cantos curtos e títulos de prompt |
+| Matcha | Verde suave e espaçamento confortável |
+| Arcade | Rosa e ciano sobre violeta escuro |
+| Caderno | Texto serifado, papel claro e tinta azul |
+| Veludo | Vinho e pêssego com títulos serifados |
+
+A coleção usa fontes locais e efeitos estáticos em CSS. O volume de Relevo 3D vem da luz, das bordas e das sombras. A camada de configuração não inicia um ciclo de renderização. Os temas anteriores mantêm a paleta original do terminal integrado. Nos novos, xterm recebe as cores da interface sem reabrir a conexão. O teste de contraste cobre os pares de cores padrão, antes de personalizações individuais.

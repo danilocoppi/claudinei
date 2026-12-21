@@ -16,7 +16,7 @@ import { effortsForModel, modelDisplayName } from '../../../shared/engine-option
  * sem entrada aqui usam o nome retornado pela engine, ou o id como fallback. */
 const MODEL_KEY: Record<string, string> = { '': 'session.modelDefault', fable: 'session.modelFable', opus: 'session.modelOpus', sonnet: 'session.modelSonnet', haiku: 'session.modelHaiku' }
 
-export function SessionControls({ session }: { session: SessionInfo }) {
+export function SessionControls({ session, draft = '' }: { session: SessionInfo; draft?:string }) {
   const { t } = useTranslation()
   const ws = useContext(WsContext)
   const addLocalUserText = useStore((st) => st.addLocalUserText)
@@ -78,6 +78,7 @@ export function SessionControls({ session }: { session: SessionInfo }) {
   }
   // Reinício sem prejuízo: os dois interruptores são do terminal (projeto + motor da aba), em todas as engines.
   const tabEngine = session.engine ?? 'claude'
+  const phase = useStore(st=>st.progress[progressKey(session.projectId,tabEngine)]?.now?.title)
   const restartState = useStore((st) => st.terminalStates[progressKey(session.projectId, tabEngine)])
   const autostartOn = restartState?.autostart === true
   const autoResumeOn = restartState?.autoResume === true
@@ -163,7 +164,7 @@ export function SessionControls({ session }: { session: SessionInfo }) {
             bottom: pos.bottom, right: Math.min(pos.right, Math.max(8, window.innerWidth - 328)), maxWidth: 'calc(100vw - 16px)',
             maxHeight: `calc(100dvh - ${pos.bottom + 8}px)`, overflowY: 'auto',
           }} onClick={(e) => e.stopPropagation()}>
-            {engine && <ExecutionProfiles key={session.localId} model={model} engine={engine} busy={busy} apply={async choice => {
+            {engine && <ExecutionProfiles key={session.localId} prompt={draft.trim() || phase} model={model} engine={engine} busy={busy || !!session.authExpired || engine.available===false} apply={async choice => {
               await setSessionOptions(session.localId, choice)
               if (slashCommands.includes('effort') && ws) {
                 const text = '/effort ' + choice.effort

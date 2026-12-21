@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { chooseTerminal, fetchTerminals, savePrefs } from '../api'
 import { isAdminMe, useStore } from '../store'
+import { MascotPicker } from './MascotPicker'
 import { GearIcon } from './MenuIcons'
 import { VoiceTab } from './VoiceTab'
 import { readVoice, saveVoice, defaultVoice } from '../speech/preferences'
@@ -13,7 +15,7 @@ import { isMac } from '../shortcuts/combo'
 import { pruneOverrides, sameOverrides, type Overrides } from '../shortcuts/resolve'
 import {
   ACCENTS, CHAT_WIDTHS, CODE_FONTS, DEFAULT_APPEARANCE, DENSITIES, GLASS, RADII, THEMES, UI_FONTS,
-  type Appearance, type Option,
+  type Appearance, type Option, type Theme,
 } from '../appearance'
 
 /**
@@ -22,20 +24,49 @@ import {
  * `data-theme` do pacote, então uma amostra nova nasce junto com o tema, sem
  * ninguém precisar repetir a paleta aqui.
  */
-function ThemeSwatch({ theme, on, onPick }: { theme: Option; on: boolean; onPick: () => void }) {
+function themeLabel(theme: Theme, t: TFunction) {
+  return theme.label === 'appearance.themeHighContrast' ? t('appearance.themeHighContrast') : theme.label
+}
+
+function ThemeSwatch({ theme, on, onPick }: { theme: Theme; on: boolean; onPick: () => void }) {
   const { t } = useTranslation()
-  // Nome próprio (Nord, Sépia) passa direto; só o que é descrição vira chave.
-  const label = theme.label.startsWith('appearance.') ? t(theme.label as 'appearance.fromTheme') : theme.label
+  const label = themeLabel(theme, t)
   return (
     <button type="button" data-testid={`theme-${theme.id}`} data-theme={theme.id}
-            className={`ap-swatch ${on ? 'on' : ''}`} onClick={onPick}>
-      <span className="ap-swatch__preview">
-        <span className="ap-swatch__dot ap-swatch__dot--surface" />
-        <span className="ap-swatch__dot ap-swatch__dot--accent" />
-        <span className="ap-swatch__dot ap-swatch__dot--text" />
+            aria-pressed={on} className={`ap-swatch ${on ? 'on' : ''}`} onClick={onPick}>
+      <span className="ap-swatch__preview" aria-hidden="true">
+        <span className="ap-swatch__rail"><i className="ap-swatch__dot" /><i className="ap-swatch__dot" /></span>
+        <span className="ap-swatch__chat"><i /><i /><i /></span>
       </span>
       <span className="ap-swatch__name">{label}</span>
     </button>
+  )
+}
+
+const filters = ['all', 'light', 'dark'] as const
+
+function ThemePicker({ value, pick }: { value: string; pick: (id: string) => void }) {
+  const { t } = useTranslation()
+  const [filter, setFilter] = useState<'all' | Theme['scheme']>('all')
+  const choices = THEMES.filter(theme => filter === 'all' || theme.scheme === filter)
+  const selected = THEMES.find(theme => theme.id === value)
+  return (
+    <section className="ap-field" aria-label={t('appearance.theme')}>
+      <span>{t('appearance.theme')} · {selected && themeLabel(selected, t)}</span>
+      <div className="ap-pills" role="group" aria-label={t('appearance.filterThemes')}>
+        {filters.map(key => (
+          <button key={key} type="button" className={`ap-pill ${filter === key ? 'on' : ''}`}
+                  aria-pressed={filter === key} onClick={() => setFilter(key)}>
+            {t(`appearance.themes_${key}`)}
+          </button>
+        ))}
+      </div>
+      <div className="ap-swatches">
+        {choices.map(theme => (
+          <ThemeSwatch key={theme.id} theme={theme} on={value === theme.id} onPick={() => pick(theme.id)} />
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -173,14 +204,9 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
           {tab === 'voice' && <VoiceTab value={voice} onChange={setVoice} />}
           {tab === 'shortcuts' && <ShortcutsTab draft={kbDraft} onChange={setKbDraft} admin={kbAdmin} mac={isMac()} />}
           {tab === 'appearance' && (<>
-            <div className="ap-field">
-              <span>{t('appearance.theme')}</span>
-              <div className="ap-swatches">
-                {THEMES.map((th) => (
-                  <ThemeSwatch key={th.id} theme={th} on={draft.theme === th.id} onPick={() => change({ theme: th.id })} />
-                ))}
-              </div>
-            </div>
+            <ThemePicker value={draft.theme} pick={theme => change({ theme })} />
+
+            <MascotPicker value={draft.mascot} pick={mascot => change({ mascot })} />
 
             <div className="ap-field">
               <span>{t('appearance.accent')}</span>

@@ -109,7 +109,7 @@ export function createTasksService(db: Db) {
     /** Promove a queued mais antiga do projeto alvo para in_progress (entrega da fila). */
     markInProgress(id: number): void {
       db.prepare(
-        `UPDATE tasks SET status='in_progress', updated_at=datetime('now') WHERE id=?`,
+        `UPDATE tasks SET status='in_progress', started_at=datetime('now'), updated_at=datetime('now') WHERE id=?`,
       ).run(id)
     },
 

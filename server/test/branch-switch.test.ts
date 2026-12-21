@@ -246,6 +246,20 @@ const sessionsCount = () => (db.prepare('SELECT COUNT(*) AS n FROM sessions').ge
 // ---------- testes ----------
 
 describe('validação', () => {
+  it('envia somente o resumo revisado e mantém a referência à conversa', async () => {
+    doisTurnos(p1.path)
+    startLive('claude', SRC)
+    for (const brief of [' ', 'a'.repeat(12001), {}]) {
+      expect((await handoff({from:'claude',to:'codex',brief})).statusCode).toBe(400)
+    }
+    const res = await handoff({from:'claude',to:'codex',brief:'Só revisar a tela'})
+    expect(res.statusCode, res.body).toBe(201)
+    expect(collectCalls).toEqual([])
+    const text = created.at(-1)!.writes[0].text
+    expect(text).toContain('Só revisar a tela')
+    expect(text).toContain(HANDOFF_PREFIX)
+    expect(text).toContain('=== earlier summary ===')
+  })
   it('mesmo motor: 400 handoff_same_engine', async () => {
     doisTurnos(p1.path)
     startLive('claude', SRC)

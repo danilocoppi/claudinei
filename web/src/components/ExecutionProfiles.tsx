@@ -1,0 +1,71 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { effortsForModel, modelDisplayName } from '../../../shared/engine-options'
+import { useStore } from '../store'
+import type { EngineMeta } from '../types'
+import '../studio.css'
+
+const modes = { quick: 'low', development: 'medium', architecture: 'high', review: 'high', testing: 'low', autonomous: 'high' }
+type Mode = keyof typeof modes
+type Choice = { model: string; effort: string }
+type Profiles = Partial<Record<Mode,Choice>>
+function read(key: string): Profiles {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{}')
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      return Object.fromEntries(Object.entries(saved as Profiles).filter(([, v]) =>
+        typeof v?.model === 'string' && typeof v?.effort === 'string'))
+    }
+  } catch { /* opcional */ }
+  return {}
+}
+export function ExecutionProfiles({ engine, model, busy, apply }: {
+  engine: EngineMeta; model: string; busy: boolean; apply: (choice: Choice) => Promise<void>
+}) {
+  const { t } = useTranslation()
+  const user = useStore(s => s.me?.id ?? 0)
+  const key = 'claudinei.profiles.' + user + '.' + engine.id
+  const [expanded, expand] = useState(false)
+  const [mode, select] = useState<Mode>('development')
+  const [saved, store] = useState(() => read(key))
+  const [draft, change] = useState<Choice>()
+  const [pending, sending] = useState(false)
+  const [error, fail] = useState('')
+  const options = (m: string) => [...new Set(['auto', ...effortsForModel(engine, m)])].filter(v => v !== 'ultracode')
+  const suggest = (m: string) => options(m).includes(modes[mode]) ? modes[mode] : 'auto'
+  const current = engine.models.includes(model) ? model : ''
+  const choice = draft ?? saved[mode] ?? { model: current, effort: suggest(current) }
+  const valid = engine.models.includes(choice.model) && options(choice.model).includes(choice.effort)
+  return <details onToggle={e => expand(e.currentTarget.open)} className="studio" style={{padding:'6px 10px', maxWidth:320, width: expanded ? 'min(288px, 75vw)' : undefined}}>
+    <summary>{t('studio.profiles')}</summary>
+    {expanded && <div className="studio">
+      <small>{engine.label} · {t('studio.profileHelp')}</small>
+      <select aria-label={t('studio.profiles')} value={mode} disabled={pending}
+        onChange={e => { select(e.target.value as Mode); change(undefined); fail('') }}>
+        {(Object.keys(modes) as Mode[]).map(m => <option key={m} value={m}>{t(`studio.${m}`)}{saved[m] && ' ✓'}</option>)}
+      </select>
+      <select aria-label={t('controls.model')} value={choice.model} disabled={pending}
+        onChange={e => change({model:e.target.value,effort:suggest(e.target.value)})}>
+        {!engine.models.includes(choice.model) && <option disabled value={choice.model}>{t('studio.missingModel')}</option>}
+        {engine.models.map(m => <option key={m} value={m}>{m ? modelDisplayName(engine, m) : t('studio.default')}</option>)}
+      </select>
+      <select aria-label={t('controls.effort')} value={choice.effort} disabled={pending}
+        onChange={e => change({...choice, effort:e.target.value})}>
+        {options(choice.model).map(v => <option key={v}>{v}</option>)}
+      </select>
+      {!valid && <small>{t('studio.mismatch')}</small>}
+      <div className="studio-row">
+        <button type="button" disabled={!valid || pending} className="ghost" onClick={() => {
+          const updated = { ...saved, [mode]:choice }
+          try { localStorage.setItem(key, JSON.stringify(updated)); store(updated); fail('') }
+          catch (e) { fail((e as Error).message) }
+        }}>{t('common.save')}</button>
+        <button type="button" disabled={busy || pending || !valid} onClick={async () => {
+          sending(true); fail('')
+          try { await apply(choice) } catch (e) { fail((e as Error).message) } finally { sending(false) }
+        }}>{t('studio.apply')}</button>
+      </div>
+      {error && <small role="alert">{error}</small>}
+    </div>}
+  </details>
+}

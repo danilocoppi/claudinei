@@ -16,6 +16,15 @@ import { formBridgeScript } from '../../../shared/html-form.js'
 import type { ProjectsService } from '../projects.js'
 
 const TEXT_CAP = 2 * 1024 * 1024 // 2 MB p/ texto/markdown/código
+
+// O cabeçalho precisa de uma alternativa ASCII. filename* preserva acentos e
+// outros caracteres Unicode no nome que o navegador oferece ao salvar.
+function dispositionName(real: string): string {
+  const name = basename(real).replace(/[\x00-\x1f\x7f]/g, '_')
+  const ascii = name.replace(/[^ -~]/g, '_').replace(/["\\]/g, '\\$&')
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16))
+  return `filename="${ascii}"; filename*=UTF-8''${encoded}`
+}
 const MIME: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
   '.webp': 'image/webp', '.svg': 'image/svg+xml', '.avif': 'image/avif', '.bmp': 'image/bmp',
@@ -226,7 +235,7 @@ export function registerFileRoutes(
     })
   })
   app.get('/api/files/content', async (req, reply) => {
-    const q = req.query as { path?: string; projectId?: string }
+    const q = req.query as { path?: string; projectId?: string; download?: string }
     if (!q?.path) return reply.code(400).send({ error: 'path required' })
     const projectId = q.projectId ? Number(q.projectId) : undefined
     const project = projectFor(req, deps.projects, projectId)
@@ -234,16 +243,22 @@ export function registerFileRoutes(
     if (!r.exists) return reply.code(404).send({ error: 'not found' })
     if (!r.inScope) return reply.code(403).send({ error: 'forbidden' })
     const real = r.real!
-    const filename = basename(real).replace(/["\\]/g, '\\$&')
+    const filename = dispositionName(real)
     // Segurança: o conteúdo é servido na MESMA origem do app. `nosniff` impede o
     // browser de re-interpretar um texto como HTML; `sandbox` neutraliza scripts se
     // o recurso for renderizado como documento (ex.: um .svg malicioso com <script>
     // aberto direto na URL → XSS que roubaria o cookie de auth). Ver review HIGH.
     reply.header('X-Content-Type-Options', 'nosniff')
+    if (q.download === '1' || r.kind === 'binary') {
+      reply.header('Content-Type', 'application/octet-stream')
+      reply.header('Content-Disposition', `attachment; ${filename}`)
+      reply.header('Content-Security-Policy', 'sandbox')
+      return reply.send(createReadStream(real))
+    }
     if (r.kind === 'image' || r.kind === 'pdf') {
       const ext = extname(real).toLowerCase()
       reply.header('Content-Type', MIME[ext] ?? 'application/octet-stream')
-      reply.header('Content-Disposition', `inline; filename="${filename}"`)
+      reply.header('Content-Disposition', `inline; ${filename}`)
       // SVG pode conter script executável; PDF é renderizado isolado (não vira XSS
       // na origem do app), então o sandbox vai só nas imagens.
       if (r.kind === 'image') reply.header('Content-Security-Policy', 'sandbox')
@@ -262,7 +277,7 @@ export function registerFileRoutes(
     if (r.kind === 'video' || r.kind === 'audio') {
       const size = r.size ?? 0
       reply.header('Content-Type', MEDIA_MIME[extname(real).toLowerCase()] ?? 'application/octet-stream')
-      reply.header('Content-Disposition', `inline; filename="${filename}"`)
+      reply.header('Content-Disposition', `inline; ${filename}`)
       reply.header('Content-Security-Policy', 'sandbox')
       reply.header('Accept-Ranges', 'bytes')
       const range = parseRange(req.headers.range, size)
@@ -279,12 +294,6 @@ export function registerFileRoutes(
       // O agente pode estar gerando o vídeo agora: a leitura para no tamanho
       // anunciado, senão o arquivo que cresceu mandaria mais que o Content-Length.
       return reply.send(size > 0 ? createReadStream(real, { end: size - 1 }) : Buffer.alloc(0))
-    }
-    if (r.kind === 'binary') {
-      reply.header('Content-Type', 'application/octet-stream')
-      reply.header('Content-Disposition', `attachment; filename="${filename}"`)
-      reply.header('Content-Security-Policy', 'sandbox') // defesa em profundidade (já é attachment)
-      return reply.send(createReadStream(real))
     }
     // text/markdown/code: lê com teto
     if ((r.size ?? 0) > TEXT_CAP) return reply.code(413).send({ error: 'file too large' })

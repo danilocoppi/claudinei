@@ -127,8 +127,12 @@ export function registerBranchRoutes(app: FastifyInstance, deps: { db: Db; branc
     const t = target(req, reply, b.from)
     if (!t) return
     if (typeof b.to !== 'string' || !b.to) return reply.code(400).send({ error: 'to deve ser texto' })
+    if (b.brief !== undefined && (typeof b.brief !== 'string' || !b.brief.trim() || b.brief.length > 12000)) {
+      return reply.code(400).send({ error: 'invalid_brief' })
+    }
     try {
-      const session = await deps.branch.switchEngine({ projectId: t.projectId, from: t.engine, to: b.to })
+      const session = await deps.branch.switchEngine({ projectId: t.projectId, from: t.engine, to: b.to,
+        ...(typeof b.brief === 'string' ? { brief: b.brief.trim() } : {}) })
       return reply.code(201).send(session)
     } catch (err) {
       // O `stop` do destino que falha (sem código) é do servidor, não do pedido.

@@ -61,5 +61,5 @@ export const forkTerminal = (projectId: number, engine: string, name?: string) =
   }))
 
 /** ⇄ Continuar noutro motor: devolve a sessão do destino. */
-export const handoff = (projectId: number, from: string, to: string) =>
-  req<SessionInfo>(`/api/projects/${projectId}/handoff`, post({ from, to }))
+export const handoff = (projectId: number, from: string, to: string, brief?: string) =>
+  req<SessionInfo>(`/api/projects/${projectId}/handoff`, post({ from, to, brief }))

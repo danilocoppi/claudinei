@@ -1,3 +1,6 @@
+import type { ChatItem } from '../types'
+import { isInterruptMarker } from './history'
+
 // O rollout concatena blocos sem separador. Consome só os avisos conhecidos
 // no início, sem procurar tags dentro de exemplos ou instruções.
 const INTERNAL_NOTICE = /^\s*(?:<(command_sessions|current_time_reminder)>[^<>]*<\/\1>|<tools>\s*(?:(?:Added|Removed) deferred tool namespaces:|Deferred tool namespaces:)[\s\S]*?<\/tools>)\s*/
@@ -9,11 +12,18 @@ export function stripEngineNotices(text: string): string {
   return text
 }
 
-export function engineInstruction(text: string) {
+export function engineInstruction(item: ChatItem) {
+  if (item.kind !== 'user_text' || !item.fromEngine || item.compactSummary || item.fromSubagent) return
+  const { text } = item
+  if (isAbortedTurn(text) || isInterruptMarker(text)) return
+  if (/^You are Codex\b/.test(text)) return 'chat.modelInstructions'
+  if (/^This terminal belongs to project\b/.test(text)) return 'chat.projectInstructions'
+  if (/^<(?:developer_instructions|persistent_mode)>/.test(text)) return 'chat.turnInstructions'
   if (/^<model_switch>/.test(text)) return 'chat.modelSwitch'
   if (/^<skills_instructions>/.test(text)) return 'chat.engineSkills'
   if (/^<(?:multi_agent_role|multi_agent_mode|collaboration_mode|collaboration_instructions)>/.test(text)) return 'chat.agentInstructions'
   if (/^<(?:environment_context|environment_instructions|permissions|recommended_plugins|model_instructions|tools)(?:\s|>)/.test(text)) return 'chat.engineContext'
+  if (item.instruction) return 'chat.agentInstructions'
 }
 
 export const isAbortedTurn = (text: string) =>
@@ -21,7 +31,7 @@ export const isAbortedTurn = (text: string) =>
 
 // Só chamado para mensagens cuja autoria já foi identificada pela engine.
 // Não altera o texto guardado no histórico e preserva exemplos dentro de código.
-const ENVELOPES = /<\/?(?:model_switch|model_instructions|tools|skills_instructions|multi_agent_role|multi_agent_mode|recommended_plugins|environment_context|permissions|collaboration_mode|collaboration_instructions|environment_instructions|filesystem|workspace_roots)(?:\s[^>]*)?>/g
+const ENVELOPES = /<\/?(?:developer_instructions|persistent_mode|model_switch|model_instructions|tools|skills_instructions|multi_agent_role|multi_agent_mode|recommended_plugins|environment_context|permissions|collaboration_mode|collaboration_instructions|environment_instructions|filesystem|workspace_roots)(?:\s[^>]*)?>/g
 
 export function formatEngineMessage(text: string): string {
   let fence: { char: string; length: number } | undefined

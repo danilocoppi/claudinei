@@ -1,3 +1,4 @@
+import { TreeDialog } from './Worktree'
 import { RemoteDialog } from './RemoteControl'
 import { useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -52,15 +53,16 @@ const LOCAL_ACTIONS: { id: LocalApp; Icon: typeof FolderIcon; label: string }[] 
  * com páginas visuais carregadas, o menu ganha "Páginas desta conversa (n)".
  * No cartão da lateral não vem: a lista de páginas só existe da conversa aberta.
  */
-export function TerminalMenu({ project, localId, x, y, onDone }: {
+export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
   project: Project
   localId?: string
   x: number
   y: number
   onDone: () => void
+  onDelivery?: () => void
 }) {
   const { t, i18n } = useTranslation()
-  const [phase, setPhase] = useState<'menu' | 'edit' | 'delete' | 'action' | 'pages' | 'plugins' | 'remote'>('menu')
+  const [phase, setPhase] = useState<'menu' | 'edit' | 'delete' | 'action' | 'pages' | 'plugins' | 'remote' | 'tree'>('menu')
   const admin = useStore(s => s.me?.isAdmin)
   // Todas as páginas da conversa, inclusive as que já têm lugar nela.
   const pageCount = usePagesStore((s) => (localId ? s.byLocal[localId]?.length ?? 0 : 0))
@@ -157,6 +159,7 @@ export function TerminalMenu({ project, localId, x, y, onDone }: {
       />
     )
   }
+  if (admin && phase === 'tree') return <TreeDialog project={project} close={onDone} />
   if (admin && phase === 'remote') return <RemoteDialog projectId={project.id} localId={localId} close={onDone} />
   if (phase === 'edit') return <NewProjectModal editProject={project} onClose={onDone} />
   if (phase === 'delete') return <DeleteProjectDialog project={project} onDeleted={onDone} onClose={onDone} />
@@ -169,6 +172,12 @@ export function TerminalMenu({ project, localId, x, y, onDone }: {
         <div className="sess-pop__item" onClick={() => setPhase('edit')}>
           <EditIcon /><span>{t('sidebar.editTerminal')}</span>
         </div>
+        {onDelivery && <div className="sess-pop__item" onClick={fechaEEntao(onDelivery)}>
+          <span aria-hidden="true">✓</span><span>{t('studio.latest')}</span>
+        </div>}
+        {admin && <div className="sess-pop__item" onClick={() => setPhase('tree')}>
+          <span aria-hidden="true">⑂</span><span>Git worktree</span>
+        </div>}
         {admin && <div className="sess-pop__item" onClick={() => setPhase('remote')}>
           <TerminalIcon /><span>{t('remote.title')}</span>
         </div>}

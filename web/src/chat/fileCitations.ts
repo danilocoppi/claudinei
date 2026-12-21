@@ -27,20 +27,48 @@ function localPath(attrs: string): string | undefined {
   return path
 }
 
+type Directive = PathRange & { followup?: { label: string; prompt: string } }
+const followup = /:codex-followup\[((?:[^\]\\\r\n]|\\.)+)\]\{\s*prompt\s*=\s*(?:"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\\\r\n]|\\.)*)')\s*\}/g
+
+// O preview de streaming é texto simples e não monta o Markdown por delta.
+export function followupPreview(text: string) {
+  if (!text.includes(':codex-followup')) return text
+  const cleaned = text.replace(followup, (_, label: string) => label)
+  const partial = cleaned.lastIndexOf(':codex-followup[')
+  if (partial === -1 || cleaned.indexOf('\n', partial) !== -1) return cleaned
+  const tail = cleaned.slice(partial)
+  if (tail.endsWith('}')) return cleaned
+  return cleaned.slice(0, partial) + tail.slice(16).split(']')[0] + '…'
+}
+
 export function fileCitations(text: string) {
-  const ranges = new Map<number, PathRange>()
-  const plain = text.replace(directive, (raw, attrs: string, start: number) => {
+  const ranges = new Map<number, Directive>()
+  const spans: Directive[] = []
+  for (const match of text.matchAll(followup)) {
+    const start = match.index!
+    const label = match[1].replace(/\\([\]\\])/g, '$1').trim()
+    const prompt = (match[2] ?? match[3]).replace(/\\(["'\\])/g, '$1').trim()
+    if (label && prompt && prompt.length <= 12000) spans.push({ start, end: start + match[0].length, path: '', followup: { label, prompt } })
+  }
+  text.replace(directive, (raw, attrs: string, start: number) => {
     const path = localPath(attrs.trim())
     if (!path) return raw
-    ranges.set(start, { start, end: start + raw.length, path })
-    return ' '
+    spans.push({ start, end: start + raw.length, path })
+    return raw
   })
-  return { ranges, plain }
+  let plain = '', offset = 0
+  for (const span of spans.sort((a, b) => a.start - b.start)) {
+    if (span.start < offset) continue
+    ranges.set(span.start, span)
+    plain += text.slice(offset, span.start) + ' '
+    offset = span.end
+  }
+  return { ranges, plain: plain + text.slice(offset) }
 }
 
 // Consome a citação como uma unidade antes de o Markdown interpretar o nome
 // do arquivo. O próprio parser exclui exemplos em código e destinos de links.
-export const remarkFileCitations: Plugin<[Map<number, PathRange>]> = function (ranges) {
+export const remarkFileCitations: Plugin<[Map<number, Directive>]> = function (ranges) {
   const data = this.data()
   const syntax = data.micromarkExtensions ??= []
   const handlers = data.fromMarkdownExtensions ??= []
@@ -70,14 +98,14 @@ export const remarkFileCitations: Plugin<[Map<number, PathRange>]> = function (r
   handlers.push({
     enter: {
       codexFileCitation(token) {
-        const { path } = ranges.get(token.start.offset)!
-        const label = path.split('/').pop() || path
+        const { path, followup } = ranges.get(token.start.offset)!
+        const label = followup?.label ?? (path.split('/').pop() || path)
         if (this.stack.some(node => node.type === 'link' || node.type === 'linkReference')) {
           this.enter({ type: 'text', value: label }, token)
         } else {
           this.enter({
-            type: 'link', url: '#', title: path, children: [{ type: 'text', value: label }],
-            data: { hProperties: { 'data-file': path } },
+            type: 'link', url: '#', title: followup ? null : path, children: [{ type: 'text', value: label }],
+            data: { hProperties: followup ? { 'data-followup': String(token.start.offset) } : { 'data-file': path } },
           }, token)
         }
       },

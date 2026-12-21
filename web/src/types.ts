@@ -28,6 +28,8 @@ export interface PluginAnalysis {
 }
 
 export interface Project {
+  worktreeBase?: string
+  worktreeTarget?: string
   id: number; name: string; path: string; color: string; icon: string; favorite?: boolean; headsUp?: boolean; groupId?: number | null; sectorId?: number | null; sortOrder?: number
   /** Motores do terminal (ids, em ordem canônica); só eles ganham aba. Ver terminalEngines.ts. */
   engines?: string[]
@@ -201,7 +203,7 @@ type ChatItemBody =
   // uma linha recolhida (como o grupo de ações), não uma bolha.
   // preTokens: tamanho do contexto ANTES da compactação, herdado da fronteira
   // (compact_boundary) que antecede o resumo — só o de antes é honesto de mostrar.
-  | { kind: 'user_text'; text: string; fromSubagent?: boolean; parentId?: string; fromEngine?: boolean; compactSummary?: boolean; preTokens?: number }
+  | { kind: 'user_text'; text: string; fromSubagent?: boolean; parentId?: string; fromEngine?: boolean; instruction?: boolean; compactSummary?: boolean; preTokens?: number }
   /**
    * Fronteira de compactação (system/compact_boundary), provisória: nasce com o
    * tamanho anterior do contexto e é absorvida pelo resumo que vem logo depois.

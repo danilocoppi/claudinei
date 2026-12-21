@@ -47,12 +47,15 @@ function useProgressSync(projectId: number, engine: string): string {
   useEffect(() => {
     let alive = true
     setPath('')
+    const key = progressKey(projectId, engine)
+    const before = useStore.getState().progress[key]
     fetchProgress(projectId, engine)
       .then((r) => {
         if (!alive) return
-        const atual = useStore.getState().progress[progressKey(projectId, engine)]
+        const atual = useStore.getState().progress[key]
+        // Uma limpeza (null) também é uma atualização, mas não tem updatedAt.
         const maisNovo = atual && r.progress && atual.updatedAt > r.progress.updatedAt
-        if (!maisNovo) useStore.getState().setProgress(projectId, engine, r.progress)
+        if (atual === before && !maisNovo) useStore.getState().setProgress(projectId, engine, r.progress)
         setPath(r.path)
       })
       .catch(() => { /* sem acompanhamento legível: fica o que já havia (ou o vazio) */ })

@@ -242,6 +242,18 @@ Verificação: `web/src/test/delegate-cards.test.tsx` (cartões e aviso de resul
 
 ## Conversa e busca
 
+### Leitura e decisões
+
+- Links de documentos do Codex com `sandbox:/caminho` abrem o menu do arquivo na conversa. **Baixar** entrega o arquivo pelo servidor com as permissões do projeto e preserva o nome. **Abrir na pasta** só aparece em acesso local. Links com destino vazio ou protocolo bloqueado ficam como texto.
+- Instruções internas consecutivas do motor ficam em uma linha expansível com contagem. A conversa mantém os textos e a busca pode abrir a dobra. Uma mensagem escrita pelo operador continua visível mesmo quando contém exemplos desses textos.
+- Ações rotineiras e raciocínio ocupam linhas expansíveis. Três ou mais ações seguidas formam um grupo. Durante a execução, a última ação fica de fora. Falhas, perguntas e páginas visuais ficam à vista. Encaminhar é um botão com ícone e nome acessível.
+- **Precisa de mim** aparece no painel quando há permissões, perguntas ou pendências do agente em **Esperando você**. A lateral indica a quantidade e abre o painel. Permissões com vencimento próximo vêm primeiro. Uma resposta concluída, sozinha, não gera uma decisão.
+- Cada linha abre a conversa ou o acompanhamento do terminal correspondente. Abrir nunca envia uma resposta nem concede permissão. A lista respeita o acesso aos projetos, ignora terminais encerrados ou em modo interativo e omite pendências concluídas. Ao reconectar, a lista é refeita.
+
+Os testes estão em `web/src/test/{codex-skill-message,decisions,progress-column,toolcall}.test.tsx`, `web/src/test/grouping.test.ts` e `server/test/auth-ws.test.ts`.
+
+### Navegação e histórico
+
 Pedido do operador em 2026-11-20 (spec `docs/superpowers/specs/2026-11-20-conversa-e-busca-design.md`): a conversa vira uma lista virtual, e o Ctrl+F do navegador deixa de alcançar o que está fora da tela. A busca do Claudinei nasce junto e procura na conversa inteira do terminal, no servidor.
 
 - **Lista e páginas**: só as mensagens perto da tela ficam na página. Subir até o topo carrega as anteriores (200 por vez) sem tirar a leitura do lugar; no começo aparece "início da conversa", e com uma página a caminho, "carregando mensagens anteriores…". Grupos de ações, cartões de ferramenta, "mostrar tudo", raciocínio e resumo da compactação continuam abertos ao sair e voltar à tela.
@@ -254,3 +266,26 @@ Pedido do operador em 2026-11-20 (spec `docs/superpowers/specs/2026-11-20-conver
 - A barra, o contorno e o destaque são estáticos, sem animação e sem filtro de fundo: a interface precisa andar sem GPU.
 
 Verificação: `web/src/test/chat-find.test.tsx` (fatias até o começo, teto de 500, rodada de 64 MB e "buscar mais para trás", cancelamento por Esc, por nova busca e pela troca de terminal, consulta codificada, ida a ocorrência antiga com páginas, grupo e raciocínio, saída de ferramenta, evento novo durante a busca, "grudado no fim", e a parte pura em `chat/find.ts`), `web/src/test/keyboard.test.ts` (onde o Ctrl+F é do Claudinei e onde é do navegador), `web/src/test/chat-virtual.test.tsx` e, no servidor, `server/test/history-search.test.ts`.
+
+## Revisão e operação de vários terminais
+
+### Entregas e sugestões
+
+- A opção **Revisar última entrega** fica no menu do título do chat e usa o turno encerrado mais recente identificado na conversa carregada. **Ver mudanças** abre o turno escolhido. A aba de revisão reúne pedido, resposta, imagens locais citadas na resposta (até quatro), duração, consumo quando medido e comandos de teste reconhecidos. Em pastas sem Git o histórico de mudanças é limitado ao que o agente declarou.
+- Uma saída registrada representa a saída de um comando. A revisão sinaliza falhas, mostra o fim do log e pede revalidação se houve outra escrita ou comando posterior. Ao abrir a entrega, voltar à janela ou clicar em **Verificar arquivos**, a prévia de restauração compara os arquivos do turno com o estado atual. Ela não altera arquivos nem executa testes.
+- Os números do diff permitem comentar linhas. **Inserir no rascunho** inclui o turno, caminho, linha, trecho e comentário na conversa de origem. A linha removida usa a numeração antiga.
+- Sugestões de continuação do Codex aparecem como botões. O clique acrescenta o prompt ao rascunho. O operador revisa e envia. Exemplos em código preservam a sintaxe na resposta final.
+- Durante a execução, o texto comum oferece **Adicionar à fila**, **Orientar agora** quando o motor aceita e **Interromper e enviar** com confirmação. Este último reserva a próxima mensagem na fila antes da interrupção. Se o motor não interromper, ela aguarda a vez.
+
+### Custo, modelos e contexto
+
+- Em **Tarefas**, abra **Consumo da cadeia**. A soma considera delegações visíveis com medição, incluindo tentativas que informaram consumo. O turno de origem aparece separado quando identificado. Ele pode dar origem a mais de uma cadeia. Não some o mesmo turno duas vezes. A entrada inclui gravações de cache e exclui leituras. O custo de API só aparece quando informado pelo motor. A cota de 5 horas e a semanal continuam em Uso.
+- O administrador pode limitar novas delegações em uma cadeia. O painel indica 70%, 90% e esgotamento. O limite se aplica ao consumo registrado das delegações, sem interromper trabalho já aceito. Zero restaura o teto do servidor, configurável em CLAUDINEI_CHAIN_TOKEN_BUDGET. Após elevar o limite, solicite novamente uma delegação recusada. Dados antigos sem medição não são estimados.
+- Em **Continuar noutro motor**, é possível revisar um resumo de até 12 mil caracteres antes de escolher o destino. O preenchimento aproveita a conversa carregada e o acompanhamento. O envio curto inclui uma referência à conversa. Sem selecionar o resumo, mantém-se a transferência usual.
+- **Diagnóstico dos motores** fica no painel de projetos para administradores. Consulta versões sob demanda e mostra o catálogo, recursos anunciados e opções configuradas. A identificação da conta do Codex depende dos metadados da CLI. O contador de itens sem interpretação do Codex guarda apenas a quantidade desde a inicialização.
+- Em **⚙ → Perfis de execução**, salvar guarda modelo e esforço no navegador por usuário e motor. Aplicar usa as opções da sessão ociosa. Os nomes dos perfis não concedem permissões nem iniciam tarefas. Escolher outro perfil faz a troca manual de etapa.
+
+### Retorno e isolamento
+
+- Ao voltar a uma aba que ficou oculta por 30 segundos ou recebeu um resultado durante a ausência, **Enquanto você esteve fora** agrupa terminais por falha, decisão, encerramento e execução. O resumo usa o último resultado recebido por sessão e o horário de encerramento do servidor. Após recarregar a página, só o horário de saída sobrevive na aba. **Marcar como visto** limpa o resumo.
+- **Git worktree** no painel ou no menu do terminal permite ao administrador criar um projeto irmão a partir do HEAD confirmado na raiz de um repositório. O nome curto recebe o prefixo de branch `claudinei/`. Alterações locais ficam na origem. Configuração de dependências, portas e bancos é independente. A comparação mostra mudanças locais, até 50 commits exclusivos e estatísticas em relação à branch de origem ou, se ausente, ao commit inicial. Excluir o terminal preserva o checkout e a branch. A integração continua manual.

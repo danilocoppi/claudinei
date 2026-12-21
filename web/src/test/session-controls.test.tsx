@@ -37,6 +37,21 @@ const renderWithWs = (session: SessionInfo, send = vi.fn()) => {
 }
 
 describe('SessionControls', () => {
+  it('salva o perfil do motor no navegador e aplica modelo e esforço juntos', async () => {
+    localStorage.clear()
+    const send = renderWithWs(sess({engine:'codex', model:'gpt-5.6-sol'}))
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    fireEvent.click(screen.getByText('Perfis de execução'))
+    const mode = await screen.findByRole('combobox', { name:'Perfis de execução' })
+    fireEvent.change(mode, { target:{ value:'quick' } })
+    const panel = mode.closest('details')!
+    fireEvent.click(panel.querySelector('button')!)
+    expect(panel.textContent).toContain('Rápido ✓')
+    fireEvent.click(screen.getByText('Aplicar perfil'))
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith('/api/sessions/s1/options',
+      expect.objectContaining({body: JSON.stringify({model:'gpt-5.6-sol', effort:'low'})})))
+    expect(send).not.toHaveBeenCalled()
+  })
   describe('catálogo atual do Codex', () => {
     beforeEach(() => useStore.setState({ engines: [{ ...CODEX, ...CODEX_FALLBACK_CATALOG }], sessionEffort: {} }))
     it('Astra oferece max/ultra e envia ultra pelo PATCH, sem mensagem ao agente', async () => {

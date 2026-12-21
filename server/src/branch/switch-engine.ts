@@ -6,7 +6,7 @@ import { createProjectsService } from '../projects.js'
 import { getEngine, hasEngine } from '../engine/index.js'
 import { binAvailableCached } from '../engine/available.js'
 import { UserError } from '../user-error.js'
-import { collectHandoff, type Handoff } from './handoff.js'
+import { buildHandoff, collectHandoff, type Handoff } from './handoff.js'
 import type { PermissionMode } from '../claude/session.js'
 import { originOf, SAFE_ID } from './fork.js'
 import type { BranchDelivery } from './deliver.js'
@@ -92,7 +92,7 @@ function checkTarget(deps: SwitchDeps, projectId: number, to: string): SessionIn
  *    soltura e sai antes da fila; se o envio falha, a sessão nova já existe,
  *    a troca responde com ela e o pacote vai ao chat dela, para o operador.
  */
-export async function switchEngine(deps: SwitchDeps, req: { projectId: number; from: string; to: string }): Promise<SessionInfo> {
+export async function switchEngine(deps: SwitchDeps, req: { projectId: number; from: string; to: string; brief?: string }): Promise<SessionInfo> {
   const { projectId, from, to } = req
   if (from === to) throw new UserError('handoff_same_engine', 'O destino é o mesmo motor da conversa')
   const project = createProjectsService(deps.db).get(projectId)
@@ -110,7 +110,13 @@ export async function switchEngine(deps: SwitchDeps, req: { projectId: number; f
   const collect = deps.collect ?? collectHandoff
   let pack: Handoff | null
   try {
-    pack = await collect(getEngine(from), project.path, origin.sourceId, { working: origin.working })
+    const engine = getEngine(from)
+    pack = req.brief
+      ? buildHandoff([{ role: 'summary', text: req.brief }], {
+          label: engine.capabilities().label,
+          ref: engine.transcriptRef?.(project.path, origin.sourceId) ?? `${from} conversation ${origin.sourceId}`,
+        })
+      : await collect(engine, project.path, origin.sourceId, { working: origin.working })
   } catch (err) {
     console.error('[troca de motor] pacote falhou', err)
     pack = null

@@ -2,7 +2,7 @@ import type { ChatItem, SearchField, SearchHit } from '../types'
 import type { ChatNode } from './grouping'
 import { COLLAPSE_LINES, foldId } from './folds'
 import { keyPos } from './reconcile'
-import { formatEngineMessage } from './engineMessage'
+import { engineInstruction, formatEngineMessage } from './engineMessage'
 
 /**
  * Busca na conversa (Ctrl+F), a parte pura: achar o item de uma ocorrência que
@@ -108,6 +108,7 @@ export function foldsToOpen(nodes: ChatNode[], items: ChatItem[], itemKey: strin
     // O resumo da compactação e o cartão do pacote da troca de motor nascem dobrados.
     out.push(foldId(itemKey, 'summary'))
   } else {
+    if (engineInstruction(item)) out.push(foldId(itemKey, 'summary'))
     const text = collapsibleText(item)
     if (text !== null && text.split('\n').length > COLLAPSE_LINES) out.push(foldId(itemKey, 'more'))
   }

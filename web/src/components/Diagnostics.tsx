@@ -1,0 +1,60 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { fetchEngines, req } from '../api'
+import { useStore, isAdminMe } from '../store'
+import { effortsForModel } from '../../../shared/engine-options'
+import '../studio.css'
+
+type Info = { id: string; version: string | null; account?: boolean; liveCatalog?: boolean; unknown?: number; checked?: number }
+export function Diagnostics() {
+  const { t } = useTranslation()
+  const engines = useStore(s => s.engines)
+  const admin = useStore(s => isAdminMe(s.me))
+  const sessions = useStore(s => s.sessions)
+  const [rows, update] = useState<Info[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, fail] = useState('')
+  async function check() {
+    setBusy(true); fail('')
+    const me = useStore.getState().me
+    try {
+      const catalog = await fetchEngines()
+      const result = await req<Info[]>('/api/engine-diagnostics')
+      if (me !== useStore.getState().me) return
+      useStore.getState().setEngines(catalog)
+      update(result)
+    } catch (e) { fail((e as Error).message) } finally { setBusy(false) }
+  }
+  if (!admin) return null
+  return <details className="studio studio-box" style={{marginTop:20}} onToggle={event => {
+    if (event.currentTarget.open && !rows.length && !busy) void check()
+  }}>
+    <summary>{t('studio.diagnostics')}</summary>
+    <div className="studio">
+      <div className="studio-row"><button className="ghost" disabled={busy} onClick={check}>{busy ? '…' : t('studio.refresh')}</button>
+        <small>{t('studio.diagHelp')}</small></div>
+      {error && <small role="alert">{error}</small>}
+      {engines.map(e => {
+        const d = rows.find(r => r.id === e.id)
+        const live = Object.values(sessions).filter(s => s.engine === e.id && !['dead','stopped'].includes(s.status))
+        return <section key={e.id} className="studio studio-box">
+          <b>{e.label} · {e.available === false ? t('studio.missing') : d?.version ?? t('studio.unknown')}</b>
+          {e.id === 'codex' && d && <>
+            <div>{t(d.liveCatalog ? 'studio.liveCatalog' : 'studio.backupCatalog')} · {t(d.account ? 'studio.account' : 'studio.noAccount')}</div>
+            <small>{t('studio.unmapped')} · {d.unknown} {d.checked ? ' · ' + new Date(d.checked).toLocaleString() : ''}</small>
+          </>}
+          <div>{[e.midTurnInput && t('studio.steer'),e.contextManagement && t('studio.context'), ...e.permissions].filter(Boolean).join(' · ')}</div>
+          {live.map(s => <small key={s.localId}>
+            #{s.projectId} · {s.model || e.defaultModel || t('studio.default')} · {s.effort || 'auto'}
+            {s.contextTokens != null && ' · ' + s.contextTokens.toLocaleString() + ' tokens'}
+            {(s.authExpired || (s.model && !e.models.includes(s.model)) || (s.effort && s.effort !== 'auto' && !effortsForModel(e,s.model).includes(s.effort))) &&
+              <strong style={{color:'var(--warn)'}}> · {t(s.authExpired ? 'studio.login' : 'studio.mismatch')}</strong>}
+          </small>)}
+          <details><summary>{t('controls.model')} · {e.models.filter(Boolean).length}</summary>
+            {e.models.filter(Boolean).map(m => <p key={m}>{m} <small>{effortsForModel(e,m).join(' · ')}</small></p>)}
+          </details>
+        </section>
+      })}
+    </div>
+  </details>
+}

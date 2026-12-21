@@ -37,7 +37,7 @@ export interface BranchService {
   /** `/fork`: o terminal irmão com a cópia da conversa (ver fork.ts). */
   fork(req: { projectId: number; engine: string; name?: string; user?: AuthUser }): Promise<{ project: Project; session: SessionInfo }>
   /** ⇄: abre uma conversa nova em `to` com o pacote da conversa de `from` (ver switch-engine.ts). */
-  switchEngine(req: { projectId: number; from: string; to: string }): Promise<SessionInfo>
+  switchEngine(req: { projectId: number; from: string; to: string; brief?: string }): Promise<SessionInfo>
   /** Mensagem do operador aceita pela sessão: a do ramo ainda sem cópia fica guardada até o fim do turno. */
   onOperatorMessage(projectId: number, engine: string, info: { localId?: string; text?: string }): void
   onTurnResult(projectId: number, engine: string): void

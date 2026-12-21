@@ -9,6 +9,8 @@ import { createWsHub } from '../src/routes/ws.js'
 import { createAuthService, type AuthService } from '../src/auth/index.js'
 import { COOKIE_NAME } from '../src/auth/plugin.js'
 import { createProjectsService } from '../src/projects.js'
+import { createProgressStore, type ProgressStore } from '../src/progress.js'
+import { createMarksService } from '../src/operator-marks.js'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { mkdtempSync } from 'node:fs'
@@ -24,6 +26,7 @@ let db: Db
 let auth: AuthService
 let hub: ReturnType<typeof createWsHub>
 let baseUrl: string
+let progress: ProgressStore
 let p1: { id: number }, p2: { id: number }
 
 const loginCookie = async (username: string) => {
@@ -82,8 +85,10 @@ beforeEach(async () => {
   auth = createAuthService({ db })
   hub = createWsHub()
   const manager = createSessionManager({ db, broadcast: (m) => hub.broadcast(m), sessionFactory: fakeFactory })
+  const dir = mkdtempSync(join(tmpdir(), 'ws-progress-'))
+  progress = createProgressStore({ dir })
   app = await buildApp({
-    config: loadConfig({}), db, manager, auth, wsHub: hub,
+    config: loadConfig({ CLAUDINEI_PROGRESS: dir }), db, manager, auth, wsHub: hub,
     onRevokeAll: () => hub.closeAll(), onUserInvalidated: (id) => hub.closeUser(id),
   })
   await app.listen({ port: 0, host: '127.0.0.1' })
@@ -99,6 +104,24 @@ beforeEach(async () => {
 afterEach(async () => { await app.close() })
 
 describe('handshake', () => {
+  it('inclui apenas pendências de sessões vivas autorizadas, sem o histórico de tarefas', async () => {
+    const insert = db.prepare('INSERT INTO sessions (local_id, project_id, engine, status) VALUES (?, ?, ?, ?)')
+    for (const [id, engine, status] of [[p1.id, 'codex', 'idle'], [p1.id, 'claude', 'stopped'], [p2.id, 'codex', 'working']] as const) {
+      insert.run(id + engine, id, engine, status)
+      progress.set(id, engine, { title: 'Interno', now: { title: 'Agora' }, tasks: [], waiting: ['Confirmar', 'Revisar'] })
+    }
+    for (const quote of ['Confirmar', 'Pedido anterior']) {
+      createMarksService(db).create({ projectId: p1.id, engine: 'codex', engineSessionId: null,
+        pos: null, prefix: '', suffix: '', quote, origin: 'agent_waiting', state: 'done' })
+    }
+    const ws = openWs(await loginCookie('ana'))
+    try {
+      await opened(ws)
+      const snap = await nextMsg(ws)
+      expect(snap.decisions).toEqual([{ projectId: p1.id, engine: 'codex', waiting: ['Confirmar', 'Revisar'], done: ['Confirmar'] }])
+    } finally { ws.close() }
+  })
+
   it('sem cookie → conexão rejeitada (401 no upgrade)', async () => {
     const ws = openWs()
     await expect(opened(ws)).rejects.toThrow()

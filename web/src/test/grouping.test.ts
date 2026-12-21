@@ -8,6 +8,13 @@ const user = (): ChatItem => ({ kind: 'user_text', text: 'oi' })
 const assistant = (): ChatItem => ({ kind: 'assistant_text', text: 'pronto' })
 
 describe('groupActions', () => {
+  it('deixa falhas e perguntas fora do grupo, mesmo com ações dos dois lados', () => {
+    const failed: ChatItem = { kind: 'tool_call', id: 'x', input: {}, name: 'shell', result: 'erro', isError: true }
+    const items = [tool(), tool(), tool(), failed, tool('AskUserQuestion'), tool(), tool(), tool()]
+    expect(groupActions(items, false)).toMatchObject([
+      { kind: 'group' }, { kind: 'item', index: 3 }, { kind: 'item', index: 4 }, { kind: 'group' },
+    ])
+  })
   it('sequência de 3+ ações seguida de outra coisa vira UM grupo', () => {
     const items = [user(), tool(), tool(), think(), assistant()]
     const nodes = groupActions(items, false)

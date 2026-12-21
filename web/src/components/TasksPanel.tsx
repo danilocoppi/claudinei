@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useStore } from '../store'
 import { fetchTasks } from '../api'
+import { TaskCost } from './TaskCost'
 import { EngineIcon } from './EngineIcon'
 
 function statusLabel(t: TFunction, status: string): string {
@@ -38,6 +39,7 @@ function StatusChip({ status }: { status: string }) {
 export function TasksPanel() {
   const { t } = useTranslation()
   const { tasks, setTasks } = useStore(useShallow((s) => ({ tasks: s.tasks, setTasks: s.setTasks })))
+  const [expanded, expand] = useState<number>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -80,6 +82,12 @@ export function TasksPanel() {
               {task.spentTokens != null && <span>· {task.spentTokens.toLocaleString()} tokens</span>}
             </div>
             <div style={{ color: 'var(--text)' }}>{task.description}</div>
+            {task.rootTaskId != null && <div style={{marginTop:8}}>
+              <button className="ghost" aria-expanded={expanded === task.id} onClick={() => expand(expanded === task.id ? undefined : task.id)}>
+                {t('studio.chain')} #{task.rootTaskId} {expanded === task.id ? '▴' : '▾'}
+              </button>
+              {expanded === task.id && <TaskCost root={task.rootTaskId} />}
+            </div>}
             {task.result && (
               <div
                 style={{

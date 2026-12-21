@@ -192,6 +192,8 @@ const queueUrl = (projectId: number, engine: string) =>
   `/api/projects/${projectId}/terminals/${encodeURIComponent(engine)}/queue`
 export const fetchQueue = (projectId: number, engine: string) => req<OperatorQueue>(queueUrl(projectId, engine))
 /** Acrescenta ao fim. Fila vazia, sem pausa nem aviso e sessão livre: o servidor já manda na hora. */
+export const interruptAndSend = (projectId: number, engine: string, text: string, interrupt: string) =>
+  req<OperatorQueue>(queueUrl(projectId, engine), { method: 'POST', body: JSON.stringify({ text, interrupt }) })
 export const addToQueue = (projectId: number, engine: string, text: string, via: QueueVia) =>
   req<OperatorQueue>(queueUrl(projectId, engine), { method: 'POST', body: JSON.stringify({ text, via }) })
 export const editQueueItem = (projectId: number, engine: string, itemId: number, text: string) =>

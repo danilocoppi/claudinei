@@ -1,8 +1,10 @@
+import { ConfirmDialog } from './ConfirmDialog'
+import { listenReview } from '../reviewDraft'
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WsContext } from '../wsContext'
 import { queueSeqOf, useStore, useEngineFor, useSessionSlashCommands, type FileMenuAction } from '../store'
-import { addToQueue, checkUploads, uploadFile } from '../api'
+import { addToQueue, checkUploads, interruptAndSend, uploadFile } from '../api'
 import type { QueueVia } from '../types'
 import { SessionControls } from './SessionControls'
 import { GOAL_COMMAND, filterCommands, isSlashCommand } from '../slash'
@@ -70,7 +72,7 @@ const APOS_COMPACTAR_MS = 30_000
  * a fila); `now` é a combinação de enviar, no campo ou de qualquer ponto da
  * tela (entra no turno atual); `queue` é a combinação da fila (sempre na fila).
  */
-type Modo = 'enter' | 'now' | 'queue'
+type Modo = 'enter' | 'now' | 'queue' | 'interrupt'
 
 export function ChatInput({
   localId,
@@ -100,6 +102,14 @@ export function ChatInput({
   const micBase = useRef<{ before: string; after: string } | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const areaRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => listenReview(localId, note => {
+    // Não anexar uma sugestão a um comando de shell ou a um comando de barra.
+    setText(old => {
+      const draft = old ? old + '\n\n' + note : note
+      return draft.startsWith('!') || isSlashCommand(draft) ? '> ' + draft : draft
+    })
+    requestAnimationFrame(() => areaRef.current?.focus())
+  }), [localId])
   // token → path; apagar o token do texto simplesmente deixa a entrada sem uso
   const attachments = useRef(new Map<string, string>())
   // índice atual no histórico de mensagens do usuário (↑/↓); null = fora do modo histórico
@@ -215,6 +225,8 @@ export function ChatInput({
    * combinação de enviar vai para a fila (`enterQueues`).
    */
   const termQueue = useStore((s) => (termKey ? s.queues[termKey] : undefined))
+  const [confirmInterrupt, confirm] = useState(false)
+  useEffect(() => { if (session?.status !== 'working' || !text.trim()) confirm(false) }, [session?.status, text])
   const enterQueues = session?.status === 'working' && !engine?.midTurnInput
   const [activeIndex, setActiveIndex] = useState(0)
   /** Aberta pelo `@@`: com quem este terminal vai falar. */
@@ -277,7 +289,7 @@ export function ChatInput({
    * só mostra o motivo. `refs`: as etiquetas que foram no texto (do campo);
    * saem junto com o texto e, na recusa, voltam com ele.
    */
-  const enqueue = (out: string, via: QueueVia, fromField = true, refs: RefChip[] = SEM_ETIQUETAS) => {
+  const enqueue = (out: string, via: QueueVia, fromField = true, refs: RefChip[] = SEM_ETIQUETAS, interrupt = false) => {
     if (!session) return
     const { projectId, engine: motor } = session
     const antes = { text, anexos: [...attachments.current] }
@@ -291,8 +303,8 @@ export function ChatInput({
     }
     // Um `operator_queue` que chegue antes da resposta é mais novo que ela: a resposta fica de fora.
     const seq = queueSeqOf(projectId, motor)
-    addToQueue(projectId, motor, out, via)
-      .then((q) => useStore.getState().applyQueueReply({ ...q, projectId, engine: motor }, seq))
+    const result = interrupt ? interruptAndSend(projectId, motor, out, localId) : addToQueue(projectId, motor, out, via)
+    result.then((q) => useStore.getState().applyQueueReply({ ...q, projectId, engine: motor }, seq))
       .catch((err) => {
         if (!fromField) {
           if (vivo.current) setQueueError((err as Error).message)
@@ -394,6 +406,7 @@ export function ChatInput({
     }
     const refs = fromField && !barra ? refChips : SEM_ETIQUETAS
     const msg = refs.length ? expandRefs(refs, out) : out
+    if (modo === 'interrupt') { enqueue(msg, 'enter-busy', fromField, refs, true); return }
     if (modo === 'queue') { enqueue(msg, 'alt-enter', fromField, refs); return }
     // O Enter com o agente trabalhando vai para a fila, salvo quando o turno
     // espera o operador (pergunta ou licença pendente: a fila só sairia depois
@@ -767,6 +780,18 @@ export function ChatInput({
         />
       )}
       <RefChips localId={localId} />
+      {session?.status === 'working' && !disabled && !!text.trim() && !text.startsWith('!') && !isSlashCommand(text) &&
+        <div className="studio-row send-modes">
+          <button className="ghost" type="button" disabled={!!uploading || micBusy} onClick={() => submit('queue')}>
+            {t('studio.queue')}{(enterQueues || (!session.pendingQuestion && !session.pendingPermissions?.length)) && ' ↵'}
+          </button>
+          {!enterQueues && <button type="button" className="ghost" disabled={!!uploading || micBusy} onClick={() => submit('now')}>
+            {t('studio.steer')}{(session.pendingQuestion || !!session.pendingPermissions?.length) && ' ↵'}
+          </button>}
+          <button className="ghost" type="button" disabled={!!uploading || micBusy} onClick={() => confirm(true)}>{t('studio.interrupt')}…</button>
+          {confirmInterrupt && <ConfirmDialog title={t('studio.interrupt')} message={t('studio.interruptHint')}
+            onClose={() => confirm(false)} onConfirm={() => { confirm(false); submit('interrupt') }} />}
+        </div>}
       {/* Classe, não `style` inline: no celular esta linha precisa QUEBRAR (campo
           em cima, botões embaixo), e regra inline vence media query — com o
           estilo aqui dentro o mobile não tinha como reorganizar nada. */}

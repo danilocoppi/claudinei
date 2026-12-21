@@ -108,7 +108,11 @@ export function createWsHub() {
       }
     },
 
-    register(app: FastifyInstance, deps: { manager: SessionManager; db?: Db }): void {
+    register(app: FastifyInstance, deps: {
+      manager: SessionManager
+      db?: Db
+      decisionState?: (projectId: number, engine: string) => { waiting: string[]; done: string[] } | undefined
+    }): void {
       mgr = deps.manager
       if (deps.db) projectsSvc = createProjectsService(deps.db)
       app.get('/ws', { websocket: true }, (socket, req) => {
@@ -125,7 +129,14 @@ export function createWsHub() {
         clients.add(client)
         const sessions = deps.manager.list().filter((s) =>
           !client.user || client.user.kind !== 'user' || canAccessProject(client.user, s.projectId))
-        access.send(JSON.stringify({ type: 'sessions_snapshot', sessions }))
+        // O mesmo filtro de acesso das sessões vale para as pendências. Carregar
+        // no snapshot evita uma requisição por terminal e corridas com o WS.
+        const decisions = sessions.flatMap(({ projectId, engine, status }) => {
+          if (status === 'dead' || status === 'stopped' || status === 'in_terminal') return []
+          const state = deps.decisionState?.(projectId, engine)
+          return state ? [{ projectId, engine, ...state }] : []
+        })
+        access.send(JSON.stringify({ type: 'sessions_snapshot', sessions, decisions }))
         socket.on('close', () => clients.delete(client))
         socket.on('message', (data) => {
           if (!access.allowed()) return

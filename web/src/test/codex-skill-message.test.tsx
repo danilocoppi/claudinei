@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { applyEvent } from '../chat/applyEvent'
+import { foldsToOpen } from '../chat/find'
+import { groupActions } from '../chat/grouping'
+import { ActionGroup } from '../components/ActionGroup'
 import { isEditableUserText, lastUserTexts } from '../chat/history'
 import { MessageBlock } from '../components/MessageBlock'
 import { useStore } from '../store'
@@ -30,6 +33,53 @@ function show(item: ChatItem) {
 }
 
 describe('instruções de skills do Codex no chat', () => {
+  it('reúne o contexto inicial em uma linha sem montar o Markdown até abrir os detalhes', () => {
+    const base = 'You are Codex, an agent.\n\n# Personality'
+    const project = 'This terminal belongs to project "Demo".\n' + skill + '<persistent_mode>Modo ativo</persistent_mode>'
+    const budget = '<developer_instructions># Instructions\n\nPrazo da tarefa</developer_instructions>\nFim do turno.'
+    const events = [event(base), event(project), event('<multi_agent_role>Agente</multi_agent_role>'),
+      event('<multi_agent_mode>Modo</multi_agent_mode>'), event('<environment_context>Local</environment_context>'),
+      event(budget), event(base, false)].map((e, pos) => ({ ...e, pos }))
+    const live = events.slice(0, -1).reduce<ChatItem[]>((items, e) => applyEvent(items, e), [])
+    expect(groupActions(live, true)).toMatchObject([{ kind: 'group', start: 0 }])
+    useStore.getState().setHistoryTail('codex', { events, before: 0, atStart: true })
+    const items = useStore.getState().chat.codex
+    const nodes = groupActions(items, false)
+    expect(nodes).toMatchObject([{ kind: 'group' }, { kind: 'item', index: 6 }])
+    expect(lastUserTexts(items)).toEqual([base])
+    expect(foldsToOpen(nodes, items, 'p5', 'text')).toEqual(['p0:group', 'p5:summary'])
+    const group = nodes[0]
+    if (group.kind !== 'group') throw new Error('Grupo ausente')
+    const { container } = render(<ActionGroup items={group.items} />)
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    expect(container.querySelector('.markdown')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Instruções internas \(6\)/ }))
+    expect(screen.getByText(/Instruções do modelo/)).toBeTruthy()
+    expect(screen.getByText(/Regras do projeto/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Instruções do turno/ }))
+    expect(container.textContent).toContain('Prazo da tarefa')
+    expect(container.textContent).not.toContain('developer_instructions')
+    expect(container.textContent).not.toContain('Personality')
+    expect(container.textContent).not.toContain('Encaminhar')
+    fireEvent.click(screen.getByRole('button', { name: /Instruções internas/ }))
+    expect(container.querySelector('.markdown')).toBeNull()
+  })
+
+  it('recolhe instruções sem prefixo e preserva interrupções, respostas e mensagens do operador', () => {
+    const text = 'Regras em outro idioma'
+    const system = { ...event(text), message: { role: 'system', content: text } } as ClaudeEvent
+    const events = [system, event(text), event('<turn_aborted>Stopped</turn_aborted>'), event(text, false),
+      event('<developer_instructions>Detalhes</developer_instructions>', false)]
+    const items = events.reduce<ChatItem[]>((list, e) => applyEvent(list, e), [])
+    items.push({ kind: 'assistant_text', text }, { kind: 'user_text', text, fromEngine: true, compactSummary: true })
+    expect(groupActions(items, false).map(n => n.kind)).toEqual(['group', 'item', 'item', 'item', 'item', 'item'])
+    const { container } = render(<MessageBlock item={items[0]} />)
+    expect(container.textContent).not.toContain(text)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(container.textContent).toContain(text)
+    expect(lastUserTexts(items)).toEqual([text, '<developer_instructions>Detalhes</developer_instructions>'])
+  })
+
   it('remove a nota de escala do Claude apenas quando injetada', () => {
     const text = '[Image: original 2400x1620, displayed at 2324x1569. Multiply coordinates by 1.03 to map to original image.]'
     expect(applyEvent([], { ...event(text, false), raw: { isMeta: true } })).toEqual([])

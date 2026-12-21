@@ -313,7 +313,10 @@ export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: On
         if (fromEngine && it.kind === 'user_text') {
           const text = stripEngineNotices(it.text)
           if (!text) return
-          if (text !== it.text) it = { ...it, text }
+          // O Codex também envia instruções em prosa, sem tags ou prefixo fixo.
+          if (evt.message.role === 'developer' || evt.message.role === 'system') {
+            it = { ...it, text, instruction: true }
+          } else if (text !== it.text) it = { ...it, text }
         }
         const stamped = keyed(stamp(it))
         const prev = list[list.length - 1]

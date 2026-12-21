@@ -135,6 +135,18 @@ describe('coluna do acompanhamento', () => {
     await waitFor(() => expect(container.querySelector('.progress-btn__dot')).not.toBeNull())
   })
 
+  it.each([true, false])('uma resposta atrasada preserva a atualização de pendências do WebSocket (limpeza = %s)', async (clear) => {
+    let resolve!: (r: Response) => void
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>((r) => { resolve = r }))
+    render(<ProgressButton projectId={1} engine="claude" sessionStatus="working" />)
+    const next = clear ? null : andamento()
+    act(() => useStore.getState().applyWsMessage({ type: 'progress', projectId: 1, engine: 'claude', progress: next }))
+    await act(async () => resolve(Response.json({ progress: clear ? andamento() : null, path: PATH })))
+    const key = progressKey(1, 'claude')
+    expect(useStore.getState().progress[key]).toEqual(next)
+    expect(useStore.getState().decisions[key].waiting).toEqual(next?.waiting ?? [])
+  })
+
   it('uma leitura que chega atrasada não desfaz um estado mais novo do WebSocket', async () => {
     let solta: (r: Response) => void = () => {}
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>((r) => { solta = r }))

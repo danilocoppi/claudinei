@@ -216,6 +216,35 @@ describe('link local SEMPRE abre o popup (nunca navega)', () => {
     expect(openFile).toHaveBeenCalledWith('/tmp/proj/plano.md', 'markdown', 7)
   })
 
+  it.each(['sandbox:/', 'sandbox:///', 'SANDBOX:/'])('documento Codex %s abre o menu com download no projeto da conversa', async prefix => {
+    sess1()
+    const path = '/home/user/Downloads/outputs/Questionário 1.docx'
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      okJson([{ path, exists: true, inScope: true, kind: 'binary', size: 50 }]),
+    )
+    const text = `[Baixar questionário (.docx)](${prefix}home/user/Downloads/outputs/Question%C3%A1rio%201.docx)`
+    render(<><MessageBlock item={{ kind: 'assistant_text', text }} currentLocalId="s1" /><FileOpenMenu /></>)
+    await waitFor(() => expect(useStore.getState().fileResolved[path]?.exists).toBe(true))
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).paths).toContain(path)
+    const link = screen.getByRole('link', { name: 'Baixar questionário (.docx)' })
+    expect(link.getAttribute('target')).toBeNull()
+    expect(fireEvent.click(link)).toBe(false)
+    expect(useStore.getState().fileMenu).toMatchObject({ path, projectId: 7, localId: 's1', kind: 'binary' })
+    const download = screen.getByRole('menuitem', { name: 'Baixar' })
+    expect(download.getAttribute('download')).toBe('Questionário 1.docx')
+    expect(download.getAttribute('href')).toBe(`/api/files/content?path=${encodeURIComponent(path)}&projectId=7&download=1`)
+    expect(screen.getByText('Abrir na pasta')).toBeTruthy()
+    expect(screen.getByText('Abrir em popup')).toBeTruthy()
+  })
+
+  it('links vazios, protocolos bloqueados e sandbox com host não reabrem a aplicação', () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(okJson([]))
+    const text = '[vazio]() [inválido](javascript:foo) [remoto](sandbox://host/arquivo.docx)'
+    render(<MessageBlock item={{ kind: 'assistant_text', text }} />)
+    expect(screen.getByText(/inválido/)).toBeTruthy()
+    expect(document.querySelector('a')).toBeNull()
+  })
+
   it('href file:// abre o modal (não navega)', async () => {
     sess1()
     const openFile = vi.fn()

@@ -3,7 +3,7 @@ import type { Db } from '../db.js'
 import type { SessionManager } from '../claude/manager.js'
 import { createProjectsService } from '../projects.js'
 import { createTasksService, type Task } from '../tasks.js'
-import { canAccessProject, requireProjectAccess } from '../auth/guards.js'
+import { requireAdmin, canAccessProject, requireProjectAccess } from '../auth/guards.js'
 import { hasEngine } from '../engine/index.js'
 import { RESTART_FAIL_TEXT } from '../restart/terminal-state.js'
 import { ancestorWalkStart, decideDispatch, type ChainFrom } from '../delegate/chain.js'
@@ -39,6 +39,7 @@ export function registerOrchestratorRoutes(
      * aviso aberto esperando o operador: a tarefa espera, como a fila do
      * operador. Ausente = todos podem.
      */
+    originTurn?: (projectId: number, engine: string) => number | undefined
     canTake?: (projectId: number, engine: string) => boolean
     /**
      * A tarefa terminou (concluída ou falha) e o resultado já está gravado: o
@@ -57,6 +58,36 @@ export function registerOrchestratorRoutes(
   const tasks = createTasksService(deps.db)
   const budget = Number(process.env.CLAUDINEI_CHAIN_TOKEN_BUDGET ?? 0)
   if (!Number.isSafeInteger(budget) || budget < 0) throw new Error('CLAUDINEI_CHAIN_TOKEN_BUDGET inválido')
+
+  const chainLimit = (id: number) => {
+    const value = (deps.db.prepare('SELECT budget FROM tasks WHERE id=?').get(id) as {budget?:number} | undefined)?.budget
+    return { ceiling: budget, limit: value && value > 0 ? (budget ? Math.min(budget, value) : value) : budget }
+  }
+  app.get('/api/task-cost/:root', async (req, reply) => {
+    const id = Number((req.params as {root:string}).root)
+    if (!Number.isSafeInteger(id) || id <= 0) return reply.code(400).send({ error: 'invalid_root' })
+    const chain = deps.db.prepare(`SELECT id, to_project_id AS project, to_engine AS engine, status, spent_tokens AS tokens,
+      usage_json AS usage, started_at AS started, updated_at AS ended FROM tasks WHERE root_task_id=? OR id=? ORDER BY id`)
+      .all(id,id) as Array<{id:number;project:number;usage:string|null}>
+    if (!chain.some(r => r.id === id && canAccessProject(req.authUser, r.project))) return reply.code(404).send({ error: 'not_found' })
+    const rows = chain.filter(r => canAccessProject(req.authUser, r.project)).map(r => ({ ...r, usage: r.usage ? JSON.parse(r.usage) : null }))
+    const parent = deps.db.prepare(`SELECT u.id, u.project_id AS project, u.usage_json AS usage
+      FROM tasks t JOIN undo_turns u ON u.id=t.origin_turn AND u.project_id=t.from_project_id AND u.engine=t.from_engine
+      WHERE t.id=?`).get(id) as { id:number; project:number; usage:string|null } | undefined
+    const origin = parent && canAccessProject(req.authUser, parent.project)
+      ? { id:parent.id, usage:parent.usage ? JSON.parse(parent.usage) : null } : undefined
+    return { rows, origin, ...chainLimit(id) }
+  })
+  app.put('/api/task-cost/:root', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
+    const id = Number((req.params as {root:string}).root)
+    const n = (req.body as {limit?:number})?.limit
+    if (!Number.isSafeInteger(id) || typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0 || (budget && n > budget))
+      return reply.code(400).send({ error: 'invalid_budget' })
+    const result = deps.db.prepare('UPDATE tasks SET budget=? WHERE id=? AND root_task_id=id').run(n || null, id)
+    if (!result.changes) return reply.code(404).send({ error: 'not_found' })
+    return chainLimit(id)
+  })
 
   const broadcastTask = (id: number): void => {
     const task = tasks.get(id)
@@ -200,11 +231,16 @@ export function registerOrchestratorRoutes(
         .get(fromProjectId, fromEngine, target.id, body.description, root, root) as { id: number } | undefined
       if (active) return { refused: true, reason: 'duplicate', message: `Identical task #${active.id} is already pending. Do not dispatch it again.` }
     }
-    if (budget && root != null && tasks.spentInRoot(root) >= budget) {
+    const limit = root == null ? 0 : chainLimit(root).limit
+    if (limit && root != null && tasks.spentInRoot(root) >= limit) {
       return { refused: true, reason: 'budget', message: 'Chain token budget reached. Report the work completed so far.' }
     }
 
     const { id } = tasks.create(fromProjectId, target.id, body.description, 'queued', fromEngine, decision.chain)
+    if (from.kind === 'root' && fromProjectId && fromEngine) {
+      const origin = deps.originTurn?.(fromProjectId, fromEngine)
+      if (origin) deps.db.prepare('UPDATE tasks SET origin_turn=? WHERE id=?').run(origin,id)
+    }
     broadcastTask(id)
     drain(target.id)
 

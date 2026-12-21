@@ -39,6 +39,7 @@ export interface MarkRow {
 export const SIDE_ACTIVE = -1
 
 export interface TurnRow {
+  usage?: import('../../../shared/turn-usage.js').TurnUsage
   id: number
   localId: string
   projectId: number
@@ -112,6 +113,7 @@ interface TurnDb {
   conversation_id: string | null; origin: string; text_key: string | null; mid_turn: number; anchor: string | null
   repo_key: string | null; repo_top: string | null; start_mark: number | null; end_mark: number | null
   end_kind: string | null; snapshot: string; snapshot_error: string | null; limited: number; declared: string
+  usage_json?: string | null
   summary: string | null; rewound_at: string | null; started_at: string; ended_at: string | null
 }
 
@@ -137,6 +139,7 @@ function toTurn(r: TurnDb): TurnRow {
     anchor: r.anchor, repoKey: r.repo_key, repoTop: r.repo_top, startMark: r.start_mark, endMark: r.end_mark,
     endKind: r.end_kind as EndKind | null, snapshot: r.snapshot as SnapshotState, snapshotError: r.snapshot_error,
     limited: r.limited === 1, declared: JSON.parse(r.declared) as string[],
+    ...(r.usage_json ? { usage: JSON.parse(r.usage_json) } : {}),
     summary: r.summary === null ? null : JSON.parse(r.summary) as TurnSummary,
     rewoundAt: r.rewound_at, startedAt: r.started_at, endedAt: r.ended_at,
   }
@@ -289,6 +292,18 @@ export function createUndoStore(db: Db) {
     },
     setEndMark(id: number, markId: number): void { q.setEndMark.run(markId, id) },
     markLate(id: number): void { q.markLate.run(id) },
+    recordUsage(id: number, usage: NonNullable<TurnRow['usage']>): void {
+      const row = db.prepare(`SELECT u.origin, u.engine, u.project_id, s.model, s.effort FROM undo_turns u
+        LEFT JOIN sessions s ON s.local_id=u.local_id WHERE u.id=?`).get(id) as
+        { origin: string; engine: string; project_id: number; model: string | null; effort: string | null } | undefined
+      if (!row) return
+      const json = JSON.stringify({ ...usage, model: row.model ?? undefined, effort: row.effort ?? undefined })
+      const saved = db.prepare('UPDATE undo_turns SET usage_json=? WHERE id=? AND usage_json IS NULL').run(json, id)
+      if (saved.changes && row.origin === 'task') {
+        db.prepare(`UPDATE tasks SET usage_json=? WHERE id=(SELECT id FROM tasks WHERE to_project_id=?
+          AND to_engine=? AND status='in_progress' ORDER BY id DESC LIMIT 1) AND usage_json IS NULL`).run(json, row.project_id, row.engine)
+      }
+    },
     setAnchor(id: number, anchor: string): void { q.setAnchor.run(anchor, id) },
     addDeclared(id: number, paths: string[]): void { addDeclared(id, paths) },
     setSummary(id: number, s: TurnSummary): void { q.setSummary.run(JSON.stringify(s), id) },

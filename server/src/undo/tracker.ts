@@ -1,3 +1,4 @@
+import { measuredUsage } from '../delegate/usage.js'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { takeSnapshot, type SNAPSHOT_LIMITS } from '../checkpoint/snapshot.js'
@@ -428,7 +429,11 @@ export function createTurnTracker(deps: {
           const kind = resultKind(event.subtype)
           // O result que chega logo depois do status vale para o trecho que fechou.
           const target = closing.get(ctx.localId) ?? open.get(ctx.localId)
-          if (target) target.result = kind
+          if (target) {
+            target.result = kind
+            const usage = measuredUsage(event)
+            if (usage) store.recordUsage(target.turnId, usage)
+          }
           return
         }
         const seg = open.get(ctx.localId)

@@ -67,6 +67,7 @@ export function createCodexMetadataService(opts: {
   const read = opts.read ?? readCodexMetadata
   const now = opts.now ?? Date.now
   let catalog = CODEX_FALLBACK_CATALOG
+  let account = false, liveCatalog = false
   let limits: UsageLimit[] = []
   let credits: CodexCredits | undefined
   let history: ReturnType<typeof createCreditHistory> | undefined
@@ -77,14 +78,17 @@ export function createCodexMetadataService(opts: {
     if (now() - refreshedAt < (opts.cacheMs ?? 60_000)) return Promise.resolve()
     const started = now()
     pending = Promise.resolve().then(() => read()).then((snapshot) => {
-      if (snapshot.models) catalog = codexCatalog(snapshot.models, snapshot.configuredModel) ?? catalog
+      const next = snapshot.models && codexCatalog(snapshot.models, snapshot.configuredModel)
+      liveCatalog = !!next
+      account = !!snapshot.accountHash
+      if (next) catalog = next
       limits = codexLimits(snapshot.rateLimits)
       credits = readCredits(snapshot.rateLimits)
       if (history && snapshot.accountHash && credits && credits.balance !== null) {
         try { credits.history = history(snapshot.accountHash, credits.balance, now()) }
         catch { /* A falha no histórico não invalida o saldo atual. */ }
       }
-    }).catch(() => { limits = []; credits = undefined }).finally(() => {
+    }).catch(() => { liveCatalog = account = false; limits = []; credits = undefined }).finally(() => {
       refreshedAt = started
       pending = undefined
     })
@@ -92,6 +96,7 @@ export function createCodexMetadataService(opts: {
   }
   return {
     catalog: () => catalog,
+    diagnostics: () => ({ account, liveCatalog, checked: Number.isFinite(refreshedAt) ? refreshedAt : null }),
     setHistory(store: ReturnType<typeof createCreditHistory>) { history = store },
     getCodexCredits: () => credits,
     refresh,

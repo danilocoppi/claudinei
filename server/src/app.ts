@@ -291,14 +291,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     branch: () => branchRef,
     copyNotices,
   })
-  registerProgressRoutes(app, {
-    db: deps.db, store: createProgressStore({ dir: deps.config.progressDir }),
-    marks: createMarksService(deps.db), broadcast: deps.wsHub?.broadcast,
-  })
+  const progressStore = createProgressStore({ dir: deps.config.progressDir })
+  const marks = createMarksService(deps.db)
+  registerProgressRoutes(app, { db: deps.db, store: progressStore, marks, broadcast: deps.wsHub?.broadcast })
   registerOperatorMarksRoutes(app, { db: deps.db, broadcast: deps.wsHub?.broadcast })
   const orchestrator = registerOrchestratorRoutes(app, {
     db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast,
     canTake: (projectId, engine) => !holds(projectId, engine),
+    originTurn: (projectId, engine) => {
+      const localId = liveLocalId(projectId, engine)
+      return localId ? undo.tracker.openSegment(localId) : undefined
+    },
     onTaskEnded: (taskId) => taskWake?.onTaskEnded(taskId),
     // O aviso nasce depois: a cadeia do terminal acordado é lida pela referência.
     wakeChainOf: (projectId, engine) => taskWake?.wakeChainOf(projectId, engine),
@@ -486,7 +489,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerUsageReportRoutes(app, { db: deps.db, usageIndexer: deps.usageIndexer })
   registerPluginRoutes(app, { db: deps.db, claudeBin: deps.config.claudeBin, claudeConfigDir: deps.config.claudeConfigDir })
   if (deps.terminalManager) registerTerminalRoutes(app, { manager: deps.manager, terminalManager: deps.terminalManager })
-  if (deps.wsHub) deps.wsHub.register(app, { manager: deps.manager, db: deps.db })
+  if (deps.wsHub) deps.wsHub.register(app, {
+    manager: deps.manager, db: deps.db,
+    // Só o texto das pendências do agente. Nunca incluir trechos ou histórico do chat.
+    decisionState(projectId, engine) {
+      if (!/^[a-z0-9-]{1,32}$/.test(engine)) return
+      const waiting = progressStore.get(projectId, engine)?.waiting
+      if (!waiting?.length) return
+      const done = marks.doneWaiting(projectId, engine).filter(text => waiting.includes(text))
+      return { waiting, done }
+    },
+  })
   // Os servidores locais de cada terminal (16): só /proc, valem com ou sem o navegador.
   registerLocalServerRoutes(app, { db: deps.db, servicePort: deps.config.port })
   // O navegador embutido (16): rotas do hermes e do operador; o `browser_tab` passa pelo hub.

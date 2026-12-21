@@ -51,6 +51,7 @@ import { RightColumn } from '../browser/RightColumn'
 import { BrowserButton } from '../browser/BrowserButton'
 import { useChatLayoutClass } from '../browser/columnStore'
 import { useUndoStore } from '../undo/undoStore'
+import { followupPreview } from '../chat/fileCitations'
 import { attachTurns, type TurnPlacement } from '../undo/attachTurns'
 import { TurnLine } from './undo/TurnLine'
 import { ChangesPanel, type PanelFocus } from './undo/ChangesPanel'
@@ -75,7 +76,7 @@ function StreamingPreview({ localId }: { localId: string }) {
   return (
     <div data-testid="streaming-preview" style={{ margin: '8px 0', opacity: 0.75 }}>
       <div className="markdown" style={{ lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
-        {text}
+        {followupPreview(text)}
         <span className="streaming-cursor" aria-hidden="true" style={{
           display: 'inline-block', width: 8, height: 14, marginLeft: 2, verticalAlign: 'text-bottom',
           background: 'var(--text-dim)', animation: 'blink 1s step-start infinite',
@@ -544,6 +545,14 @@ export function ChatView() {
     <TurnLine key={p.turn.id} turn={p.turn} onOpen={setUndoPanel} onUndo={openUndo} onRedo={openRedo}
               items={p.turn.state === 'no_git' && p.itemIndex !== null ? items.slice(p.itemIndex, p.afterIndex + 1) : EMPTY_ITEMS} />
   )), [turnLines, items, openUndo, openRedo])
+  const lastDelivery = useMemo(() => {
+    if (!menuAt) return
+    let last: TurnPlacement | undefined
+    for (const lines of turnLines.values()) for (const p of lines) {
+      if (p.itemIndex !== null && p.turn.state !== 'running' && (!last || p.turn.id > last.turn.id)) last = p
+    }
+    return last?.turn
+  }, [menuAt, turnLines])
   const renderNode = useCallback((_index: number, node: ChatNode) => {
     const first = node.kind === 'group' ? node.start : node.index
     const last = node.kind === 'group' ? node.items[node.items.length - 1].index : node.index
@@ -645,7 +654,9 @@ export function ChatView() {
           <span className="btn-label">{t('chat.openInTerminal')}</span>
         </button>
       </div>
-      {menuAt && <TerminalMenu project={project} localId={session.localId} x={menuAt.x} y={menuAt.y} onDone={() => setMenuAt(null)} />}
+      {menuAt && <TerminalMenu project={project} localId={session.localId} x={menuAt.x} y={menuAt.y} onDone={() => setMenuAt(null)}
+        onDelivery={lastDelivery ? () => setUndoPanel(lastDelivery.state === 'no_git'
+          ? { declared: [], deliveryId: lastDelivery.id } : { turnId: lastDelivery.id }) : undefined} />}
       {selMenu.menu && <SelectionMenu state={selMenu.menu} localId={session.localId} onClose={selMenu.close} />}
       {selMenu.bar && <SelectionBar state={selMenu.bar} localId={session.localId} onClose={selMenu.closeBar} onMore={selMenu.open} />}
       {findOpen && <FindBar key={`find:${session.localId}`} localId={session.localId} />}

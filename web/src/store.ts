@@ -1,3 +1,4 @@
+import { awayResult } from './away'
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import { CODEX_FALLBACK_CATALOG } from '../../shared/codex-models'
@@ -150,7 +151,7 @@ export type FieldRequestInput =
 let fieldRequestSeq = 0
 
 /** O que o menu do arquivo fez, para quem o abriu decidir o resto (o `@!` sai do campo). */
-export type FileMenuAction = 'popup' | 'inline' | 'copy' | 'reveal'
+export type FileMenuAction = 'popup' | 'inline' | 'download' | 'copy' | 'reveal'
 
 /** Menu de ações de um arquivo: o link do chat, ou o ⋯ do seletor do `@!`. */
 export interface FileMenu {
@@ -341,6 +342,8 @@ interface State {
   toggleZen(): void
   /** Acompanhamento de tarefas longas por terminal (`progressKey`); null = sem acompanhamento. */
   progress: Record<string, Progress | null>
+  // Resumo do snapshot. A coluna carrega os dados completos só ao abrir o chat.
+  decisions: Record<string, { waiting: string[]; done: string[] }>
   setProgress(projectId: number, engine: string, progress: Progress | null): void
   /** Coluna do acompanhamento aberta (lembrada entre visitas). */
   progressOpen: boolean
@@ -450,12 +453,13 @@ export const useStore = create<State>((set, get) => ({
     const authStatus = requested === 'ready' && identity?.access?.allowed === false ? 'locked' : requested
     // O atalho do uso depende de quem entrou: resolve de novo só quando isso muda.
     const keybindings = isAdminMe(identity) === isAdminMe(s.me) ? s.keybindings : bindingsFor(s.keybindings.overrides, identity)
-    if (authStatus !== 'locked') return { authStatus, me: identity, keybindings }
+    if (authStatus !== 'locked') return { authStatus, me: identity, keybindings,
+      ...(authStatus !== 'ready' ? { decisions: {} } : {}) }
     // Unmount PTY clients without stopping their server processes. Clearing the
     // saved windows also prevents an old ActionRun from launching again later.
     saveRuns([])
     return { authStatus, me: identity, keybindings, view: 'dashboard', activeLocalId: undefined,
-      projects: [], sessions: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
+      projects: [], sessions: {}, decisions: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
       actionRuns: [], fileViewer: null, fileEditDirty: false, fileMenu: null, inlineFile: null, externalLink: null, headsUps: {}, dismissedHeadsUps: {}, progress: {}, terminalStates: {}, queues: {}, marks: {}, triage: {}, undo: null, triageError: null,
       board: [], tasks: [], schedules: [], editRequest: undefined, fieldRequests: {} }
   }),
@@ -675,6 +679,7 @@ export const useStore = create<State>((set, get) => ({
     }),
 
   progress: {},
+  decisions: {},
   progressEpoch: 0,
   terminalStates: {},
   setTerminalState: (state) =>
@@ -692,14 +697,21 @@ export const useStore = create<State>((set, get) => ({
     get().setQueue(queue)
   },
   marks: {},
-  setMarks: (projectId, engine, marks) =>
-    set((s) => ({ marks: { ...s.marks, [progressKey(projectId, engine)]: marks } })),
+  setMarks: (projectId, engine, marks) => set((s) => {
+    const key = progressKey(projectId, engine)
+    const done = marks.filter(m => m.origin === 'agent_waiting' && m.state === 'done').map(m => m.quote)
+    return { marks: { ...s.marks, [key]: marks },
+      decisions: { ...s.decisions, [key]: { waiting: s.decisions[key]?.waiting ?? [], done } } }
+  }),
   triage: {},
   undo: null,
   triageError: null,
   setTriageItem: (item) => set((s) => ({ triage: { ...s.triage, [item.projectId]: item } })),
-  setProgress: (projectId, engine, progress) =>
-    set((s) => ({ progress: { ...s.progress, [progressKey(projectId, engine)]: progress } })),
+  setProgress: (projectId, engine, progress) => set((s) => {
+    const key = progressKey(projectId, engine)
+    return { progress: { ...s.progress, [key]: progress },
+      decisions: { ...s.decisions, [key]: { waiting: progress?.waiting ?? [], done: s.decisions[key]?.done ?? [] } } }
+  }),
   progressOpen: (() => {
     try { return localStorage.getItem(PROGRESS_OPEN_KEY) === '1' } catch { return false }
   })(),
@@ -795,6 +807,10 @@ export const useStore = create<State>((set, get) => ({
       applyHeadsUp(msg.localId, (msg.tree ?? null) as HeadsUpNode | null)
     } else if (msg.type === 'sessions_snapshot') {
       const sessions: Record<string, SessionInfo> = {}
+      const decisions: State['decisions'] = {}
+      for (const { projectId, engine, waiting, done } of msg.decisions ?? []) {
+        decisions[progressKey(projectId, engine)] = { waiting, done }
+      }
       const antes = get().sessions
       // A resposta ao aviso de cache frio é só do navegador: atravessa a reconexão.
       for (const info of msg.sessions as SessionInfo[]) {
@@ -806,6 +822,7 @@ export const useStore = create<State>((set, get) => ({
       // mapas por-sessão — sem esta poda, chat/unread/etc. crescem para sempre.
       set((s) => ({
         sessions,
+        decisions,
         chat: pruneOrphans(s.chat, sessions),
         unread: pruneOrphans(s.unread, sessions),
         historyLoadedFor: pruneOrphans(s.historyLoadedFor, sessions),
@@ -921,6 +938,7 @@ export const useStore = create<State>((set, get) => ({
         })
       }
       if (event.kind === 'result' && typeof event.resultText === 'string') {
+        awayResult(localId, !!event.isError, event.resultText)
         // confirmação do /effort — vale tanto para o popover quanto para o comando digitado
         const m = /^Set effort level to (\w+)/.exec(event.resultText)
         if (m) set((s) => ({ sessionEffort: { ...s.sessionEffort, [localId]: m[1] } }))

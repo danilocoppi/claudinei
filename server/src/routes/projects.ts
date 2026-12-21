@@ -1,3 +1,4 @@
+import { registerWorktrees } from './worktrees.js'
 import type { FastifyInstance } from 'fastify'
 import { createProjectsService } from '../projects.js'
 import type { Db } from '../db.js'
@@ -39,6 +40,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   /** O terminal vai ser excluído: o que não sai pela cascata (os arquivos das páginas) sai aqui. */
   onRemoving?: (projectId: number) => void
 }) {
+  registerWorktrees(app, deps.db)
   const svc = createProjectsService(deps.db)
 
   /**

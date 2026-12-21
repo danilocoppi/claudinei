@@ -1,5 +1,18 @@
 import type { ClaudeEvent } from '../claude/events.js'
 
+import type { TurnUsage } from '../../../shared/turn-usage.js'
+
+export function measuredUsage(event: Extract<ClaudeEvent, { kind: 'result' }>): TurnUsage | undefined {
+  const tokens = taskSpent(event)
+  if (tokens == null) return
+  const raw = event.raw as { usage?: Record<string, number> } | null
+  const output = event.tokens?.output ?? raw!.usage!.output_tokens
+  const cache = event.tokens?.cachedInput ?? raw?.usage?.cache_read_input_tokens
+  return { tokens, output, input: tokens - output,
+    ...(cache != null && Number.isSafeInteger(cache) && cache >= 0 ? { cache } : {}),
+    ...(event.costUsd > 0 && Number.isFinite(event.costUsd) ? { costUsd: event.costUsd } : {}) }
+}
+
 /** Mesma unidade do relatório: não soma leituras do cache nem raciocínio duas vezes. */
 export function taskSpent(event: Extract<ClaudeEvent, { kind: 'result' }>): number | undefined {
   const t = event.tokens

@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { useStore, type FileMenuAction } from '../store'
 import { copyText } from '../clipboard'
 import { revealFile } from '../api'
+import { fileContentUrl } from '../files'
+import { ViewportPopover } from './ViewportPopover'
 import { isLocalHost, toFullPath, toRelativePath } from '../filePaths'
 
 /**
@@ -45,10 +47,6 @@ export function FileOpenMenu() {
   if (!menu) return null
   // Sem as barras finais, senão a pasta `docs/hoanglong/` mostraria o caminho inteiro.
   const name = menu.path.replace(/\/+$/, '').split('/').pop() || menu.path
-  // clamp: o menu (~200×260 com os itens de copiar e referenciar) não pode nascer
-  // estourando a borda da janela
-  const x = Math.max(8, Math.min(menu.x, window.innerWidth - 210))
-  const y = Math.max(8, Math.min(menu.y, window.innerHeight - 280))
 
   // O path do chat vem ora relativo, ora absoluto: normaliza para as duas formas.
   const projectPath = projects.find((p) => p.id === menu.projectId)?.path
@@ -67,7 +65,7 @@ export function FileOpenMenu() {
   // Pasta não tem conteúdo para mostrar nem entra como referência: o menu fica
   // só com os dois de copiar e o de abrir a pasta.
   const folder = menu.kind === 'folder'
-  const items: { key: string; icon: string; label: string; title?: string; run: () => void }[] = []
+  const items: { key: string; icon: string; label: string; title?: string; href?: string; run: () => void }[] = []
   if (menu.reference && !folder) {
     const reference = menu.reference
     items.push({ key: 'reference', icon: '🔗', label: t('fileViewer.referenceInMessage'), run: () => { closeFileMenu(); reference() } })
@@ -79,6 +77,13 @@ export function FileOpenMenu() {
     const localId = menu.localId
     items.push({ key: 'inline', icon: '📎', label: t('fileViewer.openInline'), run: done('inline', () => openFileInline(localId, menu.path, menu.kind, menu.projectId)) })
   }
+  if (!folder) {
+    items.push({
+      key: 'download', icon: '↓', label: t('fileViewer.download'),
+      href: fileContentUrl(menu.path, menu.projectId) + '&download=1',
+      run: () => { closeFileMenu(); menu.afterAction?.('download') },
+    })
+  }
   items.push({ key: 'copy', icon: '🏷', label: t('fileViewer.copyPath'), title: relative, run: done('copy', () => { void copyText(relative) }) })
   items.push({ key: 'copy-full', icon: '📋', label: t('fileViewer.copyFullPath'), title: full, run: done('copy', () => { void copyText(full) }) })
   // Só em acesso local: o gerenciador de arquivos abre na máquina do SERVIDOR —
@@ -87,8 +92,8 @@ export function FileOpenMenu() {
     items.push({ key: 'reveal', icon: '📂', label: t(folder ? 'fileViewer.openFolder' : 'fileViewer.revealInFolder'), run: done('reveal', () => { void revealFile(menu.path, menu.projectId).catch(() => {}) }) })
   }
 
-  const onItemKey = (event: KeyboardEvent<HTMLDivElement>, run: () => void) => {
-    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); run(); return }
+  const onItemKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.click(); return }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
     event.preventDefault()
     const all = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
@@ -101,16 +106,19 @@ export function FileOpenMenu() {
   // z-index acima do seletor do `@!` (também um popover), de onde o menu pode abrir.
   return createPortal(
     <div className="sess-pop__overlay" style={{ zIndex: 70 }} data-file-actions="" onClick={() => dismiss()}>
-      <div ref={box} className="sess-pop glass" role="menu" aria-label={name}
-           style={{ left: x, top: y, minWidth: 200 }} onClick={(e) => e.stopPropagation()}>
-        <div className="sess-pop__eyebrow" style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</div>
-        {items.map((item) => (
-          <div key={item.key} className="sess-pop__item" role="menuitem" tabIndex={-1} title={item.title}
-               onClick={item.run} onKeyDown={(event) => onItemKey(event, item.run)}>
-            <span aria-hidden="true">{item.icon}</span><span>{item.label}</span>
-          </div>
-        ))}
-      </div>
+      <ViewportPopover x={menu.x} y={menu.y} minWidth={200}>
+        <div ref={box} role="menu" aria-label={name}>
+          <div className="sess-pop__eyebrow" style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</div>
+          {items.map((item) => {
+            const props = { className: 'sess-pop__item', role: 'menuitem', tabIndex: -1, title: item.title,
+              onClick: item.run, onKeyDown: onItemKey }
+            const content = <><span aria-hidden="true">{item.icon}</span><span>{item.label}</span></>
+            return item.href
+              ? <a key={item.key} {...props} href={item.href} download={name} style={{ color: 'inherit', textDecoration: 'none' }}>{content}</a>
+              : <div key={item.key} {...props}>{content}</div>
+          })}
+        </div>
+      </ViewportPopover>
     </div>,
     document.body,
   )

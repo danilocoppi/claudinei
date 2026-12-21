@@ -11,13 +11,16 @@ import { DiffView } from '../DiffView'
 import { UnifiedDiff } from './UnifiedDiff'
 import type { UndoRequest } from './UndoDialog'
 import { useDialogKeys } from './useDialogKeys'
+import { Delivery } from './Delivery'
+import { reviewDraft } from '../../reviewDraft'
+import '../../studio.css'
 import './undo.css'
 
 /** O que o painel abre em foco: um turno, um intervalo fora de turno ou as declarações (sem git). */
 export type PanelFocus =
   | { turnId: number }
   | { interval: { from: number; to: number } }
-  | { declared: DeclaredChange[] }
+  | { declared: DeclaredChange[]; deliveryId?: number }
 
 /** De onde vêm os arquivos e o diff: um turno ou um intervalo do terminal. */
 type Source = { kind: 'turn'; turnId: number } | { kind: 'interval'; from: number; to: number }
@@ -415,7 +418,11 @@ export function ChangesPanel({ localId, focus, onClose, onUndo }: {
   }
 
   let right: ReactNode
-  if (!picked) right = <p className="undo-panel__hint">{t('undo.panel.pickFile')}</p>
+  if (!picked) right = <>
+    {'declared' in focus && focus.deliveryId != null && <Delivery key={focus.deliveryId} localId={localId} id={focus.deliveryId} />}
+    {'turnId' in focus && <Delivery key={focus.turnId} localId={localId} id={focus.turnId} />}
+    <p className="undo-panel__hint">{t('undo.panel.pickFile')}</p>
+  </>
   else if (picked.kind === 'declared') {
     right = (
       <>
@@ -429,9 +436,17 @@ export function ChangesPanel({ localId, focus, onClose, onUndo }: {
     if (NO_DIFF.has(f.status)) content = <p className="undo-diff__note">{notUndoableText(f, t)}</p>
     else if (!diff || diff.status === 'loading') content = <p className="undo-panel__hint">{t('undo.panel.loading')}</p>
     else if (diff.status === 'error') content = <p className="undo-panel__hint">{t('undo.panel.loadFailed', { message: diff.message })}</p>
-    else content = <UnifiedDiff diff={diff.data} />
+    else {
+      const src = picked.source
+      content = <UnifiedDiff key={sourceKey(src) + f.path} diff={diff.data} onReview={src.kind === 'turn' ? (line, note) => {
+        if (!reviewDraft(localId, t('studio.adjust') + ' #' + src.turnId + ' · ' + f.path + ':' + line + '\n' + note)) return false
+        onClose()
+        return true
+      } : undefined} />
+    }
     right = (
       <>
+        {'turnId' in focus && <button className="ghost" onClick={() => setPicked(null)}>‹ {t('studio.delivery')}</button>}
         <p className="undo-panel__path">{f.path}</p>
         {content}
       </>

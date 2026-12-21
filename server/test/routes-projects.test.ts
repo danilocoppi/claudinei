@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
+import { git } from '../src/checkpoint/git.js'
 import { buildApp } from '../src/app.js'
 import { openDb } from '../src/db.js'
 import { loadConfig } from '../src/config.js'
@@ -35,6 +36,34 @@ beforeEach(async () => {
 })
 
 describe('rotas de projetos', () => {
+  it('cria uma árvore em HEAD sem arquivos locais, valida a base e relata commits e alterações', async () => {
+    const repo = join(dir, 'projeto')
+    mkdirSync(repo)
+    await git(repo,['init','-b','main'])
+    await git(repo,['commit','--allow-empty','-m','base'])
+    writeFileSync(join(repo,'local.txt'),'privado')
+    const p = await app.inject({method:'POST',url:'/api/projects',payload:{name:'App',path:repo}})
+    const url = '/api/projects/' + p.json().id + '/worktree'
+    const preview = (await app.inject({method:'GET',url})).json()
+    const create = (name:string, head = preview.head) => app.inject({method:'POST',url,payload:{name,head,branch:preview.branch}})
+    expect((await create('../fora')).statusCode).toBe(400)
+    expect((await create('nova','velha')).statusCode).toBe(409)
+    const res = await create('nova')
+    expect(res.statusCode, res.body).toBe(201)
+    const tree = res.json()
+    expect(tree.worktreeBase).toBe(preview.head)
+    expect(readdirSync(tree.path)).not.toContain('local.txt')
+    await git(tree.path,['commit','--allow-empty','-m','separado'])
+    writeFileSync(join(tree.path,'novo.txt'),'a')
+    const report = (await app.inject({method:'GET',url:'/api/projects/' + tree.id + '/worktree'})).json()
+    expect(report.branch).toBe('claudinei/nova')
+    expect(report.commits).toContain('separado')
+    expect(report.changes).toContain('novo.txt')
+    expect((await git(repo,['branch','--show-current'])).stdout.toString().trim()).toBe('main')
+    expect((await create('nova')).statusCode).toBe(409)
+    await app.close()
+    rmSync(dir,{recursive:true,force:true})
+  })
   it('health responde ok', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/health' })
     expect(res.statusCode).toBe(200)

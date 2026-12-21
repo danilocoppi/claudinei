@@ -6,12 +6,6 @@ import { useFold } from '../chat/folds'
 
 type ToolCallItem = Extract<ChatItem, { kind: 'tool_call' }>
 
-const TOOL_ICON: Record<string, string> = {
-  Bash: '💻', Read: '📖', Edit: '✏️', Write: '📝', MultiEdit: '✏️',
-  Grep: '🔍', Glob: '🔍', WebFetch: '🌐', WebSearch: '🌐', Task: '🤖',
-  AskUserQuestion: '❔',
-}
-
 function summarize(item: ToolCallItem): string {
   const input = (item.input ?? {}) as Record<string, unknown>
   // Pergunta ao operador: o resumo é o assunto de cada aba (header), não um comando.
@@ -32,16 +26,13 @@ export function ToolCallCard({ item, currentLocalId }: { item: ToolCallItem; cur
   const isEdit = ['Edit', 'Write', 'MultiEdit'].includes(item.name)
 
   return (
-    <div style={{ border: '1px solid var(--glass-border)', borderRadius: 8, margin: '6px 0', background: 'var(--glass-bg)', backdropFilter: 'blur(8px)' }}>
-      <div onClick={() => setOpen(!open)}
-           style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 12px', cursor: 'pointer', fontSize: 13 }}>
-        <span>{open ? '▾' : '▸'}</span>
-        <span>{TOOL_ICON[item.name] ?? '🔧'}</span>
-        <strong>{item.name}</strong>
-        <span style={{ color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {summarize(item)}
-        </span>
-      </div>
+    <div className="chat-activity">
+      <button type="button" className="chat-activity__toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        {item.isError && <strong className="chat-activity__error">{t('toolcall.failed')}</strong>}
+        <strong className="chat-activity__tool" title={item.name}>{item.name}</strong>
+        <span className="action-group__summary">{summarize(item)}</span>
+      </button>
       {open && (
         <div style={{ padding: '0 12px 12px' }}>
           {item.name === 'Edit' && (

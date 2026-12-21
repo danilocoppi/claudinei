@@ -12,6 +12,7 @@ import { applyBrowserMessage, useBrowserTabsSync } from './browser/browserStore'
 import { useBrowserShortcut } from './browser/useBrowserShortcut'
 import { Sidebar } from './components/Sidebar'
 import { SidebarResizer } from './components/SidebarResizer'
+import { observeAway } from './away'
 import { Dashboard } from './components/Dashboard'
 import { ChatView } from './components/ChatView'
 import { BoardPanel } from './components/BoardPanel'
@@ -91,6 +92,8 @@ export default function App() {
   // do acompanhamento); a conversa, os avisos e o campo ficam.
   const zen = useStore((s) => s.zen)
   const setAuth = useStore((s) => s.setAuth)
+  const awayUser = useStore(s => s.me?.id ?? 0)
+  useEffect(() => { if (authStatus === 'ready') return observeAway(awayUser) }, [authStatus, awayUser])
   useAccessHours()
   useEngineCatalog(authStatus === 'ready')
   useTerminalStatesSync()

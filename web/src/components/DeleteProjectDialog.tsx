@@ -4,6 +4,7 @@ import { deleteProject, fetchProjects, type OpenSession } from '../api'
 import { displayStatusKey } from '../engineSession'
 import { useStore } from '../store'
 import type { Project, SessionInfo } from '../types'
+import { TreeRemovalNotice } from './Worktree'
 import { ConfirmDialog } from './ConfirmDialog'
 import { StopServersDialog } from '../browser/StopServersDialog'
 import { serversOf, stopAll, type EngineServer } from '../browser/serversOnStop'
@@ -122,6 +123,7 @@ export function DeleteProjectDialog({ project, onDeleted, onClose }: {
       onConfirm={() => void confirm()}
       onClose={() => { if (!busy) onClose() }}
     >
+      {project.worktreeBase && <TreeRemovalNotice project={project} />}
       {open.length > 0 && (
         <div className="delete-sessions">
           <p className="delete-sessions__intro">{t('confirm.deleteOpenSessions', { count: open.length })}</p>

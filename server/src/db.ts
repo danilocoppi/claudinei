@@ -443,6 +443,12 @@ export function openDb(path: string): Db {
     snapshot TEXT NOT NULL, snapshot_error TEXT, limited INTEGER NOT NULL DEFAULT 0,
     declared TEXT NOT NULL DEFAULT '[]', summary TEXT, rewound_at TEXT,
     started_at TEXT DEFAULT (datetime('now')), ended_at TEXT)`)
+  for (const [table, column, type] of [['projects', 'worktree_base', 'TEXT'], ['projects', 'worktree_target', 'TEXT'], ['undo_turns', 'usage_json', 'TEXT'], ['tasks', 'usage_json', 'TEXT'],
+    ['tasks', 'origin_turn', 'INTEGER'], ['tasks', 'budget', 'INTEGER'], ['tasks', 'started_at', 'TEXT']]) {
+    if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+    }
+  }
   db.exec(`CREATE INDEX IF NOT EXISTS idx_undo_turns_terminal ON undo_turns(project_id, engine, id)`)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_undo_turns_local ON undo_turns(local_id, id)`)
   db.exec(`CREATE TABLE IF NOT EXISTS undo_runs (

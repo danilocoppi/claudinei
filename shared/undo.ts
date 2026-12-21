@@ -135,6 +135,7 @@ export type EndKind = 'result' | 'interrupted' | 'cut' | 'dead' | 'stopped' | 'r
 export interface TurnSummary { files: number; added: number; removed: number; outside: number; uncertain: number; unsnapshotted: number }
 
 export interface TurnDto {
+  usage?: import('./turn-usage').TurnUsage
   id: number
   localId: string
   projectId: number

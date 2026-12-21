@@ -4,6 +4,13 @@ import { ToolCallCard } from '../components/ToolCallCard'
 import { DiffView } from '../components/DiffView'
 
 describe('ToolCallCard', () => {
+  it('mostra a falha mesmo com os detalhes recolhidos', () => {
+    render(<ToolCallCard item={{ kind: 'tool_call', id: 'x', name: 'shell', input: {}, result: 'falhou o build', isError: true }} />)
+    const row = screen.getByRole('button', { name: /Falha shell/, expanded: false })
+    expect(screen.queryByText('falhou o build')).toBeNull()
+    fireEvent.click(row)
+    expect(screen.getByText('falhou o build')).toBeTruthy()
+  })
   it('Bash: recolhido mostra comando resumido; expandido mostra output', () => {
     render(<ToolCallCard item={{ kind: 'tool_call', id: 't1', name: 'Bash', input: { command: 'ls -la' }, result: 'total 0\narquivo.txt' }} />)
     expect(screen.getByText(/ls -la/)).toBeTruthy()

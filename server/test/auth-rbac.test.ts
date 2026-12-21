@@ -67,6 +67,10 @@ describe('projetos', () => {
   it('escrita de projeto é admin-only (403 p/ ana, ok p/ root)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'p3-'))
     expect((await app.inject({ method: 'POST', url: '/api/projects', cookies: anaCookie, payload: { name: 'X', path: dir } })).statusCode).toBe(403)
+    for (const [method,url] of [['GET','/api/engine-diagnostics'],['PUT','/api/task-cost/1'],
+      ['GET','/api/projects/' + p1.id + '/worktree'],['POST','/api/projects/' + p1.id + '/worktree']] as const) {
+      expect((await app.inject({ method, url, cookies:anaCookie })).statusCode).toBe(403)
+    }
     expect((await app.inject({ method: 'PATCH', url: `/api/projects/${p1.id}`, cookies: anaCookie, payload: { name: 'Y' } })).statusCode).toBe(403)
     expect((await app.inject({ method: 'DELETE', url: `/api/projects/${p2.id}`, cookies: anaCookie })).statusCode).toBe(403)
     expect((await app.inject({ method: 'PUT', url: '/api/projects/order', cookies: anaCookie, payload: { ids: [p2.id, p1.id] } })).statusCode).toBe(403)

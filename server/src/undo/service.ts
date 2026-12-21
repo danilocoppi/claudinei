@@ -95,6 +95,7 @@ export function turnDto(t: TurnRow, lastRun: RunRow | undefined): TurnDto {
   return {
     id: t.id, localId: t.localId, projectId: t.projectId, engine: t.engine, origin: t.origin, key: t.textKey,
     midTurn: t.midTurn, state, ...(t.snapshotError ? { stateReason: t.snapshotError } : {}), limited: t.limited,
+    ...(t.usage ? { usage: t.usage } : {}),
     endKind: t.endKind, summary: t.summary, lastRun: lastRun ? { id: lastRun.id, redone: lastRun.redoneAt !== null } : null,
     startedAt: t.startedAt, endedAt: t.endedAt,
   }

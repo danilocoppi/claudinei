@@ -30,6 +30,8 @@ import { MoreIcon, GearIcon, StarIcon, SearchIcon, BoltIcon } from './MenuIcons'
 import { TerminalMenu } from './TerminalMenu'
 import { BrandMark } from './BrandMark'
 import { WorkingStrip, WorkingRail } from './WorkingStrip'
+import { AwaySummary } from './AwaySummary'
+import { DecisionShortcut } from './Decisions'
 
 // Grupos colapsados (estado de VISÃO): por navegador, sobrevive ao reload.
 const COLLAPSED_KEY = 'claudinei:collapsedGroups'
@@ -881,6 +883,8 @@ export function Sidebar() {
         </div>
       </div>
 
+      <DecisionShortcut />
+      <AwaySummary shortcut />
       {railMode ? renderRail() : (<>
       {/* O cabeçalho "Terminais" é a zona de drop do TOPO: terminal sai do grupo,
           grupo vai pra primeira posição. */}

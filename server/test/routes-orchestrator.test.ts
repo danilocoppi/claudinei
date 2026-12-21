@@ -78,6 +78,24 @@ beforeEach(async () => {
 })
 
 describe('rotas orchestrator', () => {
+  it('orçamento de uma cadeia soma as filhas uma vez e pode ser ampliado', async () => {
+    const tasks = createTasksService(db)
+    const root = tasks.create(null, fromId, 'raiz', 'in_progress').id
+    tasks.setToEngine(root, 'claude')
+    const child = tasks.create(fromId, toId, 'anterior', 'in_progress', 'claude', { rootTaskId: root, parentTaskId: root, depth: 1 })
+    tasks.setResult(child.id, 'completed', 'feito', 100)
+    const url = '/api/task-cost/' + root
+    const limit = (n:number) => app.inject({ method:'PUT', url, payload:{limit:n} })
+    expect((await limit(-1)).statusCode).toBe(400)
+    expect((await limit(100)).json().limit).toBe(100)
+    const costs = (await app.inject({ method:'GET', url })).json()
+    expect(costs.rows.map((r:{tokens:number}) => r.tokens)).toEqual([null,100])
+    const send = () => app.inject({method:'POST',url:'/api/orchestrator/dispatch',payload:{
+      fromProjectId:fromId,fromEngine:'claude',toProjectName:'Destino',description:'nova'}})
+    expect((await send()).json().reason).toBe('budget')
+    await limit(200)
+    expect((await send()).json().id).toBeTruthy()
+  })
   it('orçamento recusa nova delegação após o limite sem parar a tarefa atual', async () => {
     const prev = process.env.CLAUDINEI_CHAIN_TOKEN_BUDGET
     process.env.CLAUDINEI_CHAIN_TOKEN_BUDGET = '100'

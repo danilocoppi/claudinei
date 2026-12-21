@@ -4,6 +4,8 @@ import { UserError } from './user-error.js'
 import { parseEngines, sortEngines } from './terminal-engines.js'
 
 export interface Project {
+  worktreeBase?: string
+  worktreeTarget?: string
   id: number
   name: string
   path: string
@@ -40,6 +42,7 @@ export type ProjectsService = ReturnType<typeof createProjectsService>
 export function createProjectsService(db: Db) {
   const rowToProject = (r: any): Project => ({
     id: r.id, name: r.name, path: r.path, color: r.color, icon: r.icon, favorite: !!r.favorite, headsUp: r.heads_up === undefined ? true : !!r.heads_up, groupId: r.group_id ?? null, sectorId: r.sector_id ?? null, sortOrder: r.sort_order ?? 0,
+    ...(r.worktree_base ? { worktreeBase: r.worktree_base, worktreeTarget: r.worktree_target ?? undefined } : {}),
     engines: parseEngines(r.engines) ?? ['claude'],
     forkedFrom: r.forked_from ?? null, forkedCutAt: r.forked_cut_at ?? null,
     claudeModel: r.claude_model ?? null, claudeEffort: r.claude_effort ?? null, subagentModel: r.subagent_model ?? null,
@@ -66,6 +69,7 @@ export function createProjectsService(db: Db) {
     update(id: number, patch: Partial<Pick<Project, 'name' | 'path' | 'color' | 'icon'>>): Project {
       const cur = this.get(id)
       if (!cur) throw new UserError('project_not_found', `projeto ${id} não existe`)
+      if (cur.worktreeBase && patch.path && patch.path !== cur.path) throw new UserError('worktree_path', 'O caminho deste worktree é fixo.')
       const next = { ...cur, ...patch }
       db.prepare(`UPDATE projects SET name=?, path=?, color=?, icon=? WHERE id=?`)
         .run(next.name, next.path, next.color, next.icon, id)

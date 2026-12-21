@@ -70,6 +70,11 @@ export function registerOperatorQueueRoutes(
   app.post(base, async (req, reply) => {
     const t = target(req, reply)
     if (!t) return
+    const interrupt = (req.body as { interrupt?: unknown })?.interrupt
+    if (interrupt !== undefined) {
+      if (typeof interrupt !== 'string' || !interrupt) return reply.code(400).send({ error: 'invalid_session' })
+      return run(reply, () => deps.queue.interruptAndSend(t.projectId, t.engine, interrupt, (req.body as { text: string }).text), 201)
+    }
     const { text, via } = (req.body ?? {}) as { text?: unknown; via?: unknown }
     // O serviço recusa o que não é texto (queue_item_empty), como o vazio, e a
     // origem desconhecida (queue_item_via). Sem `via`: enfileirado de propósito.

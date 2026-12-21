@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { useStore } from '../store'
+import { extractCandidatePaths } from '../files'
+import { progressKey, useStore } from '../store'
 import { listedOf } from '../terminalEngines'
 import { handoff } from '../branch/api'
 import { handoffTargets, type HandoffTarget } from '../branch/handoff'
@@ -35,6 +36,29 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
   const sessions = useStore((s) => s.sessions)
   const terminalStates = useStore((s) => s.terminalStates)
   const queues = useStore((s) => s.queues)
+  const [short, shorten] = useState(false)
+  const [brief, edit] = useState('')
+  function prepare() {
+    if (brief) return
+    const state = useStore.getState()
+    const session = Object.values(sessions).find(s => s.projectId === projectId && s.engine === from && s.localId === state.activeLocalId)
+    const history = session ? state.chat[session.localId] ?? [] : []
+    const progress = state.progress[progressKey(projectId, from)]
+    const recent = history.slice().reverse()
+    const prompt = recent.find(it => it.kind === 'user_text' && !it.fromEngine && !it.fromSubagent)
+    const reply = recent.find(it => it.kind === 'assistant_text' && !it.fromSubagent)
+    const result = reply?.kind === 'assistant_text' ? reply.text.slice(0, 2400) : ''
+    const fields = [
+      [t('studio.objective'), progress?.title ?? (prompt?.kind === 'user_text' ? prompt.text.slice(0, 1200) : '')],
+      [t('studio.rules'), ''],
+      [t('studio.decided'), progress?.tasks.filter(it => it.status === 'done').map(it => it.name).join('\n') ?? ''],
+      [t('studio.paths'), extractCandidatePaths(result).slice(0, 12).join('\n')],
+      [t('studio.outcome'), result],
+      [t('studio.checks'), ''],
+      [t('studio.next'), [progress?.now.title, ...progress?.waiting ?? []].filter(Boolean).join('\n')],
+    ]
+    edit(fields.map(([name, text]) => '## ' + name + '\n' + text).join('\n\n').slice(0, 12000))
+  }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirmFor, setConfirmFor] = useState<HandoffTarget | null>(null)
@@ -63,6 +87,7 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
     if (menuOpen) menuRef.current?.querySelector<HTMLElement>('[data-free]')?.focus({ preventScroll: true })
   }, [menuOpen])
   const onMenuKey = (e: ReactKeyboardEvent) => {
+    if (e.target instanceof HTMLTextAreaElement) return
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
     const free = [...(menuRef.current?.querySelectorAll<HTMLElement>('[data-free]') ?? [])]
     if (free.length === 0) return
@@ -80,7 +105,8 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
     setBusy(true)
     setError('')
     try {
-      const session = await handoff(projectId, from, target.engine.id)
+      const session = short ? await handoff(projectId, from, target.engine.id, brief.trim())
+        : await handoff(projectId, from, target.engine.id)
       // O WebSocket costuma trazer a sessão antes; sem ela no store, o chat
       // abriria em branco até o próximo `session_status`.
       useStore.setState((s) => (s.sessions[session.localId] ? s : { sessions: { ...s.sessions, [session.localId]: session } }))
@@ -95,6 +121,7 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
   }
 
   const pick = (target: HandoffTarget) => {
+    if (short && !brief.trim()) { setError(t('studio.emptyBrief')); return }
     if (busy || target.state === 'working' || target.state === 'limited') return
     // Ocioso tem a conversa encerrada; sem conversa, o goal ativo do destino fica pausado: os dois confirmam.
     if (target.state === 'idle' || target.pending.goal) setConfirmFor(target)
@@ -123,9 +150,21 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
       {!confirmFor && createPortal(
         // Mesmo padrão dos menus `.sess-pop`: o clique fora fecha, e nada anima.
         <div className="sess-pop__overlay" onClick={() => { if (!busy) onClose() }}>
-          <ViewportPopover x={0} y={0} minWidth={260} anchorRef={anchorRef}>
+          <ViewportPopover x={0} y={0} minWidth={260} width={short ? 460 : undefined} anchorRef={anchorRef}>
             <div role="menu" ref={menuRef} onClick={(e) => e.stopPropagation()} onKeyDown={onMenuKey}>
               <div className="sess-pop__eyebrow">{t('branch.handoff.button')}</div>
+              <div className="studio" style={{padding:10}}>
+                <label><input type="checkbox" checked={short} disabled={busy} onChange={e => {
+                  shorten(e.target.checked)
+                  if (e.target.checked) prepare()
+                  setError('')
+                }} /> {t('studio.brief')}</label>
+                {short && <>
+                  <small>{t('studio.briefHelp')}</small>
+                  <textarea aria-label={t('studio.brief')} rows={11} value={brief} maxLength={12000} disabled={busy} onChange={e => edit(e.target.value)} />
+                  <small>{brief.length}/12000 · ≈ {Math.ceil(brief.length / 4)} tokens</small>
+                </>}
+              </div>
               {targets.map((target) => {
                 const off = target.state === 'working' || target.state === 'limited'
                 const pending = pendingText(target)
@@ -154,7 +193,7 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
                 )
               })}
               {error && <div className="sess-pop__error" role="alert">{error}</div>}
-              <div className="sess-pop__hint">{t('branch.handoff.footer', { engine: fromLabel })}</div>
+              {!short && <div className="sess-pop__hint">{t('branch.handoff.footer', { engine: fromLabel })}</div>}
             </div>
           </ViewportPopover>
         </div>,

@@ -20,6 +20,7 @@ import { extractCandidatePaths, kindOfPath, resolveFiles, resolvedKey, splitCand
 import { isInterruptMarker, isToolUseInterrupt } from '../chat/history'
 import { COPY_NOTICE_PREFIX } from '../chat/applyEvent'
 import rehypeFilePaths from '../rehypeFilePaths'
+import { reviewDraft } from '../reviewDraft'
 import { fileCitations, remarkFileCitations } from '../chat/fileCitations'
 import { MarkdownPre } from './MarkdownPre'
 import { fmtK } from './ContextMeter'
@@ -212,7 +213,7 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useFold(currentLocalId, item.key, 'more')
   const [details, setDetails] = useFold(currentLocalId, item.key, 'summary')
-  const instruction = item.fromEngine && engineInstruction(item.text)
+  const instruction = engineInstruction(item)
   const engines = useStore((s) => s.engines)
   // Só o que a bolha usa da sessão: o mapa inteiro muda a cada evento de
   // qualquer terminal e re-renderizava todas as bolhas da conversa.
@@ -665,12 +666,14 @@ function MessageContent({ item, currentLocalId, onEdit }: { item: ChatItem; curr
  * carregando, ou link http normal) renderiza como antes.
  */
 // href de link markdown que NÃO é web (http/mailto/âncora) é candidato a arquivo
-// local. `file://` também é local (agente costuma linkar assim).
-const isWebHref = (h: string) => /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(h) && !/^file:/i.test(h)
+// local. O Codex também usa sandbox:/caminho para documentos gerados.
+// Só aceitamos sandbox com caminho absoluto e sem autoridade (host).
+const localProtocol = /^(?:file:|sandbox:(?=\/(?:\/\/)?[^/]))/i
+const isWebHref = (h: string) => /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(h) && !localProtocol.test(h)
 // Limpa o href pro resolve/modal: tira file://, ./ e sufixo de linha(:coluna) —
 // agentes linkam "arquivo.md:12", e o arquivo real não tem o :12.
 const normalizeHref = (h: string) => {
-  let p = h.replace(/^file:\/\//i, '')
+  let p = h.replace(localProtocol, '').replace(/^\/\//, '')
   try { p = decodeURIComponent(p) } catch { /* href malformado: usa cru */ }
   return p.replace(/^\.\//, '').replace(/:\d+(?::\d+)?$/, '')
 }
@@ -690,10 +693,10 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
   const openExternalLink = useStore((s) => s.openExternalLink)
 
   const { candidates, citations } = useMemo(() => {
-    const parsed = text.includes(':codex-file-citation{') ? fileCitations(text) : undefined
+    const parsed = text.includes(':codex-') ? fileCitations(text) : undefined
     const plain = parsed?.plain ?? text
     const paths = new Set([...extractCandidatePaths(plain), ...linkHrefCandidates(plain)])
-    parsed?.ranges.forEach(({ path }) => paths.add(path))
+    parsed?.ranges.forEach(({ path }) => path && paths.add(path))
     return { candidates: [...paths], citations: parsed?.ranges }
   }, [text])
   useResolveFileCandidates(candidates, projectId)
@@ -703,6 +706,11 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
     // Blocos de código (sugestões de comandos etc.) ganham o botão de copiar.
     pre: MarkdownPre,
     a: ({ href, children, ...props }) => {
+      const offset = (props as Record<string, unknown>)['data-followup']
+      const suggestion = offset != null ? citations?.get(Number(offset))?.followup : undefined
+      if (suggestion) return <button type="button" className="codex-followup" title={suggestion.prompt}
+        onClick={() => currentLocalId && reviewDraft(currentLocalId, suggestion.prompt)}>
+        {suggestion.label} <span aria-hidden="true">↗︎</span></button>
       const dataFile = (props as Record<string, unknown>)['data-file'] as string | undefined
       // Alvo de arquivo: o data-file do rehypeFilePaths OU o href de um link markdown
       // não-web ([plano.md](/x/plano.md)) — sem isto, clicar num link de path NAVEGAVA
@@ -746,11 +754,9 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
           </a>
         )
       }
-      return (
-        <a href={href} target="_blank" rel="noreferrer">
-          {children}
-        </a>
-      )
+      // O sanitizador devolve '' para protocolos bloqueados. href="" com
+      // target="_blank" reabria o próprio Claudinei em uma nova aba.
+      return href ? <a href={href}>{children}</a> : <>{children}</>
     },
   }
 
@@ -759,11 +765,8 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
       remarkPlugins={citations?.size ? [remarkGfm, [remarkFileCitations, citations]] : [remarkGfm]}
       rehypePlugins={[rehypeHighlight, rehypeFilePaths]}
       components={components}
-      // O sanitizador padrão ZERA hrefs file:// (protocolo não-permitido) e o link
-      // chegava vazio no components.a. Preservamos file: — ele nunca navega: o
-      // components.a o intercepta pro FileViewerModal. O resto (http/javascript:/…)
-      // segue a sanitização padrão.
-      urlTransform={(url) => (/^file:/i.test(url) ? url : defaultUrlTransform(url))}
+      // Apenas links interceptados pelo menu podem preservar protocolos locais.
+      urlTransform={(url, key) => key === 'href' && localProtocol.test(url) ? url : defaultUrlTransform(url)}
     >
       {text}
     </ReactMarkdown>
@@ -813,8 +816,11 @@ function ForwardButton({ text, currentLocalId }: { text: string; currentLocalId?
 
   return (
     <div style={{ position: 'relative', fontSize: 11 }}>
-      <button className="ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => setOpen((o) => !o)}>
-        {t('chat.forward')}
+      <button type="button" className="msg-forward" title={t('chat.forward')} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="2" strokeLinejoin="round">
+          <path d="M14 4l8 7-8 7v-5c-6 0-9 2-12 7 1-8 4-12 12-12z" />
+        </svg>
+        <span>{t('chat.forward')}</span>
       </button>
       {sentTo && <div style={{ color: 'var(--ok)', marginTop: 4, whiteSpace: 'nowrap' }}>{t('chat.forwardedTo', { name: sentTo })}</div>}
       {open && <ForwardTargets currentLocalId={currentLocalId} onPick={forward} />}
@@ -855,11 +861,10 @@ function Thinking({ text, itemKey, currentLocalId }: { text: string; itemKey?: s
   const { t } = useTranslation()
   const [open, setOpen] = useFold(currentLocalId, itemKey, 'thinking')
   return (
-    <div style={{ margin: '8px 0' }}>
-      <span onClick={() => setOpen(!open)}
-            style={{ cursor: 'pointer', color: 'var(--text-dim)', fontStyle: 'italic', fontSize: 13 }}>
-        {open ? '▾' : '▸'} 💭 {t('chat.thinking')}
-      </span>
+    <div className="chat-activity">
+      <button type="button" className="chat-activity__toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span> {t('chat.thinking')}
+      </button>
       {open && (
         <div style={{ borderLeft: '2px solid var(--glass-border)', paddingLeft: 12, marginTop: 6,
                       color: 'var(--text-dim)', fontStyle: 'italic', whiteSpace: 'pre-wrap' }}>

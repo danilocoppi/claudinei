@@ -75,6 +75,20 @@ const enter = () => fireEvent.keyDown(campo(), { key: 'Enter' })
 const ctrlEnter = (alvo: Element = campo()) => fireEvent.keyDown(alvo, { key: 'Enter', code: 'Enter', ctrlKey: true })
 
 describe('a fila no campo', () => {
+  it('as opções explícitas dependem do motor e a interrupção exige confirmação', () => {
+    const view = abrir('c1')
+    digitar('ajuste')
+    fireEvent.click(screen.getByText(/Orientar agora/))
+    expect(enviadas).toHaveLength(1)
+    view.unmount()
+    abrir('k1')
+    digitar('outra coisa')
+    expect(screen.queryByText(/Orientar agora/)).toBeNull()
+    fireEvent.click(screen.getByText(/Interromper e enviar/))
+    fireEvent.click(screen.getByText('Cancelar'))
+    expect(campo().value).toBe('outra coisa')
+    expect(enfileirar).not.toHaveBeenCalled()
+  })
   it('Alt+Enter no Claude trabalhando chama addToQueue e limpa o campo', async () => {
     abrir('c1')
     digitar('depois disso, rode os testes')

@@ -43,6 +43,7 @@ export type MarksService = ReturnType<typeof createMarksService>
 
 export function createMarksService(db: Db) {
   const listStmt = db.prepare('SELECT * FROM operator_marks WHERE project_id=? AND engine=? ORDER BY id')
+  const doneWaiting = db.prepare("SELECT quote FROM operator_marks WHERE project_id=? AND engine=? AND origin='agent_waiting' AND state='done'").pluck()
   const getStmt = db.prepare('SELECT * FROM operator_marks WHERE id=?')
   const insertStmt = db.prepare(`INSERT INTO operator_marks
     (project_id, engine, engine_session_id, pos, quote, prefix, suffix, origin, state, ever_open, created_at, done_at)
@@ -77,6 +78,7 @@ export function createMarksService(db: Db) {
 
   return {
     get,
+    doneWaiting: (projectId: number, engine: string) => doneWaiting.all(projectId, engine) as string[],
     list: (projectId: number, engine: string): OperatorMark[] =>
       (listStmt.all(projectId, engine) as MarkRow[]).map(toMark),
     create(input: NewOperatorMark): OperatorMark {

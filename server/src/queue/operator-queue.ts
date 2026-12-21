@@ -341,6 +341,16 @@ export function createOperatorQueueService(deps: {
     dto,
     offer,
 
+    interruptAndSend(projectId: number, engine: string, expected: string, text: string): QueueDto {
+      const localId = deps.liveLocalId(projectId, engine)
+      if (!localId || localId !== expected || manager.get(localId)?.status !== 'working' || sendNowPending.has(key(projectId, engine))) {
+        throw new UserError('session_not_active', 'O turno mudou. Confira a conversa e envie de novo.')
+      }
+      // Inserir e reservar o item antes de interromper. O offer dele só roda ao ficar livre.
+      const item = store.add(projectId, engine, text, 'enter-busy')
+      return this.sendNow(item.id, true)
+    },
+
     add(projectId: number, engine: string, text: string, via?: QueueVia): QueueDto {
       const wasEmpty = store.list(projectId, engine).length === 0
       store.add(projectId, engine, text, via)
@@ -378,12 +388,12 @@ export function createOperatorQueueService(deps: {
      * com aviso aberto (como uma mensagem digitada); o item que espera a
      * sessão ficar livre respeita o aviso, como o resto da fila.
      */
-    sendNow(id: number): QueueDto {
+    sendNow(id: number, forceInterrupt = false): QueueDto {
       const { projectId, engine } = terminalOrThrow(id)
       const localId = deps.liveLocalId(projectId, engine)
       if (!localId) throw new UserError('session_not_active', 'o terminal não tem sessão ativa')
       const status = manager.get(localId)?.status
-      if (isFree(localId) || (status === 'working' && deps.acceptsMidTurn(engine))) {
+      if (isFree(localId) || (status === 'working' && !forceInterrupt && deps.acceptsMidTurn(engine))) {
         deliverById(projectId, engine, localId, id)
         return emit(projectId, engine)
       }

@@ -69,6 +69,15 @@ describe('listings', () => {
 describe('turnos', () => {
   const base = { projectId: 0, localId: 'L1', engine: 'claude', origin: 'operator' as const }
 
+  it('preserva o consumo medido uma vez e inclui modelo e esforço quando disponíveis', () => {
+    db.prepare("INSERT INTO sessions(local_id,project_id,status,model,effort) VALUES ('L1',?,'idle','opus','high')").run(projectId)
+    const id = store.openTurn({...base,projectId,textKey:'revisar'})
+    const usage = {tokens:300,input:200,output:100,cache:600}
+    store.recordUsage(id,usage)
+    store.recordUsage(id,{tokens:900,input:700,output:200})
+    expect(store.turn(id)?.usage).toEqual({...usage,model:'opus',effort:'high'})
+  })
+
   it('openTurn grava pendente e os padrões', () => {
     const id = store.openTurn({ ...base, projectId, textKey: 'faça y', repoKey: 'k', repoTop: '/repo' })
     expect(store.turn(id)).toMatchObject({

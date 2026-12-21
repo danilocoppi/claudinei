@@ -145,6 +145,27 @@ describe('GET /api/files/content', () => {
     expect(res.statusCode).toBe(404)
   })
 
+  it('baixa um DOCX com nome Unicode, preservando os bytes e a extensão', async () => {
+    const name = 'Questionário – revisão (1).docx'
+    const bytes = Buffer.from([80, 75, 3, 4, 255, 0, 1])
+    writeFileSync(join(projectPath, name), bytes)
+    const res = await app.inject({
+      method: 'GET', url: `/api/files/content?path=${encodeURIComponent(name)}&projectId=${projectId}&download=1`,
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-disposition']).toMatch(/^attachment; filename="[^"]+\.docx"; filename\*=UTF-8''Question%C3%A1rio%20%E2%80%93%20revis%C3%A3o%20%281%29.docx$/)
+    expect(res.rawPayload).toEqual(bytes)
+  })
+
+  it('download explícito envia até texto acima do teto da prévia como anexo', async () => {
+    const res = await app.inject({ method: 'GET', url: `/api/files/content?path=big.txt&projectId=${projectId}&download=1` })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-disposition']).toMatch(/^attachment;/)
+    expect(res.headers['content-type']).toBe('application/octet-stream')
+    expect(res.headers['content-security-policy']).toContain('sandbox')
+    expect(res.rawPayload.length).toBe(2 * 1024 * 1024 + 1)
+  })
+
   it('texto acima do teto (2MB) → 413', async () => {
     const res = await app.inject({
       method: 'GET',
@@ -223,10 +244,10 @@ describe('GET /api/files/content — fora de escopo (RBAC)', () => {
     anaCookie = cookieOf(await authApp.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'ana', password: 'abcd1234' } }))
   })
 
-  it('não-admin com path absoluto fora da raiz do projeto → 404 (indistinguível de inexistente — sem oráculo de existência)', async () => {
+  it.each(['', '&download=1'])('não-admin com path absoluto fora da raiz do projeto → 404 (sem oráculo de existência) %s', async suffix => {
     const res = await authApp.inject({
       method: 'GET',
-      url: `/api/files/content?path=${encodeURIComponent(outsideFile)}&projectId=${anaProjectId}`,
+      url: `/api/files/content?path=${encodeURIComponent(outsideFile)}&projectId=${anaProjectId}${suffix}`,
       cookies: anaCookie,
     })
     expect(res.statusCode).toBe(404)

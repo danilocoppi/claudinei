@@ -6,6 +6,7 @@ import { startOrReviveEngine } from '../engineSession'
 import { StartSessionModal } from './StartSessionModal'
 import { DeleteProjectDialog } from './DeleteProjectDialog'
 import { EnginePickerMenu } from './EnginePickerMenu'
+import { Worktree } from './Worktree'
 import { Icon } from './Icon'
 import { listedOf, pickableEngines } from '../terminalEngines'
 
@@ -63,6 +64,7 @@ export function ProjectCard({ project, session, unread }: {
         </div>
       )}
       <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-dim)' }}>{project.path}</div>
+      <Worktree project={project} />
       {showStart && <StartSessionModal project={project} onClose={() => setShowStart(false)} />}
       {reviveMenu && session && (
         <EnginePickerMenu

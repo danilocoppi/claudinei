@@ -1,5 +1,6 @@
 import type { ChatItem } from '../types'
 import { isShowPageName } from '../../../shared/visual-pages'
+import { engineInstruction } from './engineMessage'
 
 /**
  * Agrupamento de "ações" no chat: sequências de tool_call/thinking (a
@@ -19,22 +20,25 @@ export const MIN_GROUP = 3
 
 // O `show_page` vira o cartão da página (pages/anchors.ts): fica fora do grupo, à vista.
 const isAction = (it: ChatItem): boolean =>
-  (it.kind === 'tool_call' && !isShowPageName(it.name)) || it.kind === 'thinking'
+  (it.kind === 'tool_call' && !it.isError && it.name !== 'AskUserQuestion' && !isShowPageName(it.name)) || it.kind === 'thinking'
 
 export function groupActions(items: ChatItem[], working: boolean): ChatNode[] {
   const nodes: ChatNode[] = []
   let i = 0
   while (i < items.length) {
-    if (!isAction(items[i])) {
+    // As instruções consecutivas ocupam uma linha, inclusive durante o turno.
+    // O grupo mantém as chaves e posições de cada mensagem para a lista virtual.
+    const instructions = !!engineInstruction(items[i])
+    if (!instructions && !isAction(items[i])) {
       nodes.push({ kind: 'item', item: items[i], index: i })
       i++
       continue
     }
-    let j = i
-    while (j < items.length && isAction(items[j])) j++
+    let j = i + 1
+    while (j < items.length && (instructions ? engineInstruction(items[j]) : isAction(items[j]))) j++
     const trailing = j === items.length
-    const foldEnd = trailing && working ? j - 1 : j
-    if (foldEnd - i >= MIN_GROUP) {
+    const foldEnd = !instructions && trailing && working ? j - 1 : j
+    if (foldEnd - i >= (instructions ? 2 : MIN_GROUP)) {
       nodes.push({
         kind: 'group',
         start: i,

@@ -1,5 +1,9 @@
 import type { AgentEvent } from '../types.js'
 
+// Só um contador do processo. Nunca guardar conteúdo nem identificadores de itens.
+let unknown = 0
+export const unknownItems = () => unknown
+
 /** Itens finais do App Server → o mesmo contrato de chat das demais engines. */
 export function codexItemEvents(item: any, raw: unknown): AgentEvent[] {
   const assistant = (content: any[]): AgentEvent => ({ kind: 'assistant', message: { role: 'assistant', content }, raw })
@@ -20,7 +24,11 @@ export function codexItemEvents(item: any, raw: unknown): AgentEvent[] {
     case 'mcpToolCall': return tool(`${item.server}/${item.tool}`, item.arguments, item.error ?? item.result, !!item.error)
     case 'webSearch': return tool('web_search', item)
     case 'collabAgentToolCall': return tool(item.tool ?? 'Agent', item)
-    default: return []
+    case 'userMessage':
+    case 'contextCompaction': return []
+    default:
+      if (typeof item?.type === 'string') unknown++
+      return []
   }
 }
 

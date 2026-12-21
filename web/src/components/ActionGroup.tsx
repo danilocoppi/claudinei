@@ -2,12 +2,13 @@ import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChatItem } from '../types'
 import { groupSummary } from '../chat/grouping'
+import { engineInstruction } from '../chat/engineMessage'
 import { useGroupFold } from '../chat/folds'
 import { useStore } from '../store'
 import { MessageBlock } from './MessageBlock'
 
 /**
- * Grupo colapsável de ações consecutivas (tool_call/thinking) — ver
+ * Grupo colapsável de ações ou instruções consecutivas — ver
  * chat/grouping.ts para as regras de formação. Recolhido mostra contagem +
  * resumo por ferramenta; expandido renderiza os cards individuais normais
  * (cada um continua expansível por conta própria).
@@ -27,18 +28,24 @@ export const ActionGroup = memo(function ActionGroup({ items, currentLocalId }: 
   // item em si leva o `chat-hit` (MessageBlock).
   const currentKey = useStore((s) => s.find?.currentKey ?? null)
   const hasHit = currentKey !== null && items.some((x) => x.item.key === currentKey)
+  const instructions = items.length > 0 && !!engineInstruction(items[0].item)
   return (
-    <div className={`action-group${open ? ' action-group--open' : ''}${hasHit ? ' action-group--hit' : ''}`}>
-      <div className="action-group__header" onClick={() => setOpen(!open)}>
-        <span>{open ? '▾' : '▸'}</span>
-        <span aria-hidden="true">🧰</span>
-        <strong>{t('chat.actionsGroup', { count: items.length })}</strong>
-        <span className="action-group__summary">{groupSummary(items.map((x) => x.item))}</span>
-      </div>
+    <div className={`chat-activity${open ? ' action-group--open' : ''}${hasHit ? ' action-group--hit' : ''}`}>
+      {instructions ? (
+        <button type="button" className="msg-expand" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? '▾' : '▸'} {t('chat.internalInstructions', { count: items.length })}
+        </button>
+      ) : (
+        <button type="button" className="chat-activity__toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+          <strong>{t('chat.actionsGroup', { count: items.length })}</strong>
+          <span className="action-group__summary">{groupSummary(items.map((x) => x.item))}</span>
+        </button>
+      )}
       {open && (
         <div className="action-group__body">
           {items.map(({ item, index }) => (
-            <MessageBlock key={index} item={item} currentLocalId={currentLocalId} />
+            <MessageBlock key={item.key ?? index} item={item} currentLocalId={currentLocalId} />
           ))}
         </div>
       )}

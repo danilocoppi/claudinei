@@ -8,6 +8,7 @@ import { usePermissionTimeout } from '../usePermissionTimeout'
 import { WsContext } from '../wsContext'
 import { useCompactNow } from './useCompactNow'
 import { useStore, useEngineFor, useSessionSlashCommands, progressKey } from '../store'
+import { ExecutionProfiles } from './ExecutionProfiles'
 import { MODE_KEY, MODE_COLOR } from '../permissionLabels'
 import { effortsForModel, modelDisplayName } from '../../../shared/engine-options'
 
@@ -159,9 +160,19 @@ export function SessionControls({ session }: { session: SessionInfo }) {
       {open && createPortal(
         <div className="sess-pop__overlay" onClick={() => setOpen(false)}>
           <div className="sess-pop glass" style={{
-            bottom: pos.bottom, right: pos.right,
+            bottom: pos.bottom, right: Math.min(pos.right, Math.max(8, window.innerWidth - 328)), maxWidth: 'calc(100vw - 16px)',
             maxHeight: `calc(100dvh - ${pos.bottom + 8}px)`, overflowY: 'auto',
           }} onClick={(e) => e.stopPropagation()}>
+            {engine && <ExecutionProfiles key={session.localId} model={model} engine={engine} busy={busy} apply={async choice => {
+              await setSessionOptions(session.localId, choice)
+              if (slashCommands.includes('effort') && ws) {
+                const text = '/effort ' + choice.effort
+                ws.send({type:'send_message', localId:session.localId, text})
+                addLocalUserText(session.localId, text)
+              }
+              setFlash(true); setTimeout(() => setFlash(false), 1200)
+              setOpen(false)
+            }} />}
             <div className="sess-pop__eyebrow">
               {t('controls.model')}
               {busy && <span className="sess-pop__hint"> · {t('controls.workingHint')}</span>}

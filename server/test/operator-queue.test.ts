@@ -367,6 +367,18 @@ describe('serviço da fila do operador', () => {
     expect(codeOf(() => svc.sendNow(9999))).toBe('queue_item_not_found')
   })
 
+  it('interromper explicitamente espera o fim mesmo com suporte ao envio imediato', () => {
+    queued('claude', 'anterior')
+    expect(() => svc.interruptAndSend(project.id, 'claude', 'outra', 'erro')).toThrow()
+    svc.interruptAndSend(project.id, 'claude', LOCAL, 'prioridade')
+    expect(mgr.calls).toContainEqual(['interrupt', LOCAL])
+    expect(sends()).toHaveLength(0)
+    expect(texts('claude')).toEqual(['prioridade','anterior'])
+    mgr.status.set(LOCAL, 'idle')
+    svc.offer(ctx('claude'))
+    expect(texts('claude')).toEqual(['anterior'])
+  })
+
   it('sendNow em Kimi trabalhando interrompe e o result interrompido não pausa', () => {
     queued('kimi', 'a', 'b')
     const b = svc.dto(project.id, 'kimi').items[1]

@@ -1,12 +1,14 @@
 import { useTranslation } from 'react-i18next'
 import type { ChatItem } from '../types'
 import { useFold } from '../chat/folds'
+import { MessageTime } from './MessageTime'
 
 /**
  * O pacote de contexto da troca de motor (⇄), no destino: "Contexto trazido do
  * <Motor>: N mensagens (~T mil tokens)", dobrado por padrão (é bastidor, e pode
  * ter 64 mil caracteres). Aberto, o corpo vai cru num `<pre>`, sem animação. O
- * pedido do operador que foi junto aparece abaixo, como texto dele.
+ * pedido do operador que foi junto aparece abaixo, como texto dele. A hora é uma
+ * só, embaixo do que vier por último.
  */
 export function HandoffCard({ item, currentLocalId }: {
   item: Extract<ChatItem, { kind: 'claudinei_message'; reason: 'handoff' }>
@@ -37,10 +39,11 @@ export function HandoffCard({ item, currentLocalId }: {
         </div>
         {open && <pre className="action-group__body handoff-card__body">{item.text}</pre>}
       </div>
-      {item.request && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '8px 0' }}>
-          <div style={{ maxWidth: '70%' }}>
-            <div className="msg-bubble handoff-card__request">{item.request}</div>
+      {(item.request || item.at !== undefined) && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', margin: item.request ? '8px 0' : 0 }}>
+          <div className="msg-col">
+            {item.request && <div className="msg-bubble handoff-card__request">{item.request}</div>}
+            <MessageTime at={item.at} />
           </div>
         </div>
       )}

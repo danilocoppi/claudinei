@@ -159,12 +159,14 @@ export interface ApiMessage { role: string; content: ContentBlock[] | string }
  * `pos`: byte de início da linha do evento no arquivo da engine (OpenCode: índice
  * sintético). Só vem do histórico; o ao vivo não tem. É o que dá chave estável aos
  * itens do chat (ver applyEvent.ts).
+ *
+ * `at`: quando aconteceu (epoch em ms). Ausente quando o motor não gravou a hora.
  */
 export type ClaudeEvent =
   | { kind: 'init'; sessionId: string; model: string; slashCommands?: string[]; raw: unknown }
-  | { kind: 'assistant'; message: ApiMessage; raw: unknown; contextTokens?: number; pos?: number }
-  | { kind: 'user'; message: ApiMessage; fromEngine?: boolean; raw: unknown; pos?: number }
-  | { kind: 'system'; subtype: string; raw: unknown; pos?: number }
+  | { kind: 'assistant'; message: ApiMessage; raw: unknown; contextTokens?: number; pos?: number; at?: number }
+  | { kind: 'user'; message: ApiMessage; fromEngine?: boolean; raw: unknown; pos?: number; at?: number }
+  | { kind: 'system'; subtype: string; raw: unknown; pos?: number; at?: number }
   | { kind: 'result'; subtype: string; isError: boolean; resultText: string; costUsd: number; raw: unknown }
   | { kind: 'raw'; raw: unknown }
   | { kind: 'parse_error'; line: string }
@@ -197,8 +199,11 @@ export interface SearchSlice { hits: SearchHit[]; before: number; atStart: boole
  *
  * `key`: chave estável — `p<pos>[.n]` para o que veio do histórico, `l<n>` para
  * o que chegou ao vivo (provisória até o refetch confirmar). Ver applyEvent.ts.
+ *
+ * `at`: quando aconteceu (epoch em ms), do evento de onde o item saiu; no que
+ * nasce na tela, o relógio do aparelho até o histórico confirmar.
  */
-export type ChatItem = ChatItemBody & { key?: string }
+export type ChatItem = ChatItemBody & { key?: string; at?: number }
 
 type ChatItemBody =
   // fromEngine: conteúdo que aparece do lado do usuário mas foi injetado pela

@@ -13,6 +13,8 @@ import { ToolCallCard } from './ToolCallCard'
 import { PageCard } from './PageCard'
 import { pageIdOfToolCall } from '../pages/anchors'
 import { HandoffCard } from './HandoffCard'
+import { MessageTime } from './MessageTime'
+import { fullLabel } from '../chat/times'
 import { useStore } from '../store'
 import { COLLAPSE_LINES, useFold } from '../chat/folds'
 import { WsContext } from '../wsContext'
@@ -29,6 +31,9 @@ import { keyPos } from '../chat/reconcile'
 import { useMarksForPos } from '../marks/useMarks'
 import { useColumnStore } from '../browser/columnStore'
 
+/** Bastidor do turno: a hora não aparece escrita, só ao passar o mouse. */
+const TIME_ON_HOVER: ReadonlySet<ChatItem['kind']> = new Set(['tool_call', 'thinking', 'system_note', 'local_command', 'command_output'])
+
 /**
  * Memoizado, e as props foram desenhadas para o memo VALER.
  *
@@ -39,26 +44,31 @@ import { useColumnStore } from '../browser/columnStore'
  * segunda visita, com histórico em cache: nada tinha mudado, e tudo foi refeito.
  *
  * Daí `editable` + `onEdit(text)` em vez de uma closure `() => edit(item.text)`
- * montada pelo pai: a closure seria nova a cada render e furaria o memo.
+ * montada pelo pai: a closure seria nova a cada render e furaria o memo. Pelo
+ * mesmo motivo `took` é um número, e não o mapa das durações.
  */
-export const MessageBlock = memo(function MessageBlock({ item, currentLocalId, editable, onEdit }: {
+export const MessageBlock = memo(function MessageBlock({ item, currentLocalId, editable, onEdit, took }: {
   item: ChatItem
   currentLocalId?: string
   editable?: boolean
   /** `key`: o item editado, para o "editar a partir daqui" achar a mensagem no chat. */
   onEdit?: (text: string, key?: string) => void
+  /** Quanto o turno levou (ms), só no último texto dele. */
+  took?: number
 }) {
+  const { i18n } = useTranslation()
   const edit = editable && onEdit && item.kind === 'user_text' ? () => onEdit(item.text, item.key) : undefined
   // Ocorrência atual da busca (Ctrl+F): seletor estreito, só este booleano —
   // ir a outra ocorrência re-renderiza o bloco que perde e o que ganha a marca.
   const hit = useStore((s) => !!item.key && s.find?.currentKey === item.key)
   // Fronteira de compactação solta: não desenha nada (nem o invólucro).
   if (item.kind === 'compact_boundary') return null
-  const content = <MessageContent item={item} currentLocalId={currentLocalId} onEdit={edit} />
+  const content = <MessageContent item={item} currentLocalId={currentLocalId} onEdit={edit} took={took} />
   // O invólucro existe sempre (sem padding nem borda: as margens do bloco
   // passam por ele como antes), para a marca não remontar o conteúdo.
   return (
-    <div className={hit ? 'chat-hit' : undefined}>
+    <div className={hit ? 'chat-hit' : undefined}
+         title={item.at !== undefined && TIME_ON_HOVER.has(item.kind) ? fullLabel(item.at, i18n.language) : undefined}>
       {item.fromSubagent ? <SubagentWrapper>{content}</SubagentWrapper> : content}
     </div>
   )
@@ -248,7 +258,7 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
     <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-end', gap: 6, margin: '8px 0' }}>
       <MarkCount itemKey={item.key} currentLocalId={currentLocalId} />
       {!instruction && <ForwardButton text={item.text} currentLocalId={currentLocalId} />}
-      <div style={{ maxWidth: '70%' }}>
+      <div className="msg-col">
         {toggle}
         <div className={`msg-bubble${bubbleKind}`}>
           {engineLabel && <div className="msg-from-engine__by">by {engineLabel}</div>}
@@ -272,6 +282,7 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
             </button>
           )}
         </div>
+        <MessageTime at={item.at} />
       </div>
       {/* Editar só o que o operador escreveu: reenviar uma skill ou o prompt de
           um subagente como se fosse mensagem sua não faz sentido. */}
@@ -319,7 +330,7 @@ function ScheduledMessageBubble({
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-end', gap: 6, margin: '8px 0' }}>
       <ForwardButton text={item.text} currentLocalId={currentLocalId} />
-      <div style={{ maxWidth: '70%' }}>
+      <div className="msg-col">
         <div className="msg-bubble msg-bubble--scheduled">
           <div className="msg-scheduled__from">
             <span aria-hidden="true">⏱</span> {t('chat.scheduledFrom', { name: item.name, run: item.run })}
@@ -333,6 +344,7 @@ function ScheduledMessageBubble({
             </button>
           )}
         </div>
+        <MessageTime at={item.at} />
       </div>
     </div>
   )
@@ -355,7 +367,7 @@ function TaskMessageBubble({
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-end', gap: 6, margin: '8px 0' }}>
       <ForwardButton text={item.text} currentLocalId={currentLocalId} />
-      <div style={{ maxWidth: '70%' }}>
+      <div className="msg-col">
         <div className="msg-bubble msg-bubble--task">
           <div className="msg-task__from">
             <span aria-hidden="true">🗂</span> {t('chat.taskFrom', { from: item.from })}
@@ -369,6 +381,7 @@ function TaskMessageBubble({
             </button>
           )}
         </div>
+        <MessageTime at={item.at} />
       </div>
     </div>
   )
@@ -438,13 +451,14 @@ function ClaudineiMessageBubble({ item, currentLocalId }: {
   }
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '8px 0' }}>
-      <div style={{ maxWidth: '70%' }}>
+      <div className="msg-col">
         <div className="msg-bubble msg-bubble--claudinei">
           <div className="msg-claudinei__from">
             <span aria-hidden="true">{icon}</span> Claudinei{title != null && <> · <span>{title}</span></>}
           </div>
           {body}
         </div>
+        <MessageTime at={item.at} />
       </div>
     </div>
   )
@@ -559,7 +573,7 @@ function SubagentWrapper({ children }: { children: ReactNode }) {
   )
 }
 
-function MessageContent({ item, currentLocalId, onEdit }: { item: ChatItem; currentLocalId?: string; onEdit?: () => void }) {
+function MessageContent({ item, currentLocalId, onEdit, took }: { item: ChatItem; currentLocalId?: string; onEdit?: () => void; took?: number }) {
   const { t } = useTranslation()
   switch (item.kind) {
     case 'user_text': {
@@ -593,6 +607,7 @@ function MessageContent({ item, currentLocalId, onEdit }: { item: ChatItem; curr
             </div>
             <div className="api-error__msg">{item.text}</div>
             <div className="api-error__hint">{t('chat.apiErrorHint')}</div>
+            <MessageTime at={item.at} took={took} />
           </div>
         )
       }
@@ -604,6 +619,7 @@ function MessageContent({ item, currentLocalId, onEdit }: { item: ChatItem; curr
           </div>
           {/* O Encaminhar ocupa o resto da linha: a lista de destinos dele se alinha à direita da mensagem. */}
           <div className="msg-foot">
+            <MessageTime at={item.at} took={took} />
             <MarkCount itemKey={item.key} currentLocalId={currentLocalId} />
             <div className="msg-foot__forward"><ForwardButton text={item.text} currentLocalId={currentLocalId} /></div>
           </div>

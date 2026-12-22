@@ -1,0 +1,313 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, cleanup, screen, fireEvent, act } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+import { VirtuosoMockContext } from 'react-virtuoso'
+import i18n from '../i18n'
+import { MessageBlock } from '../components/MessageBlock'
+import { ActionGroup } from '../components/ActionGroup'
+import { ChatView } from '../components/ChatView'
+import { SideColumn } from '../components/SideColumn'
+import { useSideStore } from '../branch/sideStore'
+import { WsContext } from '../wsContext'
+import { useStore } from '../store'
+import { DEFAULT_APPEARANCE } from '../appearance'
+import { paintFindMatches } from '../chat/findHighlight'
+import { readChatSelection } from '../chat/selection'
+import { fullLabel } from '../chat/times'
+import type { ChatItem, ClaudeEvent, EngineMeta, SessionInfo } from '../types'
+
+/** Hora local do aparelho: os testes valem em qualquer fuso. */
+const em = (dia: number, h: number, m = 0, s = 0) => new Date(2026, 11, dia, h, m, s).getTime()
+const T = em(22, 14, 32, 5)
+const COMPLETA = fullLabel(T, 'pt-BR')
+
+const CLAUDE: EngineMeta = {
+  id: 'claude', label: 'Claude Code', icon: 'claude', models: [''], efforts: ['auto'],
+  permissions: ['default'], slashSource: 'protocol', slashCommands: [],
+}
+const sess: SessionInfo = { localId: 's1', projectId: 1, status: 'idle', engineSessionId: 'c', updatedAt: 'x', engine: 'claude' }
+const ws = { send: () => {} } as never
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+function preparar(items: ChatItem[] = [], status: SessionInfo['status'] = 'idle', cursor = { before: 0, atStart: true, conv: 'c' }) {
+  useStore.setState({
+    projects: [{ id: 1, name: 'Alpha', path: '/a', color: '#fff', icon: '📁' }],
+    groups: [], sectors: [], schedules: [], sessions: { s1: { ...sess, status } },
+    chat: { s1: items }, unread: {}, streaming: {}, historyLoadedFor: { s1: 'c' },
+    historyCursor: { s1: cursor }, folds: {}, orphanResults: {}, find: null,
+    view: 'chat', activeLocalId: 's1', engines: [CLAUDE], appearance: DEFAULT_APPEARANCE,
+    me: { setupRequired: false, id: 1, username: 'u', isAdmin: true },
+  })
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json([]))
+  preparar()
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); void i18n.changeLanguage('pt-BR') })
+
+const bloco = (item: ChatItem, took?: number) => render(
+  <WsContext.Provider value={ws}><MessageBlock item={item} currentLocalId="s1" took={took} /></WsContext.Provider>,
+)
+const hora = () => document.querySelector<HTMLButtonElement>('.msg-time')
+
+describe('a hora escrita na mensagem', () => {
+  const escritas: ChatItem[] = [
+    { kind: 'user_text', text: 'faz' },
+    { kind: 'user_text', text: '# skill', fromEngine: true },
+    { kind: 'task_message', from: 'Outro', text: 'faz' },
+    { kind: 'scheduled_message', name: 'Diário', run: 3, text: 'faz' },
+    { kind: 'claudinei_message', reason: 'restart', text: 'x' },
+    { kind: 'claudinei_message', reason: 'goal_start', text: 'x', criterion: 'verde' },
+    { kind: 'claudinei_message', reason: 'handoff', text: 'corpo', engineLabel: 'Codex', messages: 2, tokens: 10, turnKey: 'k', request: 'segue' },
+    { kind: 'claudinei_message', reason: 'handoff', text: 'corpo', engineLabel: 'Codex', messages: 2, tokens: 10, turnKey: 'k' },
+    { kind: 'assistant_text', text: 'feito' },
+    { kind: 'assistant_text', text: 'API Error: 529', isApiError: true },
+  ]
+  const nome = (it: ChatItem) => `${it.kind}${'reason' in it ? `/${it.reason}` : ''}`
+
+  it('bolhas, resposta e erro de API: uma hora só, com a data completa no título', () => {
+    for (const it of escritas) {
+      const { unmount } = bloco({ ...it, at: T })
+      expect(document.querySelectorAll('.msg-time'), nome(it)).toHaveLength(1)
+      const b = hora()!
+      expect(b.textContent, nome(it)).toBe('14:32')
+      expect(b.type).toBe('button')
+      expect(b.title).toBe(COMPLETA)
+      expect(b.getAttribute('aria-label')).toBe(COMPLETA)
+      unmount()
+    }
+  })
+
+  it('sem hora conhecida, nenhum elemento', () => {
+    for (const it of escritas) {
+      const { container, unmount } = bloco(it, 9 * 60_000)
+      expect(hora(), nome(it)).toBeNull()
+      expect(container.textContent).not.toMatch(/levou/)
+      unmount()
+    }
+  })
+
+  it('embaixo da bolha, e no começo da linha do Encaminhar na resposta', () => {
+    const { container, unmount } = bloco({ kind: 'user_text', text: 'faz', at: T })
+    expect(container.querySelector('.msg-bubble')!.nextElementSibling).toBe(hora())
+    unmount()
+    bloco({ kind: 'assistant_text', text: 'feito', at: T })
+    expect(document.querySelector('.msg-foot')!.firstElementChild).toBe(hora())
+  })
+
+  it('a duração sai ao lado da hora, e quem lê a tela também a ouve', () => {
+    bloco({ kind: 'assistant_text', text: 'feito', at: T }, 9 * 60_000)
+    expect(hora()!.textContent).toBe('14:32 · levou 9 min')
+    expect(hora()!.getAttribute('aria-label')).toBe(`${COMPLETA}, levou 9 min`)
+  })
+
+  it('o clique alterna entre a hora e a data completa', () => {
+    bloco({ kind: 'assistant_text', text: 'feito', at: T }, 45_000)
+    fireEvent.click(hora()!)
+    expect(hora()!.textContent).toBe(`${COMPLETA} · levou 45 s`)
+    fireEvent.click(hora()!)
+    expect(hora()!.textContent).toBe('14:32 · levou 45 s')
+  })
+
+  it('acompanha a troca de língua', async () => {
+    bloco({ kind: 'assistant_text', text: 'feito', at: T }, 45_000)
+    await act(async () => { await i18n.changeLanguage('en') })
+    expect(hora()!.textContent).toBe('2:32 PM · took 45 s')
+    await act(async () => { await i18n.changeLanguage('es') })
+    expect(hora()!.textContent).toBe('14:32 · tardó 45 s')
+  })
+})
+
+describe('a hora só ao passar o mouse', () => {
+  it('ferramenta, raciocínio, aviso, comando e saída: no título do invólucro, sem texto', () => {
+    const itens: ChatItem[] = [
+      { kind: 'tool_call', id: 't1', name: 'Bash', input: { command: 'ls' }, result: 'ok' }, { kind: 'thinking', text: 'hum' },
+      { kind: 'system_note', text: 'fim' }, { kind: 'local_command', command: '/x' }, { kind: 'command_output', text: 'saída' },
+    ]
+    for (const it of itens) {
+      const comHora = bloco({ ...it, at: T })
+      expect((comHora.container.firstElementChild as HTMLElement).title, it.kind).toBe(COMPLETA)
+      expect(hora(), it.kind).toBeNull()
+      comHora.unmount()
+      const semHora = bloco(it)
+      expect(semHora.container.firstElementChild!.hasAttribute('title'), it.kind).toBe(false)
+      semHora.unmount()
+    }
+  })
+
+  it('instrução interna recolhida não mostra hora; aberta, mostra', () => {
+    const { container } = bloco({ kind: 'user_text', text: 'regras', fromEngine: true, instruction: true, at: T })
+    expect(hora()).toBeNull()
+    expect(container.firstElementChild!.hasAttribute('title')).toBe(false)
+    fireEvent.click(container.querySelector('.msg-expand')!)
+    expect(hora()!.textContent).toBe('14:32')
+  })
+
+  it('dentro do grupo de ações, cada ação tem a sua no título', () => {
+    const items = [1, 2, 3].map((n) => ({ index: n, item: { kind: 'tool_call', id: `t${n}`, name: 'Bash', input: {}, result: 'ok', key: `p${n}`, at: T } as ChatItem }))
+    const { container } = render(<ActionGroup items={items} currentLocalId="s1" />)
+    fireEvent.click(container.querySelector('.chat-activity__toggle')!)
+    expect(container.querySelectorAll(`.action-group__body > [title="${COMPLETA}"]`)).toHaveLength(3)
+  })
+})
+
+describe('na conversa', () => {
+  const esperar = (ms = 200) => act(async () => { await new Promise((r) => setTimeout(r, ms)) })
+  async function montar(altura = 4000) {
+    render(
+      <VirtuosoMockContext.Provider value={{ viewportHeight: altura, itemHeight: 60 }}>
+        <WsContext.Provider value={ws}><ChatView /></WsContext.Provider>
+      </VirtuosoMockContext.Provider>,
+    )
+    await esperar()
+  }
+  const linhas = () => [...document.querySelectorAll<HTMLElement>('.chat-day')]
+    .map((d) => [d.closest<HTMLElement>('.chat-entry')!.dataset.key, d.textContent])
+  const horas = () => [...document.querySelectorAll('.msg-time')].map((b) => b.textContent)
+  const pedido = (pos: number, at: number): ChatItem => ({ kind: 'user_text', text: `pedido ${pos}`, key: `p${pos}`, at })
+  const fala = (pos: number, at: number): ChatItem => ({ kind: 'assistant_text', text: `fala ${pos}`, key: `p${pos}`, at })
+  const acao = (pos: number, at: number): ChatItem => ({ kind: 'tool_call', id: `t${pos}`, name: 'Bash', input: {}, result: 'ok', key: `p${pos}`, at })
+
+  it('a linha de dia sai antes da mensagem, e a do grupo que atravessa a meia-noite antes do nó seguinte', async () => {
+    preparar([
+      pedido(10, em(18, 23, 50)), acao(20, em(18, 23, 55)), acao(30, em(18, 23, 58)), acao(40, em(19, 0, 3)),
+      fala(50, em(19, 0, 5)), pedido(60, em(19, 10)),
+    ])
+    await montar()
+    expect(linhas()).toEqual([['p10', 'sexta-feira, 18 de dezembro'], ['p50', 'sábado, 19 de dezembro']].map(([k, d]) => [k, expect.stringContaining(d)]))
+    const entrada = document.querySelector('.chat-entry[data-key="p50"]')!
+    expect(entrada.querySelector('.chat-day')!.compareDocumentPosition(entrada.querySelector('[data-msg-text]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('"levou" só com o turno encerrado, uma vez, na última parte', async () => {
+    const items = [pedido(10, em(22, 9)), fala(20, em(22, 9, 1)), fala(30, em(22, 9, 9))]
+    preparar(items, 'working')
+    await montar()
+    expect(horas()).toEqual(['09:00', '09:01', '09:09'])
+    act(() => { useStore.setState((s) => ({ sessions: { s1: { ...s.sessions.s1, status: 'idle' } } })) })
+    await esperar()
+    expect(horas()).toEqual(['09:00', '09:01', '09:09 · levou 9 min'])
+  })
+
+  it('a mensagem ao vivo confirmada pelo histórico: um item só, e a hora passa a ser a do histórico', async () => {
+    const ev = (kind: 'user' | 'assistant', pos: number, text: string, at: number): ClaudeEvent =>
+      ({ kind, pos, at, message: { role: kind, content: [{ type: 'text', text }] }, raw: {} })
+    preparar([])
+    await montar()
+    vi.spyOn(Date, 'now').mockReturnValue(em(22, 14, 32, 59))
+    act(() => { useStore.getState().addLocalUserText('s1', 'mandei agora') })
+    await esperar()
+    expect(horas()).toEqual(['14:32'])
+    act(() => { useStore.getState().setHistoryTail('s1', { events: [ev('user', 10, 'mandei agora', em(22, 14, 33, 0)), ev('assistant', 20, 'ok', em(22, 14, 33, 30))], before: 10, atStart: true }, 'c') })
+    await esperar()
+    expect(screen.getAllByText('mandei agora')).toHaveLength(1)
+    expect(horas()).toEqual(['14:33', '14:33 · levou 30 s'])
+    expect(linhas()).toHaveLength(1)
+  })
+
+  it('página antiga do mesmo dia: a linha da antiga primeira some, sem virar linha da lista nem tirar a tela do lugar', async () => {
+    const TOPO = 100_000
+    const tela = Array.from({ length: 100 }, (_, i) => fala(TOPO + i * 10, em(18, 12) + i * 1000))
+    preparar(tela, 'idle', { before: TOPO, atStart: false, conv: 'c' })
+    const antiga = (at: number) => ({ before: 1000, atStart: true, events: Array.from({ length: 30 }, (_, i): ClaudeEvent => (
+      { kind: 'assistant', pos: 1000 + i * 10, at: at + i * 1000, message: { role: 'assistant', content: [{ type: 'text', text: `antiga ${i}` }] }, raw: {} })) })
+    vi.mocked(globalThis.fetch).mockImplementation(async (url) => json(String(url).includes('/history') ? antiga(em(18, 9)) : []))
+    await montar(600)
+    const el = screen.getByTestId('chat-scroll')
+    for (const [k, v] of Object.entries({ scrollTop: 0, scrollHeight: 6000, clientHeight: 600 })) {
+      Object.defineProperty(el, k, { value: v, configurable: true, writable: true })
+    }
+    fireEvent.scroll(el)
+    // Antes de a página chegar: a primeira da tela abre com a linha do dia.
+    await act(async () => {})
+    expect(linhas()).toEqual([[`p${TOPO}`, expect.stringContaining('18 de dezembro')]])
+    const antes = [...document.querySelectorAll<HTMLElement>('.chat-entry')].map((e) => e.dataset.key)
+    await esperar(600)
+    expect(useStore.getState().chat.s1).toHaveLength(130)
+    expect(document.querySelector(`.chat-entry[data-key="p${TOPO}"] .chat-day`), 'a antiga primeira perdeu a linha').toBeNull()
+    // A linha de dia mora dentro da entrada: a lista conta os mesmos nós, e a tela fica nos mesmos itens.
+    const depois = [...document.querySelectorAll<HTMLElement>('.chat-entry')].map((e) => e.dataset.key)
+    expect(depois).toEqual(expect.arrayContaining(antes))
+    expect(depois.at(-1)).toBe(antes.at(-1))
+  })
+
+  it('mensagens sem hora (servidor antigo): a conversa aparece como antes', async () => {
+    preparar([{ kind: 'user_text', text: 'oi', key: 'p1' }, { kind: 'assistant_text', text: 'olá', key: 'p2' }])
+    await montar()
+    expect(screen.getByText('olá')).toBeTruthy()
+    expect(linhas()).toEqual([])
+    expect(horas()).toEqual([])
+  })
+
+  it('a lateral mostra a hora, sem linha de dia nem duração', () => {
+    const side = { id: 'x', projectId: 1, engine: 'claude', status: 'idle', mode: 'native', cutAt: null, files: 'no_edit_tools', question: null, openedAt: '2026-12-22T12:00:00Z' }
+    useSideStore.setState({ sides: { '1:claude': { info: side as never, items: [pedido(1, em(21, 9)), fala(2, em(22, 9, 5))] } }, replaceAsk: null, appendRequest: null, readAt: {} })
+    render(<WsContext.Provider value={ws}><SideColumn projectId={1} engine="claude" localId="s1" /></WsContext.Provider>)
+    expect(horas()).toEqual(['09:00', '09:05'])
+    expect(linhas()).toEqual([])
+  })
+})
+
+describe('a hora fica fora da busca, da seleção e da cópia', () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'styles.css'), 'utf8')
+  const regras = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, seletor, corpo]) => ({ seletor: seletor.trim(), corpo }))
+  const conversa = () => {
+    const root = document.createElement('div')
+    root.innerHTML = `
+      <div class="chat-entry" data-key="p1"><div class="chat-day">Hoje, 14 de dezembro</div>
+        <div data-msg-text><p id="a">são 14 itens</p></div><button class="msg-time">14:14 · levou 14 min</button></div>
+      <div class="chat-entry" data-key="p2"><div data-msg-text><p id="b">e mais 14</p></div><button class="msg-time">14:15</button></div>`
+    document.body.append(root)
+    return root
+  }
+  afterEach(() => { window.getSelection()?.removeAllRanges(); document.body.innerHTML = '' })
+
+  it('buscar "14" pinta só o texto das mensagens', () => {
+    const pintados: string[] = []
+    vi.stubGlobal('CSS', { highlights: { set: (_n: string, h: { r: Range[] }) => { pintados.push(...h.r.map((r) => r.startContainer.nodeValue!)) }, delete: () => {} } })
+    vi.stubGlobal('Highlight', class { r: Range[]; constructor(...r: Range[]) { this.r = r } })
+    expect(paintFindMatches(conversa(), '14')).toBe(2)
+    expect(pintados).toEqual(['são 14 itens', 'e mais 14'])
+  })
+
+  // O navegador tira da seleção (e da cópia) o que tem `user-select: none`; o jsdom não faz isso.
+  it('a hora e a linha de dia não são selecionáveis', () => {
+    for (const classe of ['.msg-time', '.chat-day']) {
+      const corpo = regras.filter((r) => r.seletor === classe).map((r) => r.corpo).join('')
+      expect(corpo, classe).toMatch(/(^|[;\s])user-select:\s*none/)
+      expect(corpo, classe).toMatch(/-webkit-user-select:\s*none/)
+    }
+  })
+
+  // Mesma especificidade: vale a última do arquivo, e a do toque tem de ser ela.
+  it('no toque, a hora do pé da resposta cresce para 40 px', () => {
+    const alturas = regras.filter((r) => r.seletor.split(',').some((s) => s.trim() === '.msg-foot > .msg-time'))
+      .map((r) => /min-height:\s*(\d+)px/.exec(r.corpo)?.[1])
+    expect(alturas).toEqual(['28', '40'])
+  })
+
+  it('nada na hora nem na linha de dia anima', () => {
+    const minhas = regras.filter((r) => /\.(msg-time|chat-day)\b/.test(r.seletor))
+    expect(minhas.length).toBeGreaterThan(0)
+    for (const r of minhas) expect(r.corpo, r.seletor).not.toMatch(/animation|transition:(?!\s*none)|backdrop-filter/)
+  })
+
+  it('triplo clique no último parágrafo, com a hora e a linha de dia no caminho, conta como uma mensagem só', () => {
+    const root = conversa()
+    root.querySelector('[data-key="p2"]')!.insertAdjacentHTML('afterbegin', '<div class="chat-day">Ontem</div>')
+    const range = document.createRange()
+    range.setStart(root.querySelector('#a')!.firstChild!, 0)
+    range.setEnd(root.querySelector('#b')!, 0)
+    const sel = window.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+    const r = readChatSelection(root, sel)!
+    expect(r.single).toBe(true)
+    expect(r.entryKeys).toEqual(['p1'])
+    expect(r.suffix).toBe('')
+  })
+})

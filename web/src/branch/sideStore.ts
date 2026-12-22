@@ -102,12 +102,13 @@ function mergeRead(snapshot: ClaudeEvent[], arrived: ClaudeEvent[]): ClaudeEvent
  * Um evento nos itens da lateral. Além do que o chat já monta (`applyEvent`),
  * o erro que o servidor publica na lateral (processo morto, envio recusado:
  * `result` com `subtype: 'error'`) vira item de erro; na principal esse aviso
- * chega por outro caminho, e na lateral não há outro.
+ * chega por outro caminho, e na lateral não há outro. O `result` não traz hora:
+ * ao vivo, `at` é a da chegada; na releitura ela não é conhecida, e o erro fica sem.
  */
-function applySideEvent(items: ChatItem[], evt: ClaudeEvent): ChatItem[] {
+function applySideEvent(items: ChatItem[], evt: ClaudeEvent, at?: number): ChatItem[] {
   if (evt.kind === 'result') {
     return evt.isError && evt.subtype === 'error' && evt.resultText
-      ? [...items, { kind: 'command_output', text: evt.resultText, isError: true, key: liveKey() }]
+      ? [...items, { kind: 'command_output', text: evt.resultText, isError: true, key: liveKey(), ...(at !== undefined ? { at } : {}) }]
       : items
   }
   return applyEvent(items, evt)
@@ -143,7 +144,7 @@ export function applySideMessage(msg: any): boolean {
       const view = s.sides[key]
       // Evento de uma lateral que já não é a deste terminal (fechada, substituída): fica de fora.
       if (!view || view.info.id !== msg.sideId) return s
-      const items = applySideEvent(view.items, msg.event as ClaudeEvent)
+      const items = applySideEvent(view.items, msg.event as ClaudeEvent, Date.now())
       return items === view.items ? s : { sides: { ...s.sides, [key]: { ...view, items } } }
     })
     return true
@@ -202,7 +203,7 @@ export function useSideRead(projectId: number, engine: string): void {
           return
         }
         const arrived = log.events.filter((e) => e.sideId === side.id).map((e) => e.event)
-        const items = mergeRead(snap.events ?? [], arrived).reduce(applySideEvent, [] as ChatItem[])
+        const items = mergeRead(snap.events ?? [], arrived).reduce((acc, e) => applySideEvent(acc, e), [] as ChatItem[])
         const info = cur && cur.info.id === side.id && log.states.has(side.id) ? cur.info : side
         useSideStore.setState((s) => ({ sides: { ...s.sides, [key]: { info, items } }, readAt: lida(s) }))
       })

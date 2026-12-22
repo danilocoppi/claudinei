@@ -725,7 +725,7 @@ export const useStore = create<State>((set, get) => ({
     }),
 
   addLocalUserText: (localId, text) =>
-    set((s) => ({ chat: { ...s.chat, [localId]: [...(s.chat[localId] ?? []), { kind: 'user_text', text, key: liveKey() }] } })),
+    set((s) => ({ chat: { ...s.chat, [localId]: [...(s.chat[localId] ?? []), { kind: 'user_text', text, key: liveKey(), at: Date.now() }] } })),
 
   /**
    * Item que nasce AQUI, sem passar pela engine — hoje só o `!comando`.
@@ -735,7 +735,7 @@ export const useStore = create<State>((set, get) => ({
    * atalho existe justamente para não custar isso.
    */
   addLocalItem: (localId, item) =>
-    set((s) => ({ chat: { ...s.chat, [localId]: [...(s.chat[localId] ?? []), { ...item, key: item.key ?? liveKey() }] } })),
+    set((s) => ({ chat: { ...s.chat, [localId]: [...(s.chat[localId] ?? []), { ...item, key: item.key ?? liveKey(), at: item.at ?? Date.now() }] } })),
 
   requestEdit: (localId, text) =>
     set((s) => ({ editRequest: { localId, text, seq: (s.editRequest?.seq ?? 0) + 1 } })),
@@ -1004,7 +1004,7 @@ export const useStore = create<State>((set, get) => ({
       set((s) => ({
         chat: {
           ...s.chat,
-          [localId]: [...(s.chat[localId] ?? []), { kind: 'command_output', text: output, ...(isError ? { isError: true } : {}), key: liveKey() }],
+          [localId]: [...(s.chat[localId] ?? []), { kind: 'command_output', text: output, ...(isError ? { isError: true } : {}), key: liveKey(), at: Date.now() }],
         },
       }))
     } else if (msg.type === 'board_post') {

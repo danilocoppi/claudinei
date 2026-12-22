@@ -551,6 +551,7 @@ export const ptBR: typeof en = {
     noAgents: 'Nenhum outro agente ativo', subagent: 'subagente', unknownProject: 'projeto',
     stop: 'Parar o turno',
     toFoot: 'Ir para o fim',
+    took: 'levou {{duration}}', today: 'Hoje, {{date}}', yesterday: 'Ontem, {{date}}',
     startOfConversation: 'início da conversa', loadOlder: 'carregar mensagens anteriores', loadingOlder: 'carregando mensagens anteriores…',
     interrupted: 'Interrompido pelo usuário',
     turnAborted: 'Turno interrompido · Comandos podem continuar em segundo plano',

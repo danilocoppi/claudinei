@@ -262,7 +262,8 @@ export type OnOrphan = (toolUseId: string, result: string, isError: boolean) => 
  */
 export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: OnOrphan): boolean {
   const pos = 'pos' in evt && typeof evt.pos === 'number' ? evt.pos : undefined
-  const keyed = (it: ChatItem): ChatItem => ({ ...it, key: pos === undefined ? liveKey() : posKey(list, pos) })
+  const at = 'at' in evt && typeof evt.at === 'number' ? { at: evt.at } : {}
+  const keyed = (it: ChatItem): ChatItem => ({ ...it, ...at, key: pos === undefined ? liveKey() : posKey(list, pos) })
   switch (evt.kind) {
     case 'assistant': {
       const parentId = (evt.raw as any)?.parent_tool_use_id

@@ -550,6 +550,7 @@ export const es: typeof en = {
     noAgents: 'Ningún otro agente activo', subagent: 'subagente', unknownProject: 'proyecto',
     stop: 'Detener el turno',
     toFoot: 'Ir al final',
+    took: 'tardó {{duration}}', today: 'Hoy, {{date}}', yesterday: 'Ayer, {{date}}',
     startOfConversation: 'inicio de la conversación', loadOlder: 'cargar mensajes anteriores', loadingOlder: 'cargando mensajes anteriores…',
     interrupted: 'Interrumpido por el usuario',
     turnAborted: 'Turno interrumpido · Puede haber comandos en segundo plano',

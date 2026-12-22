@@ -1,0 +1,265 @@
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
+import i18n from '../i18n'
+import { dayLabel, durationLabel, fullLabel, timeLabel, timeline } from '../chat/times'
+import { groupActions } from '../chat/grouping'
+import { applyEvent, applyEventInto } from '../chat/applyEvent'
+import { mergeOlder, reconcileByKey, reducePage } from '../chat/reconcile'
+import { applySideMessage, useSideStore } from '../branch/sideStore'
+import { useStore } from '../store'
+import type { ChatItem, ClaudeEvent } from '../types'
+
+/** Hora local do aparelho: os testes valem em qualquer fuso. */
+const em = (dia: number, h: number, m = 0, s = 0) => new Date(2026, 11, dia, h, m, s).getTime()
+
+const pedido = (at?: number, extra: object = {}): ChatItem => ({ kind: 'user_text', text: 'faz', ...(at !== undefined ? { at } : {}), ...extra })
+const fala = (at?: number, extra: object = {}): ChatItem => ({ kind: 'assistant_text', text: 'feito', ...(at !== undefined ? { at } : {}), ...extra })
+const acao = (at?: number): ChatItem => ({ kind: 'tool_call', id: `t${at}`, name: 'Bash', input: {}, result: 'ok', ...(at !== undefined ? { at } : {}) })
+const nota = (at?: number): ChatItem => ({ kind: 'system_note', text: 'tarefa terminou', ...(at !== undefined ? { at } : {}) })
+
+const linha = (items: ChatItem[], working = false) => timeline(groupActions(items, working), items, working)
+const dias = (items: ChatItem[]) => [...linha(items).days]
+const duracoes = (items: ChatItem[], working = false) => [...linha(items, working).took]
+
+describe('as linhas de dia', () => {
+  it('um dia só: uma linha, antes do primeiro nó', () => {
+    expect(dias([pedido(em(22, 9)), fala(em(22, 10)), pedido(em(22, 23, 59, 59))])).toEqual([[0, em(22, 9)]])
+  })
+
+  it('cada troca de dia ganha a sua', () => {
+    expect(dias([pedido(em(19, 9)), fala(em(19, 10)), pedido(em(21, 0, 0, 0)), fala(em(22, 8))]))
+      .toEqual([[0, em(19, 9)], [2, em(21, 0)], [3, em(22, 8)]])
+  })
+
+  it('item sem hora no meio não abre nem repete linha', () => {
+    expect(dias([pedido(), fala(em(21, 10)), fala(), fala(em(21, 11)), fala(), pedido(em(22, 9))]))
+      .toEqual([[1, em(21, 10)], [5, em(22, 9)]])
+    expect(dias([pedido(), fala()])).toEqual([])
+  })
+
+  it('grupo de ações que atravessa a meia-noite: a linha sai antes do nó seguinte', () => {
+    const items = [pedido(em(21, 23, 50)), acao(em(21, 23, 55)), acao(em(21, 23, 59)), acao(em(22, 0, 3)), fala(em(22, 0, 5))]
+    const nodes = groupActions(items, false)
+    expect(nodes.map((n) => n.kind)).toEqual(['item', 'group', 'item'])
+    expect([...timeline(nodes, items, false).days]).toEqual([[0, em(21, 23, 50)], [2, em(22, 0, 5)]])
+  })
+
+  it('no grupo vale o primeiro item com hora', () => {
+    expect(dias([acao(), acao(em(21, 9)), acao(em(21, 10))])).toEqual([[0, em(21, 9)]])
+  })
+
+  it('página antiga do mesmo dia tira a linha da antiga primeira mensagem; de outro dia, ela fica', () => {
+    const tela = [pedido(em(22, 9)), fala(em(22, 10))]
+    expect(dias(tela)).toEqual([[0, em(22, 9)]])
+    expect(dias([pedido(em(22, 7)), fala(em(22, 8)), ...tela])).toEqual([[0, em(22, 7)]])
+    expect(dias([pedido(em(21, 7)), fala(em(21, 8)), ...tela])).toEqual([[0, em(21, 7)], [2, em(22, 9)]])
+  })
+})
+
+describe('a duração do turno', () => {
+  it('turno com três textos: só o último a leva', () => {
+    const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), acao(em(22, 9, 2)), fala(em(22, 9, 3)), fala(em(22, 9, 9))]
+    expect(duracoes(items)).toEqual([[4, 9 * 60_000]])
+  })
+
+  it('cada trecho tem a sua, e o que vem antes da primeira mensagem conhecida não tem', () => {
+    const items = [fala(em(22, 8)), pedido(em(22, 9)), fala(em(22, 9, 2)), pedido(em(22, 10)), fala(em(22, 10, 5))]
+    expect(duracoes(items)).toEqual([[2, 2 * 60_000], [4, 5 * 60_000]])
+  })
+
+  it('abrem trecho: comando, tarefa, agendamento, mensagem do Claudinei e aviso de segundo plano', () => {
+    const abre: ChatItem[] = [
+      { kind: 'local_command', command: '/x' }, { kind: 'task_message', from: 'A', text: 'x' },
+      { kind: 'scheduled_message', name: 'A', run: 1, text: 'x' }, { kind: 'claudinei_message', reason: 'restart', text: 'x' }, nota(),
+    ]
+    for (const it of abre) {
+      const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), { ...it, at: em(22, 12) } as ChatItem, fala(em(22, 12, 3))]
+      expect(duracoes(items), it.kind).toEqual([[1, 60_000], [3, 3 * 60_000]])
+    }
+  })
+
+  it('mensagem no meio do turno abre trecho, e o que ficou para trás já conta', () => {
+    const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), pedido(em(22, 9, 5)), fala(em(22, 9, 6))]
+    expect(duracoes(items, true)).toEqual([[1, 60_000]])
+    expect(duracoes(items, false)).toEqual([[1, 60_000], [3, 60_000]])
+  })
+
+  it('turno em andamento não tem duração', () => {
+    expect(duracoes([pedido(em(22, 9)), fala(em(22, 9, 1))], true)).toEqual([])
+  })
+
+  it('não abrem trecho: texto do motor, marca de interrupção, notas do desfazer e raciocínio', () => {
+    const nao: ChatItem[] = [
+      { kind: 'user_text', text: 'skill', fromEngine: true }, { kind: 'user_text', text: '[Request interrupted by user]' },
+      { kind: 'claudinei_message', reason: 'files_reverted', text: 'x' }, { kind: 'claudinei_message', reason: 'conversation_rewound', text: 'x' },
+      { kind: 'thinking', text: 'hum' }, { kind: 'command_output', text: 'saída' },
+    ]
+    for (const it of nao) {
+      const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), { ...it, at: em(22, 9, 2) } as ChatItem, fala(em(22, 9, 4))]
+      expect(duracoes(items), JSON.stringify(it)).toEqual([[3, 4 * 60_000]])
+    }
+  })
+
+  it('turno interrompido: uma duração só, na última parte que saiu', () => {
+    const items = [
+      pedido(em(22, 9)), fala(em(22, 9, 1)), fala(em(22, 9, 2)), acao(em(22, 9, 3)),
+      { kind: 'user_text', text: '[Request interrupted by user]', at: em(22, 9, 4) } as ChatItem,
+      pedido(em(22, 11)), fala(em(22, 11, 1)),
+    ]
+    expect(duracoes(items)).toEqual([[2, 2 * 60_000], [6, 60_000]])
+    // Interrompido antes de qualquer texto: nada a dizer.
+    expect(duracoes([pedido(em(22, 9)), acao(em(22, 9, 3)), pedido(em(22, 11))])).toEqual([])
+  })
+
+  it('subagente não abre nem fecha trecho', () => {
+    const sub = { fromSubagent: true, parentId: 'a1' }
+    const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), pedido(em(22, 9, 2), sub), fala(em(22, 9, 30), sub)]
+    expect(duracoes(items)).toEqual([[1, 60_000]])
+  })
+
+  it('sem uma das horas, ou abaixo de 1 s (relógios desencontrados inclusive), não há duração', () => {
+    expect(duracoes([pedido(), fala(em(22, 9))])).toEqual([])
+    expect(duracoes([pedido(em(22, 9)), fala()])).toEqual([])
+    expect(duracoes([pedido(em(22, 9)), fala(em(22, 9) + 999)])).toEqual([])
+    expect(duracoes([pedido(em(22, 9)), fala(em(22, 8, 59))])).toEqual([])
+    expect(duracoes([pedido(em(22, 9)), fala(em(22, 9) + 1000)])).toEqual([[1, 1000]])
+  })
+})
+
+describe('os rótulos', () => {
+  afterEach(() => { void i18n.changeLanguage('pt-BR') })
+  const agora = em(22, 15)
+  const rotulo = async (lng: string, at: number) => { await i18n.changeLanguage(lng); return dayLabel(at, lng, agora, i18n.t) }
+
+  it('a hora: 24 h em pt-BR e es, 12 h em en', () => {
+    const t = em(22, 14, 32, 5)
+    expect(timeLabel(t, 'pt-BR')).toBe('14:32')
+    expect(timeLabel(t, 'es')).toBe('14:32')
+    expect(timeLabel(t, 'en')).toBe('2:32 PM')
+    expect(timeLabel(em(22, 0, 7), 'pt-BR')).toBe('00:07')
+    expect(timeLabel(em(22, 9, 7), 'es')).toBe('09:07')
+  })
+
+  it('a data completa traz o dia, o ano e os segundos', () => {
+    const t = em(22, 14, 32, 5)
+    expect(fullLabel(t, 'pt-BR')).toMatch(/22 de dezembro de 2026.*14:32:05/)
+    expect(fullLabel(t, 'es')).toMatch(/22 de diciembre de 2026.*14:32:05/)
+    expect(fullLabel(t, 'en')).toMatch(/December 22, 2026.*2:32:05 PM/)
+  })
+
+  it('o dia: hoje, ontem ou o dia da semana, nas 3 línguas', async () => {
+    expect(await rotulo('pt-BR', em(22, 0))).toBe('Hoje, 22 de dezembro')
+    expect(await rotulo('pt-BR', em(21, 23, 59))).toBe('Ontem, 21 de dezembro')
+    expect(await rotulo('pt-BR', em(19, 9))).toBe('sábado, 19 de dezembro')
+    expect(await rotulo('en', em(22, 0))).toBe('Today, December 22')
+    expect(await rotulo('en', em(21, 9))).toBe('Yesterday, December 21')
+    expect(await rotulo('en', em(19, 9))).toBe('Saturday, December 19')
+    expect(await rotulo('es', em(22, 0))).toBe('Hoy, 22 de diciembre')
+    expect(await rotulo('es', em(21, 9))).toBe('Ayer, 21 de diciembre')
+    expect(await rotulo('es', em(19, 9))).toBe('sábado, 19 de diciembre')
+  })
+
+  it('outro ano entra no rótulo', async () => {
+    const t = new Date(2025, 11, 19, 9).getTime()
+    expect(await rotulo('pt-BR', t)).toBe('sexta-feira, 19 de dezembro de 2025')
+    expect(await rotulo('en', t)).toBe('Friday, December 19, 2025')
+    expect(await rotulo('es', t)).toBe('viernes, 19 de diciembre de 2025')
+  })
+
+  it('a duração arredonda para baixo e troca de unidade', () => {
+    expect(durationLabel(999)).toBe('0 s')
+    expect(durationLabel(59_000)).toBe('59 s')
+    expect(durationLabel(60_000)).toBe('1 min')
+    expect(durationLabel(59 * 60_000 + 40_000)).toBe('59 min')
+    expect(durationLabel(3_600_000)).toBe('1 h')
+    expect(durationLabel(72 * 60_000)).toBe('1 h 12 min')
+  })
+
+  it('o formatador é criado uma vez por língua', () => {
+    timeLabel(agora, 'pt-BR')
+    const novo = vi.spyOn(Intl, 'DateTimeFormat')
+    for (let i = 0; i < 50; i++) { timeLabel(agora + i, 'pt-BR'); fullLabel(agora + i, 'pt-BR'); dayLabel(agora, 'pt-BR', agora, i18n.t) }
+    expect(novo).not.toHaveBeenCalled()
+    novo.mockRestore()
+  })
+})
+
+describe('a hora chega aos itens', () => {
+  const T = em(22, 14, 32)
+  const bloco = (text: string) => ({ type: 'text', text })
+  const usuario = (text: string, extra: object = {}): ClaudeEvent => ({ kind: 'user', message: { role: 'user', content: [bloco(text)] }, raw: {}, ...extra })
+  const agente = (text: string, extra: object = {}): ClaudeEvent => ({ kind: 'assistant', message: { role: 'assistant', content: [bloco(text)] }, raw: {}, ...extra })
+
+  it('todos os itens do evento levam o `at`; sem ele, o campo não existe', () => {
+    const varios: ClaudeEvent = { kind: 'assistant', at: T, raw: {}, message: { role: 'assistant', content: [
+      { type: 'thinking', thinking: 'hum' }, bloco('vou ver'), { type: 'tool_use', id: 't1', name: 'Bash', input: {} },
+    ] } }
+    const items: ChatItem[] = []
+    applyEventInto(items, varios)
+    applyEventInto(items, usuario('oi <task-notification><summary>fim</summary></task-notification>', { at: T + 1 }))
+    applyEventInto(items, { kind: 'system', subtype: 'message_error', raw: { message: 'caiu' }, at: T + 2 })
+    applyEventInto(items, { kind: 'system', subtype: 'compact_boundary', raw: {}, at: T + 3 })
+    expect(items.map((it) => [it.kind, it.at])).toEqual([
+      ['thinking', T], ['assistant_text', T], ['tool_call', T], ['user_text', T + 1], ['system_note', T + 1],
+      ['command_output', T + 2], ['compact_boundary', T + 3],
+    ])
+    expect(applyEvent([], agente('oi'))[0]).not.toHaveProperty('at')
+  })
+
+  it('o resultado da ferramenta não troca a hora da chamada', () => {
+    const items: ChatItem[] = []
+    applyEventInto(items, { kind: 'assistant', at: T, raw: {}, message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }] } })
+    applyEventInto(items, { kind: 'user', at: T + 9000, raw: {}, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } })
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ result: 'ok', at: T })
+  })
+
+  it('ao vivo confirmado pelo histórico: um item só, com a hora do histórico', () => {
+    const vivo: ChatItem[] = [{ kind: 'user_text', text: 'faz', key: 'l1', at: T }, { kind: 'assistant_text', text: 'feito', key: 'l2', at: T + 5000 }]
+    const { items, renamed } = reconcileByKey(vivo, reducePage([usuario('faz', { pos: 10, at: T + 300 }), agente('feito', { pos: 20, at: T + 4700 })]).items)
+    expect(items.map((it) => [it.key, it.at])).toEqual([['p10', T + 300], ['p20', T + 4700]])
+    expect(renamed).toEqual({ l1: 'p10', l2: 'p20' })
+  })
+
+  it('confirmado que não mudou continua o mesmo objeto; o ao vivo sem par guarda a hora dele', () => {
+    const pagina = () => reducePage([usuario('faz', { pos: 10, at: T }), agente('feito', { pos: 20, at: T + 1000 })]).items
+    const tela = [...pagina(), { kind: 'user_text', text: 'mais uma', key: 'l3', at: T + 9000 } as ChatItem]
+    const { items } = reconcileByKey(tela, pagina())
+    expect(items[0]).toBe(tela[0])
+    expect(items[1]).toBe(tela[1])
+    expect(items[2]).toBe(tela[2])
+  })
+
+  it('página antiga no topo não mexe nos objetos que já estavam na tela', () => {
+    const tela = reducePage([usuario('faz', { pos: 100, at: T })]).items
+    const { items } = mergeOlder(tela, { events: [usuario('antes', { pos: 10, at: T - 5000 })], before: 10, atStart: true }, {})
+    expect(items.map((it) => it.at)).toEqual([T - 5000, T])
+    expect(items[1]).toBe(tela[0])
+  })
+})
+
+describe('o que nasce na tela usa o relógio do aparelho', () => {
+  const T = em(22, 14, 32)
+  beforeEach(() => {
+    useStore.setState({ chat: {}, sessions: {}, unread: {}, streaming: {} })
+    vi.spyOn(Date, 'now').mockReturnValue(T)
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('mensagem enviada, item local e saída do !comando', () => {
+    const st = useStore.getState
+    st().addLocalUserText('s', 'oi')
+    st().addLocalItem('s', { kind: 'local_command', command: 'ls' })
+    st().addLocalItem('s', { kind: 'command_output', text: 'x', at: T - 7 })
+    st().applyWsMessage({ type: 'shell_result', localId: 's', output: 'a.txt', isError: false })
+    expect(st().chat.s.map((it) => it.at)).toEqual([T, T, T - 7, T])
+  })
+
+  it('erro da lateral: ao vivo, a hora da chegada', () => {
+    const side = { id: 's1', projectId: 1, engine: 'claude', status: 'idle' }
+    useSideStore.setState({ sides: {}, replaceAsk: null, appendRequest: null, readAt: {} })
+    applySideMessage({ type: 'side_state', projectId: 1, engine: 'claude', side })
+    applySideMessage({ type: 'side_event', projectId: 1, engine: 'claude', sideId: 's1',
+      event: { kind: 'result', subtype: 'error', isError: true, resultText: 'morreu', costUsd: 0, raw: {} } })
+    expect(useSideStore.getState().sides['1:claude'].items).toEqual([expect.objectContaining({ kind: 'command_output', at: T })])
+  })
+})

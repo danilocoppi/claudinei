@@ -6,6 +6,7 @@ import { stopSubagentTask } from '../api'
 import { loadHistoryTail } from '../chat/loadTail'
 import { EngineTabs } from './EngineTabs'
 import { MessageBlock } from './MessageBlock'
+import { DayLine } from './MessageTime'
 import { ChatInput } from './ChatInput'
 import { SelectionMenu, chatInputDisabled } from './SelectionMenu'
 import { SelectionBar } from './SelectionBar'
@@ -29,6 +30,7 @@ import { ContextAlertBanner } from './ContextAlertBanner'
 import { PermissionCard } from './PermissionCard'
 import { groupActions, type ChatNode } from '../chat/grouping'
 import { nodeKey, useFirstItemIndex } from '../chat/nodes'
+import { timeline } from '../chat/times'
 import { chatFollow, chatListRef, chatUserScroll } from '../chat/listHandle'
 import { loadOlderPage, isLoadingOlder, useLoadingOlder, markOlderWaiting, isOlderWaiting, useOlderWaiting } from '../chat/olderPages'
 import { closeFind } from '../chat/findRun'
@@ -199,6 +201,7 @@ const SheetList = forwardRef<HTMLDivElement, ListProps & ContextProp<ListContext
 /** Fora do componente: objetos novos a cada render remontariam topo e rodapé. */
 const LIST_COMPONENTS: Components<ChatNode, ListContext> = { Header: ListHeader, Footer: ListFooter, List: SheetList }
 const computeNodeKey = (_index: number, node: ChatNode) => nodeKey(node)
+const firstItemOf = (node: ChatNode) => (node.kind === 'group' ? node.items[0].item : node.item)
 
 export function ChatView() {
   const { t } = useTranslation()
@@ -248,6 +251,16 @@ export function ChatView() {
   }, [])
 
   const nodes = useMemo(() => groupActions(items, session?.status === 'working'), [items, session?.status])
+  // As linhas de dia e a duração dos turnos, pelo ITEM e não pelo índice: logo
+  // depois de entrar uma página no topo, a lista ainda desenha nós de antes dela,
+  // com os índices velhos, e a linha de dia sairia na mensagem errada.
+  const times = useMemo(() => {
+    const { days, took } = timeline(nodes, items, session?.status === 'working')
+    return {
+      days: new Map([...days].map(([n, at]) => [firstItemOf(nodes[n]), at])),
+      took: new Map([...took].map(([i, ms]) => [items[i], ms])),
+    }
+  }, [nodes, items, session?.status])
 
   // Desfazer turno: os turnos do terminal ao abrir; a linha de cada um vai
   // depois do último item do bloco dele. O cálculo só refaz quando a lista de
@@ -556,20 +569,22 @@ export function ChatView() {
   }, [menuAt, turnLines])
   const renderNode = useCallback((_index: number, node: ChatNode) => {
     const first = node.kind === 'group' ? node.start : node.index
+    const day = times.days.get(firstItemOf(node))
     const last = node.kind === 'group' ? node.items[node.items.length - 1].index : node.index
     return (
       <div className="chat-entry" data-key={nodeKey(node)}>
         {first === 0 && pagesAt(-1)}
         {first === 0 && turnLinesAt(-1)}
+        {day !== undefined && <DayLine at={day} />}
         {node.kind === 'group'
           ? <ActionGroup items={node.items} currentLocalId={localId!} />
           : <MessageBlock item={node.item} currentLocalId={localId!}
-                          editable={editableIdx.has(node.index)} onEdit={handleEdit} />}
+                          editable={editableIdx.has(node.index)} onEdit={handleEdit} took={times.took.get(node.item)} />}
         {pagesAt(last)}
         {turnLinesAt(last)}
       </div>
     )
-  }, [localId, editableIdx, handleEdit, turnLinesAt, pagesAt])
+  }, [localId, editableIdx, handleEdit, turnLinesAt, pagesAt, times])
 
   const edge: ListContext['edge'] = nodes.length === 0 ? null
     : historyCursor?.atStart ? 'start'

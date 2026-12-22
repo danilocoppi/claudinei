@@ -206,8 +206,8 @@ export function createRewindService(deps: RewindDeps) {
    * os turnos da conversa atual depois dele com a mesma chave; o texto e a
    * ocorrência da web são ignorados. O rastreador grava todo envio como turno,
    * inclusive a mensagem enfileirada no meio do turno do Claude, que o CLI
-   * guarda como `queued_command` e o `findClaudeCut` conta; a web não a vê
-   * depois de recarregar e contaria uma a menos, cortando a mensagem errada.
+   * guarda como `queued_command` e o `findClaudeCut` conta; a lista da web pode
+   * estar atrás do transcript, e a conta dela cortaria a mensagem errada.
    * Turno sem chave (aberto pelo motor) não tem texto a achar: fica com a da web.
    *
    * Sem `turnId` (mensagem anterior ao recurso): a chave do texto e a

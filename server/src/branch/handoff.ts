@@ -91,6 +91,8 @@ type Piece = {
   text: string
   /** Veio de dentro de um pacote recebido: não abre turno, e o resumo dele não corta a conversa. */
   embutido?: boolean
+  /** Entrou com o turno já andando: não abre turno. */
+  noMeio?: boolean
 }
 
 interface RawFlags {
@@ -189,7 +191,7 @@ function desdobrarPacote(texto: string): Piece[] | null {
 const pecasDoOperador = (texto: string): Piece[] => desdobrarPacote(texto) ?? [{ t: 'operator', text: texto }]
 
 /** Peça que abre um turno do operador (as de dentro de um pacote recebido não abrem). */
-const abreTurno = (p: Piece) => p.t === 'turn' || (p.t === 'operator' && !p.embutido)
+const abreTurno = (p: Piece) => !p.noMeio && (p.t === 'turn' || (p.t === 'operator' && !p.embutido))
 
 /** O resumo da compactação desta conversa (o de dentro de um pacote recebido não conta). */
 const cortaNoResumo = (p: Piece) => p.t === 'summary' && !p.embutido
@@ -237,7 +239,7 @@ function piecesOf(events: AgentEvent[]): Piece[] {
       if (saida) out.push({ t: 'line', text: `  ← ${cortar(saida, TOOL_RESULT_MAX)}` })
     }
     const texto = textoDoOperador(evt)
-    if (texto) out.push(...pecasDoOperador(texto))
+    if (texto) out.push(...(evt.midTurn ? pecasDoOperador(texto).map((p) => ({ ...p, noMeio: true })) : pecasDoOperador(texto)))
   }
   return out
 }
@@ -265,12 +267,16 @@ export function messagesOf(events: AgentEvent[]): HandoffMessage[] {
   return assemble(piecesOf(events))
 }
 
+/** O evento abre um turno: texto do operador que não entrou num turno já andando. */
+export const abriuTurno = (evt: AgentEvent): boolean =>
+  !(evt.kind === 'user' && evt.midTurn) && textoDoOperador(evt) !== ''
+
 /**
- * Tira o turno em andamento: do último evento `user` de texto do operador em
- * diante. Sem nenhum, tudo é o turno em andamento.
+ * Tira o turno em andamento: do último evento que abriu um turno em diante.
+ * Sem nenhum, tudo é o turno em andamento.
  */
 export function dropOpenTurn(events: AgentEvent[]): AgentEvent[] {
-  for (let i = events.length - 1; i >= 0; i--) if (textoDoOperador(events[i])) return events.slice(0, i)
+  for (let i = events.length - 1; i >= 0; i--) if (abriuTurno(events[i])) return events.slice(0, i)
   return []
 }
 

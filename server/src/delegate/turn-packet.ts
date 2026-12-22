@@ -2,7 +2,7 @@ import type { AgentEvent, Engine } from '../engine/types.js'
 import type { ContentBlock } from '../claude/events.js'
 import { readPage } from '../history-page.js'
 import { eventTime } from '../engine/event-time.js'
-import { cortar, deSubagente, saidaDaFerramenta, textoDoOperador, umaLinha } from '../branch/handoff.js'
+import { abriuTurno, cortar, deSubagente, saidaDaFerramenta, textoDoOperador, umaLinha } from '../branch/handoff.js'
 
 /**
  * O pacote do turno em andamento: o que a cópia escondida precisa saber do
@@ -61,7 +61,8 @@ function linhaDaFerramenta(t: ToolCall): string {
  * Sem a abertura, sem ferramentas e sem texto do assistente, `null`.
  *
  * - A abertura é o primeiro texto do operador (o mesmo critério do pacote de
- *   contexto: sem o que a CLI injetou nem os subagentes).
+ *   contexto: sem o que a CLI injetou, os subagentes nem o que entrou com o
+ *   turno já andando).
  * - Cada `tool_use` casa com o `tool_result` pelo id; sem resultado ainda, a
  *   linha diz `(no result yet)`.
  * - Acima de `PACKET_MAX_CHARS`, saem as linhas de ferramenta mais antigas, e
@@ -90,10 +91,7 @@ export function buildTurnPacket(events: AgentEvent[]): string | null {
       const t = porId.get(b.tool_use_id)
       if (t) t.result = saidaDaFerramenta(b.content)
     }
-    if (abertura === null) {
-      const texto = textoDoOperador(evt)
-      if (texto) abertura = texto
-    }
+    if (abertura === null && abriuTurno(evt)) abertura = textoDoOperador(evt)
   }
   if (abertura === null && ultimoTexto === null && tools.length === 0) return null
 
@@ -114,8 +112,13 @@ export function buildTurnPacket(events: AgentEvent[]): string | null {
   return [...topo, ...(saiu ? [aviso(saiu)] : []), ...linhas.slice(saiu), fim].join('\n')
 }
 
-/** A hora do evento em ms: a que o leitor do histórico pôs, senão a do `raw`; undefined quando não tem. */
+/**
+ * A hora do evento em ms: a que o leitor do histórico pôs, senão a do `raw`;
+ * undefined quando não tem. A da mensagem do meio do turno é a de quando entrou
+ * na fila, que pode ser anterior ao turno que a leu: não serve para o corte.
+ */
 function horaDe(evt: AgentEvent): number | undefined {
+  if (evt.kind === 'user' && evt.midTurn) return undefined
   return ('at' in evt ? evt.at : undefined) ?? ('raw' in evt ? eventTime(evt.raw) : undefined)
 }
 
@@ -124,8 +127,8 @@ function horaDe(evt: AgentEvent): number | undefined {
  * do último evento com hora anterior a `turnStartedAt` (o mesmo critério do
  * corte, branch/cut.ts). Os sem hora entre os dois turnos entram no novo: a
  * mensagem que o abriu pode não ter data enquanto as do assistente e das
- * ferramentas têm. Sem hora em nenhum evento, do último texto do operador em
- * diante (o inverso do `dropOpenTurn`).
+ * ferramentas têm. Sem hora em nenhum evento, da última mensagem que abriu um
+ * turno em diante (o inverso do `dropOpenTurn`).
  */
 function doTurno(events: AgentEvent[], turnStartedAt: number): AgentEvent[] {
   let temHora = false
@@ -136,7 +139,7 @@ function doTurno(events: AgentEvent[], turnStartedAt: number): AgentEvent[] {
     if (h < turnStartedAt) return events.slice(i + 1)
   }
   if (temHora) return events
-  for (let i = events.length - 1; i >= 0; i--) if (textoDoOperador(events[i])) return events.slice(i)
+  for (let i = events.length - 1; i >= 0; i--) if (abriuTurno(events[i])) return events.slice(i)
   return events
 }
 
@@ -149,7 +152,7 @@ function alcancou(events: AgentEvent[], turnStartedAt: number): boolean {
     temHora = true
     if (h < turnStartedAt) return true
   }
-  return !temHora && events.some((e) => textoDoOperador(e) !== '')
+  return !temHora && events.some(abriuTurno)
 }
 
 /**

@@ -88,10 +88,11 @@ const SLASH_COMMAND = /^\/[^/]+$/
  * O item abre um trecho da conversa: alguém (ou algo) pôs o agente para
  * trabalhar. O aviso de tarefa em segundo plano conta, senão a espera ociosa
  * por ela entraria na duração do turno anterior. O `!comando` não: quem o roda
- * é o Claudinei.
+ * é o Claudinei. O que entrou com o turno já andando (`midTurn`, do histórico)
+ * também não: o turno é um só, e a duração dele também.
  */
 function opensStretch(it: ChatItem): boolean {
-  if (it.fromSubagent) return false
+  if (it.fromSubagent || it.midTurn) return false
   switch (it.kind) {
     case 'user_text': return isEditableUserText(it)
     case 'claudinei_message': return it.reason !== 'files_reverted' && it.reason !== 'conversation_rewound'
@@ -103,9 +104,14 @@ function opensStretch(it: ChatItem): boolean {
 
 const timeOf = (it: ChatItem | undefined) => (isTime(it?.at) ? it.at : undefined)
 
-/** A hora de um nó da lista: no grupo, a do primeiro item que a tem. */
+/**
+ * A hora de um nó da lista, para o dia: no grupo, a do primeiro item que a tem.
+ * A da mensagem do meio do turno não serve: é a de quando foi mandada, e a lista
+ * a mostra onde o agente a leu, que pode já ser no dia seguinte.
+ */
 function nodeTime(node: ChatNode): number | undefined {
-  return node.kind === 'item' ? timeOf(node.item) : timeOf(node.items.find((x) => isTime(x.item.at))?.item)
+  const daHora = (it: ChatItem) => !it.midTurn && isTime(it.at)
+  return timeOf(node.kind === 'item' ? (daHora(node.item) ? node.item : undefined) : node.items.find((x) => daHora(x.item))?.item)
 }
 
 /**

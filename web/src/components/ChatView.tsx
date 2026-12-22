@@ -531,13 +531,14 @@ export function ChatView() {
     openTerminal(session.localId)
   }
 
-  // Lápis de editar: só nas últimas 5 mensagens do usuário (não-subagente).
+  // Lápis de editar: só nas últimas 5 mensagens do usuário (não-subagente). A que
+  // entrou no meio do turno também tem, mas não conta: dela não dá para voltar.
   const editableIdx = useMemo(() => {
     const indices = new Set<number>()
     let need = 5
     for (let i = items.length - 1; i >= 0 && need > 0; i--) {
       const it = items[i]
-      if (isEditableUserText(it)) { indices.add(i); need-- }
+      if (isEditableUserText(it)) { indices.add(i); if (!it.midTurn) need-- }
     }
     return indices
   }, [items])

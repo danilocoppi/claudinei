@@ -165,7 +165,7 @@ export interface ApiMessage { role: string; content: ContentBlock[] | string }
 export type ClaudeEvent =
   | { kind: 'init'; sessionId: string; model: string; slashCommands?: string[]; raw: unknown }
   | { kind: 'assistant'; message: ApiMessage; raw: unknown; contextTokens?: number; pos?: number; at?: number }
-  | { kind: 'user'; message: ApiMessage; fromEngine?: boolean; raw: unknown; pos?: number; at?: number }
+  | { kind: 'user'; message: ApiMessage; fromEngine?: boolean; midTurn?: true; raw: unknown; pos?: number; at?: number }
   | { kind: 'system'; subtype: string; raw: unknown; pos?: number; at?: number }
   | { kind: 'result'; subtype: string; isError: boolean; resultText: string; costUsd: number; raw: unknown }
   | { kind: 'raw'; raw: unknown }
@@ -202,8 +202,11 @@ export interface SearchSlice { hits: SearchHit[]; before: number; atStart: boole
  *
  * `at`: quando aconteceu (epoch em ms), do evento de onde o item saiu; no que
  * nasce na tela, o relógio do aparelho até o histórico confirmar.
+ *
+ * `midTurn`: entrou com o turno já andando, segundo o histórico do motor (hoje só
+ * o do Claude diz); ao vivo falta, até a releitura.
  */
-export type ChatItem = ChatItemBody & { key?: string; at?: number }
+export type ChatItem = ChatItemBody & { key?: string; at?: number; midTurn?: true }
 
 type ChatItemBody =
   // fromEngine: conteúdo que aparece do lado do usuário mas foi injetado pela

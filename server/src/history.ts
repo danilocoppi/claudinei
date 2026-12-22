@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { parseFromTail, readPositionedTail, type PositionedLine } from './tail.js'
 import type { HistoryPage, HistoryPageOptions, PositionedEvent } from './history-page.js'
 import { classifyLine } from './claude/parser.js'
-import type { ClaudeEvent } from './claude/events.js'
+import type { ApiMessage, ClaudeEvent } from './claude/events.js'
+import { eventTime, withTime } from './engine/event-time.js'
 
 export function encodeCwd(path: string): string {
   return path.replace(/[^a-zA-Z0-9]/g, '-')
@@ -53,11 +54,45 @@ export function readTranscript(claudeConfigDir: string, projectPath: string, eng
   return parseFromTail(transcriptPath(claudeConfigDir, projectPath, engineSessionId), parseTranscriptText)
 }
 
+/** Os modos de `queued_command` que são mensagem ao agente; os outros (`bash`…) não são conversa. */
+const QUEUED_MODES = new Set(['prompt', 'task-notification'])
+
+/**
+ * A mensagem que chegou com o turno andando: o CLI a entrega entre duas
+ * ferramentas e a grava como `attachment` `queued_command`, e não como `user`
+ * (medido: 1.670 de 1.675 registros vêm logo depois de um resultado de
+ * ferramenta). Vale para o texto do operador, a tarefa de outro terminal e o
+ * aviso de tarefa em segundo plano. O `isMeta` (recado de outra sessão) vem no
+ * anexo; sobe para onde os leitores o procuram.
+ *
+ * Só na leitura do transcript: ao vivo, quem enviou já a mostrou.
+ */
+function queuedMessage(raw: unknown): ClaudeEvent | null {
+  const obj = raw as { type?: unknown; isSidechain?: unknown; attachment?: Record<string, unknown> | null } | null
+  const att = obj?.type === 'attachment' && !obj.isSidechain ? obj.attachment : null
+  if (att?.type !== 'queued_command' || !QUEUED_MODES.has(att.commandMode as string)) return null
+  const content = att.prompt
+  if (!(typeof content === 'string' || Array.isArray(content)) || content.length === 0) return null
+  return withTime({
+    kind: 'user',
+    message: { role: 'user', content: content as ApiMessage['content'] },
+    midTurn: true,
+    raw: att.isMeta ? { ...obj, isMeta: true } : obj,
+  }, eventTime(obj))
+}
+
+/** Uma linha do transcript: a do stream, mais o que só o arquivo tem. Lixo → `null`. */
+function classifyTranscriptLine(line: string): ClaudeEvent | null {
+  const evt = classifyLine(line)
+  if (!evt || evt.kind === 'parse_error') return null
+  return evt.kind === 'raw' ? queuedMessage(evt.raw) ?? evt : evt
+}
+
 export function parseTranscriptText(text: string): ClaudeEvent[] {
   const events: ClaudeEvent[] = []
   for (const line of text.split('\n')) {
-    const evt = classifyLine(line)
-    if (evt && evt.kind !== 'parse_error') events.push(evt)
+    const evt = classifyTranscriptLine(line)
+    if (evt) events.push(evt)
   }
   return events
 }
@@ -66,8 +101,8 @@ export function parseTranscriptText(text: string): ClaudeEvent[] {
 export function parseTranscriptLines(lines: PositionedLine[]): PositionedEvent[] {
   const events: PositionedEvent[] = []
   for (const { text, pos } of lines) {
-    const evt = classifyLine(text)
-    if (evt && evt.kind !== 'parse_error') events.push({ ...evt, pos })
+    const evt = classifyTranscriptLine(text)
+    if (evt) events.push({ ...evt, pos })
   }
   return events
 }

@@ -83,10 +83,9 @@ function contentSig(it: ChatItem): string {
  * reescrito — ou o leitor não o guarda, como as ferramentas no rollout do
  * Codex — e sai, como saía quando o refetch substituía a lista.
  *
- * O texto do operador com cara de slash command também fica (o Claude via SDK
- * grava o prompt do meio do turno como `queued_command`, que o parser ignora;
- * e "/tmp está cheio" é só texto); quem decide se o chip o representa é
- * `representado`.
+ * O texto do operador com cara de slash command também fica (o que se manda no
+ * meio do turno só chega ao transcript quando o agente o lê; e "/tmp está
+ * cheio" é só texto); quem decide se o chip o representa é `representado`.
  */
 function keepsUnmatched(it: ChatItem): boolean {
   if (it.kind === 'user_text') return isOperatorText(it)

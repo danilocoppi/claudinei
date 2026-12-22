@@ -169,6 +169,25 @@ describe('mensagens de sistema/terminal do lado do usuário (tags cruas do trans
   })
 })
 
+describe('mensagem que entrou no meio do turno (midTurn, do transcript do Claude)', () => {
+  const evt = (text: string, raw: object = {}): ClaudeEvent =>
+    ({ kind: 'user', midTurn: true, message: { role: 'user', content: [{ type: 'text', text }] }, raw })
+
+  it('cada item dela leva a marca, seja do operador, de outro terminal ou aviso', () => {
+    expect(applyEvent([], evt('e o log?'))).toEqual([{ kind: 'user_text', text: 'e o log?', midTurn: true }])
+    expect(applyEvent([], evt('[Task from Outro]: rode os testes'))).toMatchObject([{ kind: 'task_message', from: 'Outro', midTurn: true }])
+    expect(applyEvent([], evt('olha\n<task-notification>\n<summary>acabou</summary>\n</task-notification>'))).toEqual([
+      { kind: 'user_text', text: 'olha', midTurn: true }, { kind: 'system_note', text: 'acabou', midTurn: true },
+    ])
+    expect(applyEvent([], evt('recado', { isMeta: true }))).toEqual([{ kind: 'user_text', text: 'recado', fromEngine: true, midTurn: true }])
+  })
+
+  it('a mensagem comum não ganha a marca', () => {
+    const [it] = applyEvent([], { ...evt('oi'), midTurn: undefined } as ClaudeEvent)
+    expect(it).not.toHaveProperty('midTurn')
+  })
+})
+
 /**
  * O mesmo aviso chega de dois jeitos: ao vivo, `system/task_notification` com o
  * `summary` num campo; no transcript, `<task-notification>` com ele escapado. Os

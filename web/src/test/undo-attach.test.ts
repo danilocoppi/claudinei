@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { attachTurns, occurrenceOf } from '../undo/attachTurns'
+import { editTargetOf } from '../components/undo/EditFromHereDialog'
 import { CONVERSATION_REWOUND_NOTE, turnKey, withNote, type TurnDto } from '../../../shared/undo'
 import { applyEvent } from '../chat/applyEvent'
 
@@ -208,6 +209,18 @@ describe('attachTurns', () => {
       const t2 = turn('agora b')
       expect(placed(items, [t1, t2])).toEqual([[t1.id, 0, 1], [t2.id, 2, 3]])
     })
+  })
+
+  it('a mensagem do meio do turno, relida do histórico, casa com o turno dela, mesmo com texto repetido', () => {
+    const evt = (text: string, pos: number, midTurn = false): ClaudeEvent =>
+      ({ kind: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, raw: {}, pos, ...(midTurn ? { midTurn } : {}) }) as ClaudeEvent
+    let items: ChatItem[] = []
+    for (const e of [evt('continue', 10), evt('continue', 30, true), evt('continue', 50)]) items = [...applyEvent(items, e), reply('r')]
+    const [a, meio, c] = [turn('continue'), turn('continue', { midTurn: true }), turn('continue')]
+    expect(placed(items, [a, meio, c])).toEqual([[a.id, 0, 1], [meio.id, 2, 3], [c.id, 4, 5]])
+    expect([0, 2, 4].map((i) => editTargetOf(items, [a, meio, c], i))).toEqual([
+      { turnId: a.id, text: 'continue', occurrence: 2 }, { turnId: meio.id, text: 'continue', occurrence: 1 }, { turnId: c.id, text: 'continue', occurrence: 0 },
+    ])
   })
 
   it('ordena os turnos pelo id mesmo se vierem fora de ordem', () => {

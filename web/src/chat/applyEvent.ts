@@ -315,7 +315,7 @@ export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: On
       // fim do turno troca o item ao vivo pelo confirmado, com as flags dele).
       // Codex identifica developer/system no adaptador; as flags raw são do Claude.
       const fromEngine = !!(evt.fromEngine || raw?.isMeta || raw?.isCompactSummary || raw?.isSynthetic)
-      const marks = { ...(fromSubagent ? { fromSubagent: true as const, parentId: parentId as string } : {}), ...(fromEngine ? { fromEngine } : {}) }
+      const marks = { ...(fromSubagent ? { fromSubagent: true as const, parentId: parentId as string } : {}), ...(fromEngine ? { fromEngine } : {}), ...(evt.midTurn ? { midTurn: true as const } : {}) }
       // Resumo de compactação: a flag vem nos dois caminhos (ao vivo e transcript);
       // o preâmbulo fixo é a rede para um raw sem ela. É da engine por definição.
       const stamp = (it: ChatItem): ChatItem =>

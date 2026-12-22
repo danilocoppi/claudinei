@@ -17,6 +17,8 @@ const HEAD = '=== the turn in progress (not finished yet) ==='
 
 const userText = (text: string, raw: object = {}): AgentEvent =>
   ({ kind: 'user', message: { role: 'user', content: text }, raw }) as AgentEvent
+/** Entrou com o turno já andando (o `queued_command` do transcript do Claude). */
+const meio = (text: string): AgentEvent => ({ ...userText(text), midTurn: true }) as AgentEvent
 const say = (text: string, raw: object = {}): AgentEvent =>
   ({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] }, raw }) as AgentEvent
 const tool = (id: string, name: string, input: unknown, raw: object = {}): AgentEvent =>
@@ -83,6 +85,11 @@ describe('pacote do turno em andamento', () => {
     expect(buildTurnPacket([{ kind: 'system', subtype: 'x', raw: {} } as AgentEvent])).toBeNull()
   })
 
+  it('sem a mensagem que abriu o turno, a do meio não é dada como a abertura', () => {
+    expect(buildTurnPacket([meio('e o log?'), say('vendo o log')]))
+      .toBe([HEAD, 'Started with: (not recorded)', 'Last text from the assistant: vendo o log'].join('\n'))
+  })
+
   it('subagente e texto injetado pela CLI ficam de fora', () => {
     const packet = buildTurnPacket([
       userText('lembrete da CLI', { isMeta: true }),
@@ -126,6 +133,33 @@ describe('readTurnPacket', () => {
     } as unknown as Engine
     const packet = await readTurnPacket(fake, '/x', 'id', Date.now())
     expect(packet).toBe([HEAD, 'Started with: a de agora', 'Last text from the assistant: trabalhando'].join('\n'))
+  })
+
+  it('sem hora nos eventos, a mensagem que entrou no meio do turno não é a que o abriu', async () => {
+    const eventos = [userText('antiga'), say('velha'), userText('a de agora'), say('trabalhando'), meio('e o log?'), say('vendo o log')]
+    const esperado = [HEAD, 'Started with: a de agora', 'Last text from the assistant: vendo o log'].join('\n')
+    expect(await readTurnPacket({ readHistory: async () => eventos } as unknown as Engine, '/x', 'id', Date.now())).toBe(esperado)
+    // Em páginas: a que só tem a do meio ainda não chegou ao começo do turno.
+    const emPaginas = {
+      readHistoryPage: async (_p: string, _id: string, o: { before?: number }) => {
+        const fim = o.before ?? eventos.length
+        const ini = Math.max(0, fim - 2)
+        return { events: eventos.slice(ini, fim).map((e, i) => ({ ...e, pos: ini + i })), start: ini, atStart: ini === 0 }
+      },
+    } as unknown as Engine
+    expect(await readTurnPacket(emPaginas, '/x', 'id', Date.now())).toBe(esperado)
+  })
+
+  it('a hora da mensagem do meio do turno é a de quando entrou na fila: anterior ao turno, não o corta', async () => {
+    const t0 = Date.parse('2026-11-20T10:00:00.000Z')
+    const em = (evt: AgentEvent, ms: number) => ({ ...evt, at: t0 + ms }) as AgentEvent
+    const eventos = [
+      em(userText('antiga'), 0), em(say('velha'), 100), em(userText('nova'), 5000),
+      em(tool('t1', 'bash', { command: 'ls' }), 5100), em(toolResult('t1', 'ok'), 5200),
+      em(meio('<task-notification>\n<summary>acabou</summary>\n</task-notification>'), 3000), em(meio('e o log?'), 5150), em(say('agora'), 5300),
+    ]
+    expect(await readTurnPacket({ readHistory: async () => eventos } as unknown as Engine, '/x', 'id', t0 + 4000))
+      .toBe([HEAD, 'Started with: nova', 'Tool: bash ls → ok', 'Last text from the assistant: agora'].join('\n'))
   })
 
   it('hora em milissegundos no raw (o OpenCode): também filtra', async () => {

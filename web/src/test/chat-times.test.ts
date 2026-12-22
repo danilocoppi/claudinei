@@ -46,6 +46,20 @@ describe('as linhas de dia', () => {
     expect([...timeline(nodes, items, Infinity, true).days]).toEqual([[0, em(21, 23, 50)], [2, em(22, 0, 5)]])
   })
 
+  it('a mensagem que esperou na fila guarda a hora em que foi mandada, e não abre linha de dia', () => {
+    const items = [pedido(em(22, 23, 50)), acao(em(23, 0, 1)), pedido(em(22, 23, 59), { midTurn: true }), fala(em(23, 0, 3)), pedido(em(24, 8))]
+    expect(dias(items).map(([, at]) => new Date(at).getDate())).toEqual([22, 23, 24])
+  })
+
+  it('registros copiados depois de uma compactação: a página antiga não tira as linhas que já estavam na tela', () => {
+    const copias = [fala(em(21, 9)), fala(em(22, 9)), fala(em(23, 9))]
+    const naTela = [fala(em(20, 9)), ...copias]
+    const comAntiga = [fala(em(21, 9)), fala(em(22, 9)), ...naTela]
+    const linhasDe = (items: ChatItem[]) => dias(items, false).map(([i]) => items[i])
+    expect(linhasDe(naTela)).toEqual(copias)
+    expect(linhasDe(comAntiga)).toEqual(expect.arrayContaining(copias))
+  })
+
   it('no grupo vale o primeiro item com hora', () => {
     expect(dias([acao(), acao(em(21, 9)), acao(em(21, 10))])).toEqual([[0, em(21, 9)]])
   })
@@ -124,6 +138,15 @@ describe('a duração do turno', () => {
       const items = [...anterior, pedido(em(22, 9)), fala(em(22, 9, 1)), meio, fala(em(22, 9, 6))]
       for (const ate of [5, 6]) expect(duracoes(items.slice(0, ate), em(22, 8, 5)), `${meio.kind} ${ate}`).toEqual([[1, 5 * 60_000]])
       expect(duracoes(items), meio.kind).toEqual([[1, 5 * 60_000], [3, 60_000], [5, 60_000]])
+    }
+  })
+
+  it('o que o histórico diz que entrou no meio do turno não o divide: uma duração só, do pedido à última resposta', () => {
+    const meio = { midTurn: true as const }
+    for (const it of [pedido(em(22, 9, 5), meio), { ...nota(em(22, 9, 5)), ...meio } as ChatItem]) {
+      const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), it, fala(em(22, 9, 6)), pedido(em(22, 10)), fala(em(22, 10, 2))]
+      expect(duracoes(items), it.kind).toEqual([[3, 6 * 60_000], [5, 2 * 60_000]])
+      expect(duracoes(items.slice(0, 4), em(22, 8)), it.kind).toEqual([])
     }
   })
 

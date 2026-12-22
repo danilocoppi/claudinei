@@ -17,6 +17,8 @@ import type { HistoryPageOptions, PositionedEvent } from '../src/history-page.js
 // ---- eventos de mentira --------------------------------------------------
 const op = (text: string, raw: Record<string, unknown> = {}): AgentEvent =>
   ({ kind: 'user', message: { role: 'user', content: text }, raw: { type: 'user', ...raw } })
+/** Mensagem que entrou no meio do turno (o `queued_command` do transcript do Claude). */
+const meio = (text: string): AgentEvent => ({ ...op(text), midTurn: true }) as AgentEvent
 const opBlocks = (text: string): AgentEvent =>
   ({ kind: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, raw: { type: 'user' } })
 const ag = (...content: any[]): AgentEvent =>
@@ -366,6 +368,12 @@ describe('dropOpenTurn', () => {
   it('sem texto do operador, tudo é o turno em andamento', () => {
     expect(dropOpenTurn([ag(txt('só agente'))])).toEqual([])
   })
+
+  it('a mensagem que entrou no meio do turno não o abriu: sai junto com ele', () => {
+    const evs = [op('um'), ag(txt('r')), op('dois'), ag(tool('t', 'Bash', { command: 'ls' })), res('t', 'x'), meio('e o log?'), ag(txt('já vejo'))]
+    expect(dropOpenTurn(evs)).toEqual([op('um'), ag(txt('r'))])
+    expect(dropOpenTurn([ag(txt('só agente')), meio('e o log?')])).toEqual([])
+  })
 })
 
 describe('collectHandoff', () => {
@@ -413,6 +421,17 @@ describe('collectHandoff', () => {
     expect(h.messages).toBe(2)
     expect(h.text).not.toContain('em curso')
     expect(h.text).not.toContain('→ Bash')
+  })
+
+  it('a mensagem do meio do turno vai no pacote; com working, não é ela que marca o começo do turno em andamento', async () => {
+    const turno = [op('pergunta 1'), ag(tool('a', 'Bash', { command: 'ls' })), res('a', 'x'), meio('e o log?'), ag(txt('resposta 1'))]
+    const emCurso = [op('pergunta 2 em curso'), ag(tool('b', 'Bash', { command: 'pwd' })), res('b', 'y'), meio('mais uma'), ag(txt('parcial'))]
+    for (const pageSize of [undefined, 1, 2, 3]) {
+      const fechado = (await collectHandoff(fakeEngine(turno, { pageSize }), '/p', 'abc', { working: false }))!
+      expect(fechado.text, String(pageSize)).toContain('=== operator ===\ne o log?\n\n=== agent ===\nresposta 1')
+      const h = (await collectHandoff(fakeEngine([...turno, ...emCurso], { pageSize }), '/p', 'abc', { working: true }))!
+      expect(h.text, String(pageSize)).toBe(fechado.text)
+    }
   })
 
   it('working sem turno fechado: null', async () => {

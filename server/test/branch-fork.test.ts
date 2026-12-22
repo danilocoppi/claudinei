@@ -748,6 +748,40 @@ describe('cópia recusada', () => {
     expect(created).toHaveLength(n + 1)
   })
 
+  /** Enfileira pela rota: com o ramo livre, o item sai na hora para a sessão dele. */
+  const enfileira = async (pid: number, engine: string, text: string) => {
+    const res = await app.inject({ method: 'POST', url: `/api/projects/${pid}/terminals/${engine}/queue`, cookies: adminCookie, payload: { text } })
+    expect(res.statusCode, res.body).toBeLessThan(300)
+  }
+
+  it('cópia recusada no item da fila do operador: o ramo o reenvia, e a fila não o devolve também', async () => {
+    doisTurnos(p1.path)
+    startMain(p1, 'claude', SRC)
+    const { project, session } = await forkOk(p1.id, { engine: 'claude' })
+    const n = created.length
+    await enfileira(project.id, 'claude', 'veio da fila')
+    expect(created.at(-1)!.writes.map((w) => w.text)).toEqual(['veio da fila'])
+    created.at(-1)!.set('dead')
+    await expect.poll(() => created.length === n + 1 && created.at(-1)!.writes.length >= 2).toBe(true)
+    await tick()
+    expect(created.at(-1)!.writes.map((w) => w.text)).toEqual([expect.stringContaining(HANDOFF_PREFIX), 'veio da fila'])
+    expect(filaDe(project.id, 'claude').texts).toEqual([])
+    ramoSegueVivo(session.localId)
+  })
+
+  it('ramo com a cópia já gravada morre sem responder: ninguém reenvia o item, e ele volta à fila uma vez', async () => {
+    doisTurnos(p1.path)
+    startMain(p1, 'claude', SRC)
+    const { project, session } = await forkOk(p1.id, { engine: 'claude' })
+    const n = created.length
+    await enfileira(project.id, 'claude', 'veio da fila')
+    doisTurnos(project.path, rowOf(session.localId).claude_session_id!)
+    created.at(-1)!.set('dead')
+    await tick()
+    expect(created).toHaveLength(n)
+    expect(filaDe(project.id, 'claude')).toEqual({ texts: ['veio da fila'], paused: true })
+  })
+
   it('Codex: thread/fork recusado com a mensagem do operador a caminho (result de erro e logo dead): o pacote sai e a mensagem é reenviada uma vez', async () => {
     rollout('20', null, Date.now())
     startMain(p1, 'codex', CODEX_ID)

@@ -28,8 +28,9 @@ const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as numbe
  * Reinício sem prejuízo e limite de uso, por terminal (projeto + motor): os
  * interruptores, o Continuar e o fechar do aviso do reinício, as ações sobre o
  * aviso do limite, o Continuar e o × do aviso de resultado de tarefa delegada, as
- * ações do cartão do terminal offline e a lista que a interface lê ao abrir. As mudanças vão às telas pelos próprios
- * serviços, como `{ type: 'terminal_state', state }`.
+ * ações do cartão do terminal offline e a lista que a interface lê ao abrir. As
+ * mudanças vão às telas pelos próprios serviços, como `{ type: 'terminal_state',
+ * state }`.
  */
 export function registerTerminalStateRoutes(
   app: FastifyInstance,

@@ -41,6 +41,12 @@ export interface BranchService {
   /** Mensagem do operador aceita pela sessão: a do ramo ainda sem cópia fica guardada até o fim do turno. */
   onOperatorMessage(projectId: number, engine: string, info: { localId?: string; text?: string }): void
   onTurnResult(projectId: number, engine: string): void
+  /**
+   * Se a sessão morrer agora, o ramo reenvia esta mensagem (cópia ainda não
+   * feita). A fila do operador pergunta antes de devolver o item dela, para a
+   * mensagem não sair duas vezes. Vale antes do `onSessionDied`, que a consome.
+   */
+  resends(localId: string, text: string): boolean
   onSessionDied(projectId: number, engine: string): void
   /**
    * A sessão saiu (fechada, apagada, morta; o relaunch da volta da conversa não
@@ -258,6 +264,16 @@ export function createBranchService(deps: {
         const ended = pending.get(r.local_id)
         if (ended) setImmediate(() => dropSent(r.local_id, ended))
       }
+    },
+
+    resends(localId, text) {
+      if (!pending.get(localId)?.includes(text)) return false
+      const r = deps.db.prepare('SELECT project_id, engine, claude_session_id, fork_source FROM sessions WHERE local_id=?').get(localId) as
+        (Omit<ForkRow, 'local_id' | 'fork_source'> & { project_id: number; engine: string; fork_source: string | null }) | undefined
+      const path = r && projects.get(r.project_id)?.path
+      // A mesma conta do `onSessionDied`: só a cópia recusada reenvia.
+      return !!r?.fork_source && !!path && !!parseForkSource(r.fork_source)
+        && !forkCopyDone(getEngine(r.engine), path, r.claude_session_id)
     },
 
     onSessionDied(projectId, engine) {

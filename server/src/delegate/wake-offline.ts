@@ -42,7 +42,7 @@ function latestError(requests: Task[]): string | null {
 
 export function createWakeOffline(deps: {
   db: Db
-  manager: Pick<SessionManager, 'list' | 'hasActiveSession' | 'isShuttingDown'>
+  manager: Pick<SessionManager, 'list' | 'hasActiveSession' | 'isShuttingDown' | 'onStillborn'>
   store: Pick<TerminalStateStore, 'get'>
   restart: Pick<RestartService, 'bringUp' | 'publish'>
   nextSend: () => Pick<NextSend, 'poke'> | undefined
@@ -111,6 +111,21 @@ export function createWakeOffline(deps: {
   /** Dos ids pedidos, os que são deste cartão e seguem na fila; os outros são ignorados. */
   const queuedOf = (from: Terminal, toProjectId: number, ids: number[]): number[] =>
     tasks.queuedTo(toProjectId).filter((t) => ids.includes(t.id) && isFrom(t, from, toProjectId)).map((t) => t.id)
+
+  /**
+   * O `bringUp` volta antes de o processo provar que funciona. Se a sessão morre
+   * sem o agente responder, os pedidos do clique que seguem na fila levam o motivo:
+   * o entregue a ela pode ter sido outro (a mensagem do operador, o pedido de outro
+   * terminal), e só ele voltaria à fila com o motivo.
+   */
+  const watchWake = (localId: string, toProjectId: number, ids: number[]): void => {
+    if (ids.length === 0) return
+    manager.onStillborn(localId, (reason) => {
+      const waiting = tasks.queuedTo(toProjectId).filter((t) => ids.includes(t.id)).map((t) => t.id)
+      tasks.setWakeError(waiting, wakeErrorText(reason))
+      refresh(toProjectId)
+    })
+  }
 
   const refuseWhileShuttingDown = (): void => {
     if (manager.isShuttingDown()) throw new UserError('shutting_down', 'o Claudinei está reiniciando; tente de novo quando ele voltar')
@@ -212,12 +227,15 @@ export function createWakeOffline(deps: {
      */
     wake(from: Terminal, toProjectId: number, ids: number[], engine?: string): void {
       refuseWhileShuttingDown()
+      const mine = queuedOf(from, toProjectId, ids)
       if (!isOffline(db, manager, toProjectId)) {
         const live = manager.list().filter((s) => s.projectId === toProjectId && ACTIVE.has(s.status))
-        for (const s of live) deps.nextSend()?.poke(toProjectId, s.engine)
+        for (const s of live) {
+          watchWake(s.localId, toProjectId, mine)
+          deps.nextSend()?.poke(toProjectId, s.engine)
+        }
         return
       }
-      const mine = queuedOf(from, toProjectId, ids)
       if (mine.length === 0) throw new UserError('wake_gone', 'estes pedidos não estão mais na fila')
       const uses = engineUses(db, toProjectId, deps.installed)
       const chosen = engine ?? uses.suggested
@@ -230,7 +248,7 @@ export function createWakeOffline(deps: {
       tasks.setWakeError(mine, null)
       refresh(toProjectId)
       try {
-        deps.restart.bringUp(toProjectId, chosen, null)
+        watchWake(deps.restart.bringUp(toProjectId, chosen, null), toProjectId, mine)
       } catch (err) {
         tasks.setWakeError(mine, wakeErrorText((err as Error)?.message ?? String(err)))
         throw err

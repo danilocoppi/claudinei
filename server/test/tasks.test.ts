@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { openDb, type Db } from '../src/db.js'
 import { createProjectsService, type Project } from '../src/projects.js'
 import { createTasksService } from '../src/tasks.js'
@@ -179,6 +179,19 @@ describe('pedidos guardados para um terminal offline', () => {
     expect([a, b, c].map((id) => svc.get(id)?.wakeError)).toEqual(['spawn codex ENOENT', 'spawn codex ENOENT', null])
     svc.setWakeError([a], null)
     expect([a, b].map((id) => svc.get(id)?.wakeError)).toEqual([null, 'spawn codex ENOENT'])
+  })
+
+  it('as consultas da fila usam o índice parcial, sem varrer as tarefas encerradas', () => {
+    const svc = createTasksService(db)
+    const sqls: string[] = []
+    const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => { sqls.push(sql); return { all: () => [] } }) as never)
+    svc.queuedWithOrigin(); svc.queuedTo(1)
+    spy.mockRestore()
+    expect(sqls).toHaveLength(2)
+    for (const sql of sqls) {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...(sql.includes('?') ? [1] : [])) as { detail: string }[]
+      expect(plan.map((r) => r.detail).join('\n')).toContain('USING INDEX idx_tasks_queued')
+    }
   })
 
   it('requeue devolve à fila com o motivo e desmarca parked', () => {

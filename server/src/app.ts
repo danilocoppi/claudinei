@@ -362,6 +362,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     holds,
     acceptsMidTurn: (engine) => !!getEngine(engine).capabilities().midTurnInput,
     liveLocalId,
+    resends: (localId, text) => branchRef?.resends(localId, text) ?? false,
     isShuttingDown: () => deps.manager.isShuttingDown(),
   })
   const nextSend = createNextSend({

@@ -227,6 +227,9 @@ export const STILLBORN_GRACE_MS = 1000
 const isAgentReply = (evt: ClaudeEvent): boolean =>
   evt.kind === 'assistant' || evt.kind === 'stream' || (evt.kind === 'result' && !evt.isError)
 
+/** O motivo da morte, para quem espera a sessão: o fim do stderr dela, ou o texto padrão. */
+const deathReason = (session: EngineSession): string => session.lastStderr || 'target agent exited'
+
 const ACTIVE = new Set<SessionStatus>(['starting', 'idle', 'working', 'needs_attention'])
 
 /** Restrição da sessão que recebe uma tarefa de outro agente (veja pickTaskTarget). */
@@ -397,7 +400,7 @@ function watchTask(
 ): () => void {
   return watchTurnEnd(session, timeoutMs, ctx, (end) => {
     if (end.kind === 'shutdown') return
-    if (end.kind === 'stillborn') { opts?.stillborn?.on(session.lastStderr || 'target agent exited'); return }
+    if (end.kind === 'stillborn') { opts?.stillborn?.on(deathReason(session)); return }
     if (end.kind === 'result') {
       const complete = (status: 'completed' | 'failed', text: string) => end.spent === undefined
         ? onComplete(status, text) : onComplete(status, text, end.spent)
@@ -431,6 +434,8 @@ export function createSessionManager(deps: Deps) {
     origin: LimitOrigin
     /** O agente já respondeu ou começou a agir nesta sessão (isAgentReply, ou o 'agentWork' do motor): a morte dela deixa de ser "morreu ao subir". */
     responded: boolean
+    /** Quem quer saber se a sessão morrer sem o agente ter respondido (onStillborn). Some com a entrada: um processo novo começa sem ninguém. */
+    stillborn: Array<(reason: string) => void>
     /** Início (epoch ms) do turno em curso: o corte da conversa lateral deixa de fora o que veio depois. */
     turnStartedAt?: number
     /** Avisos do plugin You should know (só Claude): o cartão de agora e o controlador da superfície. */
@@ -744,7 +749,7 @@ export function createSessionManager(deps: Deps) {
     }
     session.on('activity', () => { if(live.get(localId)?.session===session) activity.touch(localId) })
     session.on('agentWork', () => { const own = live.get(localId); if (own?.session === session) own.responded = true })
-    live.set(localId, { session, projectId, engine, origin: 'operator', responded: false })
+    live.set(localId, { session, projectId, engine, origin: 'operator', responded: false, stillborn: [] })
     if (opts?.holdEngineId) heldEngineId.set(localId, session); else heldEngineId.delete(localId)
     if (opts?.awaitInit) awaitingInit.set(localId, session); else awaitingInit.delete(localId)
     // Avisos do plugin "You should know" (heads-up.ts): só no Claude, e só com o
@@ -852,6 +857,12 @@ export function createSessionManager(deps: Deps) {
       // No encerramento, a sessão que morre foi derrubada pelo próprio Claudinei.
       if (status === 'dead' && !shuttingDown) {
         try { deps.onNeedsOperator?.(projectId, 'dead') } catch {}
+        const own = live.get(localId)
+        if (own?.session === session && !own.responded) {
+          for (const cb of own.stillborn.reverse()) {
+            try { cb(deathReason(session)) } catch (err) { console.error('[manager] onStillborn falhou', err) }
+          }
+        }
         try { deps.onSessionDied?.(projectId, engine) } catch {}
       }
       if (status === 'dead' || status === 'stopped') {
@@ -1255,6 +1266,19 @@ export function createSessionManager(deps: Deps) {
       if (!entry) throw new UserError('session_not_active', `sessão ${localId} não está ativa`)
       sendVia(entry, localId, text, 'claudinei', (t) => entry.session.send(t, { echoToClients: true }))
       entry.origin = 'claudinei'
+    },
+
+    /**
+     * Avisa, com o motivo, se a sessão viva morrer sem o agente ter respondido
+     * nem agido desde que ela subiu: o que foi mandado a ela não chegou a
+     * ninguém. Vale só para este processo: quem já respondeu, para ou é trocado
+     * não avisa, nem a morte no encerramento do serviço. Chama do registro mais
+     * novo para o mais antigo: quem devolve mensagens à frente da fila as deixa na
+     * ordem em que saíram.
+     */
+    onStillborn(localId: string, cb: (reason: string) => void): void {
+      const entry = live.get(localId)
+      if (entry && !entry.responded) entry.stillborn.push(cb)
     },
 
     /** O serviço vai parar: daqui em diante, sessão que para foi derrubada pelo reinício. */

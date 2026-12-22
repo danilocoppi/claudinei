@@ -14,7 +14,7 @@ import { createTerminalStateStore, type TerminalStateDto, type TerminalStateStor
 import { createRestartService, type RestartService } from '../src/restart/boot.js'
 import { registerOrchestratorRoutes, type OrchestratorHooks } from '../src/routes/orchestrator.js'
 import { createNextSend, holdsForNotice, type NextSend } from '../src/queue/next-send.js'
-import { createOperatorQueueStore } from '../src/queue/operator-queue.js'
+import { createOperatorQueueService, createOperatorQueueStore, type OperatorQueueService } from '../src/queue/operator-queue.js'
 import { createTasksService, type TaskKind } from '../src/tasks.js'
 import { createTaskWake, type TaskWake } from '../src/delegate/task-wake.js'
 import { createWakeOffline, type WakeOffline } from '../src/delegate/wake-offline.js'
@@ -61,6 +61,7 @@ let nextSend: NextSend
 let orch: OrchestratorHooks
 let app: FastifyInstance
 let taskWake: TaskWake
+let queue: OperatorQueueService
 let wake: WakeOffline
 let a: Project
 let b: Project
@@ -130,6 +131,8 @@ function build(): void {
     db, sessionFactory: fakeFactory, broadcast: () => {},
     onSessionAvailable: (projectId, ctx) => { if (ctx) arbiter?.onSessionAvailable({ projectId, ...ctx }) },
     onPresenceChanged: (projectId) => card?.refresh(projectId),
+    onTurnResult: (projectId, engine, info) => queue.onTurnResult(projectId, engine, info),
+    onSessionDied: (projectId, engine) => queue.onSessionDied(projectId, engine),
     terminalLauncher: (opts) => { closeTui = opts.onExit; return 'token' },
   })
   const original = mgr.sendAsClaudinei.bind(mgr)
@@ -142,12 +145,21 @@ function build(): void {
     onTaskEnded: (id) => taskWake.onTaskEnded(id),
     onQueueChanged: (projectId) => card?.refresh(projectId),
   })
+  const liveLocalId = (projectId: number, engine: string) =>
+    mgr.list().find((s) => s.projectId === projectId && s.engine === engine && ACTIVE.has(s.status))?.localId ?? null
+  queue = createOperatorQueueService({
+    store: createOperatorQueueStore(db), manager: mgr, holds, liveLocalId,
+    broadcast: (m) => card?.refresh((m as { projectId: number }).projectId),
+    acceptsMidTurn: () => true, isShuttingDown: () => mgr.isShuttingDown(),
+  })
   nextSend = arbiter = createNextSend({
-    providers: [{ name: 'agent-tasks', slot: 5, offer: (ctx) => orch.drain(ctx.projectId, ctx.localId) }],
+    providers: [
+      { name: 'operator-queue', slot: 3, offer: (ctx) => queue.offer(ctx) },
+      { name: 'agent-tasks', slot: 5, offer: (ctx) => orch.drain(ctx.projectId, ctx.localId) },
+    ],
     holds,
     isFree: (localId) => { const s = mgr.get(localId); return !!s && mgr.hasFreeSession(s.projectId, { localId }) },
-    liveLocalId: (projectId, engine) =>
-      mgr.list().find((s) => s.projectId === projectId && s.engine === engine && ACTIVE.has(s.status))?.localId ?? null,
+    liveLocalId,
     log: (m) => logs.push(m),
   })
   restart = createRestartService({
@@ -389,6 +401,54 @@ describe('acordar', () => {
     expect(starts(b)).toBe(1)
     expect(tasks().get(id)?.status).toBe('queued')
     expect(sent).toEqual([])
+  })
+
+  it('B que morre com a mensagem da fila do operador: ela volta à frente, pausada, e o cartão mostra o motivo', async () => {
+    const id = ask('trabalho')
+    queue.add(b.id, 'claude', 'primeira'); queue.add(b.id, 'claude', 'segunda')
+    cli = 'ausente'
+    wake.wake(A(), b.id, [id], 'claude')
+    expect(queue.dto(b.id, 'claude').items.map((i) => i.text)).toEqual(['segunda'])
+    await waitUntil(() => liveOf(b).length === 0)
+    await flushed()
+    expect(tasks().get(id)).toMatchObject({ status: 'queued', toEngine: null })
+    expect(queue.dto(b.id, 'claude')).toMatchObject({ items: [{ text: 'primeira' }, { text: 'segunda' }], paused: true })
+    expect(shown(a.id)).toMatchObject([{ error: expect.stringContaining('/nao/existe/cli'), requests: [{ id }] }])
+    await pause()
+    expect(starts(b)).toBe(1)
+    expect(queue.dto(b.id, 'claude').items).toHaveLength(2)
+  })
+
+  it('dois terminais de origem: o clique em C entrega o pedido de A, o B morre, e os dois cartões voltam com o motivo', async () => {
+    const c = project('C')
+    ask('de A')
+    const deC = ask('de C', { from: c })
+    cli = 'ausente'
+    wake.wake({ projectId: c.id, engine: 'claude' }, b.id, [deC], 'claude')
+    await waitUntil(() => liveOf(b).length === 0)
+    await flushed()
+    const card = [{ error: expect.stringContaining('/nao/existe/cli') }]
+    expect([shown(a.id), shown(c.id)]).toMatchObject([card, card])
+  })
+
+  it('o agente já tinha respondido: a morte não devolve a mensagem do operador nem marca o pedido', async () => {
+    queue.add(b.id, 'claude', 'oi'); queue.add(b.id, 'claude', 'crash')
+    const id = ask('trabalho')
+    wake.wake(A(), b.id, [id], 'claude')
+    await waitUntil(() => liveOf(b).length === 0)
+    await flushed()
+    expect(queue.dto(b.id, 'claude')).toMatchObject({ items: [], paused: false })
+    expect(tasks().get(id)).toMatchObject({ status: 'queued', wakeError: null })
+    expect(shown(a.id)).toMatchObject([{ error: null, requests: [{ id }] }])
+  })
+
+  it('B parado antes de responder: a tentativa é esquecida, sem motivo no cartão', async () => {
+    const id = ask('trabalho')
+    queue.add(b.id, 'claude', 'demorada')
+    wake.wake(A(), b.id, [id], 'claude')
+    await mgr.stop(liveOf(b)[0].localId)
+    expect(tasks().get(id)).toMatchObject({ status: 'queued', wakeError: null })
+    expect(queue.dto(b.id, 'claude').items).toEqual([])
   })
 
   it('motor com limite ou interrompido: blocked, e acordar por ele recusa wake_engine_blocked; outro motor sobe', () => {

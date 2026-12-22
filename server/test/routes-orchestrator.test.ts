@@ -4,6 +4,8 @@ import { openDb, type Db } from '../src/db.js'
 import { loadConfig } from '../src/config.js'
 import { createSessionManager } from '../src/claude/manager.js'
 import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
+import { CodexSession } from '../src/engine/codex/codex-session.js'
+import { goalContinueText } from '../src/goal/texts.js'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,12 +19,16 @@ import { offlineQuestionText, offlineTaskNote, TASK_CONTRACT } from '../src/dele
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
+const FAKE_CODEX = join(__dirname, 'fake-codex.mjs')
 /** Com `--init-tardio`, o CLI falso só manda o init junto da 1ª mensagem: a sessão fica em `starting`, como a revivida na CLI real. */
 let cliArgs = [FAKE]
+/** A próxima sessão nasce com o Codex falso. */
+let codex = false
 /** Quantas sessões subiram. */
 let subidas = 0
 const fakeFactory = (opts: SessionOptions) => {
   subidas++
+  if (codex) return new CodexSession({ ...opts, binOverride: process.execPath, extraArgsOverride: [FAKE_CODEX] })
   return new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: cliArgs })
 }
 
@@ -45,6 +51,7 @@ let mgrBroadcasts: any[]
 
 beforeEach(async () => {
   cliArgs = [FAKE]
+  codex = false
   subidas = 0
   db = openDb(':memory:')
   broadcasts = []
@@ -488,6 +495,45 @@ describe('terminal que sobe recebe o que espera por ele', () => {
     expect(statusOfTask(id)).toBe('queued')
     expect(userTexts()).toEqual([])
     expect(manager.get(localId)?.status).toBe('starting')
+  })
+
+  it('goal ativo: o Claude revivido recebe um continue só; pausado, nada', async () => {
+    // "demorada": o turno do CLI falso não fecha, e o goal não gira para o seguinte.
+    const goal = createTerminalStateStore(db)
+    goal.startGoal(toId, 'claude', 'a tarefa demorada')
+    goal.setGoalStatus(toId, 'claude', 'paused', 'operator')
+    const localId = stopped()
+    expect((await revive(localId)).json().status).toBe('starting')
+    await new Promise((r) => setTimeout(r, 150))
+    expect(userTexts()).toEqual([])
+    expect(manager.get(localId)?.status).toBe('starting')
+
+    await manager.stopAll()
+    await waitUntil(() => manager.get(localId)?.status === 'stopped')
+    goal.setGoalStatus(toId, 'claude', 'active')
+    expect((await revive(localId)).json().status).toBe('starting')
+    await waitUntil(() => manager.get(localId)?.status === 'working' && userTexts().length > 0)
+    await new Promise((r) => setTimeout(r, 150))
+    expect(userTexts()).toEqual([goalContinueText('a tarefa demorada', 1)])
+  })
+
+  it('Codex com conversa guardada: revivido, retoma a conversa e recebe o pedido uma vez só', async () => {
+    const home = process.env.CODEX_HOME
+    process.env.CODEX_HOME = mkdtempSync(join(tmpdir(), 'codexhome-'))
+    try {
+      codex = true
+      db.prepare(`INSERT INTO sessions (local_id, project_id, engine, status, claude_session_id) VALUES ('cx', ?, 'codex', 'stopped', 'THREAD-SALVA')`).run(toId)
+      const id = queued('pedido guardado')
+      expect((await revive('cx')).statusCode).toBe(200)
+      await waitUntil(() => statusOfTask(id) === 'completed')
+      await new Promise((r) => setTimeout(r, 150))
+      expect(userTexts()).toEqual([`[Task from Origem]: pedido guardado${TASK_CONTRACT}`])
+      expect(manager.get('cx')?.engineSessionId).toBe('THREAD-SALVA')
+      expect(subidas).toBe(1)
+    } finally {
+      if (home === undefined) delete process.env.CODEX_HOME
+      else process.env.CODEX_HOME = home
+    }
   })
 
   it('sessão que morre com o pedido, sem responder: ele volta à fila e nada sobe de novo sozinho', async () => {

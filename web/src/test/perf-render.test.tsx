@@ -245,7 +245,9 @@ describe('a hora nas mensagens não fura o memo', () => {
 
   it('um evento novo não redesenha os blocos anteriores; a releitura do fim do turno, só o que ganha a duração', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }))
-    useStore.setState({ historyLoadedFor: { s1: 'c' }, historyCursor: {}, folds: {}, orphanResults: {}, sessions: { s1: { ...sess('s1', 1), status: 'working' } } })
+    // O fim do turno anterior, como o banco o grava: as respostas dele para trás já têm a duração.
+    const turnEndedAt = new Date(T + 9 * 60_000).toISOString().slice(0, 19).replace('T', ' ')
+    useStore.setState({ historyLoadedFor: { s1: 'c' }, historyCursor: {}, folds: {}, orphanResults: {}, sessions: { s1: { ...sess('s1', 1), status: 'working', turnEndedAt } } })
     const historico = Array.from({ length: 12 }, (_, i) => evento(i % 2 ? 'assistant' : 'user', i, T + i * 60_000))
     act(() => useStore.getState().setHistoryTail('s1', { events: historico, before: 0, atStart: true }, 'c'))
     render(

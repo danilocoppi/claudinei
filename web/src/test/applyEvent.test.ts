@@ -217,6 +217,21 @@ describe('aviso ao vivo de tarefa em segundo plano (system/task_notification)', 
     expect(applyEventComChave([], aviso({ summary: 'x' }))).toHaveLength(1)
   })
 
+  it('tarefa de casa do CLI (`ambient`): nada, e a lista é a mesma', () => {
+    const items: ChatItem[] = [{ kind: 'user_text', text: 'oi' }]
+    expect(applyEventComChave(items, aviso({ summary: 'x', ambient: true }))).toBe(items)
+    // Só o `true` a marca: o CLI manda `false` (ou nada) nas do agente.
+    expect(applyEventComChave(items, aviso({ summary: 'x', ambient: false }))).toHaveLength(2)
+  })
+
+  it('tarefa aberta por um subagente: nada, mesmo em segundo plano', () => {
+    const resultado: ClaudeEvent = { kind: 'user', raw: { parent_tool_use_id: 'a1' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: '' }] } }
+    const chamada = assistantEvt([{ type: 'tool_use', id: 't1', name: 'Bash', input: { run_in_background: true } }], { parent_tool_use_id: 'a1' })
+    const items = applyEventComChave(applyEventComChave([], chamada), resultado)
+    expect(items).toMatchObject([{ kind: 'tool_call', fromSubagent: true, result: '' }])
+    expect(applyEventComChave(items, aviso({ summary: 'x' }))).toBe(items)
+  })
+
   it('os outros eventos das tarefas seguem fora do chat', () => {
     const items: ChatItem[] = [{ kind: 'user_text', text: 'oi' }]
     for (const subtype of ['task_started', 'task_updated', 'task_progress', 'background_tasks_changed']) {

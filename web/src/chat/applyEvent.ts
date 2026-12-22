@@ -374,11 +374,14 @@ export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: On
       if (evt.subtype === 'task_notification') {
         // O CLI abre um turno sozinho com este aviso; sem ele na lista, a espera
         // pela tarefa entraria na duração do turno anterior.
-        const raw = evt.raw as { summary?: unknown; tool_use_id?: unknown } | undefined
-        // Tarefa em primeiro plano: a chamada que a abriu ainda espera o
-        // resultado, e o transcript não grava aviso nenhum.
+        const raw = evt.raw as { summary?: unknown; tool_use_id?: unknown; ambient?: unknown } | undefined
+        // Tarefa de casa do próprio CLI: não é trabalho do agente.
+        if (raw?.ambient === true) return false
+        // De um subagente, a tarefa não é da conversa principal. Em primeiro
+        // plano, a chamada que a abriu ainda espera o resultado, e o transcript
+        // não grava aviso nenhum.
         const call = typeof raw?.tool_use_id === 'string' ? list[findLastCall(list, raw.tool_use_id)] : undefined
-        if (call?.kind === 'tool_call' && call.result === undefined) return false
+        if (call?.kind === 'tool_call' && (call.fromSubagent || call.result === undefined)) return false
         list.push(keyed(taskNote(raw?.summary)))
         return true
       }

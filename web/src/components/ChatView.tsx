@@ -15,6 +15,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import type { ChatItem, SessionInfo, SessionStatus } from '../types'
 import { WsContext } from '../wsContext'
 import { isEditableUserText } from '../chat/history'
+import { parseStamp } from '../coldCache'
 import { RunningSubagents } from './RunningSubagents'
 import { BackgroundProcesses } from './BackgroundProcesses'
 import { CompactingIndicator } from './CompactingIndicator'
@@ -254,16 +255,19 @@ export function ChatView() {
   // Sem cursor a conversa é nova, ou a leitura não achou nada: não há o que
   // carregar acima. Motor sem páginas entrega tudo de uma vez, com `atStart`.
   const fromStart = !historyCursor || historyCursor.atStart
+  // Até quando os turnos já acabaram: com o terminal trabalhando, o fim do último
+  // (o carimbo não anda no meio do turno); sem carimbo, nenhum acabou.
+  const endedAt = session?.status === 'working' ? parseStamp(session.turnEndedAt ?? '') : Infinity
   // As linhas de dia e a duração dos turnos, pelo ITEM e não pelo índice: logo
   // depois de entrar uma página no topo, a lista ainda desenha nós de antes dela,
   // com os índices velhos, e a linha de dia sairia na mensagem errada.
   const times = useMemo(() => {
-    const { days, took } = timeline(nodes, items, session?.status === 'working', fromStart)
+    const { days, took } = timeline(nodes, items, endedAt, fromStart)
     return {
       days: new Map([...days].map(([n, at]) => [firstItemOf(nodes[n]), at])),
       took: new Map([...took].map(([i, ms]) => [items[i], ms])),
     }
-  }, [nodes, items, session?.status, fromStart])
+  }, [nodes, items, endedAt, fromStart])
 
   // Desfazer turno: os turnos do terminal ao abrir; a linha de cada um vai
   // depois do último item do bloco dele. O cálculo só refaz quando a lista de

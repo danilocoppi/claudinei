@@ -16,6 +16,9 @@ export const TIME_SELECTOR = '.msg-time, .chat-day'
 /** Duração menor que isto não diz nada. */
 const MIN_TOOK_MS = 1000
 
+/** O fim do turno vem do banco em segundos inteiros: o último texto pode ser até 1 s depois dele. */
+const STAMP_STEP_MS = 1000
+
 /** Uma hora que o `Date` aceita. Fora disso (linha ruim, servidor antigo), formatar lança erro: conta como hora nenhuma. */
 export function isTime(at: number | undefined): at is number {
   return at !== undefined && Math.abs(at) <= 8.64e15
@@ -114,11 +117,13 @@ function nodeTime(node: ChatNode): number | undefined {
  *   antes disso não se sabe se o dia muda ali, e a linha que some quando a
  *   página anterior entra empurra a tela.
  * - `took`: índice do item → a duração do trecho em ms, no último texto do
- *   agente (fora os subagentes). O último trecho só conta com o turno encerrado,
- *   e o texto, só depois de confirmado pelo histórico: ao vivo pode faltar o que
- *   abriu o trecho, e uma mensagem no meio do turno fecha um que não acabou.
+ *   agente (fora os subagentes). O texto só conta depois de confirmado pelo
+ *   histórico (ao vivo pode faltar o que abriu o trecho) e se é de um turno que
+ *   já acabou: uma mensagem no meio do turno fecha um trecho que não acabou.
+ *   `endedAt` é o fim do último turno (epoch ms): `Infinity` com o terminal
+ *   parado, NaN se nenhum acabou.
  */
-export function timeline(nodes: ChatNode[], items: ChatItem[], working: boolean, fromStart: boolean): { days: Map<number, number>; took: Map<number, number> } {
+export function timeline(nodes: ChatNode[], items: ChatItem[], endedAt: number, fromStart: boolean): { days: Map<number, number>; took: Map<number, number> } {
   const days = new Map<number, number>()
   let known = fromStart
   let from = 0
@@ -137,7 +142,8 @@ export function timeline(nodes: ChatNode[], items: ChatItem[], working: boolean,
   let last = -1
   const close = () => {
     const end = last < 0 || keyPos(items[last].key) === undefined ? undefined : timeOf(items[last])
-    if (openedAt !== undefined && end !== undefined && end - openedAt >= MIN_TOOK_MS) took.set(last, end - openedAt)
+    if (openedAt === undefined || end === undefined) return
+    if (end <= endedAt + STAMP_STEP_MS && end - openedAt >= MIN_TOOK_MS) took.set(last, end - openedAt)
   }
   items.forEach((it, i) => {
     if (opensStretch(it)) {
@@ -146,6 +152,6 @@ export function timeline(nodes: ChatNode[], items: ChatItem[], working: boolean,
       last = -1
     } else if (it.kind === 'assistant_text' && !it.fromSubagent) last = i
   })
-  if (!working) close()
+  close()
   return { days, took }
 }

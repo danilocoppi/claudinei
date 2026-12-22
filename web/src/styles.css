@@ -1850,12 +1850,17 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
 /* Pé da resposta: a hora, o contador de marcas (só quando há) e o Encaminhar, que
    ocupa o resto da linha. O mínimo dele guarda o ícone quando a data completa quebra. */
 .msg-foot { display: flex; align-items: flex-start; gap: 6px; }
-.msg-foot > .msg-time, .msg-foot > .msg-marks { min-height: 28px; }
-.msg-foot > .msg-time { margin-left: -4px; }
-@media (pointer: coarse) { .msg-foot > .msg-time, .msg-foot > .msg-marks { min-height: 40px; } }
+.msg-foot > .msg-time { min-height: 28px; margin-left: -4px; }
+/* O contador (21 px) no meio da altura da hora. Margem fixa: com a data completa em
+   duas linhas a linha cresce, e ele segue ao lado da primeira. */
+.msg-foot > .msg-marks { margin-block: 3.5px; }
+@media (pointer: coarse) {
+  .msg-foot > .msg-time { min-height: 40px; }
+  .msg-foot > .msg-marks { margin-block: 9.5px; }
+}
 .msg-foot__forward { flex: 1; min-width: 40px; }
 /* Contador de marcas do operador: pill fantasma irmão do Forward, do mesmo tamanho. */
-.msg-marks { font-size: 11px; padding: 3px 8px; color: var(--text-dim); white-space: nowrap; }
+.msg-marks { font-size: 11px; line-height: 13px; padding: 3px 8px; color: var(--text-dim); white-space: nowrap; }
 .msg-marks:hover { color: var(--accent); border-color: var(--accent); }
 
 /* Editar mensagem: pill fantasma irmão do Forward, ao lado do balão (últimas 5 do usuário). */

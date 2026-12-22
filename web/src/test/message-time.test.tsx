@@ -29,6 +29,8 @@ const CLAUDE: EngineMeta = {
 }
 const sess: SessionInfo = { localId: 's1', projectId: 1, status: 'idle', engineSessionId: 'c', updatedAt: 'x', engine: 'claude' }
 const ws = { send: () => {} } as never
+/** Como o banco grava o fim do turno: UTC, em segundos inteiros. */
+const carimbo = (at: number) => new Date(at).toISOString().slice(0, 19).replace('T', ' ')
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
 
 function preparar(items: ChatItem[] = [], status: SessionInfo['status'] = 'idle', cursor: HistoryCursor | null = { before: 0, atStart: true, conv: 'c' }) {
@@ -299,26 +301,62 @@ describe('na conversa', () => {
       texto('user', 10, 'compila', em(22, 9)), texto('assistant', 20, 'disparei', em(22, 9, 9)),
       texto('user', 30, '<task-notification><summary>terminou</summary></task-notification>', em(22, 10, 30)), texto('assistant', 40, 'compilou', em(22, 10, 31)),
     ]
-    const status = (s: SessionInfo['status']) => act(() => { useStore.setState((x) => ({ sessions: { s1: { ...x.sessions.s1, status: s } } })) })
+    const status = (s: SessionInfo['status'], fim: number) => act(() => { useStore.setState((x) => ({ sessions: { s1: { ...x.sessions.s1, status: s, turnEndedAt: carimbo(fim) } } })) })
     const aoVivo = (event: ClaudeEvent) => act(() => { st().applyWsMessage({ type: 'session_event', localId: 's1', event }) })
     const relida = (n: number) => act(() => { st().setHistoryTail('s1', { events: historico.slice(0, n), before: 10, atStart: true }, 'c') })
     preparar([])
     relida(2)
     await montar()
     expect(horas()).toEqual(['09:00', '09:09 · levou 9 min'])
-    status('working')
+    status('working', em(22, 9, 9))
     aoVivo({ kind: 'system', subtype: 'task_notification', at: em(22, 10, 30), raw: { subtype: 'task_notification', task_id: 'b1', status: 'completed', summary: 'terminou' } })
     aoVivo({ ...historico[3], pos: undefined } as ClaudeEvent)
     await esperar()
     expect(screen.getAllByText(/terminou/)).toHaveLength(1)
     expect(horas()).toEqual(['09:00', '09:09 · levou 9 min', '10:31'])
-    status('idle')
+    status('idle', em(22, 10, 31))
     await esperar()
     expect(horas()).toEqual(['09:00', '09:09 · levou 9 min', '10:31'])
     relida(4)
     await esperar()
     expect(screen.getAllByText(/terminou/)).toHaveLength(1)
     expect(horas()).toEqual(['09:00', '09:09 · levou 9 min', '10:31 · levou 1 min'])
+  })
+
+  it('página recarregada no meio do turno: nem mensagem nem aviso dão duração à parte que já saiu, até ele acabar', async () => {
+    const st = useStore.getState
+    const texto = (kind: 'user' | 'assistant', pos: number, text: string, at: number): ClaudeEvent => ({ kind, pos, at, message: { role: kind, content: [{ type: 'text', text }] }, raw: {} })
+    const status = (s: SessionInfo['status'], fim: number) => act(() => { useStore.setState((x) => ({ sessions: { s1: { ...x.sessions.s1, status: s, turnEndedAt: carimbo(fim) } } })) })
+    const historico = [
+      texto('user', 10, 'antes', em(22, 8)), texto('assistant', 20, 'pronto', em(22, 8, 5)),
+      texto('user', 30, 'testa', em(22, 9)), texto('assistant', 40, 'vou rodar', em(22, 9, 0, 4)),
+      texto('user', 50, 'e mais isto', em(22, 9, 2)),
+      texto('user', 60, '<task-notification><summary>terminou</summary></task-notification>', em(22, 9, 3)), texto('assistant', 70, 'feito', em(22, 9, 7)),
+    ]
+    const relida = (n: number) => act(() => { st().setHistoryTail('s1', { events: historico.slice(0, n), before: 10, atStart: true }, 'c') })
+    preparar([])
+    status('working', em(22, 8, 5))
+    relida(4)
+    await montar()
+    const parcial = ['08:00', '08:05 · levou 5 min', '09:00', '09:00']
+    expect(horas()).toEqual(parcial)
+    vi.spyOn(Date, 'now').mockReturnValue(em(22, 9, 2))
+    act(() => { st().addLocalUserText('s1', 'e mais isto') })
+    await esperar()
+    expect(horas()).toEqual([...parcial, '09:02'])
+    act(() => { st().applyWsMessage({ type: 'session_event', localId: 's1', event: { kind: 'system', subtype: 'task_notification', at: em(22, 9, 3), raw: { summary: 'terminou' } } }) })
+    relida(6)
+    await esperar()
+    expect(horas()).toEqual([...parcial, '09:02'])
+    status('idle', em(22, 9, 7))
+    relida(7)
+    await esperar()
+    const acabado = ['08:00', '08:05 · levou 5 min', '09:00', '09:00 · levou 4 s', '09:02', '09:07 · levou 4 min']
+    expect(horas()).toEqual(acabado)
+    // O turno seguinte não apaga nada.
+    status('working', em(22, 9, 7))
+    await esperar()
+    expect(horas()).toEqual(acabado)
   })
 
   it('mensagens sem hora (servidor antigo): a conversa aparece como antes', async () => {
@@ -370,12 +408,18 @@ describe('a hora fica fora da busca, da seleção e da cópia', () => {
   })
 
   // Mesma especificidade: vale a última do arquivo, e a do toque tem de ser ela.
-  it('no pé da resposta, a hora e o contador de marcas têm a mesma altura, e no toque crescem para 40 px', () => {
-    for (const classe of ['.msg-time', '.msg-marks']) {
-      const alturas = regras.filter((r) => r.seletor.split(',').some((s) => s.trim() === `.msg-foot > ${classe}`))
-        .flatMap((r) => /min-height:\s*(\d+)px/.exec(r.corpo)?.[1] ?? [])
-      expect(alturas, classe).toEqual(['28', '40'])
-    }
+  it('no pé da resposta, a hora cresce para 40 px no toque, e o contador de marcas fica na altura dele, no meio dela', () => {
+    const doPe = (classe: string, regra: RegExp) => regras.filter((r) => r.seletor.split(',').some((s) => s.trim() === `.msg-foot > ${classe}`))
+      .flatMap((r) => regra.exec(r.corpo)?.[1] ?? [])
+    const alturas = doPe('.msg-time', /min-height:\s*([\d.]+)px/).map(Number)
+    expect(alturas).toEqual([28, 40])
+    expect(doPe('.msg-marks', /((?:min-)?height|align-self):/)).toEqual([])
+    const pill = regras.find((r) => r.seletor === '.msg-marks')!.corpo
+    const medida = (regra: RegExp) => Number(regra.exec(pill)![1])
+    const altura = medida(/line-height:\s*(\d+)px/) + 2 * medida(/padding:\s*(\d+)px/) + 2 // borda do `ghost`
+    // Margem fixa, e não `align-self`: com a data completa em duas linhas, ele segue na primeira.
+    const margens = doPe('.msg-marks', /margin-block:\s*([\d.]+)px/).map(Number)
+    expect(margens.map((m, i) => alturas[i] - 2 * m)).toEqual([altura, altura])
   })
 
   it('nada na hora nem na linha de dia anima', () => {

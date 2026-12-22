@@ -47,7 +47,9 @@ demorou. Os quatro motores já gravam a hora de cada mensagem; o Claudinei não 
   tarefa, agendamento, mensagem do Claudinei e aviso de tarefa em segundo plano (senão a espera
   ociosa entraria na conta). Só a recebe uma resposta já confirmada pelo histórico, nunca a que
   ainda é ao vivo: ela aparece quando o turno termina e a conversa é relida. No turno em andamento
-  não aparece. Menos de 1 s não aparece.
+  não aparece, nem quando uma mensagem ou um aviso chega no meio dele: com o terminal trabalhando,
+  só a recebe a resposta de um turno que já acabou, pelo fim do último turno que o servidor guarda.
+  Menos de 1 s não aparece.
 - **Sem hora conhecida** (servidor antigo, linha sem data): nada aparece, e nada quebra.
 
 ## Como saber que ficou pronto

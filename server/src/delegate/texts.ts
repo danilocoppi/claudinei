@@ -39,6 +39,16 @@ function cutText(text: string, max: number): string {
   return text.slice(0, end)
 }
 
+/** Tamanho do motivo guardado quando o destino morre antes de responder. */
+export const WAKE_ERROR_MAX = 500
+
+/** O fim do stderr, onde está o erro: vai ao banco, ao broadcast e ao cartão. Não parte um par substituto ao meio. */
+export function wakeErrorText(reason: string): string {
+  const tail = reason.trim().slice(-WAKE_ERROR_MAX)
+  const code = tail.charCodeAt(0)
+  return (code >= 0xdc00 && code <= 0xdfff ? tail.slice(1) : tail).trim()
+}
+
 /** Um bloco por tarefa: a linha do cabeçalho e, abaixo, o resultado (cortado). */
 function block(t: TaskResultItem): string {
   const head = t.kind === 'question'

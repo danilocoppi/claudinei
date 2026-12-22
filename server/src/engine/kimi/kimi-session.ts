@@ -115,7 +115,7 @@ export class KimiSession extends EventEmitter implements EngineSession {
     this.proc.stderr.on('data', (d) => {
       const s = d.toString(); this.stderrTail.push(s); if (this.stderrTail.length > 20) this.stderrTail.shift(); this.emit('stderr', s)
     })
-    this.proc.on('close', async (code) => {
+    this.proc.on('close', async (code, signal) => {
       this.proc = undefined
       clearReaper()
       if (this.stopping) { this.setStatus('stopped'); return }
@@ -134,6 +134,10 @@ export class KimiSession extends EventEmitter implements EngineSession {
       // vem por sinal (code null) — mas o turno tinha TERMINADO. Sem isto, um
       // turno bem-sucedido viraria "dead" com mensagem de erro.
       const failed = code !== 0 && !sawOutput && !sawTurnEnd
+      // A CLI só escreve a chamada de uma ferramenta junto do resultado dela. Saindo
+      // sozinha com erro, escreve antes o que houve; morta por sinal, a saída vazia
+      // não prova que nada rodou.
+      if (failed && signal) this.emit('agentWork')
       this.emit('event', {
         kind: 'result' as const,
         subtype: failed ? 'error' : 'success',

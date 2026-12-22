@@ -142,17 +142,19 @@ const tick = () => new Promise((r) => setTimeout(r, 0))
 describe('destino que morre antes de responder', () => {
   let ended: number[]
   let changed: number[]
+  let updates: { id: number; status: string; result: string | null }[]
   let stubs: { stub: TurnBasedStub; localId: string }[]
   let m: ReturnType<typeof createSessionManager>
   let orch: OrchestratorHooks
 
   /** Manager de dublês: cada start abre um, e o teste emite o que o motor emitiria. */
   const mount = (n = 1) => {
-    ended = []; changed = []; stubs = []
+    ended = []; changed = []; stubs = []; updates = []
     const fila: TurnBasedStub[] = []
     m = createSessionManager({ db, sessionFactory: () => { const s = new TurnBasedStub(); fila.push(s); return s as never }, broadcast: () => {} })
     orch = registerOrchestratorRoutes(Fastify(), {
       db, manager: m, onTaskEnded: (id) => ended.push(id), onQueueChanged: (p) => changed.push(p),
+      broadcast: (msg) => updates.push((msg as { task: (typeof updates)[number] }).task),
     })
     for (const engine of ['kimi', 'opencode'].slice(0, n)) {
       const { localId } = m.start(destino, { engine: engine as 'kimi' })
@@ -249,6 +251,86 @@ describe('destino que morre antes de responder', () => {
     stub.emit('event', assistant)
     expect(tasks.get(primeiro)).toMatchObject({ status: 'completed', result: 'quebrou' })
     expect(tasks.get(segundo)?.status).toBe('in_progress')
+  })
+
+  it('dois pedidos abertos na espera e o processo morre: os dois voltam à fila, em ordem e uma vez cada', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { stub } = mount()
+    const primeiro = pedido('um')
+    orch.drain(destino.id)
+    stub.emit('event', errorResult)
+    stub.set('needs_attention')
+    const segundo = pedido('dois')
+    expect(orch.drain(destino.id)).toBe(true)
+    updates.length = 0
+    stub.set('dead')
+    vi.advanceTimersByTime(STILLBORN_GRACE_MS * 2)
+    expect(updates.map((t) => [t.id, t.status])).toEqual([[primeiro, 'queued'], [segundo, 'queued']])
+    expect(tasks.queuedTo(destino.id).map((t) => t.id)).toEqual([primeiro, segundo])
+    expect(ended).toEqual([])
+  })
+
+  it('dois turnos com erro numa sessão que segue viva: cada pedido fecha com o próprio texto', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { stub } = mount()
+    const primeiro = pedido('um')
+    orch.drain(destino.id)
+    stub.emit('event', { ...errorResult, resultText: 'erro do um' })
+    stub.set('needs_attention')
+    const segundo = pedido('dois')
+    orch.drain(destino.id)
+    vi.advanceTimersByTime(STILLBORN_GRACE_MS / 2)
+    stub.emit('event', { ...errorResult, resultText: 'erro do dois' })
+    stub.set('needs_attention')
+    vi.advanceTimersByTime(STILLBORN_GRACE_MS)
+    expect(tasks.get(primeiro)).toMatchObject({ status: 'completed', result: 'erro do um' })
+    expect(tasks.get(segundo)).toMatchObject({ status: 'completed', result: 'erro do dois' })
+    expect(ended).toEqual([primeiro, segundo])
+  })
+
+  it('o motivo guarda só o fim do stderr, sem partir um emoji', () => {
+    const { stub } = mount()
+    const id = pedido()
+    orch.drain(destino.id)
+    // O corte de 500 cai no meio do emoji: a metade solta sai.
+    stub.lastStderr = `${'x'.repeat(9000)}😀${'y'.repeat(499)}`
+    stub.set('dead')
+    expect(tasks.get(id)).toMatchObject({ status: 'queued', wakeError: 'y'.repeat(499) })
+  })
+
+  /** Sessão de verdade do motor, com a CLI falsa: `text` escolhe como ela morre. */
+  const morreNoMotor = async (engine: string, make: (opts: EngineSessionOptions) => unknown, text: string) => {
+    ended = []; changed = []
+    m = createSessionManager({ db, sessionFactory: make as never, broadcast: () => {} })
+    orch = registerOrchestratorRoutes(Fastify(), { db, manager: m, onTaskEnded: (id) => ended.push(id) })
+    m.start(destino, { engine })
+    const id = pedido(text)
+    expect(orch.drain(destino.id)).toBe(true)
+    await waitUntil(() => tasks.get(id)?.status !== 'in_progress')
+    return tasks.get(id)!
+  }
+  const fake = (name: string) => ({ binOverride: process.execPath, extraArgsOverride: [join(__dirname, name)] })
+
+  it('Codex que cai com a primeira ferramenta rodando é falha comum: ela pode já ter tido efeito', async () => {
+    const t = await morreNoMotor('codex', (o) => new CodexSession({ ...o, ...fake('fake-codex.mjs') }), '__crash_in_tool__')
+    expect(t).toMatchObject({ status: 'failed', wakeError: null, toEngine: 'codex' })
+    expect(t.result).toBeTruthy()
+    expect(ended).toEqual([t.id])
+  })
+
+  it('Codex que cai na compactação que abre o turno devolve o pedido: o agente não fez nada', async () => {
+    const t = await morreNoMotor('codex', (o) => new CodexSession({ ...o, ...fake('fake-codex.mjs') }), '__crash_in_compaction__')
+    expect(t.status).toBe('queued')
+    expect(ended).toEqual([])
+  })
+
+  it('OpenCode que cai depois do step_start é falha comum', async () => {
+    process.env.OPENCODE_FAKE_CRASH = '1'
+    try {
+      const t = await morreNoMotor('opencode', (o) => new OpenCodeSession({ ...o, ...fake('fake-opencode.mjs') }), 'trabalho')
+      expect(t).toMatchObject({ status: 'failed', wakeError: null, toEngine: 'opencode' })
+      expect(ended).toEqual([t.id])
+    } finally { delete process.env.OPENCODE_FAKE_CRASH }
   })
 
   it('morte depois do primeiro evento do agente é falha comum', () => {
@@ -387,9 +469,41 @@ describe('pergunta guardada na fila', () => {
     expect(answering.levelOf(destino.id, 'kimi')).toBe(2)
     stub.finish()
     expect(answering.levelOf(destino.id, 'kimi')).toBeUndefined()
-
-    // Morta antes de responder (sessão nova): a marca sai com ela.
     await m.stopAll()
+  })
+
+  it('pergunta cujo turno acaba em erro na sessão viva fecha como failed, com o texto; a tarefa segue como hoje', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const stub = new TurnBasedStub()
+    const m = createSessionManager({ db, sessionFactory: () => stub as never, broadcast: () => {} })
+    const orch = registerOrchestratorRoutes(Fastify(), { db, manager: m })
+    const { localId } = m.start(destino, { engine: 'kimi' })
+    const erro = (resultText: string) => {
+      stub.emit('event', { kind: 'result', subtype: 'error', isError: true, resultText, costUsd: 0, raw: {} })
+      stub.set('needs_attention')
+      vi.advanceTimersByTime(STILLBORN_GRACE_MS)
+    }
+    // Sem nada respondido (passa pela espera).
+    const nova = pergunta('uma')
+    orch.drain(destino.id)
+    erro('sem crédito')
+    expect(tasks.get(nova)).toMatchObject({ status: 'failed', result: 'sem crédito' })
+    // Depois de o agente já ter falado.
+    const falou = pergunta('duas')
+    orch.drain(destino.id)
+    stub.emit('event', { kind: 'stream', text: 'a porta', raw: {} })
+    erro('caiu no meio')
+    expect(tasks.get(falou)).toMatchObject({ status: 'failed', result: 'caiu no meio' })
+    // Religada depois do reinício.
+    const religada = pergunta('três')
+    tasks.markInProgress(religada)
+    expect(orch.reattach(religada, localId)).toBe(true)
+    erro('de novo')
+    expect(tasks.get(religada)).toMatchObject({ status: 'failed', result: 'de novo' })
+    const tarefa = tasks.create(origem.id, destino.id, 'quatro', 'queued', 'claude').id
+    orch.drain(destino.id)
+    erro('erro da tarefa')
+    expect(tasks.get(tarefa)).toMatchObject({ status: 'completed', result: 'erro da tarefa' })
   })
 
   it('a pergunta devolvida à fila solta a marca, e soltar a antiga não tira a nova', () => {

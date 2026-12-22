@@ -57,7 +57,13 @@ export interface EngineSessionOptions {
   subagentModel?: string
 }
 
-/** Uma sessão viva. EventEmitter: o manager assina 'status' e 'event' e chama start(). */
+/**
+ * Uma sessão viva. EventEmitter: o manager assina 'status' e 'event' e chama start().
+ *
+ * 'agentWork' (sem dados): o agente começou a agir (uma ferramenta, ou o passo que
+ * pode chamá-la) e o motor só conta isso em 'event' quando termina. Se o processo
+ * morre no meio, o pedido pode já ter tido efeito e não pode ser entregue de novo.
+ */
 export interface EngineSession extends EventEmitter {
   status: SessionStatus
   sessionId?: string

@@ -12,6 +12,10 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 if (process.env.KIMI_FAKE_HANG === '1') {
   // Turno travado: só morre por sinal (exercita interrupt/stop).
   setInterval(() => {}, 1000)
+} else if (process.env.KIMI_FAKE_KILLED === '1') {
+  // Morta por sinal (falta de memória): a CLI real só escreve a chamada de uma
+  // ferramenta quando ela termina, então a saída vem vazia.
+  process.kill(process.pid, 'SIGKILL')
 } else if (process.env.KIMI_FAKE_CRASH === '1') {
   process.stderr.write('kimi: boom\n')
   process.exit(3)

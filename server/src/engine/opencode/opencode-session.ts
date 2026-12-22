@@ -141,7 +141,7 @@ export class OpenCodeSession extends EventEmitter implements EngineSession {
       if (evt.kind === 'init') { this.sessionId = evt.sessionId }
       if (evt.kind === 'assistant' || evt.kind === 'user') sawOutput = true
       this.emit('event', evt)
-    }, this.model, { skipSessionId: o.forkSourceId })
+    }, this.model, { skipSessionId: o.forkSourceId, onStepStart: () => this.emit('agentWork') })
     this.proc.stdout.on('data', (d) => parser.feed(d))
     this.proc.stderr.on('data', (d) => { const s = d.toString(); this.stderrTail.push(s); if (this.stderrTail.length > 20) this.stderrTail.shift(); this.emit('stderr', s) })
     this.proc.on('close', (code) => {

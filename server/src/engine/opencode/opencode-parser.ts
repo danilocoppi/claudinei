@@ -39,8 +39,9 @@ interface Tokens { input: number; cachedInput: number; output: number; reasoning
 /**
  * Stateful por turno: emite init (1º sessionID) + eventos de chat; acumula texto/tokens/erro; finish() = o result do turno.
  * `skipSessionId` (turno de cópia `--fork -s <origem>`): esse id nunca vira o init; vale o próximo id diferente.
+ * `onStepStart`: o agente abriu um passo. A CLI só conta uma ferramenta quando ela termina; é o único aviso antes disso.
  */
-export function createOpenCodeTurnParser(onEvent: (e: AgentEvent) => void, model?: string, opts: { skipSessionId?: string } = {}) {
+export function createOpenCodeTurnParser(onEvent: (e: AgentEvent) => void, model?: string, opts: { skipSessionId?: string; onStepStart?: () => void } = {}) {
   let buf = ''
   let sessionId: string | undefined
   let lastText = ''
@@ -58,6 +59,7 @@ export function createOpenCodeTurnParser(onEvent: (e: AgentEvent) => void, model
       sessionId = sid
       onEvent({ kind: 'init', sessionId: sid, model: model ?? '', slashCommands: [], raw: o })
     }
+    if (o.type === 'step_start') opts.onStepStart?.()
     // step_finish carrega os tokens em part.tokens (não no topo do evento).
     const stepTokens = o.type === 'step_finish' ? (o.part?.tokens ?? o.tokens) : undefined
     if (stepTokens) {

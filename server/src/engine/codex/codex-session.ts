@@ -294,7 +294,11 @@ export class CodexSession extends EventEmitter implements EngineSession {
       }
     }
     if (method.startsWith('item/') || method.startsWith('turn/')) this.emit('activity')
-    if (method === 'item/started' && p.item?.id && !['agentMessage','reasoning','userMessage','plan'].includes(p.item.type)) this.openItems.add(p.item.id)
+    if (method === 'item/started' && p.item?.id && !['agentMessage','reasoning','userMessage','plan'].includes(p.item.type)) {
+      this.openItems.add(p.item.id)
+      // O 'event' da ferramenta só sai no item/completed. A compactação não é ação do agente.
+      if (p.item.type !== 'contextCompaction') this.emit('agentWork')
+    }
     if (method === 'item/completed' && p.item?.id) this.openItems.delete(p.item.id)
     if (method === 'thread/tokenUsage/updated') {
       const usage = p.tokenUsage

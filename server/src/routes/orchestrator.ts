@@ -7,7 +7,7 @@ import { requireAdmin, canAccessProject, requireProjectAccess } from '../auth/gu
 import { hasEngine } from '../engine/index.js'
 import { RESTART_FAIL_TEXT } from '../restart/terminal-state.js'
 import { ancestorWalkStart, decideDispatch, type ChainFrom } from '../delegate/chain.js'
-import { TASK_CONTRACT } from '../delegate/texts.js'
+import { TASK_CONTRACT, wakeErrorText } from '../delegate/texts.js'
 import type { Answering } from '../delegate/answering.js'
 
 /** Desfechos lidos para o corte: folga para as falhas que não contam serem puladas. */
@@ -132,7 +132,7 @@ export function registerOrchestratorRoutes(
   // parado em silêncio.
   const onStillborn = (task: Task, release?: () => void) => (reason: string): void => {
     release?.()
-    if (!tasks.requeue(task.id, reason)) return
+    if (!tasks.requeue(task.id, wakeErrorText(reason))) return
     broadcastTask(task.id)
     queueChanged(task.toProjectId)
     if (deps.manager.hasActiveSession(task.toProjectId)) setImmediate(() => drain(task.toProjectId))
@@ -284,7 +284,7 @@ export function registerOrchestratorRoutes(
     const task = tasks.get(taskId)
     if (task?.status !== 'in_progress') return false
     const release = markAnswering(task, localId)
-    if (deps.manager.watchTurn(localId, onTaskEnd(task, release))) return true
+    if (deps.manager.watchTurn(localId, onTaskEnd(task, release), undefined, { kind: task.kind })) return true
     release?.()
     return false
   }

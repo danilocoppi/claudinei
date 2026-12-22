@@ -217,6 +217,10 @@ const GOAL_COMMAND = /^\/goal(\s|$)/
  */
 export const STILLBORN_GRACE_MS = 1000
 
+/** Evento que só existe se o agente respondeu. O result com erro não conta: a CLI que não conseguiu nem começar também manda um. */
+const isAgentReply = (evt: ClaudeEvent): boolean =>
+  evt.kind === 'assistant' || evt.kind === 'stream' || (evt.kind === 'result' && !evt.isError)
+
 const ACTIVE = new Set<SessionStatus>(['starting', 'idle', 'working', 'needs_attention'])
 
 /** Restrição da sessão que recebe uma tarefa de outro agente (veja pickTaskTarget). */
@@ -231,11 +235,12 @@ type TurnEnd =
   /**
    * `limited`: o turno bateu no limite de uso; `resetsAt` em epoch segundos, null = desconhecido.
    * `interrupted`: o operador interrompeu o turno (o result é o do turno cortado).
+   * `isError`: o result veio com erro; `died`: e a sessão morreu com ele (só para quem passa `unanswered`).
    */
-  | { kind: 'result'; text: string; spent?: number; limited?: { resetsAt: number | null }; interrupted?: true }
+  | { kind: 'result'; text: string; spent?: number; limited?: { resetsAt: number | null }; interrupted?: true; isError?: true; died?: true }
   /** O turno interrompido pelo operador fechou sem result (Kimi, OpenCode, ou o result póstumo descartado). */
   | { kind: 'interrupted' }
-  /** A sessão morreu sem o agente ter respondido nada desde que subiu (só para quem passa `unanswered`). */
+  /** A sessão morreu sem o agente ter feito nada desde que subiu (só para quem passa `unanswered`). */
   | { kind: 'stillborn' }
   | { kind: 'dead' | 'stopped' | 'timeout' | 'shutdown' }
 
@@ -274,18 +279,19 @@ interface TurnCtx {
  * turno por conta própria — foi o reinício que a derrubou. Quem espera precisa
  * saber disso para não registrar a interrupção como falha do agente.
  *
- * `unanswered`: o agente ainda não respondeu nada nesta sessão? Com ele, a morte
- * sem resposta termina como `stillborn`, e o result com erro (sem limite nem
- * interrupção) fica guardado até STILLBORN_GRACE_MS, porque a morte pode vir logo
- * atrás. Se ela não vem, ou se o agente responde nesse meio tempo (outro turno),
- * o turno termina com o result guardado.
+ * `unanswered`: o agente ainda não respondeu nem agiu nesta sessão? Com ele, a
+ * morte sem resposta termina como `stillborn`, e o result com erro (sem limite nem
+ * interrupção) fica guardado, porque a morte pode vir logo atrás: até
+ * STILLBORN_GRACE_MS se o agente não fez nada, senão só até o fim deste instante
+ * (os motores que mandam os dois juntos). Se ela não vem, ou se o agente responde
+ * nesse meio tempo (outro turno), o turno termina com o result guardado.
  */
 function watchTurnEnd(
   session: EngineSession, timeoutMs: number | undefined, ctx: TurnCtx, onEnd: (end: TurnEnd) => void,
   opts?: { cut?: boolean; unanswered?: () => boolean },
 ): () => void {
   let settled = false
-  let held: TurnEnd | undefined
+  let held: Extract<TurnEnd, { kind: 'result' }> | undefined
   let grace: ReturnType<typeof setTimeout> | undefined
   const finish = (end: TurnEnd) => {
     if (settled) return
@@ -300,14 +306,17 @@ function watchTurnEnd(
   }
   const onEvent = (evt: ClaudeEvent) => {
     // O turno já acabou: daqui em diante, os eventos são de outro.
-    if (held) { if (!opts?.unanswered?.()) finish(held); return }
+    if (held) { if (isAgentReply(evt)) finish(held); return }
     if (evt.kind === 'result') {
       const limited = ctx.limitOf(session)
       const interrupted = ctx.wasInterrupted(session)
-      const end: TurnEnd = { kind: 'result', text: evt.resultText, spent: taskSpent(evt), ...(limited ? { limited } : {}), ...(interrupted ? { interrupted: true as const } : {}) }
-      if (evt.isError && !limited && !interrupted && opts?.unanswered?.()) {
+      const end = {
+        kind: 'result' as const, text: evt.resultText, spent: taskSpent(evt),
+        ...(limited ? { limited } : {}), ...(interrupted ? { interrupted: true as const } : {}), ...(evt.isError ? { isError: true as const } : {}),
+      }
+      if (evt.isError && !limited && !interrupted && opts?.unanswered) {
         held = end
-        grace = setTimeout(() => finish(end), STILLBORN_GRACE_MS)
+        grace = setTimeout(() => finish(end), opts.unanswered() ? STILLBORN_GRACE_MS : 0)
         return
       }
       finish(end)
@@ -323,7 +332,7 @@ function watchTurnEnd(
     else if (ctx.isShuttingDown()) finish({ kind: 'shutdown' })
     // Quem morre depois do Esc do operador não "morreu ao subir".
     else if (status === 'dead' && opts?.unanswered?.() && !ctx.wasInterrupted(session)) finish({ kind: 'stillborn' })
-    else finish(held ?? { kind: status })
+    else finish(held ? { ...held, died: true } : { kind: status })
   }
   const timer = timeoutMs ? setTimeout(() => finish(held ?? { kind: 'timeout' }), timeoutMs) : undefined
   // Só quem pede (a tarefa): o turno cortado sem result também é um fim. No
@@ -368,29 +377,34 @@ function waitForResult(session: EngineSession, timeoutMs: number, ctx: TurnCtx):
  * operador interrompeu (com result ou sem) fecha como falha, com o texto da
  * interrupção (R18); o limite tem prioridade sobre ele.
  *
- * Com `stillborn`, a sessão que morre sem ter respondido nada chama o `on` dele,
- * com o motivo, no lugar do `onComplete`: nunca os dois.
+ * Com `stillborn`, a sessão que morre sem o agente ter feito nada chama o `on`
+ * dele, com o motivo, no lugar do `onComplete`: nunca os dois.
+ *
+ * O result com erro de uma sessão que segue viva fecha a tarefa como concluída,
+ * com o texto do erro. Com `question`, fecha como falha: quem perguntou não pode
+ * ler um erro como resposta.
  */
 function watchTask(
   session: EngineSession, timeoutMs: number | undefined, ctx: TurnCtx,
   onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
-  stillborn?: { unanswered: () => boolean; on: (reason: string) => void },
+  opts?: { stillborn?: { unanswered: () => boolean; on: (reason: string) => void }; question?: boolean },
 ): () => void {
   return watchTurnEnd(session, timeoutMs, ctx, (end) => {
     if (end.kind === 'shutdown') return
-    if (end.kind === 'stillborn') { stillborn?.on(session.lastStderr || 'target agent exited'); return }
+    if (end.kind === 'stillborn') { opts?.stillborn?.on(session.lastStderr || 'target agent exited'); return }
     if (end.kind === 'result') {
       const complete = (status: 'completed' | 'failed', text: string) => end.spent === undefined
         ? onComplete(status, text) : onComplete(status, text, end.spent)
       if (end.limited) complete('failed', usageLimitFailText(end.limited.resetsAt))
       // Interrompido no encerramento: a tarefa fica in_progress para ser religada.
       else if (end.interrupted) { if (!ctx.isShuttingDown()) complete('failed', TASK_INTERRUPTED_TEXT) }
-      else complete('completed', end.text)
+      else if (end.died) complete('failed', end.text || 'target agent exited')
+      else complete(end.isError && opts?.question ? 'failed' : 'completed', end.text)
     }
     else onComplete('failed', end.kind === 'dead' ? 'target agent exited'
       : end.kind === 'stopped' ? 'target agent was stopped'
         : end.kind === 'interrupted' ? TASK_INTERRUPTED_TEXT : 'timed out')
-  }, { cut: true, unanswered: stillborn?.unanswered })
+  }, { cut: true, unanswered: opts?.stillborn?.unanswered })
 }
 
 export function createSessionManager(deps: Deps) {
@@ -409,7 +423,7 @@ export function createSessionManager(deps: Deps) {
     compactTurn?: boolean
     /** Quem mandou a última mensagem desta sessão: decide se o limite pode retomar sozinho. */
     origin: LimitOrigin
-    /** O agente já respondeu alguma coisa nesta sessão (assistant, stream ou result sem erro): a morte dela deixa de ser "morreu ao subir". */
+    /** O agente já respondeu ou começou a agir nesta sessão (isAgentReply, ou o 'agentWork' do motor): a morte dela deixa de ser "morreu ao subir". */
     responded: boolean
     /** Início (epoch ms) do turno em curso: o corte da conversa lateral deixa de fora o que veio depois. */
     turnStartedAt?: number
@@ -719,6 +733,7 @@ export function createSessionManager(deps: Deps) {
       try { root = realpathSync(root) } catch { /* a pasta pode ter sido removida */ }
     }
     session.on('activity', () => { if(live.get(localId)?.session===session) activity.touch(localId) })
+    session.on('agentWork', () => { const own = live.get(localId); if (own?.session === session) own.responded = true })
     live.set(localId, { session, projectId, engine, origin: 'operator', responded: false })
     if (opts?.holdEngineId) heldEngineId.set(localId, session); else heldEngineId.delete(localId)
     if (opts?.awaitInit) awaitingInit.set(localId, session); else awaitingInit.delete(localId)
@@ -880,7 +895,7 @@ export function createSessionManager(deps: Deps) {
       const own = live.get(localId)
       if (own?.session === session) {
         activity.observe(localId, event)
-        if (event.kind === 'assistant' || event.kind === 'stream' || (event.kind === 'result' && !event.isError)) own.responded = true
+        if (isAgentReply(event)) own.responded = true
       }
       try { deps.turnObserver?.onEvent({ localId, projectId, engine }, event) } catch (err) { console.error('[manager] onEvent do desfazer falhou', err) }
       // O primeiro result do processo relançado: a conversa nova existe, o id vai ao banco e à web.
@@ -1257,11 +1272,12 @@ export function createSessionManager(deps: Deps) {
      * Acompanha o turno da sessão e fecha com o result dele, como o dispatchTask.
      * Serve para reanexar uma tarefa encaminhada depois do boot. Devolve false se
      * a sessão não está viva (nada a acompanhar). Sem `timeoutMs`, sem prazo.
+     * `opts.kind`: na pergunta, o turno que acaba em erro fecha como falha.
      */
-    watchTurn(localId: string, onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void, timeoutMs?: number): boolean {
+    watchTurn(localId: string, onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void, timeoutMs?: number, opts?: { kind?: 'task' | 'question' }): boolean {
       const entry = live.get(localId)
       if (!entry) return false
-      watchTask(entry.session, timeoutMs, turnCtx, onComplete)
+      watchTask(entry.session, timeoutMs, turnCtx, onComplete, { question: opts?.kind === 'question' })
       return true
     },
 
@@ -1827,9 +1843,10 @@ export function createSessionManager(deps: Deps) {
      * Sem `timeoutMs`, a tarefa não tem prazo: fecha com o result do turno ou como
      * falha quando a sessão alvo morre ou para.
      *
-     * `opts.kind`: a pergunta leva o selo do askAgent no lugar do de tarefa.
+     * `opts.kind`: a pergunta leva o selo do askAgent no lugar do de tarefa, e o
+     * turno dela que acaba em erro fecha como falha.
      * `opts.onStillborn`: chamado, no lugar do `onComplete`, quando a sessão morre
-     * sem o agente ter respondido nada desde que ela subiu.
+     * sem o agente ter respondido nem agido desde que ela subiu.
      */
     dispatchTask(
       toProjectId: number,
@@ -1845,9 +1862,11 @@ export function createSessionManager(deps: Deps) {
         return null
       }
       const session = target.session
-      const cancel = watchTask(session, timeoutMs, turnCtx, onComplete,
-        opts?.onStillborn && { unanswered: () => !target.responded, on: opts.onStillborn })
-      const seal = opts?.kind === 'question' ? `[Question from agent of ${fromLabel}]` : `[Task from ${fromLabel}]`
+      const question = opts?.kind === 'question'
+      const cancel = watchTask(session, timeoutMs, turnCtx, onComplete, {
+        question, stillborn: opts?.onStillborn && { unanswered: () => !target.responded, on: opts.onStillborn },
+      })
+      const seal = question ? `[Question from agent of ${fromLabel}]` : `[Task from ${fromLabel}]`
 
       try {
         // echoToClients: a UI não tem como saber desta mensagem sozinha (o CLI não

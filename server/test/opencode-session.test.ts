@@ -97,6 +97,16 @@ describe('OpenCodeSession (turn-based)', () => {
   describe('crash real (exit != 0 sem JSON de erro)', () => {
     afterEach(() => { delete process.env.OPENCODE_FAKE_CRASH })
 
+    it('anuncia o trabalho do agente no step_start, antes de a sessão morrer', async () => {
+      const s = mk(); s.start()
+      const seen: string[] = []
+      s.on('agentWork', () => seen.push('agentWork')); s.on('status', (st) => seen.push(st))
+      process.env.OPENCODE_FAKE_CRASH = '1'
+      s.send('go')
+      await waitFor(() => s.status === 'dead')
+      expect(seen).toEqual(['working', 'agentWork', 'dead'])
+    })
+
     it('vira dead, não "turno vazio bem-sucedido"', async () => {
       const s = mk(); s.start()
       process.env.OPENCODE_FAKE_CRASH = '1'

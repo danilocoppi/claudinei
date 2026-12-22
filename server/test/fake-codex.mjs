@@ -76,6 +76,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const tid = started()
     turns.at(-1).items.push(userItem(text))
     reply(id, { turn: { id: tid } })
+    // O processo cai com a primeira ferramenta rodando, ou no meio da auto-compactação que abre o turno.
+    const dies = text.includes('__crash_in_tool__') ? { id: 'cmd', type: 'commandExecution', command: 'make deploy' }
+      : text.includes('__crash_in_compaction__') ? { id: 'compact', type: 'contextCompaction' } : undefined
+    if (dies) { notify('item/started', { item: dies }); process.exit(1); return }
     if (text === '__hang__' || text === '__wait_for_steer__') return
     if (text === '__child__') notify('turn/started', { threadId: 'CHILD', turn: { id: 'sub' } })
     if (text === '__child_done__') notify('turn/completed', { threadId: 'CHILD', turn: { id: 'sub' } })

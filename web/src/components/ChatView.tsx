@@ -256,7 +256,7 @@ export function ChatView() {
   // carregar acima. Motor sem páginas entrega tudo de uma vez, com `atStart`.
   const fromStart = !historyCursor || historyCursor.atStart
   // Até quando os turnos já acabaram: com o terminal trabalhando, o fim do último
-  // (o carimbo não anda no meio do turno); sem carimbo, nenhum acabou.
+  // (o carimbo não anda no meio do turno), ou NaN se a sessão ainda não tem um.
   const endedAt = session?.status === 'working' ? parseStamp(session.turnEndedAt ?? '') : Infinity
   // As linhas de dia e a duração dos turnos, pelo ITEM e não pelo índice: logo
   // depois de entrar uma página no topo, a lista ainda desenha nós de antes dela,

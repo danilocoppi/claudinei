@@ -49,7 +49,8 @@ demorou. Os quatro motores já gravam a hora de cada mensagem; o Claudinei não 
   ainda é ao vivo: ela aparece quando o turno termina e a conversa é relida. No turno em andamento
   não aparece, nem quando uma mensagem ou um aviso chega no meio dele: com o terminal trabalhando,
   só a recebe a resposta de um turno que já acabou, pelo fim do último turno que o servidor guarda.
-  Menos de 1 s não aparece.
+  Sessão que ainda não tem esse fim (o primeiro turno dela, mesmo sobre uma conversa antiga): vale
+  todo trecho que uma mensagem seguinte já fechou. Menos de 1 s não aparece.
 - **Sem hora conhecida** (servidor antigo, linha sem data): nada aparece, e nada quebra.
 
 ## Como saber que ficou pronto

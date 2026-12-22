@@ -120,8 +120,10 @@ function nodeTime(node: ChatNode): number | undefined {
  *   agente (fora os subagentes). O texto só conta depois de confirmado pelo
  *   histórico (ao vivo pode faltar o que abriu o trecho) e se é de um turno que
  *   já acabou: uma mensagem no meio do turno fecha um trecho que não acabou.
- *   `endedAt` é o fim do último turno (epoch ms): `Infinity` com o terminal
- *   parado, NaN se nenhum acabou.
+ *   `endedAt` é o fim do último turno (epoch ms), ou `Infinity` com o terminal
+ *   parado. NaN é o terminal que trabalha sem esse carimbo, como na sessão nova
+ *   aberta sobre uma conversa antiga: vale todo trecho que outro já fechou, e só
+ *   o último, ainda aberto, fica sem.
  */
 export function timeline(nodes: ChatNode[], items: ChatItem[], endedAt: number, fromStart: boolean): { days: Map<number, number>; took: Map<number, number> } {
   const days = new Map<number, number>()
@@ -140,18 +142,19 @@ export function timeline(nodes: ChatNode[], items: ChatItem[], endedAt: number, 
   const took = new Map<number, number>()
   let openedAt: number | undefined
   let last = -1
-  const close = () => {
+  const ended = endedAt + STAMP_STEP_MS
+  const close = (limit: number) => {
     const end = last < 0 || keyPos(items[last].key) === undefined ? undefined : timeOf(items[last])
     if (openedAt === undefined || end === undefined) return
-    if (end <= endedAt + STAMP_STEP_MS && end - openedAt >= MIN_TOOK_MS) took.set(last, end - openedAt)
+    if (end <= limit && end - openedAt >= MIN_TOOK_MS) took.set(last, end - openedAt)
   }
   items.forEach((it, i) => {
     if (opensStretch(it)) {
-      close()
+      close(Number.isNaN(ended) ? Infinity : ended)
       openedAt = timeOf(it)
       last = -1
     } else if (it.kind === 'assistant_text' && !it.fromSubagent) last = i
   })
-  close()
+  close(ended)
   return { days, took }
 }

@@ -140,9 +140,13 @@ describe('a duração do turno', () => {
     expect(duracoes(items(1001), em(22, 9, 1))).toEqual([])
   })
 
-  it('trabalhando sem carimbo (o primeiro turno): nada acabou ainda', () => {
-    const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), pedido(em(22, 9, 5)), fala(em(22, 9, 6))]
-    expect(duracoes(items, NaN)).toEqual([])
+  it('trabalhando sem carimbo: vale o trecho que outro já fechou; o último, aberto, não', () => {
+    const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), pedido(em(22, 10)), fala(em(22, 10, 5)), pedido(em(22, 11)), fala(em(22, 11, 2))]
+    expect(duracoes(items, NaN)).toEqual([[1, 60_000], [3, 5 * 60_000]])
+    expect(duracoes(items.slice(0, 5), NaN)).toEqual([[1, 60_000], [3, 5 * 60_000]])
+    expect(duracoes(items.slice(0, 4), NaN)).toEqual([[1, 60_000]])
+    // Só o confirmado pelo histórico, como sempre.
+    expect(duracoes([items[0], { ...items[1], key: 'l7' }, items[2]], NaN)).toEqual([])
   })
 
   it('não abrem trecho: texto do motor, marca de interrupção, notas do desfazer e raciocínio', () => {

@@ -359,6 +359,24 @@ describe('na conversa', () => {
     expect(horas()).toEqual(acabado)
   })
 
+  it('"Iniciar sessão" numa conversa que já existe (sem carimbo): o primeiro turno não apaga as durações antigas', async () => {
+    const antigas = ['09:00', '09:02 · levou 2 min', '10:00', '10:05 · levou 5 min']
+    for (const turnEndedAt of [undefined, null, 'ilegível']) {
+      preparar([pedido(10, em(22, 9)), fala(20, em(22, 9, 2)), pedido(30, em(22, 10)), fala(40, em(22, 10, 5))])
+      await montar()
+      expect(horas(), String(turnEndedAt)).toEqual(antigas)
+      vi.spyOn(Date, 'now').mockReturnValue(em(22, 11))
+      act(() => {
+        useStore.getState().addLocalUserText('s1', 'continua')
+        useStore.setState((s) => ({ sessions: { s1: { ...s.sessions.s1, status: 'working', turnEndedAt } } }))
+      })
+      await esperar()
+      expect(horas(), String(turnEndedAt)).toEqual([...antigas, '11:00'])
+      vi.mocked(Date.now).mockRestore()
+      cleanup()
+    }
+  })
+
   it('mensagens sem hora (servidor antigo): a conversa aparece como antes', async () => {
     preparar([{ kind: 'user_text', text: 'oi', key: 'p1' }, { kind: 'assistant_text', text: 'olá', key: 'p2' }])
     await montar()

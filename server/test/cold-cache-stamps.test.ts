@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import Database from 'better-sqlite3'
 import { openDb, type Db } from '../src/db.js'
 import { createProjectsService, type Project } from '../src/projects.js'
@@ -36,6 +36,11 @@ let db: Db
 let project: Project
 let broadcasts: any[]
 const VELHO = '2026-12-10 08:00:00'
+
+beforeAll(() => {
+  // O revive procura a conversa no storage da CLI: nunca no do usuário.
+  process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), 'tm-home-'))
+})
 
 beforeEach(() => {
   db = openDb(':memory:')

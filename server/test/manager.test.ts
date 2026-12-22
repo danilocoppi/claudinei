@@ -83,6 +83,30 @@ describe('SessionManager', () => {
     await mgr.stop(info.localId)
   })
 
+  it('o evento sai com a hora de chegada; o que já tem hora, como veio; stream e result, sem o campo', async () => {
+    const stub = Object.assign(new EventEmitter(), {
+      status: 'idle', lastStderr: '', start() {}, send() {}, markRead() {}, interrupt: async () => {}, setModel: async () => {},
+      setPermissionMode: async () => {}, setEffort: async () => {}, stop: async () => {},
+    })
+    const mgr = createSessionManager({ db, sessionFactory: () => stub as never, broadcast: (m) => broadcasts.push(m) })
+    mgr.start(project)
+    const relogio = vi.spyOn(Date, 'now').mockReturnValue(1787351639000)
+    try {
+      const fala = { kind: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'oi' }] }, raw: {} }
+      stub.emit('event', fala)
+      stub.emit('event', { ...fala, at: 1787000000000 })
+      stub.emit('event', { kind: 'system', subtype: 'message_error', raw: { message: 'x' } })
+      stub.emit('event', { kind: 'stream', text: 'o', raw: {} })
+      stub.emit('event', { kind: 'result', subtype: 'success', isError: false, resultText: '', costUsd: 0, raw: {} })
+    } finally { relogio.mockRestore() }
+    const eventos = broadcasts.filter((b: any) => b.type === 'session_event').map((b: any) => b.event)
+    expect(eventos.map((e) => [e.kind, e.at])).toEqual([
+      ['assistant', 1787351639000], ['assistant', 1787000000000], ['system', 1787351639000], ['stream', undefined], ['result', undefined],
+    ])
+    expect(eventos[3]).not.toHaveProperty('at')
+    expect(eventos[4]).not.toHaveProperty('at')
+  })
+
   it('revive após morte respawna com resume', async () => {
     const mgr = makeManager()
     const info = mgr.start(project)

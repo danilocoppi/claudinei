@@ -113,6 +113,22 @@ describe('readHistory (wire.jsonl)', () => {
     expect((events[4] as any).message.content[0]).toMatchObject({ type: 'tool_result', tool_use_id: 't1', content: 'a.txt', is_error: false })
   })
 
+  it('cada evento leva o `time` da linha; linha sem ele fica sem o campo', async () => {
+    const t = 1786255589372
+    const loop = (event: object, time?: number) => ({ type: 'context.append_loop_event', event, ...(time ? { time } : {}) })
+    seed('session_hora', PROJ, [
+      { type: 'turn.prompt', input: [{ type: 'text', text: 'oi' }], origin: { kind: 'user' }, time: t },
+      loop({ type: 'content.part', part: { type: 'think', think: 'pensando' } }, t + 1000),
+      loop({ type: 'tool.call', toolCallId: 't1', name: 'Bash', args: {} }, t + 2000),
+      loop({ type: 'tool.result', toolCallId: 't1', result: { output: 'ok' } }, t + 3000),
+      loop({ type: 'content.part', part: { type: 'text', text: 'feito' } }, t + 4000),
+      loop({ type: 'content.part', part: { type: 'text', text: 'sem data' } }),
+    ])
+    const events = await readHistory(PROJ, 'session_hora')
+    expect(events.map((e) => (e as { at?: number }).at)).toEqual([t, t + 1000, t + 2000, t + 3000, t + 4000, undefined])
+    expect(events[5]).not.toHaveProperty('at')
+  })
+
   it('tool.result com isError marca o bloco como erro', async () => {
     seed('session_e', PROJ, [
       { type: 'context.append_loop_event', event: { type: 'tool.result', toolCallId: 't9', result: { output: 'falhou', isError: true } } },

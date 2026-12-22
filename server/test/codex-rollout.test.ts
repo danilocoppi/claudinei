@@ -217,3 +217,25 @@ describe('compactação no histórico', () => {
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })
+
+describe('hora das mensagens', () => {
+  it('cada evento leva a hora da linha, inclusive a compactação; linha sem data fica sem o campo', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'codex-hora-'))
+    try {
+      const em = (seg: number, linha: object) => ({ timestamp: `2026-12-22T14:32:0${seg}.500Z`, ordinal: seg, ...linha })
+      const at = (seg: number) => Date.parse(`2026-12-22T14:32:0${seg}.500Z`)
+      const file = writeRollout(root, 'hora', ['2026', '12', '22'], [
+        em(0, sessionMeta('hora', '/tmp')),
+        em(1, userMessage('oi')),
+        em(2, reasoning('pensando')),
+        em(3, assistantMessage('olá')),
+        em(4, { type: 'compacted', payload: { message: 'resumo' } }),
+        userMessage('sem data'),
+      ])
+      const events = await parseRollout(file)
+      expect(events.map((e) => (e as { at?: number }).at)).toEqual([at(1), at(2), at(3), at(4), undefined])
+      expect(events[3]).toMatchObject({ kind: 'system', subtype: 'compact_boundary' })
+      expect(events[4]).not.toHaveProperty('at')
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  })
+})

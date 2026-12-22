@@ -21,6 +21,16 @@ describe('classifyLine', () => {
     expect(evt).toMatchObject({ kind: 'result', isError: false, resultText: 'OK', costUsd: 0.0199 })
   })
 
+  it('a hora da linha do transcript vira `at` (user, assistant e system); sem ela, o campo não existe', () => {
+    const linha = (o: object) => classifyLine(JSON.stringify({ timestamp: '2026-12-22T14:32:05.250Z', ...o }))
+    const at = Date.parse('2026-12-22T14:32:05.250Z')
+    expect(linha({ type: 'user', message: { role: 'user', content: 'oi' } })).toMatchObject({ kind: 'user', at })
+    expect(linha({ type: 'assistant', message: { role: 'assistant', content: [] } })).toMatchObject({ kind: 'assistant', at })
+    expect(linha({ type: 'system', subtype: 'compact_boundary' })).toMatchObject({ kind: 'system', at })
+    expect(linha({ type: 'result', subtype: 'success' })).not.toHaveProperty('at')
+    expect(classifyLine('{"type":"user","message":{"role":"user","content":"oi"}}')).not.toHaveProperty('at')
+  })
+
   it('tipo desconhecido vira raw sem quebrar', () => {
     const evt = classifyLine('{"type":"algo_novo_da_versao_9","x":1}')
     expect(evt?.kind).toBe('raw')

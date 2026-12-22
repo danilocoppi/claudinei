@@ -6,6 +6,7 @@ import type { SessionStatus } from '../claude/session.js'
 import { getEngine, type AgentEvent, type EngineSession, type EngineSessionOptions } from '../engine/index.js'
 import type { ForkFrom } from '../engine/types.js'
 import { userEchoEvent } from '../engine/echo.js'
+import { withTime } from '../engine/event-time.js'
 import { UserError } from '../user-error.js'
 import { cutFor, type ExecLike } from './cut.js'
 import { collectHandoff, withRequest } from './handoff.js'
@@ -207,9 +208,11 @@ export function createSideService(deps: {
   }
 
   /** Publica e guarda o evento (os `stream` só passam), descartando os mais antigos acima do teto. */
-  const pushEvent = (side: Side, event: AgentEvent) => {
+  const pushEvent = (side: Side, evt: AgentEvent) => {
     // A cópia escondida não guarda nem publica: quem espera lê o resultado em `launch`.
     if (side.hidden) return
+    // Publicado e guardado com a mesma hora: quem relê a lateral vê a de antes.
+    const event = withTime(evt, Date.now())
     deps.broadcast({ type: 'side_event', projectId: side.info.projectId, engine: side.info.engine, sideId: side.info.id, event })
     if (event.kind === 'stream') return
     let size: number

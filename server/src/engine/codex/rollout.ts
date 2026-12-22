@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { parseFromTail, readPositionedTail, type PositionedLine } from '../../tail.js'
 import type { HistoryPage, HistoryPageOptions, PositionedEvent } from '../../history-page.js'
 import type { AgentEvent } from '../types.js'
+import { eventTime, withTime } from '../event-time.js'
 
 // O harness envia estes blocos como role:user. A autoria vem dos metadados,
 // nunca de procurar tags no texto (o operador pode colar exatamente o mesmo XML).
@@ -110,9 +111,11 @@ export async function readRolloutPage(file: string, opts: HistoryPageOptions): P
 /** Estado que passa de uma linha para a outra: os tokens antes da compactação. */
 interface EstadoRollout { preTokens?: number }
 
-function parseRolloutLine(line: string, estado: EstadoRollout, emit: (e: AgentEvent) => void): void {
+function parseRolloutLine(line: string, estado: EstadoRollout, push: (e: AgentEvent) => void): void {
   const s = line.trim(); if (!s) return
   let o: any; try { o = JSON.parse(s) } catch { return }
+  // A hora é da linha: o `raw` da compactação, montado aqui, não a tem.
+  const emit = (e: AgentEvent) => push(withTime(e, eventTime(o)))
   if (o.type === 'event_msg' && o.payload?.type === 'token_count') {
     const n = o.payload.info?.last_token_usage?.total_tokens
     estado.preTokens = typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : undefined

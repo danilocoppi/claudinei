@@ -1,4 +1,5 @@
 import type { ClaudeEvent } from './events.js'
+import { eventTime, withTime } from '../engine/event-time.js'
 
 /**
  * Tamanho do CONTEXTO da conversa (tokens) a partir do `usage` de UMA mensagem
@@ -35,11 +36,11 @@ export function classifyLine(line: string): ClaudeEvent | null {
       if (obj.subtype === 'init') {
         return { kind: 'init', sessionId: obj.session_id, model: obj.model ?? '', slashCommands: Array.isArray(obj.slash_commands) ? obj.slash_commands : [], raw: obj }
       }
-      return { kind: 'system', subtype: obj.subtype ?? 'unknown', raw: obj }
+      return withTime({ kind: 'system', subtype: obj.subtype ?? 'unknown', raw: obj }, eventTime(obj))
     case 'assistant':
-      return { kind: 'assistant', message: obj.message, raw: obj, contextTokens: contextTokensOf(obj.message?.usage) }
+      return withTime({ kind: 'assistant', message: obj.message, raw: obj, contextTokens: contextTokensOf(obj.message?.usage) }, eventTime(obj))
     case 'user':
-      return { kind: 'user', message: obj.message, raw: obj }
+      return withTime({ kind: 'user', message: obj.message, raw: obj }, eventTime(obj))
     case 'result':
       return {
         kind: 'result',

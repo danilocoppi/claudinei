@@ -66,6 +66,26 @@ describe('openCodeEngine', () => {
       expect(toolResultBlock.tool_use_id).toBe('call_1')
       expect(toolResultBlock.is_error).toBe(false)
     })
+
+    it('a hora é a da parte; sem ela, a da mensagem', () => {
+      const t = 1787351639000
+      const events = parseExport(JSON.stringify({
+        info: { directory: '/x' },
+        messages: [
+          { info: { role: 'user', time: { created: t } }, parts: [{ type: 'text', text: 'pedido' }] },
+          {
+            info: { role: 'assistant', time: { created: t + 500, completed: t + 9000 } },
+            parts: [
+              { type: 'tool', tool: 'bash', callID: 'c1', state: { status: 'completed', input: {}, output: 'ok', time: { start: t + 2000, end: t + 3000 } } },
+              { type: 'text', text: 'resposta', time: { start: t + 4000, end: t + 5000 } },
+            ],
+          },
+          { info: { role: 'user' }, parts: [{ type: 'text', text: 'sem data nenhuma' }] },
+        ],
+      }))
+      expect(events.map((e) => (e as { at?: number }).at)).toEqual([t, t + 2000, t + 2000, t + 4000, undefined])
+      expect(events[4]).not.toHaveProperty('at')
+    })
   })
 
   describe('latestConversationId (sqlite, determinístico)', () => {

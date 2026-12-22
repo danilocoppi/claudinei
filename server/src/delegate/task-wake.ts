@@ -112,6 +112,24 @@ export function createTaskWake(deps: {
   }
 
   /**
+   * A sessão morreu sem o agente responder: ninguém leu o aviso. Os resultados
+   * voltam a pendentes e à vista (Continuar e ×). Sem o `route`: com o "retomar"
+   * ligado, ele reviveria o terminal, que morreria de novo, sem fim.
+   */
+  const undeliver = (t: Terminal, ids: number[]): void => {
+    const lost = ids.map((id) => tasks.get(id)).filter((x): x is Task => x?.notify === 'delivered')
+    if (lost.length === 0) return
+    tasks.setNotify(lost.map((x) => x.id), 'pending')
+    // A tarefa sem motor de origem pode aparecer agora em outro terminal do projeto.
+    const shown = new Map([[keyOf(t), t]])
+    for (const x of lost) {
+      const target = originOf(x, true)
+      if (target) shown.set(keyOf(target), target)
+    }
+    for (const s of shown.values()) publish(s.projectId, s.engine)
+  }
+
+  /**
    * Tenta entregar o que está pendente para o terminal, segundo o estado da
    * sessão de origem: viva → o árbitro decide (livre recebe agora; trabalhando,
    * no fim do turno; com aviso aberto, segura); parada → revive só com
@@ -145,6 +163,10 @@ export function createTaskWake(deps: {
       if (isHeld(ctx)) return false
       const pending = pendingFor(ctx.projectId, ctx.engine)
       if (pending.length === 0) return false
+      const ids = pending.map((t) => t.id)
+      // Antes do envio: a morte pode vir dentro dele, antes de o aviso constar entregue.
+      let died = false
+      manager.onStillborn(ctx.localId, () => { died = true; undeliver(ctx, ids) })
       manager.sendAsClaudinei(ctx.localId, taskResultText(pending.map((t) => ({
         id: t.id, kind: t.kind, toProjectName: t.toProjectName, status: t.status as 'completed' | 'failed', result: t.result,
       }))))
@@ -153,7 +175,7 @@ export function createTaskWake(deps: {
       // A cadeia do aviso é a da tarefa mais antiga (a lista vem em ordem de id).
       wokenBy.set(keyOf(ctx), { taskId: pending[0].id })
       try {
-        tasks.setNotify(pending.map((t) => t.id), 'delivered')
+        if (!died) tasks.setNotify(ids, 'delivered')
       } catch (err) {
         log(`[aviso de tarefa] marcar entregue falhou em ${ctx.projectId}/${ctx.engine}: ${(err as Error)?.message ?? err}`)
       }

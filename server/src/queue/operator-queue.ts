@@ -254,27 +254,33 @@ export function createOperatorQueueService(deps: {
    * o "livre" e o envio, ou o manager recusou), o item volta para a frente e a
    * fila pausa com 'error': nada se perde. Se a sessão morrer sem o agente ter
    * respondido desde que subiu (CLI ausente, conversa inválida), ninguém leu a
-   * mensagem, e ela também volta à frente, com a fila pausada.
+   * mensagem, e ela também volta à frente, com a fila pausada. O `/goal` tratado
+   * pelo Claudinei não volta: já valeu, e valeria de novo ao retomar a fila.
    */
   const deliver = (projectId: number, engine: string, localId: string, item: QueueItem, asOperator = false): boolean => {
-    let back = false
-    // Antes do envio: a morte pode vir dentro dele.
-    manager.onStillborn(localId, () => {
-      if (back) return
-      back = true
+    /** O item já não tem o que devolver: voltou, ou era um comando que valeu. */
+    let settled = false
+    let sending = true
+    let died = false
+    const giveBack = (): void => {
+      if (settled) return
+      settled = true
       if (deps.resends?.(localId, item.text)) return
       restore(projectId, engine, [item.text])
-    })
+    }
+    // Antes do envio: a morte pode vir dentro dele, e aí só o fim dele diz se o
+    // texto era um comando.
+    manager.onStillborn(localId, () => { if (sending) died = true; else giveBack() })
     try {
       // `queued`: o goal não pausa pelo item enfileirado de propósito (lugar 3
       // vem antes do 6). O "enviar agora" e o Enter com o motor ocupado são o
       // operador falando: saem como mensagem dele e pausam o goal.
       const queued = !asOperator && item.via === 'alt-enter'
-      manager.send(localId, item.text, { echo: true, queued })
+      if (manager.send(localId, item.text, { echo: true, queued }) === false) settled = true
     } catch (err) {
       try {
-        if (!back) store.putFirst(projectId, engine, item)
-        back = true
+        settled = true
+        store.putFirst(projectId, engine, item)
         store.setPaused(projectId, engine, 'error')
       } catch (rollbackErr) {
         // Só acontece se o terminal sumiu no meio (a fila foi junto).
@@ -283,6 +289,8 @@ export function createOperatorQueueService(deps: {
       warn(`[operator-queue] envio do item ${item.id} falhou; fila pausada:`, err instanceof Error ? err.message : err)
       return false
     }
+    sending = false
+    if (died) giveBack()
     // Fora do try do envio: o item já saiu, e uma falha daqui em diante não pode
     // devolvê-lo à fila (seria mandado de novo). Fila que esvaziou não fica
     // pausada: não sobrou nada a proteger.

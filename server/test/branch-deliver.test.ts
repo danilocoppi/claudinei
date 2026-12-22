@@ -33,6 +33,7 @@ const manager = {
     if (failWith) throw failWith
     sent.push({ as: 'operator', localId, text })
     status.set(localId, 'working')
+    return true
   },
   sendAsClaudinei: (localId: string, text: string) => {
     if (failWith) throw failWith

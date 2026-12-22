@@ -1235,13 +1235,15 @@ export function createSessionManager(deps: Deps) {
      * Mensagem do operador. `echo`: a sessão emite também o evento `user`, para a
      * mensagem aparecer no chat quando não foi digitada nele (ex.: item da fila).
      * `queued`: vem da fila do operador (repassado ao `onOperatorMessage`).
+     * Devolve false se era um comando do Claudinei (`interceptCommand`): já valeu,
+     * e o texto não foi à sessão.
      */
-    send(localId: string, text: string, opts?: { echo?: boolean; queued?: boolean }): void {
+    send(localId: string, text: string, opts?: { echo?: boolean; queued?: boolean }): boolean {
       const entry = live.get(localId)
       if (!entry) throw new UserError('session_not_active', `sessão ${localId} não está ativa`)
       // O /goal tratado pelo Claudinei não vai à sessão nem conta como mensagem do operador.
       if (deps.interceptCommand && typeof text === 'string' && GOAL_COMMAND.test(text.trim())) {
-        if (deps.interceptCommand({ projectId: entry.projectId, engine: entry.engine, localId }, text)) return
+        if (deps.interceptCommand({ projectId: entry.projectId, engine: entry.engine, localId }, text)) return false
       }
       // O /compact não passa pelo sendVia: a guarda da reabertura vem antes dele.
       notSwapping(localId)
@@ -1255,6 +1257,7 @@ export function createSessionManager(deps: Deps) {
       if (!opts?.echo) entry.session.emit('operatorText', text)
       // Só depois do envio aceito: mensagem recusada não conta como o operador agindo.
       try { deps.onOperatorMessage?.(entry.projectId, entry.engine, { queued: !!opts?.queued, localId, text }) } catch {}
+      return true
     },
 
     /**

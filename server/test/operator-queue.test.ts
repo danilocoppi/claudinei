@@ -125,6 +125,7 @@ describe('repositório da fila do operador', () => {
 function fakeManager() {
   const status = new Map<string, string>()
   const calls: unknown[][] = []
+  let dieInSend = false
   let failSend = false
   const mgr = {
     status,
@@ -140,8 +141,13 @@ function fakeManager() {
     send: (localId: string, text: string, opts?: { echo?: boolean }) => {
       if (failSend) { failSend = false; throw new Error('sessão morreu') }
       calls.push(['send', localId, text, opts])
+      if (dieInSend) { dieInSend = false; mgr.dieUnanswered() }
+      if (text.startsWith('/goal')) return false
       status.set(localId, 'working')
+      return true
     },
+    /** A sessão morre dentro do próximo envio, sem ele lançar. */
+    dieInNextSend() { dieInSend = true },
     interrupt: async (localId: string) => { calls.push(['interrupt', localId]) },
   }
   return mgr
@@ -220,6 +226,20 @@ describe('serviço da fila do operador', () => {
     expect(texts()).toEqual(['a'])
     mgr.dieUnanswered()
     expect(texts()).toEqual(['a'])
+  })
+
+  it('a sessão morre dentro do envio: a mensagem volta; o comando que o Claudinei tratou, não', () => {
+    queued('claude', 'a')
+    mgr.status.set(LOCAL, 'idle')
+    mgr.dieInNextSend()
+    svc.offer(ctx())
+    expect(svc.dto(project.id, 'claude')).toMatchObject({ items: [{ text: 'a' }], paused: true })
+    svc.remove(svc.dto(project.id, 'claude').items[0].id)
+    queued('claude', '/goal stop')
+    mgr.status.set(LOCAL, 'idle')
+    mgr.dieInNextSend()
+    svc.offer(ctx())
+    expect(svc.dto(project.id, 'claude')).toMatchObject({ items: [], paused: false })
   })
 
   it('restore em terminal apagado lança (quem chama mostra o texto no chat)', () => {

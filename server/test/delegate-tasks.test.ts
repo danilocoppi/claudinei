@@ -10,7 +10,7 @@ import { TASK_CONTRACT } from '../src/delegate/texts.js'
 import { createAnswering } from '../src/delegate/answering.js'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { EventEmitter } from 'node:events'
 import { createNextSend } from '../src/queue/next-send.js'
@@ -20,6 +20,7 @@ import type { EngineSessionOptions } from '../src/engine/index.js'
 import { CodexSession } from '../src/engine/codex/codex-session.js'
 import { OpenCodeSession } from '../src/engine/opencode/opencode-session.js'
 import { KimiSession } from '../src/engine/kimi/kimi-session.js'
+import { kimiHomeFor } from '../src/engine/kimi/kimi-home.js'
 
 // Tarefa delegada sem prazo e o estado do aviso de resultado na linha da tarefa
 // (trilha "Delegar e ser acordado + Goals", tarefa 1).
@@ -46,6 +47,9 @@ let mgr: ReturnType<typeof createSessionManager>
 let orchestrator: OrchestratorHooks
 
 beforeEach(async () => {
+  // As sessões de verdade do Kimi preparam o data root: nunca o do usuário.
+  vi.stubEnv('KIMI_CODE_HOME', mkdtempSync(join(tmpdir(), 'kimi-user-')))
+  vi.stubEnv('CLAUDINEI_KIMI_HOMES', mkdtempSync(join(tmpdir(), 'kimi-homes-')))
   db = openDb(':memory:')
   const projects = createProjectsService(db)
   origem = projects.create({ name: 'Origem', path: mkdtempSync(join(tmpdir(), 'tm-')) })
@@ -58,6 +62,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
   await mgr.stopAll()
 })
 
@@ -331,6 +336,37 @@ describe('destino que morre antes de responder', () => {
       expect(t).toMatchObject({ status: 'failed', wakeError: null, toEngine: 'opencode' })
       expect(ended).toEqual([t.id])
     } finally { delete process.env.OPENCODE_FAKE_CRASH }
+  })
+
+  /** Conversa do Kimi de um turno antigo, com uma ferramenta chamada há uma hora. */
+  const conversaAntiga = () => {
+    const home = kimiHomeFor(destino.path)
+    const sessionDir = join(home, 'sessions', 'wd', 'session_velha')
+    mkdirSync(join(sessionDir, 'agents', 'main'), { recursive: true })
+    writeFileSync(join(home, 'session_index.jsonl'), JSON.stringify({ sessionId: 'session_velha', sessionDir, workDir: destino.path }) + '\n')
+    writeFileSync(join(sessionDir, 'agents', 'main', 'wire.jsonl'),
+      JSON.stringify({ type: 'context.append_loop_event', event: { type: 'tool.call', toolCallId: 't0', name: 'Bash', args: {} }, time: Date.now() - 3_600_000 }) + '\n')
+  }
+
+  // O Kimi só escreve a chamada no stdout junto do resultado dela, e trata os
+  // sinais: sai com 128+n, sem `signal`.
+  it.each([
+    ['SIGHUP tratado', { KIMI_FAKE_EXIT: '129' }, undefined, 'failed'],
+    ['SIGINT tratado', { KIMI_FAKE_EXIT: '130' }, undefined, 'failed'],
+    ['SIGTERM tratado', { KIMI_FAKE_EXIT: '143' }, undefined, 'failed'],
+    ['SIGKILL', { KIMI_FAKE_KILLED: '1' }, undefined, 'failed'],
+    ['erro com ferramenta deste turno no wire', { KIMI_FAKE_EXIT: '1', KIMI_FAKE_WIRE_CALL: '1' }, undefined, 'failed'],
+    ['erro na conversa retomada com ferramenta deste turno', { KIMI_FAKE_EXIT: '1', KIMI_FAKE_WIRE_CALL: '1' }, 'session_velha', 'failed'],
+    ['erro na conversa retomada só com ferramenta antiga', { KIMI_FAKE_EXIT: '1' }, 'session_velha', 'queued'],
+    ['erro na conversa nova, com outra antiga na pasta', { KIMI_FAKE_EXIT: '1' }, 'nova', 'queued'],
+    ['erro sem conversa nem wire', { KIMI_FAKE_EXIT: '1' }, undefined, 'queued'],
+  ] as const)('Kimi que sai sem dizer nada (%s)', async (_caso, env, conversa, status) => {
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
+    if (conversa) conversaAntiga()
+    const resumeSessionId = conversa === 'session_velha' ? conversa : undefined
+    const t = await morreNoMotor('kimi', (o) => new KimiSession({ ...o, ...fake('fake-kimi.mjs'), resumeSessionId }), 'trabalho')
+    expect(t.status).toBe(status)
+    expect(ended).toEqual(status === 'failed' ? [t.id] : [])
   })
 
   it('morte depois do primeiro evento do agente é falha comum', () => {

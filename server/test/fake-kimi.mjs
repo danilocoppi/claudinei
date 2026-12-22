@@ -2,6 +2,8 @@
 // Fake do `kimi -p ... --output-format stream-json` para testes: emite o
 // formato de chat da CLI real (assistant/tool_calls/tool/meta) e sai.
 // O prompt vem como VALOR de -p (argv), como na CLI de verdade.
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 const args = process.argv.slice(2)
 const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined }
 const prompt = at('-p') ?? ''
@@ -12,6 +14,18 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 if (process.env.KIMI_FAKE_HANG === '1') {
   // Turno travado: só morre por sinal (exercita interrupt/stop).
   setInterval(() => {}, 1000)
+} else if (process.env.KIMI_FAKE_EXIT) {
+  // Como a CLI 0.38.0 saindo no 1º passo: no stdout, só a versão. Com
+  // KIMI_FAKE_WIRE_CALL, uma ferramenta tinha começado: só o wire.jsonl conta.
+  out({ role: 'meta', type: 'system.version', version: '0.38.0' })
+  if (process.env.KIMI_FAKE_WIRE_CALL === '1') {
+    const sessionDir = join(process.env.KIMI_CODE_HOME, 'sessions', 'wd', sessionId)
+    mkdirSync(join(sessionDir, 'agents', 'main'), { recursive: true })
+    appendFileSync(join(process.env.KIMI_CODE_HOME, 'session_index.jsonl'), JSON.stringify({ sessionId, sessionDir, workDir: process.cwd() }) + '\n')
+    appendFileSync(join(sessionDir, 'agents', 'main', 'wire.jsonl'),
+      JSON.stringify({ type: 'context.append_loop_event', event: { type: 'tool.call', toolCallId: 't1', name: 'Bash', args: { command: 'make deploy' } }, time: Date.now() }) + '\n')
+  }
+  process.exit(Number(process.env.KIMI_FAKE_EXIT))
 } else if (process.env.KIMI_FAKE_KILLED === '1') {
   // Morta por sinal (falta de memória): a CLI real só escreve a chamada de uma
   // ferramenta quando ela termina, então a saída vem vazia.

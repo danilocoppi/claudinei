@@ -822,6 +822,22 @@ describe('conversa lateral', () => {
     expect(broadcasts.find((b) => b.type === 'side_event')).toMatchObject({ projectId: project.id, engine: 'codex', sideId: expect.any(String) })
   })
 
+  it('o evento é guardado com a mesma hora com que foi publicado', async () => {
+    const svc = service()
+    await svc.open(project.id, 'codex', 'pergunta')
+    const antes = Date.now()
+    fakes[0].ev({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'oi' }] }, raw: {} })
+    fakes[0].ev({ kind: 'stream', text: 'parcial', raw: {} })
+    const publicados = broadcasts.filter((b) => b.type === 'side_event').map((b) => b.event)
+    // A pergunta ecoada também leva hora; o `stream`, não.
+    expect(publicados.map((e) => e.kind)).toEqual(['user', 'assistant', 'stream'])
+    expect(publicados[0].at).toBeLessThanOrEqual(publicados[1].at)
+    expect(publicados[1].at).toBeGreaterThanOrEqual(antes)
+    expect(publicados[1].at).toBeLessThanOrEqual(Date.now())
+    expect(publicados[2]).not.toHaveProperty('at')
+    expect(svc.snapshot(project.id, 'codex')!.events).toEqual(publicados.slice(0, 2))
+  })
+
   it('erro de limite na lateral não chama nada do manager', async () => {
     const chamadas: string[] = []
     const all: any[] = []

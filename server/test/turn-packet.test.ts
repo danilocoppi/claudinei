@@ -140,6 +140,27 @@ describe('readTurnPacket', () => {
       .toBe([HEAD, 'Started with: nova', 'Last text from the assistant: agora'].join('\n'))
   })
 
+  it('`time` numérico na linha (o Kimi): também filtra pela hora, não pela última mensagem do operador', async () => {
+    const t0 = Date.parse('2026-11-20T10:00:00.000Z')
+    const fake = {
+      readHistory: async () => [
+        userText('antiga', { time: t0 }), say('velha', { time: t0 + 100 }),
+        userText('nova', { time: t0 + 5000 }), say('agora', { time: t0 + 5100 }),
+      ],
+    } as unknown as Engine
+    expect(await readTurnPacket(fake, '/x', 'id', t0 + 4000))
+      .toBe([HEAD, 'Started with: nova', 'Last text from the assistant: agora'].join('\n'))
+    // O turno ainda não escreveu nada: null, em vez do turno anterior.
+    expect(await readTurnPacket(fake, '/x', 'id', t0 + 9000)).toBeNull()
+  })
+
+  it('o `at` do evento vale mais que o `raw` (a mensagem do OpenCode guarda a hora fora da parte)', async () => {
+    const t0 = Date.parse('2026-11-20T10:00:00.000Z')
+    const eventos = [{ ...userText('antiga'), at: t0 }, { ...say('velha'), at: t0 + 100 }] as AgentEvent[]
+    const fake = { readHistory: async () => eventos } as unknown as Engine
+    expect(await readTurnPacket(fake, '/x', 'id', t0 + 4000)).toBeNull()
+  })
+
   it('a parte do operador sem hora entre turnos com hora (OpenCode): entra no turno novo', async () => {
     const t0 = Date.parse('2026-11-20T10:00:00.000Z')
     const eventos = [

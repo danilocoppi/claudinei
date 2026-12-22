@@ -85,6 +85,13 @@ afterEach(() => {
 })
 
 describe('entrega do ramificar', () => {
+  it('o aviso no chat leva a hora em que saiu', () => {
+    vi.setSystemTime(1787351639000)
+    d.notice('L1', 'o pacote não pôde ser montado')
+    expect(errosNoChat()).toEqual([{ type: 'session_event', localId: 'L1',
+      event: { kind: 'system', subtype: 'message_error', raw: { message: 'o pacote não pôde ser montado' }, at: 1787351639000 } }])
+  })
+
   it('sem trava, motor que aceita mensagem no meio do turno: sai na hora, na ordem (o pacote como Claudinei, as mensagens como do operador)', () => {
     d.deliver('L1', 7, 'claude', [{ text: 'pacote', as: 'claudinei' }, { text: 'pergunta', as: 'operator' }])
     expect(sent).toEqual([

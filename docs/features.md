@@ -22,6 +22,9 @@ To install it, see [Installation](install.md).
 - **Rich chat.** Markdown, collapsible tool calls, diffs of each edit and token-by-token
   streaming, rendered from each engine's structured output, so you read the work
   instead of raw JSON.
+- **Times in the chat.** Every message shows its time, with the full date on hover or
+  tap, a line marks each change of day, and the last answer of a turn shows how long the
+  turn took. It works for old conversations too.
 - **Subagents and background tasks.** Running subagents and background shell tasks show
   up above the input, each with its own Stop, so a long `npm test` or a parallel agent
   is never invisible.

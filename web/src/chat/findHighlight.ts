@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { matchRanges } from './find'
+import { TIME_SELECTOR } from './times'
 
 /**
  * Destaque do termo buscado nas entradas MONTADAS da conversa, pela CSS Custom
@@ -27,8 +28,9 @@ function suportado(): boolean {
 }
 
 /**
- * Pinta `q` nas `.chat-entry` dentro de `root` (só o que a lista montou); `q`
- * vazio apaga. Devolve quantos trechos pintou.
+ * Pinta `q` nas `.chat-entry` dentro de `root` (só o que a lista montou), menos
+ * na hora e na linha de dia, que não são texto da conversa; `q` vazio apaga.
+ * Devolve quantos trechos pintou.
  */
 export function paintFindMatches(root: HTMLElement | null, q: string): number {
   if (!suportado()) return 0
@@ -39,7 +41,9 @@ export function paintFindMatches(root: HTMLElement | null, q: string): number {
     for (let node = walker.nextNode(); node && ranges.length < MAX_TRECHOS; node = walker.nextNode()) {
       const text = node.nodeValue ?? ''
       if (text.length > MAX_NO_CHARS) continue
-      for (const [a, b] of matchRanges(text, q)) {
+      const achados = matchRanges(text, q)
+      if (achados.length > 0 && node.parentElement?.closest(TIME_SELECTOR)) continue
+      for (const [a, b] of achados) {
         const r = new Range()
         r.setStart(node, a)
         r.setEnd(node, b)

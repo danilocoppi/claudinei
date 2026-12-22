@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { parseFromTail, readPositionedTail, type PositionedLine } from '../../tail.js'
 import type { HistoryPage, HistoryPageOptions, PositionedEvent } from '../../history-page.js'
 import type { AgentEvent } from '../types.js'
+import { eventTime, withTime } from '../event-time.js'
 import type { ApiMessage, ContentBlock } from '../../claude/events.js'
 import { kimiHomeFor } from './kimi-home.js'
 
@@ -75,9 +76,10 @@ export function parseWireLines(lines: PositionedLine[]): PositionedEvent[] {
   return events
 }
 
-function parseWireLine(line: string, emit: (e: AgentEvent) => void): void {
+function parseWireLine(line: string, push: (e: AgentEvent) => void): void {
   const s = line.trim(); if (!s) return
   let o: any; try { o = JSON.parse(s) } catch { return }
+  const emit = (e: AgentEvent) => push(withTime(e, eventTime(o)))
 
   // O texto do usuário vem do turn.prompt. O `context.append_message` que o
   // segue repete o mesmo conteúdo E carrega os system-reminders injetados

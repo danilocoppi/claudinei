@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Engine, EngineSession, EngineSessionOptions, EngineCapabilities, AgentEvent } from '../types.js'
 import type { ApiMessage, ContentBlock } from '../../claude/events.js'
+import { eventTime, withTime } from '../event-time.js'
 import { OpenCodeSession } from './opencode-session.js'
 import { OPENCODE_EFFORTS } from './opencode-args.js'
 
@@ -89,15 +90,19 @@ export function parseExport(json: string): AgentEvent[] {
     const role = m.info?.role ?? m.role
     const parts = Array.isArray(m.parts) ? m.parts : []
     for (const p of parts) {
+      // A resposta vale quando terminou, como ao vivo, onde ela chega inteira. A
+      // parte do operador vem sem hora própria: vale a da mensagem.
+      const fim = role === 'assistant' && p.type === 'text' ? eventTime({ time: p.time?.end }) : undefined
+      const push = (e: AgentEvent) => events.push(withTime(e, fim ?? eventTime(p) ?? eventTime(m.info)))
       if (p.type === 'text' && p.text) {
-        events.push({ kind: role === 'assistant' ? 'assistant' : 'user', message: { role: role === 'assistant' ? 'assistant' : 'user', content: [{ type: 'text', text: p.text }] } as ApiMessage, raw: p })
+        push({ kind: role === 'assistant' ? 'assistant' : 'user', message: { role: role === 'assistant' ? 'assistant' : 'user', content: [{ type: 'text', text: p.text }] } as ApiMessage, raw: p })
       } else if (p.type === 'tool' && p.state) {
         // Espelha EXATAMENTE o caso `tool_use` de classifyOpenCodeLine: emite o par
         // assistant tool_use + user tool_result. Sem o tool_result casado, o
         // frontend (applyEvent.ts/ToolCallCard.tsx) renderiza a tool call histórica
         // como "running" para sempre ao recarregar o histórico.
-        events.push({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: p.callID, name: p.tool, input: p.state.input ?? {} } as ContentBlock] } as ApiMessage, raw: p })
-        events.push({ kind: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: p.callID, content: p.state.output ?? '', is_error: (p.state.metadata?.exit ?? 0) !== 0 || p.state.status === 'error' } as ContentBlock] } as ApiMessage, raw: p })
+        push({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: p.callID, name: p.tool, input: p.state.input ?? {} } as ContentBlock] } as ApiMessage, raw: p })
+        push({ kind: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: p.callID, content: p.state.output ?? '', is_error: (p.state.metadata?.exit ?? 0) !== 0 || p.state.status === 'error' } as ContentBlock] } as ApiMessage, raw: p })
       }
     }
   }

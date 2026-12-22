@@ -109,6 +109,15 @@ describe('useSideSync', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
+  it('a releitura traz a hora de cada evento; o erro, que não a tem, fica sem hora', async () => {
+    const erro = { kind: 'result', subtype: 'error', isError: true, resultText: 'morreu', costUsd: 0, raw: {} }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      json(200, { side: info(), events: [{ ...userEvt('pergunta'), at: 1787351639000 }, { ...assistantEvt('resposta'), at: 1787351640000 }, erro] }))
+    const { result } = renderHook(() => useSideSync(1, 'claude'))
+    await waitFor(() => expect(result.current?.items).toHaveLength(3))
+    expect(result.current!.items.map((it) => it.at)).toEqual([1787351639000, 1787351640000, undefined])
+  })
+
   it('o que o WebSocket trouxe durante a leitura vence a resposta', async () => {
     let solta!: (r: Response) => void
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>((r) => { solta = r }))

@@ -11,8 +11,8 @@ describe('store', () => {
     useStore.getState().addLocalUserText('a', 'pedido')
     useStore.getState().applyWsMessage({ type: 'error', localId: 'a', message: 'envio recusado' })
     expect(useStore.getState().chat.a).toEqual([
-      { kind: 'user_text', text: 'pedido', key: expect.stringMatching(/^l\d+$/) },
-      { kind: 'command_output', text: 'envio recusado', isError: true, key: expect.stringMatching(/^l\d+$/) },
+      { kind: 'user_text', text: 'pedido', key: expect.stringMatching(/^l\d+$/), at: expect.any(Number) },
+      { kind: 'command_output', text: 'envio recusado', isError: true, key: expect.stringMatching(/^l\d+$/), at: expect.any(Number) },
     ])
   })
 
@@ -23,7 +23,7 @@ describe('store', () => {
     const antes = useStore.getState().sendErrors.pnp ?? 0
     useStore.getState().applyWsMessage({ type: 'error', localId: 'pnp', message: 'pedido de permissão não está pendente', code: 'permission_not_pending' })
     expect(useStore.getState().chat.pnp).toEqual([
-      { kind: 'user_text', text: 'pedido', key: expect.stringMatching(/^l\d+$/) },
+      { kind: 'user_text', text: 'pedido', key: expect.stringMatching(/^l\d+$/), at: expect.any(Number) },
     ])
     expect(useStore.getState().sendErrors.pnp).toBe(antes + 1)
   })

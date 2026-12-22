@@ -3,6 +3,8 @@ import { Profiler, memo } from 'react'
 import { render, cleanup, screen, fireEvent, act } from '@testing-library/react'
 import { ChatInput } from '../components/ChatInput'
 import { MessageBlock } from '../components/MessageBlock'
+import { ChatView } from '../components/ChatView'
+import { VirtuosoMockContext } from 'react-virtuoso'
 import { WsContext } from '../wsContext'
 import { useStore } from '../store'
 import { DEFAULT_APPEARANCE } from '../appearance'
@@ -20,6 +22,15 @@ import type { ChatItem, ClaudeEvent, EngineMeta, SessionInfo } from '../types'
  *    Apareciam no profile numa SEGUNDA visita, com histórico em cache: nada tinha
  *    mudado, mas cada `MessageBlock` refazia tudo.
  */
+/** Cada texto que o `react-markdown` processou: é o custo que o memo evita. */
+const renders = vi.hoisted((): string[] => [])
+vi.mock('react-markdown', async (importOriginal) => {
+  const real = await importOriginal<typeof import('react-markdown')>()
+  const { createElement } = await import('react')
+  const Contado = (props: Parameters<typeof real.default>[0]) => { renders.push(String(props.children)); return createElement(real.default, props) }
+  return { ...real, default: Contado }
+})
+
 const CLAUDE: EngineMeta = {
   id: 'claude', label: 'Claude Code', icon: 'claude', models: [''], efforts: ['auto'],
   permissions: ['default'], slashSource: 'protocol', slashCommands: [],
@@ -219,5 +230,50 @@ describe('o refetch do fim de turno não re-renderiza blocos que não mudaram', 
     const refeitos = antigos.filter((k) => commits[k])
     expect(refeitos, 'blocos antigos re-renderizados pelo refetch').toEqual([])
     expect(screen.getAllByText(/pedido 10/)).toHaveLength(1)
+  })
+})
+
+/**
+ * A hora e a duração entram por props primitivas. Quem ganha o "levou" (a última
+ * resposta, quando a releitura a confirma) redesenha; o resto da conversa não
+ * paga nada por um evento novo.
+ */
+describe('a hora nas mensagens não fura o memo', () => {
+  const T = new Date(2026, 11, 22, 14, 0).getTime()
+  const evento = (kind: 'user' | 'assistant', i: number, at: number): ClaudeEvent =>
+    ({ kind, pos: i * 100, at, message: { role: kind, content: [{ type: 'text', text: `${kind} **${i}**` }] }, raw: {} })
+
+  it('um evento novo não redesenha os blocos anteriores; a releitura do fim do turno, só o que ganha a duração', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    // O fim do turno anterior, como o banco o grava: as respostas dele para trás já têm a duração.
+    const turnEndedAt = new Date(T + 9 * 60_000).toISOString().slice(0, 19).replace('T', ' ')
+    useStore.setState({ historyLoadedFor: { s1: 'c' }, historyCursor: {}, folds: {}, orphanResults: {}, sessions: { s1: { ...sess('s1', 1), status: 'working', turnEndedAt } } })
+    const historico = Array.from({ length: 12 }, (_, i) => evento(i % 2 ? 'assistant' : 'user', i, T + i * 60_000))
+    act(() => useStore.getState().setHistoryTail('s1', { events: historico, before: 0, atStart: true }, 'c'))
+    render(
+      <VirtuosoMockContext.Provider value={{ viewportHeight: 4000, itemHeight: 50 }}>
+        <WsContext.Provider value={ws}><ChatView /></WsContext.Provider>
+      </VirtuosoMockContext.Provider>,
+    )
+    const esperar = () => act(async () => { await new Promise((r) => setTimeout(r, 200)) })
+    await esperar()
+    expect(document.querySelectorAll('.msg-time')).toHaveLength(12)
+    renders.length = 0
+
+    act(() => useStore.getState().applyWsMessage({ type: 'session_event', localId: 's1', event: { ...evento('assistant', 99, T + 13 * 60_000), pos: undefined } }))
+    await esperar()
+    expect(document.querySelectorAll('.msg-time')).toHaveLength(13)
+    expect(renders.filter((x) => x !== 'assistant **99**'), 'blocos antigos refeitos por um evento novo').toEqual([])
+
+    renders.length = 0
+    act(() => useStore.setState((s) => ({ sessions: { s1: { ...s.sessions.s1, status: 'idle' } } })))
+    await esperar()
+    expect(renders, 'encerrar o turno não muda nenhum bloco').toEqual([])
+    expect([...document.querySelectorAll('.msg-time')].at(-1)!.textContent).not.toMatch(/levou/)
+
+    act(() => useStore.getState().setHistoryTail('s1', { events: [...historico, evento('assistant', 99, T + 13 * 60_000)], before: 0, atStart: true }, 'c'))
+    await esperar()
+    expect([...new Set(renders)], 'só o último texto, confirmado, ganha a duração').toEqual(['assistant **99**'])
+    expect([...document.querySelectorAll('.msg-time')].at(-1)!.textContent).toMatch(/levou 3 min$/)
   })
 })

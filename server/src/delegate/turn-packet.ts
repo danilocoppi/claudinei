@@ -1,6 +1,7 @@
 import type { AgentEvent, Engine } from '../engine/types.js'
 import type { ContentBlock } from '../claude/events.js'
 import { readPage } from '../history-page.js'
+import { eventTime } from '../engine/event-time.js'
 import { cortar, deSubagente, saidaDaFerramenta, textoDoOperador, umaLinha } from '../branch/handoff.js'
 
 /**
@@ -113,26 +114,18 @@ export function buildTurnPacket(events: AgentEvent[]): string | null {
   return [...topo, ...(saiu ? [aviso(saiu)] : []), ...linhas.slice(saiu), fim].join('\n')
 }
 
-/** A hora do evento em ms, tirada do `raw` da linha do motor; undefined quando não tem. */
+/** A hora do evento em ms: a que o leitor do histórico pôs, senão a do `raw`; undefined quando não tem. */
 function horaDe(evt: AgentEvent): number | undefined {
-  const raw = ('raw' in evt ? evt.raw : undefined) as Record<string, any> | undefined
-  if (!raw || typeof raw !== 'object') return undefined
-  // Claude e Codex: `timestamp` ISO na linha. OpenCode: `time.start` (ms) na parte.
-  const cands: unknown[] = [raw.timestamp, raw.time?.start, raw.time?.created, raw.state?.time?.start]
-  for (const c of cands) {
-    if (typeof c === 'string') { const ms = Date.parse(c); if (Number.isFinite(ms)) return ms }
-    if (typeof c === 'number' && Number.isFinite(c)) return c < 1e12 ? c * 1000 : c
-  }
-  return undefined
+  return ('at' in evt ? evt.at : undefined) ?? ('raw' in evt ? eventTime(evt.raw) : undefined)
 }
 
 /**
  * Os eventos do turno em andamento. Com hora nos eventos, tudo o que vem depois
  * do último evento com hora anterior a `turnStartedAt` (o mesmo critério do
- * corte, branch/cut.ts). Os sem hora entre os dois turnos entram no novo: no
- * OpenCode o `raw` é a parte, e a parte de texto do operador pode vir sem hora
- * enquanto as do assistente e das ferramentas têm. Sem hora em nenhum evento,
- * do último texto do operador em diante (o inverso do `dropOpenTurn`).
+ * corte, branch/cut.ts). Os sem hora entre os dois turnos entram no novo: a
+ * mensagem que o abriu pode não ter data enquanto as do assistente e das
+ * ferramentas têm. Sem hora em nenhum evento, do último texto do operador em
+ * diante (o inverso do `dropOpenTurn`).
  */
 function doTurno(events: AgentEvent[], turnStartedAt: number): AgentEvent[] {
   let temHora = false

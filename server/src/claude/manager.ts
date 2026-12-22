@@ -10,6 +10,7 @@ import type { ClaudeEvent } from './events.js'
 import { taskSpent } from '../delegate/usage.js'
 import { getEngine, DEFAULT_ENGINE_ID, type EngineId, type EngineSession, type EngineSessionOptions } from '../engine/index.js'
 import { userEchoEvent } from '../engine/echo.js'
+import { withTime } from '../engine/event-time.js'
 import { contextWindowFor, windowFromModelUsage, DEFAULT_CONTEXT_WINDOW } from './context-window.js'
 import { recordThread, foreignThreadIds, ownLatestThread, isSharedPath } from '../project-threads.js'
 import { UserError, rewindPending as rewindPendingError } from '../user-error.js'
@@ -1086,7 +1087,7 @@ export function createSessionManager(deps: Deps) {
                 entry.compactTurn = true
                 compacted = true
                 // Eco na UI: sem ele a sessão "trabalha sozinha" sem explicação.
-                deps.broadcast({ type: 'session_event', localId, event: userEchoEvent('/compact') })
+                deps.broadcast({ type: 'session_event', localId, event: withTime(userEchoEvent('/compact'), Date.now()) })
               } catch { /* stopped/dead no meio do caminho: nada a compactar */ } finally {
                 // Não compactou e a sessão segue livre: o "livre" que esperou sai agora.
                 if (!compacted && ['idle', 'needs_attention'].includes(entry.session.status)) available(projectId, localId, engine)
@@ -1097,7 +1098,8 @@ export function createSessionManager(deps: Deps) {
           }
         }
       }
-      deps.broadcast({ type: 'session_event', localId, event })
+      // Sem hora do motor, vale a de chegada: é a que a tela mostra até o histórico confirmar.
+      deps.broadcast({ type: 'session_event', localId, event: withTime(event, Date.now()) })
     })
     session.start()
     // O status inicial não vem como evento, e a CLI retomando uma conversa só

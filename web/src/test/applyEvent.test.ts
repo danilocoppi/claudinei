@@ -169,6 +169,77 @@ describe('mensagens de sistema/terminal do lado do usuário (tags cruas do trans
   })
 })
 
+/**
+ * O mesmo aviso chega de dois jeitos: ao vivo, `system/task_notification` com o
+ * `summary` num campo; no transcript, `<task-notification>` com ele escapado. Os
+ * dois têm de dar o mesmo texto, que é por onde a releitura os casa.
+ */
+describe('aviso ao vivo de tarefa em segundo plano (system/task_notification)', () => {
+  const aviso = (extra: object = {}): ClaudeEvent => ({ kind: 'system', subtype: 'task_notification', raw: {
+    type: 'system', subtype: 'task_notification', task_id: 'b1', tool_use_id: 't1', status: 'completed', output_file: '/tmp/b1.output', ...extra } })
+  const transcript = (summary?: string): ClaudeEvent => ({ kind: 'user', raw: {}, message: { role: 'user', content:
+    `<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>${summary === undefined ? '' : `\n<summary>${summary}</summary>`}\n</task-notification>` } })
+
+  it('vira o mesmo system_note do transcript, com o texto sem escape', () => {
+    const casos = [
+      ['Background command "Confirma 2 ticks" completed (exit code 0)', 'Background command "Confirma 2 ticks" completed (exit code 0)'],
+      ['Background command "a && b > c" failed', 'Background command "a &amp;&amp; b &gt; c" failed'],
+      ['Agent "revisa &lt;div&gt;" completed', 'Agent "revisa &amp;lt;div&amp;gt;" completed'],
+      ['  Agent "x" completed\n', '  Agent "x" completed\n'],
+    ]
+    for (const [vivo, escapado] of casos) {
+      const nota = [{ kind: 'system_note', text: vivo.trim() }]
+      expect(applyEvent([], transcript(escapado))).toEqual(nota)
+      if (!vivo.includes('&lt;')) expect(applyEvent([], aviso({ summary: vivo }))).toEqual(nota)
+    }
+    // A CLI pode mandar o campo já escapado: dá no mesmo.
+    expect(applyEvent([], aviso({ summary: 'a &amp;&amp; b' }))).toEqual([{ kind: 'system_note', text: 'a && b' }])
+  })
+
+  it('sem resumo aproveitável, o texto de reserva do transcript', () => {
+    const [reserva] = applyEvent([], transcript())
+    expect(reserva).toMatchObject({ kind: 'system_note', text: expect.stringMatching(/\S/) })
+    expect(applyEvent([], transcript('  '))).toEqual([reserva])
+    for (const extra of [{}, { summary: '' }, { summary: '  ' }, { summary: 7 }, { summary: null }]) {
+      expect(applyEvent([], aviso(extra)), JSON.stringify(extra)).toEqual([reserva])
+    }
+    expect(applyEvent([], { kind: 'system', subtype: 'task_notification', raw: undefined })).toEqual([reserva])
+  })
+
+  it('tarefa em primeiro plano (a chamada dela ainda espera o resultado): nada, e a lista é a mesma', () => {
+    const chamada = assistantEvt([{ type: 'tool_use', id: 't1', name: 'Agent', input: {} }])
+    const items = applyEventComChave([], chamada)
+    expect(applyEventComChave(items, aviso({ summary: 'x' }))).toBe(items)
+    // Em segundo plano a chamada volta na hora, com um resultado provisório.
+    const solta = applyEventComChave(items, { kind: 'user', raw: {}, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: '' }] } })
+    expect(applyEventComChave(solta, aviso({ summary: 'x' })).map((it) => it.kind)).toEqual(['tool_call', 'system_note'])
+    // Chamada numa página que ainda não veio: na dúvida, o aviso aparece.
+    expect(applyEventComChave([], aviso({ summary: 'x' }))).toHaveLength(1)
+  })
+
+  it('tarefa de casa do CLI (`ambient`): nada, e a lista é a mesma', () => {
+    const items: ChatItem[] = [{ kind: 'user_text', text: 'oi' }]
+    expect(applyEventComChave(items, aviso({ summary: 'x', ambient: true }))).toBe(items)
+    // Só o `true` a marca: o CLI manda `false` (ou nada) nas do agente.
+    expect(applyEventComChave(items, aviso({ summary: 'x', ambient: false }))).toHaveLength(2)
+  })
+
+  it('tarefa aberta por um subagente: nada, mesmo em segundo plano', () => {
+    const resultado: ClaudeEvent = { kind: 'user', raw: { parent_tool_use_id: 'a1' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: '' }] } }
+    const chamada = assistantEvt([{ type: 'tool_use', id: 't1', name: 'Bash', input: { run_in_background: true } }], { parent_tool_use_id: 'a1' })
+    const items = applyEventComChave(applyEventComChave([], chamada), resultado)
+    expect(items).toMatchObject([{ kind: 'tool_call', fromSubagent: true, result: '' }])
+    expect(applyEventComChave(items, aviso({ summary: 'x' }))).toBe(items)
+  })
+
+  it('os outros eventos das tarefas seguem fora do chat', () => {
+    const items: ChatItem[] = [{ kind: 'user_text', text: 'oi' }]
+    for (const subtype of ['task_started', 'task_updated', 'task_progress', 'background_tasks_changed']) {
+      expect(applyEventComChave(items, { kind: 'system', subtype, raw: { task_id: 'b1', summary: 'x' } }), subtype).toBe(items)
+    }
+  })
+})
+
 describe('mensagens de usuário geradas pela engine (isMeta/isCompactSummary)', () => {
   it('user com raw.isMeta vira user_text com fromEngine', () => {
     const items = applyEvent([], {

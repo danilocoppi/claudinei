@@ -548,6 +548,7 @@ export const en = {
     noAgents: 'No other active agents', subagent: 'subagent', unknownProject: 'project',
     stop: 'Stop the turn',
     toFoot: 'Jump to latest',
+    took: 'took {{duration}}', today: 'Today, {{date}}', yesterday: 'Yesterday, {{date}}',
     startOfConversation: 'start of the conversation', loadOlder: 'load earlier messages', loadingOlder: 'loading earlier messages…',
     interrupted: 'Interrupted by the user',
     turnAborted: 'Turn interrupted · Commands may still be running in the background',

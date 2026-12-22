@@ -90,10 +90,11 @@ describe('auto-compact por limiar', () => {
 
     // o /compact automático vira um turno de verdade no CLI (o fake ecoa)
     await waitUntil(() => ecos().some((b) => b.event.resultText === 'eco: /compact'))
-    // e a UI recebe o eco do usuário para a sessão não "trabalhar sozinha"
-    expect(broadcasts.some((b) =>
+    // e a UI recebe o eco do usuário para a sessão não "trabalhar sozinha", com a hora
+    const eco = broadcasts.find((b) =>
       b.type === 'session_event' && b.event?.kind === 'user' &&
-      JSON.stringify(b.event.message).includes('"/compact"'))).toBe(true)
+      JSON.stringify(b.event.message).includes('"/compact"'))
+    expect(eco?.event.at).toEqual(expect.any(Number))
 
     // o result do próprio /compact também vem alto (o fake não encolhe o ctx):
     // o flag segura — nada de /compact atrás de /compact

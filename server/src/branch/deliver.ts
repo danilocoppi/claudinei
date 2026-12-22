@@ -1,6 +1,7 @@
 import type { SessionManager } from '../claude/manager.js'
 import type { NextSendProvider } from '../queue/next-send.js'
 import { getEngine } from '../engine/index.js'
+import { withTime } from '../engine/event-time.js'
 import { UserError } from '../user-error.js'
 
 /**
@@ -121,7 +122,7 @@ export function createBranchDelivery(deps: {
   const notice = (localId: string, message: string, i18n?: NoticeI18n): void => {
     try {
       const raw = i18n ? { message, i18nKey: i18n.key, i18nParams: i18n.params ?? {} } : { message }
-      deps.broadcast({ type: 'session_event', localId, event: { kind: 'system', subtype: 'message_error', raw } })
+      deps.broadcast({ type: 'session_event', localId, event: withTime({ kind: 'system', subtype: 'message_error', raw }, Date.now()) })
     } catch (err) {
       log(`aviso a ${localId} falhou: ${err instanceof Error ? err.message : String(err)}`)
     }

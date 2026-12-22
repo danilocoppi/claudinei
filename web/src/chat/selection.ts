@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import { TIME_SELECTOR } from './times'
 
 /** Acima deste tamanho (em caracteres) as ações que enviam o trecho ficam desligadas. */
 export const QUOTE_LIMIT = 4000
@@ -43,10 +44,24 @@ function textBetween(startNode: Node, startOffset: number, endNode: Node, endOff
 }
 
 /**
+ * Do fim de `msg` até o ponto dado só há espaço, a hora da mensagem ou uma linha
+ * de dia? Nenhuma delas é selecionável, mas o `Range` atravessa as duas.
+ */
+function nothingBetween(msg: Element, endNode: Node, endOffset: number): boolean {
+  const r = document.createRange()
+  r.setStart(msg, msg.childNodes.length)
+  r.setEnd(endNode, endOffset)
+  if (r.toString().trim() === '') return true
+  const between = r.cloneContents()
+  for (const el of between.querySelectorAll(TIME_SELECTOR)) el.remove()
+  return (between.textContent ?? '').trim() === ''
+}
+
+/**
  * O triplo clique do Chromium no último parágrafo de uma mensagem termina a
  * seleção no começo (deslocamento 0) do bloco seguinte: fora do texto da
  * mensagem ou já dentro do texto da mensagem seguinte. Quando nada desse bloco
- * foi de fato selecionado (só espaço entre o fim da mensagem anterior e o
+ * foi de fato selecionado (`nothingBetween` o fim da mensagem anterior e o
  * ponto final), o fim conta como o fim do conteúdo dessa mensagem. Devolve a
  * mensagem ou `null` quando não se aplica.
  */
@@ -58,7 +73,7 @@ function msgEndingBefore(root: HTMLElement, endNode: Node, endOffset: number): E
     if (pos & Node.DOCUMENT_POSITION_FOLLOWING && !(pos & Node.DOCUMENT_POSITION_CONTAINED_BY)) prev = msg
   }
   if (!prev) return null
-  return textBetween(prev, prev.childNodes.length, endNode, endOffset).trim() === '' ? prev : null
+  return nothingBetween(prev, endNode, endOffset) ? prev : null
 }
 
 /**

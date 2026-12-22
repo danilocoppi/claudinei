@@ -58,7 +58,7 @@ function Outcome({ id, label }: { id: string; label: string }) {
         let last = items.length - 1
         for (; last >= 0; last--) {
           const item = items[last]
-          if (item.kind === 'user_text' && !item.fromEngine && !item.fromSubagent) break
+          if (item.kind === 'user_text' && !item.fromEngine && !item.fromSubagent && !item.midTurn) break
         }
         const slice = matched
           ? items.slice(matched.itemIndex!, matched.afterIndex + 1)

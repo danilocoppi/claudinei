@@ -23,7 +23,8 @@ export interface ApiMessage {
  * o motor não a gravou.
  *
  * `midTurn`: a mensagem entrou com o turno já andando (só o transcript do Claude
- * diz isso, ver `queuedMessage` em history.ts). Ela não abre turno.
+ * diz isso, ver `queuedMessage` em history.ts). Ela não abre turno, e o `at` dela
+ * é o de quando entrou na fila: pode ser anterior ao do que vem antes na lista.
  */
 export type ClaudeEvent =
   | { kind: 'init'; sessionId: string; model: string; slashCommands: string[]; raw: unknown }

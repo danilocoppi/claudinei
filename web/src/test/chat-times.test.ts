@@ -46,6 +46,11 @@ describe('as linhas de dia', () => {
     expect([...timeline(nodes, items, Infinity, true).days]).toEqual([[0, em(21, 23, 50)], [2, em(22, 0, 5)]])
   })
 
+  it('a mensagem que esperou na fila guarda a hora em que foi mandada: dia que volta para trás não abre linha', () => {
+    const items = [pedido(em(22, 23, 50)), acao(em(23, 0, 1)), pedido(em(22, 23, 59), { midTurn: true }), fala(em(23, 0, 3)), pedido(em(24, 8))]
+    expect(dias(items).map(([, at]) => new Date(at).getDate())).toEqual([22, 23, 24])
+  })
+
   it('no grupo vale o primeiro item com hora', () => {
     expect(dias([acao(), acao(em(21, 9)), acao(em(21, 10))])).toEqual([[0, em(21, 9)]])
   })

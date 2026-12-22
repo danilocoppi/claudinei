@@ -35,6 +35,13 @@ describe('editar mensagem', () => {
     expect(await screen.findAllByLabelText('Editar esta mensagem')).toHaveLength(5) // m2..m6
   })
 
+  it('mensagem do meio do turno tem lápis (para copiar o texto), mas não gasta a vaga das que dá para voltar', async () => {
+    const meio = (text: string): ChatItem => ({ ...u(text), midTurn: true })
+    setup('idle', [u('m1'), u('m2'), meio('a'), meio('b'), u('m3'), u('m4'), meio('c'), u('m5'), u('m6'), meio('d')])
+    render(<WsContext.Provider value={{ send: vi.fn() }}><ChatView /></WsContext.Provider>)
+    expect(await screen.findAllByLabelText('Editar esta mensagem')).toHaveLength(9) // m2..m6 e as quatro do meio
+  })
+
   it('lápis durante working abre o diálogo com o aviso de interrupção; Copiar para o campo NÃO interrompe e põe o texto no campo', async () => {
     const send = vi.fn()
     setup('working', [u('instrução errada')])

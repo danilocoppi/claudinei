@@ -61,7 +61,8 @@ function linhaDaFerramenta(t: ToolCall): string {
  * Sem a abertura, sem ferramentas e sem texto do assistente, `null`.
  *
  * - A abertura é o primeiro texto do operador (o mesmo critério do pacote de
- *   contexto: sem o que a CLI injetou nem os subagentes).
+ *   contexto: sem o que a CLI injetou, os subagentes nem o que entrou com o
+ *   turno já andando).
  * - Cada `tool_use` casa com o `tool_result` pelo id; sem resultado ainda, a
  *   linha diz `(no result yet)`.
  * - Acima de `PACKET_MAX_CHARS`, saem as linhas de ferramenta mais antigas, e
@@ -90,10 +91,7 @@ export function buildTurnPacket(events: AgentEvent[]): string | null {
       const t = porId.get(b.tool_use_id)
       if (t) t.result = saidaDaFerramenta(b.content)
     }
-    if (abertura === null) {
-      const texto = textoDoOperador(evt)
-      if (texto) abertura = texto
-    }
+    if (abertura === null && abriuTurno(evt)) abertura = textoDoOperador(evt)
   }
   if (abertura === null && ultimoTexto === null && tools.length === 0) return null
 
@@ -114,8 +112,13 @@ export function buildTurnPacket(events: AgentEvent[]): string | null {
   return [...topo, ...(saiu ? [aviso(saiu)] : []), ...linhas.slice(saiu), fim].join('\n')
 }
 
-/** A hora do evento em ms: a que o leitor do histórico pôs, senão a do `raw`; undefined quando não tem. */
+/**
+ * A hora do evento em ms: a que o leitor do histórico pôs, senão a do `raw`;
+ * undefined quando não tem. A da mensagem do meio do turno é a de quando entrou
+ * na fila, que pode ser anterior ao turno que a leu: não serve para o corte.
+ */
 function horaDe(evt: AgentEvent): number | undefined {
+  if (evt.kind === 'user' && evt.midTurn) return undefined
   return ('at' in evt ? evt.at : undefined) ?? ('raw' in evt ? eventTime(evt.raw) : undefined)
 }
 

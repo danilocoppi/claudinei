@@ -113,10 +113,12 @@ function nodeTime(node: ChatNode): number | undefined {
  * As linhas de dia e as durações da conversa.
  * - `days`: índice do nó → o `at` do dia que a linha antes dele anuncia. O dia
  *   é comparado com o do último nó que o mudou: um grupo que atravessa a
- *   meia-noite não engole a troca, ela sai antes do nó seguinte. O primeiro nó
- *   com hora só ganha linha com `fromStart` (nada mais antigo falta carregar):
- *   antes disso não se sabe se o dia muda ali, e a linha que some quando a
- *   página anterior entra empurra a tela.
+ *   meia-noite não engole a troca, ela sai antes do nó seguinte. Só anda para a
+ *   frente: a mensagem que esperou na fila traz a hora em que foi mandada, e
+ *   voltar ao dia dela repetiria as linhas. O primeiro nó com hora só ganha
+ *   linha com `fromStart` (nada mais antigo falta carregar): antes disso não se
+ *   sabe se o dia muda ali, e a linha que some quando a página anterior entra
+ *   empurra a tela.
  * - `took`: índice do item → a duração do trecho em ms, no último texto do
  *   agente (fora os subagentes). O texto só conta depois de confirmado pelo
  *   histórico (ao vivo pode faltar o que abriu o trecho) e se é de um turno que
@@ -129,14 +131,12 @@ function nodeTime(node: ChatNode): number | undefined {
 export function timeline(nodes: ChatNode[], items: ChatItem[], endedAt: number, fromStart: boolean): { days: Map<number, number>; took: Map<number, number> } {
   const days = new Map<number, number>()
   let known = fromStart
-  let from = 0
   let until = 0
   nodes.forEach((node, i) => {
     const at = nodeTime(node)
-    if (at === undefined || (at >= from && at < until)) return
+    if (at === undefined || at < until) return
     if (known) days.set(i, at)
     known = true
-    from = dayStart(at)
     until = dayStart(at, 1)
   })
 

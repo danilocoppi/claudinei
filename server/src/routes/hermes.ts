@@ -241,10 +241,12 @@ export function registerHermesRoutes(
     // alvo e a resposta chega depois, pelo aviso de resultado. Sem o terminal de
     // quem pergunta não há onde mostrar o cartão nem a quem responder: o erro de sempre.
     const enqueue = deps.enqueue?.()
-    if (!pick && enqueue && fromProject && isOffline(deps.db, deps.manager, target.id)
-      && originOf({ fromProjectId: fromProject.id, fromEngine: fromEngine ?? null }, true)) {
-      if (!requireProjectAccess(req, reply, fromProject.id)) return
-      const r = enqueue({ fromProjectId: fromProject.id, fromEngine: fromEngine ?? null, target, text: question, kind: 'question', askLevel: decision.level })
+    const origin = !pick && fromProject && isOffline(deps.db, deps.manager, target.id)
+      ? originOf({ fromProjectId: fromProject.id, fromEngine: fromEngine ?? null }, true) : null
+    if (enqueue && origin) {
+      if (!requireProjectAccess(req, reply, origin.projectId)) return
+      // O motor achado vai gravado: sem ele, a resposta que chega com o A fechado não teria a quem ir.
+      const r = enqueue({ fromProjectId: origin.projectId, fromEngine: origin.engine, target, text: question, kind: 'question', askLevel: decision.level })
       return r.refused ? r : { answer: offlineQuestionText(target.name, r.id) }
     }
 

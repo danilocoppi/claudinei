@@ -58,6 +58,16 @@ describe('hermes: freios da delegação', () => {
     }
   }, 30000)
 
+  it('list_projects explica o nome sem marca, e quando o ask_agent falha', async () => {
+    const api = await fakeApi(() => [200, {}])
+    const [r] = await hermesCall(api.url, {}, [{ method: 'tools/list', params: {} }])
+    api.close()
+    const { description } = r.result.tools.find((t: { name: string }) => t.name === 'list_projects')
+    expect(description).toContain(
+      "A bare name has no engine on record or is open in the operator's own terminal; in the latter case ask_agent fails, and dispatch_task waits in the queue.",
+    )
+  }, 30000)
+
   it('a descrição de dispatch_task fala das recusas', async () => {
     const api = await fakeApi(() => [200, {}])
     const [r] = await hermesCall(api.url, {}, [{ method: 'tools/list', params: {} }])

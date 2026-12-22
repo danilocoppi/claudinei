@@ -579,6 +579,18 @@ describe('terminal offline: a pergunta guardada e o último motor', () => {
     expect(tasks().list()).toEqual([])
   })
 
+  it('sem o motor de quem pergunta: vale o último dele, e com o A fechado a resposta espera por ele', async () => {
+    session(a, 'claude')
+    expect((await ask('qual a porta?', { fromEngine: undefined })).statusCode).toBe(200)
+    const [q] = tasks().list()
+    expect(q).toMatchObject({ kind: 'question', status: 'queued', fromEngine: 'claude' })
+    await app.inject({ method: 'POST', url: `/api/projects/${b.id}/sessions` })
+    await waitUntil(() => tasks().get(q.id)?.status === 'completed')
+    expect(tasks().get(q.id)!.notify).toBe('pending')
+    const states = (await app.inject({ method: 'GET', url: '/api/terminals/state' })).json()
+    expect(states).toMatchObject([{ projectId: a.id, engine: 'claude', taskResults: [{ id: q.id, status: 'completed' }] }])
+  })
+
   it('B in_terminal: o erro de hoje e nenhuma linha em tasks', async () => {
     session(b, 'claude', 'in_terminal')
     const res = await ask('oi?')

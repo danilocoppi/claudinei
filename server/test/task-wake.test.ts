@@ -385,6 +385,33 @@ describe('aviso de resultado ao terminal que delegou', () => {
     expect(lastState(origem.id)!.taskResults.map((t) => t.id)).toEqual([id])
   })
 
+  it('envio que falhou: a morte daquela sessão não devolve o resultado entregue depois por outra', async () => {
+    await up(destino)
+    // Sem motor de origem, o aviso segue a sessão viva mais recente do projeto.
+    const id = await dispatch('faça algo', { fromProjectId: origem.id })
+    await waitUntil(ended(id))
+    tasks().setNotify([id], 'pending')
+    tardio = true
+    const { localId: recusa } = mgr.start(origem, { engine: 'claude' })
+    const enviar = mgr.sendAsClaudinei
+    mgr.sendAsClaudinei = () => { throw new Error('envio recusado') }
+    nextSend.poke(origem.id, 'claude')
+    mgr.sendAsClaudinei = enviar
+    expect(tasks().get(id)!.notify).toBe('pending')
+
+    const { localId: recebe } = mgr.start(origem, { engine: 'codex' })
+    db.prepare(`UPDATE sessions SET updated_at=datetime('now', '+1 minute') WHERE local_id=?`).run(recebe)
+    nextSend.poke(origem.id, 'codex')
+    expect(notices().map((n) => n.localId)).toEqual([recebe])
+    expect(tasks().get(id)!.notify).toBe('delivered')
+
+    mgr.send(recusa, 'crash')
+    await waitUntil(() => mgr.get(recusa)?.status === 'dead')
+    await pause()
+    expect(tasks().get(id)!.notify).toBe('delivered')
+    expect(notices()).toHaveLength(1)
+  })
+
   it('resultado entregue a um agente que já respondeu segue entregue quando a sessão morre', async () => {
     const o = await up(origem)
     await up(destino)

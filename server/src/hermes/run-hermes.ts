@@ -101,6 +101,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
         'Lists the Claudinei projects you can reach and whether each one has an agent session running right now. '
         + 'Call it before ask_agent or dispatch_task: the names it prints are the routing key those tools expect, so copy them verbatim. '
         + 'Returns one line per project, with "(active)" marking the ones with a live session and "(offline, last engine: …)" the ones that are off, with the engine they last used; your own project is in the list too, so skip your own name. '
+        + "A bare name has no engine on record or is open in the operator's own terminal; in the latter case ask_agent fails, and dispatch_task waits in the queue. "
         + 'An offline project can still receive dispatch_task and ask_agent: the request is saved and Claudinei itself asks the operator for permission to wake that terminal, so do not ask the operator yourself.',
       inputSchema: {},
     },

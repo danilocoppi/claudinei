@@ -166,10 +166,21 @@ export function createTaskWake(deps: {
       const ids = pending.map((t) => t.id)
       // Antes do envio: a morte pode vir dentro dele, antes de o aviso constar entregue.
       let died = false
-      manager.onStillborn(ctx.localId, () => { died = true; undeliver(ctx, ids) })
-      manager.sendAsClaudinei(ctx.localId, taskResultText(pending.map((t) => ({
-        id: t.id, kind: t.kind, toProjectName: t.toProjectName, status: t.status as 'completed' | 'failed', result: t.result,
-      }))))
+      let refused = false
+      manager.onStillborn(ctx.localId, () => {
+        // O envio falhou: esta sessão não levou nada, e o aviso pode já ter saído por outra.
+        if (refused) return
+        died = true
+        undeliver(ctx, ids)
+      })
+      try {
+        manager.sendAsClaudinei(ctx.localId, taskResultText(pending.map((t) => ({
+          id: t.id, kind: t.kind, toProjectName: t.toProjectName, status: t.status as 'completed' | 'failed', result: t.result,
+        }))))
+      } catch (err) {
+        refused = true
+        throw err
+      }
       // Já mandou: daqui em diante nada pode lançar, senão o árbitro ofereceria
       // a sessão ao lugar seguinte e sairiam duas mensagens na mesma folga.
       // A cadeia do aviso é a da tarefa mais antiga (a lista vem em ordem de id).

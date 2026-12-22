@@ -213,9 +213,9 @@ export function createWakeOffline(deps: {
       return [...new Map(carded().map(({ origin }) => [keyOf(origin), origin])).values()]
     },
 
-    /** O operador está vendo a pergunta deste pedido? */
+    /** O operador está vendo a pergunta deste pedido? Encerrando, todo terminal parece offline, e nenhum cartão sai. */
     hasCard(taskId: number): boolean {
-      return carded().some(({ task }) => task.id === taskId)
+      return !manager.isShuttingDown() && carded().some(({ task }) => task.id === taskId)
     },
 
     refresh,

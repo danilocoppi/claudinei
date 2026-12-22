@@ -227,6 +227,14 @@ describe('o cartão', () => {
     expect(starts(b)).toBe(0)
   })
 
+  it('encerrando, nenhum pedido tem cartão: todo terminal parece offline e ninguém foi consultado', async () => {
+    await up(b)
+    const id = ask('trabalho')
+    mgr.beginShutdown()
+    await mgr.stopAll()
+    expect(wake.hasCard(id)).toBe(false)
+  })
+
   it('vários pedidos ao mesmo B num cartão só; outro destino tem o seu', () => {
     const c = project('C')
     const t = ask('um')

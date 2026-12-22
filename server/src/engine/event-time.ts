@@ -5,10 +5,13 @@ import type { AgentEvent } from './types.js'
  * onde cada motor a guarda; a tela e o pacote do turno leem o `at` pronto.
  */
 
-/** Um valor de data em ms: ISO, ms ou segundos (número pequeno demais para ser ms). Ilegível → undefined. */
+/** O maior valor que o `Date` aceita; acima dele, formatar a hora na tela é um erro. */
+const MAX_MS = 8.64e15
+
+/** Um valor de data em ms: ISO, ms ou segundos (número pequeno demais para ser ms). Ilegível ou impossível → undefined. */
 function toMs(v: unknown): number | undefined {
-  const ms = typeof v === 'string' ? Date.parse(v) : typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : NaN
-  return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : undefined
+  const ms = Math.round(typeof v === 'string' ? Date.parse(v) : typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : NaN)
+  return ms > 0 && ms <= MAX_MS ? ms : undefined
 }
 
 /**

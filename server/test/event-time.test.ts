@@ -27,6 +27,12 @@ describe('eventTime', () => {
     expect(eventTime({ timestamp: 'ontem', time: { start: T } })).toBe(T)
   })
 
+  it('fora do que o `Date` aceita, ou não positiva depois de arredondada → undefined', () => {
+    expect(eventTime({ time: 8.64e15 })).toBe(8.64e15)
+    for (const v of [8.64e15 + 1, 1e300, Number.MAX_VALUE, 0.0001, -T]) expect(eventTime({ time: v }), String(v)).toBeUndefined()
+    expect(eventTime({ timestamp: 1e300, time: { start: T } })).toBe(T)
+  })
+
   it('sem hora legível → undefined', () => {
     for (const raw of [undefined, null, 42, 'texto', [], {}, { timestamp: 'ontem' }, { timestamp: '' }, { time: null },
       { time: NaN }, { time: Infinity }, { time: 0 }, { time: -5 }, { time: { start: '?' } }, { state: null }]) {

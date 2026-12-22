@@ -67,7 +67,7 @@ describe('openCodeEngine', () => {
       expect(toolResultBlock.is_error).toBe(false)
     })
 
-    it('a hora é a da parte; sem ela, a da mensagem', () => {
+    it('a hora é a da parte (na resposta, o fim dela); sem ela, a da mensagem', () => {
       const t = 1787351639000
       const events = parseExport(JSON.stringify({
         info: { directory: '/x' },
@@ -83,8 +83,18 @@ describe('openCodeEngine', () => {
           { info: { role: 'user' }, parts: [{ type: 'text', text: 'sem data nenhuma' }] },
         ],
       }))
-      expect(events.map((e) => (e as { at?: number }).at)).toEqual([t, t + 2000, t + 2000, t + 4000, undefined])
+      expect(events.map((e) => (e as { at?: number }).at)).toEqual([t, t + 2000, t + 2000, t + 5000, undefined])
       expect(events[4]).not.toHaveProperty('at')
+    })
+
+    it('resposta sem fim: o começo da parte, depois a mensagem; o pedido continua no começo', () => {
+      const t = 1787351639000
+      const parte = (role: string, time?: object) => ({ info: { role, time: { created: t } }, parts: [{ type: 'text', text: 'x', ...(time ? { time } : {}) }] })
+      const events = parseExport(JSON.stringify({ messages: [
+        parte('assistant', { start: t + 1000 }), parte('assistant', { start: t + 1000, end: null }), parte('assistant'),
+        parte('user', { start: t + 1000, end: t + 5000 }),
+      ] }))
+      expect(events.map((e) => (e as { at?: number }).at)).toEqual([t + 1000, t + 1000, t, t + 1000])
     })
   })
 

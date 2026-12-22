@@ -90,8 +90,10 @@ export function parseExport(json: string): AgentEvent[] {
     const role = m.info?.role ?? m.role
     const parts = Array.isArray(m.parts) ? m.parts : []
     for (const p of parts) {
-      // A parte do operador vem sem hora própria: vale a da mensagem.
-      const push = (e: AgentEvent) => events.push(withTime(e, eventTime(p) ?? eventTime(m.info)))
+      // A resposta vale quando terminou, como ao vivo, onde ela chega inteira. A
+      // parte do operador vem sem hora própria: vale a da mensagem.
+      const fim = role === 'assistant' && p.type === 'text' ? eventTime({ time: p.time?.end }) : undefined
+      const push = (e: AgentEvent) => events.push(withTime(e, fim ?? eventTime(p) ?? eventTime(m.info)))
       if (p.type === 'text' && p.text) {
         push({ kind: role === 'assistant' ? 'assistant' : 'user', message: { role: role === 'assistant' ? 'assistant' : 'user', content: [{ type: 'text', text: p.text }] } as ApiMessage, raw: p })
       } else if (p.type === 'tool' && p.state) {

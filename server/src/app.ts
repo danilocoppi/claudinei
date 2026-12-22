@@ -254,7 +254,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     db: deps.db, manager: deps.manager, terminalManager: deps.terminalManager, scratchDir: deps.config.scratchDir,
     triage, broadcast: deps.wsHub?.broadcast,
     onRemoving: (projectId) => pages?.removeProject(projectId),
-    onRemoved: (projectId) => wakeOffline?.refresh(projectId),
+    // Todos: o que o terminal excluído pediu ou devia a outros também sai do cartão deles.
+    onRemoved: () => wakeOffline?.refresh(),
   })
   registerTriageRoutes(app, { store: triage, db: deps.db, broadcast: deps.wsHub?.broadcast })
   const triageWaker = createTriageWaker({ store: triage, broadcast: (m) => deps.wsHub?.broadcast(m) })

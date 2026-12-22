@@ -157,6 +157,11 @@ export function registerOrchestratorRoutes(
   const onStillborn = (task: Task, release?: () => void) => (reason: string): void => {
     release?.()
     if (!tasks.requeue(task.id, wakeErrorText(reason))) return
+    // Quem perguntou foi excluído nesse meio tempo: a resposta não teria a quem chegar.
+    if (task.kind === 'question' && tasks.get(task.id)?.fromProjectId == null) {
+      tasks.cancelQueued(task.id)
+      taskEnded(task.id)
+    }
     broadcastTask(task.id)
     queueChanged(task.toProjectId)
     if (deps.manager.hasActiveSession(task.toProjectId)) setImmediate(() => drain(task.toProjectId))

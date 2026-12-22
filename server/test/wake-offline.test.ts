@@ -412,6 +412,16 @@ describe('acordar', () => {
     expect(sent).toEqual([])
   })
 
+  it('quem perguntou é excluído enquanto o B sobe e morre: a pergunta fecha em vez de voltar à fila', async () => {
+    const pergunta = ask('crash', { kind: 'question' })
+    wake.wake(A(), b.id, [pergunta], 'claude')
+    expect(tasks().get(pergunta)?.status).toBe('in_progress')
+    projects.remove(a.id)
+    await waitUntil(() => liveOf(b).length === 0)
+    await flushed()
+    expect(tasks().get(pergunta)).toMatchObject({ status: 'failed', result: CANCELLED_TEXT, notify: 'none' })
+  })
+
   it('motor escolhido à mão que morre ao subir não vira o último usado', async () => {
     used(b, 'claude', '2026-12-01 10:00:00')
     used(b, 'codex', '2026-12-19 10:00:00')

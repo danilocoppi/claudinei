@@ -201,6 +201,21 @@ export function createTasksService(db: Db) {
         .run(CANCELLED_TEXT, id).changes > 0
     },
 
+    /**
+     * O projeto vai ser excluído: as perguntas dele que esperam na fila fecham
+     * como canceladas, porque a resposta não teria a quem chegar (e por isso não
+     * há aviso). As tarefas ficam: valem sem quem as pediu. Devolve o que fechou.
+     */
+    cancelQuestionsFrom(fromProjectId: number): number[] {
+      const rows = db
+        .prepare(
+          `UPDATE tasks SET status='failed', result=?, notify='none', updated_at=datetime('now')
+           WHERE from_project_id=? AND kind='question' AND status='queued' RETURNING id`,
+        )
+        .all(CANCELLED_TEXT, fromProjectId) as { id: number }[]
+      return rows.map((r) => r.id)
+    },
+
     spentInRoot(id: number): number {
       return (db.prepare('SELECT COALESCE(SUM(spent_tokens),0) AS n FROM tasks WHERE root_task_id=?').get(id) as { n: number }).n
     },

@@ -15,8 +15,10 @@ import { createProjectsService, type Project } from '../src/projects.js'
 import { createTerminalStateStore, type TerminalStateDto } from '../src/restart/terminal-state.js'
 import { createTasksService } from '../src/tasks.js'
 import { createTriageStore } from '../src/triage/store.js'
+import type { NextSend } from '../src/queue/next-send.js'
 import { registerTerminalStateRoutes } from '../src/routes/terminals.js'
 import type { WakeOffline } from '../src/delegate/wake-offline.js'
+import { CANCELLED_TEXT } from '../src/delegate/chain.js'
 
 /**
  * A rota do cartão, no app inteiro com autenticação: quem pode acordar, os
@@ -30,6 +32,7 @@ let db: Db
 let auth: AuthService
 let manager: ReturnType<typeof createSessionManager>
 let wake: WakeOffline | undefined
+let nextSend: NextSend | undefined
 let broadcasts: any[]
 let started: number
 let broken: boolean
@@ -58,7 +61,7 @@ beforeAll(() => {
 beforeEach(async () => {
   db = openDb(':memory:')
   auth = createAuthService({ db })
-  broadcasts = []; started = 0; broken = false; wake = undefined
+  broadcasts = []; started = 0; broken = false; wake = undefined; nextSend = undefined
   manager = createSessionManager({
     db, broadcast: () => {},
     sessionFactory: (opts: SessionOptions) => {
@@ -67,6 +70,7 @@ beforeEach(async () => {
       return new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: [FAKE] })
     },
     onPresenceChanged: (projectId) => wake?.refresh(projectId),
+    onSessionAvailable: (projectId, ctx) => { if (ctx) nextSend?.onSessionAvailable({ projectId, ...ctx }) },
   })
   const dir = mkdtempSync(join(tmpdir(), 'wor-data-'))
   app = await buildApp({
@@ -77,6 +81,7 @@ beforeEach(async () => {
     db, manager, auth,
     wsHub: { broadcast: (m: object) => broadcasts.push(m), register: () => {} } as never,
     onWakeOfflineReady: (w) => { wake = w },
+    onNextSendReady: (n) => { nextSend = n },
   })
   const projects = createProjectsService(db)
   a = projects.create({ name: 'A', path: mkdtempSync(join(tmpdir(), 'wor-a-')) })
@@ -238,6 +243,33 @@ describe('rota de acordar o terminal offline', () => {
     const n = broadcasts.length
     await new Promise((r) => setTimeout(r, 30))
     expect(broadcasts).toHaveLength(n)
+  })
+
+  it('excluir quem perguntou: a pergunta fecha como cancelada, a tarefa espera, e o B só recebe a tarefa', async () => {
+    const c = createProjectsService(db).create({ name: 'C', path: mkdtempSync(join(tmpdir(), 'wor-c-')) })
+    const request = async (from: Project, url: string, body: object) => {
+      const res = await app.inject({ method: 'POST', url, headers: bearer(), payload: { fromProjectId: from.id, fromEngine: 'claude', toProjectName: 'B', ...body } })
+      expect(res.statusCode).toBe(200)
+      return tasks().list(1)[0].id
+    }
+    const pergunta = await request(a, '/api/hermes/ask', { question: 'qual a porta?' })
+    const tarefa = await request(a, '/api/orchestrator/dispatch', { description: 'trabalho de A' })
+    const deC = await request(c, '/api/orchestrator/dispatch', { description: 'trabalho de C' })
+    await flushed()
+    expect(shown(c.id)?.wakeRequests).toMatchObject([{ otherRequests: 2 }])
+
+    expect((await app.inject({ method: 'DELETE', url: `/api/projects/${a.id}`, cookies: admin })).statusCode).toBe(204)
+    await flushed()
+    expect(tasks().get(pergunta)).toMatchObject({ kind: 'question', status: 'failed', result: CANCELLED_TEXT, notify: 'none' })
+    expect(tasks().get(tarefa)).toMatchObject({ kind: 'task', status: 'queued', fromProjectId: null })
+    // O painel de tarefas e o cartão de quem também espera pelo B ficam sabendo.
+    expect(broadcasts.filter((m) => m.type === 'task_update').at(-1).task).toMatchObject({ id: pergunta, status: 'failed' })
+    expect(shown(c.id)?.wakeRequests).toMatchObject([{ otherRequests: 1 }])
+
+    const url = `/api/projects/${c.id}/terminals/claude/wake-request`
+    expect((await app.inject({ method: 'POST', url, cookies: admin, payload: { projectId: b.id, action: 'wake', ids: [deC] } })).statusCode).toBe(200)
+    await expect.poll(() => [tarefa, deC].map((id) => tasks().get(id)?.status), { timeout: 5000, interval: 10 }).toEqual(['completed', 'completed'])
+    expect(tasks().get(pergunta)?.result).toBe(CANCELLED_TEXT)
   })
 
   it('excluir o B republica A sem o cartão; o cartão novo tira A de Assentados', async () => {

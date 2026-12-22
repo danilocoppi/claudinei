@@ -192,7 +192,10 @@ coordinate without you copy-pasting between them.
   instead.
 - **Delegation.** `dispatch_task` hands work to another terminal and returns at once.
   Tasks queue per project, have no time limit, and the result wakes the agent that
-  delegated, so nobody polls.
+  delegated, so nobody polls. An engine error marks the task as failed even if the
+  session stays open. If Kimi exits before it can identify its session or confirm
+  whether a tool ran, check for side effects before retrying. Claudinei flags the
+  failure for review and skips automatic requeueing in that case.
 - **Waking an offline terminal.** A task or question for a terminal that is off is
   saved, and the asking terminal shows you a card with the target's last engine. You
   choose: wake it and send, with that engine or another one, leave the request queued,
@@ -200,7 +203,9 @@ coordinate without you copy-pasting between them.
   engine: your queued messages, task results, other requests and the next turn of an
   active `/goal`. No agent can wake a terminal on its own, and the answer reaches the
   asking agent by itself. However a terminal is turned on, it receives what was waiting
-  for it, including the next turn of an active `/goal`.
+  for it, including the next turn of an active `/goal`. Only users with access to
+  both projects can see target details and decide. If the card changes in another
+  tab, review the updated requests before acting again.
 - **Brakes on task chains.** A dispatch is refused when it would loop, go deeper than
   four levels, exceed 20 tasks in one chain, or follow three recent failures, so two
   agents cannot ping-pong forever.

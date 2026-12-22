@@ -120,11 +120,11 @@ describe('cartão do terminal offline', () => {
   })
 
   it('Acordar manda os ids listados e o motor escolhido', async () => {
-    put(cardOf({ suggested: 'claude' }))
+    put(cardOf({ suggested: 'claude', revision: 'v1' }))
     show()
     fireEvent.change(select(), { target: { value: 'codex' } })
     fireEvent.click(button('Acordar e enviar'))
-    expect(api.wakeRequest).toHaveBeenCalledWith(1, 'claude', { projectId: 2, action: 'wake', ids: [7, 8], engine: 'codex' })
+    expect(api.wakeRequest).toHaveBeenCalledWith(1, 'claude', { projectId: 2, action: 'wake', ids: [7, 8], engine: 'codex', revision: 'v1' })
     await waitFor(() => expect(button('Acordar e enviar').disabled).toBe(false))
   })
 
@@ -191,6 +191,13 @@ describe('cartão do terminal offline', () => {
     expect(screen.getByText('Nenhum motor deste terminal está instalado.')).toBeTruthy()
     expect(button('Acordar e enviar').disabled).toBe(true)
     expect(button('Cancelar').disabled).toBe(false)
+  })
+
+  it('aviso restrito não sugere que falta instalar o motor nem permite decidir', () => {
+    put(cardOf({ restricted: true, suggested: null, engines: [] }))
+    show()
+    expect(screen.queryByText('Nenhum motor deste terminal está instalado.')).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('sem acesso ao B: cartão sem botões', () => {

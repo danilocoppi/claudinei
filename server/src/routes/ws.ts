@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
 import type { SessionManager } from '../claude/manager.js'
 import type { AuthUser } from '../auth/plugin.js'
-import { canAccessProject } from '../auth/guards.js'
+import type { TerminalStateDto } from '../restart/terminal-state.js'
+import { canAccessProject, terminalStateFor } from '../auth/guards.js'
 import { isTrustedLocal } from '../auth/plugin.js'
 import { originAllowed } from '../auth/origin.js'
 import { runShell } from '../shell.js'
@@ -88,6 +89,8 @@ export function createWsHub() {
   return {
     broadcast(msg: object): void {
       const data = JSON.stringify(msg)
+      const event = msg as { type?: string; state?: TerminalStateDto }
+      const state = event.type === 'terminal_state' ? event.state : undefined
       for (const c of clients) {
         if (c.ws.readyState !== c.ws.OPEN || !c.access.allowed() || !canSee(c.user, msg)) continue
         // Backpressure: cliente que parou de ler (laptop suspenso, aba
@@ -95,7 +98,8 @@ export function createWsHub() {
         // acima do teto, derruba a conexão; ele reconecta e ressincroniza
         // pelo snapshot em vez de segurar memória indefinidamente.
         if (c.ws.bufferedAmount > MAX_BUFFERED_BYTES) { c.ws.close(1013, 'backpressure'); continue }
-        c.access.send(data)
+        const visible = state && terminalStateFor(c.user, state)
+        c.access.send(visible === state ? data : JSON.stringify({ ...msg, state: visible }))
       }
     },
 

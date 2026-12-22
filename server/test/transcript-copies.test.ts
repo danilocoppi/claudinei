@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, renameSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { claudeCut } from '../src/branch/cut.js'
@@ -106,6 +106,33 @@ describe('copiedRanges', () => {
     expect(await copiedRanges(file)).toBe(primeira)
   })
 
+  it('retoma antes da linha incompleta e não perde originais entre compactações', async () => {
+    const { file } = gravar(conversa)
+    const first = await copiedRanges(file)
+    const row = texto([op(18, 'ação')])
+    appendFileSync(file, row.slice(0, -5))
+    expect(await copiedRanges(file)).toBe(first)
+    appendFileSync(file, row.slice(-5) + texto([ag(19, 'resposta')]))
+    expect(await copiedRanges(file)).toBe(first)
+    const tail = [copia(op(18, 'ação')), copia(ag(19, 'resposta')), copia(a[0]), fronteira(21)]
+    appendFileSync(file, texto(tail))
+    const expected = await copiedRanges(gravar([...conversa, op(18, 'ação'), ag(19, 'resposta'), ...tail]).file)
+    expect(expected).toHaveLength(3)
+    expect(await copiedRanges(file, { chunkBytes: 45 })).toEqual(expected)
+    expect(first).toHaveLength(2)
+  })
+
+  it('troca de arquivo com tamanho e últimos bytes iguais invalida também os UUIDs', async () => {
+    const suffix = [fronteira(4), ag(5, 'x'.repeat(5000))]
+    const { file } = gravar([op(1, 'a'), op(1, 'a'), ...suffix])
+    expect(await copiedRanges(file)).toHaveLength(1)
+    writeFileSync(file + '.novo', texto([op(2, 'a'), op(3, 'a'), ...suffix]))
+    renameSync(file + '.novo', file)
+    expect(await copiedRanges(file)).toEqual([])
+    appendFileSync(file, texto([op(1, 'a'), fronteira(9)]))
+    expect(await copiedRanges(file)).toEqual([])
+  })
+
   it('arquivo trocado, menor ou maior que antes: começa de novo', async () => {
     const { file } = gravar(conversa)
     expect(await copiedRanges(file)).toHaveLength(2)
@@ -141,6 +168,20 @@ describe('copiedRanges', () => {
       const start = Buffer.byteLength(texto(inicio))
       const end = start + Buffer.byteLength(texto(inicio.slice(0, 4)))
       expect(await copiedRanges(gravar([...inicio, ...inicio.slice(0, 4), ...fim]).file, { chunkBytes }), String(chunkBytes)).toEqual([{ start, end }])
+    }
+  })
+
+  it('uuid interno único antes ou depois do original não esconde a mensagem nem vira cópia', async () => {
+    const internal = { n: 0, json: JSON.stringify({ type: 'bridge-session', detail: { uuid: U(1) } }) }
+    const original = op(1, 'mensagem única 🎯')
+    const rows = [internal, original, internal, ag(2, 'resposta'), copia(original), fronteira(3)]
+    const start = Buffer.byteLength(texto(rows.slice(0, 4)))
+    const end = Buffer.byteLength(texto(rows.slice(0, 5)))
+    for (const chunkBytes of [1, 45, 95, 1024 * 1024]) {
+      const { file, cfg } = gravar(rows)
+      expect(await copiedRanges(file, { chunkBytes })).toEqual([{ start, end }])
+      const users = (await readTranscriptPage(cfg, PROJ, 'sid', { minItems: 100 })).events.filter((e) => e.kind === 'user')
+      expect(users).toMatchObject([{ pos: Buffer.byteLength(texto([internal])), message: { content: 'mensagem única 🎯' } }])
     }
   })
 
@@ -197,6 +238,24 @@ describe('a leitura do transcript pula as cópias', () => {
 })
 
 describe('os cortes', () => {
+  it.each([false, true])('recados internos não deslocam o corte de mensagens iguais (compactado: %s)', async (compactado) => {
+    const attachment = { type: 'queued_command', commandMode: 'prompt', prompt: 'continue' }
+    const rows = [...a.slice(0, 4), linha(5, { type: 'attachment', attachment: { ...attachment, isMeta: true } }),
+      linha(6, { type: 'attachment', attachment, isMeta: true }),
+      linha(7, { type: 'attachment', attachment, isSynthetic: true }),
+      linha(8, { type: 'user', isSynthetic: true, message: { role: 'user', content: 'continue' } })]
+    const { file, cfg } = gravar(compactado ? [...rows, ...rows.map(copia), fronteira(9)] : rows)
+    const users = (await readTranscript(cfg, PROJ, 'sid')).filter((e) => e.kind === 'user')
+    expect(users.filter((e) => {
+      const raw = e.raw as { isMeta?: boolean; isSynthetic?: boolean }
+      return !raw.isMeta && !raw.isSynthetic
+    })).toHaveLength(2)
+    const key = turnKey('continue')
+    expect(await findClaudeCut(file, key, 0)).toEqual({ kind: 'claude', parentUuid: U(2) })
+    expect(await findClaudeCut(file, key, 1)).toEqual({ kind: 'claude', parentUuid: null })
+    expect(await findClaudeCut(file, key, 2)).toBeNull()
+  })
+
   it('voltar a conversa: a ocorrência conta mensagens, não cópias, e o corte é o do original', async () => {
     const { file } = gravar(conversa)
     const key = turnKey('continue')

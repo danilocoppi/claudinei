@@ -1239,7 +1239,7 @@ export const es: typeof en = {
     engines_required: 'Elige al menos un motor conocido.',
     nothing_to_continue: 'No hay trabajo interrumpido para continuar.',
     shutting_down: 'Claudinei se está reiniciando; inténtalo de nuevo cuando vuelva.',
-    wake_gone: 'Estas solicitudes ya no están en la cola.',
+    wake_gone: 'La tarjeta ha cambiado. Revisa las solicitudes actualizadas.',
     wake_engine_blocked: 'Hay un aviso abierto en este motor; resuélvelo o elige otro motor.',
     wake_engine_unavailable: 'Este motor no está en la lista del terminal o no está instalado.',
     already_delivered: 'Estas solicitudes ya se entregaron.',

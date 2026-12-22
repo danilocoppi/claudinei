@@ -1237,7 +1237,7 @@ export const en = {
     engines_required: 'Choose at least one known engine.',
     nothing_to_continue: 'There is no interrupted work to continue.',
     shutting_down: 'Claudinei is restarting; try again once it is back.',
-    wake_gone: 'These requests are no longer in the queue.',
+    wake_gone: 'This card has changed. Review the updated requests.',
     wake_engine_blocked: 'This engine has an open notice; resolve it or choose another engine.',
     wake_engine_unavailable: 'This engine is not in the terminal’s list or is not installed.',
     already_delivered: 'These requests were already delivered.',

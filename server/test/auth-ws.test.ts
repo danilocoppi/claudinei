@@ -150,6 +150,25 @@ describe('broadcast filtrado', () => {
     anaWs.close(); rootWs.close()
   })
 
+  it('filtra os cartões por conexão, inclusive após reconectar, sem mudar a publicação', async () => {
+    auth.users.create({ username: 'bia', password: 'abcd1234', projectIds: [p1.id, p2.id] })
+    const users = await Promise.all(['ana', 'bia'].map(loginCookie))
+    const card = { projectId: p2.id, projectName: 'Beta', error: 'diagnóstico', engines: [{ id: 'kimi' }],
+      suggested: 'kimi', otherRequests: 4, revision: 'v', requests: [{ id: 1 }] }
+    const msg = { type: 'terminal_state', state: { projectId: p1.id, wakeRequests: [card] } }
+    for (let i = 0; i < 2; i++) {
+      const [ana, bia] = users.map(openWs)
+      try {
+        await Promise.all([nextMsg(ana), nextMsg(bia)])
+        hub.broadcast(msg)
+        expect((await nextMsg(ana)).state.wakeRequests).toEqual([{ projectId: p2.id, projectName: 'Beta',
+          requests: [{ id: 1 }], restricted: true, engines: [], suggested: null, otherRequests: 0, error: null }])
+        expect((await nextMsg(bia)).state.wakeRequests).toEqual([card])
+        expect(card.error).toBe('diagnóstico')
+      } finally { ana.close(); bia.close() }
+    }
+  })
+
   it('terminal_state chega a quem tem acesso ao projeto do estado', async () => {
     const anaWs = openWs(await loginCookie('ana'))
     await opened(anaWs); await nextMsg(anaWs)

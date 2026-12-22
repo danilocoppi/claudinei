@@ -124,6 +124,54 @@ describe('rota de acordar o terminal offline', () => {
     expect(shown(a.id)?.wakeRequests).toEqual([])
   })
 
+  it('uma aba não reverte o deixar na fila da outra, mesmo com cliente antigo', async () => {
+    const id = await dispatch()
+    const revision = shown(a.id)!.wakeRequests[0].revision
+    expect(revision).toBeTruthy()
+    const body = { projectId: b.id, ids: [id], revision }
+    expect((await post({ ...body, action: 'leave' })).statusCode).toBe(200)
+    for (const action of ['wake', 'cancel', 'leave']) {
+      for (const rev of [revision, undefined]) {
+        const res = await post({ ...body, action, revision: rev })
+        expect([res.statusCode, res.json().code]).toEqual([409, 'wake_gone'])
+      }
+    }
+    expect(started).toBe(0)
+    expect(tasks().get(id)).toMatchObject({ status: 'queued', parked: 1 })
+  })
+
+  it('pedidos novos invalidam o cartão e a decisão de acordar invalida os demais cliques', async () => {
+    const id = await dispatch()
+    const old = shown(a.id)!.wakeRequests[0].revision
+    const next = await dispatch('segunda')
+    const body = { projectId: b.id, ids: [id, next], revision: shown(a.id)!.wakeRequests[0].revision }
+    expect((await post({ ...body, action: 'wake', ids: [id], revision: old })).statusCode).toBe(409)
+    expect((await post({ ...body, action: 'cancel', revision: old })).statusCode).toBe(409)
+    expect(started).toBe(0)
+    expect((await post({ ...body, action: 'wake' })).statusCode).toBe(200)
+    for (const action of ['leave', 'cancel', 'wake']) expect((await post({ ...body, action })).statusCode).toBe(409)
+    expect(started).toBe(1)
+    expect(tasks().get(next)).toMatchObject({ parked: 0 })
+  })
+
+  it('lista e alteração de preferências filtram os detalhes do destino por usuário', async () => {
+    const id = await dispatch()
+    tasks().setWakeError([id], 'diagnóstico privado')
+    createTerminalStateStore(db).startGoal(b.id, 'claude', 'teste')
+    for (const cookies of [ana, bia, admin, ana]) {
+      const list = await app.inject({ method: 'GET', url: '/api/terminals/state', cookies })
+      const prefs = await app.inject({ method: 'PATCH', url: `/api/projects/${a.id}/terminals/claude/restart`, cookies, payload: { autostart: false } })
+      for (const state of [list.json().find((s: TerminalStateDto) => s.projectId === a.id), prefs.json()]) {
+        const card = state.wakeRequests[0]
+        expect(card.requests[0].id).toBe(id)
+        if (cookies === ana) {
+          expect(card).toMatchObject({ restricted: true, engines: [], error: null, suggested: null, otherRequests: 0 })
+          expect(card.revision).toBeUndefined()
+        } else expect(card).toMatchObject({ error: 'diagnóstico privado', engines: [{ goal: true }] })
+      }
+    }
+  })
+
   it('token de serviço: 403 e nada sobe', async () => {
     const id = await dispatch()
     for (const action of ['wake', 'leave', 'cancel']) {

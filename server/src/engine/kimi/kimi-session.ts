@@ -142,14 +142,18 @@ export class KimiSession extends EventEmitter implements EngineSession {
       // dela: a saída vazia não prova que nada rodou. Derrubada por sinal (o SIGHUP,
       // o SIGINT e o SIGTERM ela trata, e sai com 128+n), conta como trabalho; saindo
       // com outro erro, quem diz é o wire.jsonl.
-      if (failed && (signal || SIGNAL_EXITS.has(code) || await toolCalledSince(this.opts.projectPath, this.sessionId, spawnedAt))) this.emit('agentWork')
+      const activity = !failed ? false : signal || SIGNAL_EXITS.has(code) ? 'unknown'
+        : await toolCalledSince(this.opts.projectPath, this.sessionId, spawnedAt, env.KIMI_CODE_HOME)
       // Parada durante a leitura do wire: o stop() já publicou o fim, e não houve falha.
       if (failed && this.stopping) return
+      if (activity !== false) this.emit('agentWork')
+      const reason = this.lastStderr || `kimi terminou com código ${code}`
+      const warning = activity === 'unknown' ? 'Kimi: execução incerta. Confira os efeitos antes de repetir o pedido. ' : ''
       this.emit('event', {
         kind: 'result' as const,
         subtype: failed ? 'error' : 'success',
         isError: failed,
-        resultText: failed ? (this.lastStderr || `kimi terminou com código ${code}`) : parser.lastText(),
+        resultText: failed ? warning + reason : parser.lastText(),
         costUsd: 0,
         raw: {},
         tokens,

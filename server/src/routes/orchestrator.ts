@@ -325,7 +325,7 @@ export function registerOrchestratorRoutes(
     const task = tasks.get(taskId)
     if (task?.status !== 'in_progress') return false
     const release = markAnswering(task, localId)
-    if (deps.manager.watchTurn(localId, onTaskEnd(task, release), undefined, { kind: task.kind })) return true
+    if (deps.manager.watchTurn(localId, onTaskEnd(task, release))) return true
     release?.()
     return false
   }

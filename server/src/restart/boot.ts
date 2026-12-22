@@ -133,6 +133,8 @@ export function createRestartService(deps: {
    * está de pé).
    */
   onStarted?: (projectId: number, engine: string) => void
+  /** Compartilha consultas só durante a montagem síncrona da lista. */
+  withList?: (read: () => TerminalStateDto[]) => TerminalStateDto[]
   /**
    * Acrescenta ao estado publicado (e à lista) o que é de outros serviços, como
    * os resultados de tarefa pendentes. Lido a cada publicação.
@@ -170,6 +172,21 @@ export function createRestartService(deps: {
       log(`[reinício] decorar ${row.projectId}/${row.engine} falhou: ${(err as Error)?.message ?? err}`)
       return dto
     }
+  }
+
+  function listStates(): TerminalStateDto[] {
+    const rows = store.list()
+    const known = new Set(rows.map((r) => keyOf(r.projectId, r.engine)))
+    let extra: Array<{ projectId: number; engine: string }> = []
+    try { extra = deps.decoratedTerminals?.() ?? [] } catch (err) {
+      log(`[reinício] terminais decorados falharam: ${(err as Error)?.message ?? err}`)
+    }
+    for (const t of extra) {
+      if (known.has(keyOf(t.projectId, t.engine))) continue
+      known.add(keyOf(t.projectId, t.engine))
+      rows.push(store.get(t.projectId, t.engine))
+    }
+    return rows.map(stateOf)
   }
 
   const publish = (projectId: number, engine: string): TerminalStateDto => {
@@ -415,18 +432,7 @@ export function createRestartService(deps: {
     },
 
     list(): TerminalStateDto[] {
-      const rows = store.list()
-      const known = new Set(rows.map((r) => keyOf(r.projectId, r.engine)))
-      let extra: Array<{ projectId: number; engine: string }> = []
-      try { extra = deps.decoratedTerminals?.() ?? [] } catch (err) {
-        log(`[reinício] terminais decorados falharam: ${(err as Error)?.message ?? err}`)
-      }
-      for (const t of extra) {
-        if (known.has(keyOf(t.projectId, t.engine))) continue
-        known.add(keyOf(t.projectId, t.engine))
-        rows.push(store.get(t.projectId, t.engine))
-      }
-      return rows.map(stateOf)
+      return deps.withList ? deps.withList(listStates) : listStates()
     },
   }
 }

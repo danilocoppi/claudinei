@@ -103,10 +103,11 @@ describe('KimiSession (turn-based)', () => {
     const result = events.find((e) => e.kind === 'result') as any
     expect(result.isError).toBe(true)
     expect(result.resultText).toContain('boom')
+    expect(result.resultText).toContain('Confira os efeitos')
   })
 
-  it('morta por sinal sem saída: pode ter deixado uma ferramenta rodando, então anuncia trabalho; saída com erro não', async () => {
-    for (const [env, n] of [['KIMI_FAKE_KILLED', 1], ['KIMI_FAKE_CRASH', 0]] as const) {
+  it('sinal ou erro antes do id exigem conferência antes de repetir', async () => {
+    for (const [env, n] of [['KIMI_FAKE_KILLED', 1], ['KIMI_FAKE_CRASH', 1]] as const) {
       process.env[env] = '1'
       const s = mk(); let work = 0; s.on('agentWork', () => work++); s.start()
       s.send('x'); await waitFor(() => s.status === 'dead')

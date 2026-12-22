@@ -75,6 +75,8 @@ export interface TerminalStateRow {
 
 /** Pedidos deste terminal a outro que está offline: a pergunta "posso acordar?" (delegate/wake-offline.ts). */
 export interface WakeCard {
+  restricted?: true
+  revision?: string
   /** O terminal de destino, o que está offline. */
   projectId: number; projectName: string
   /** O motor com que ele sobe por padrão (o último usado); null = nenhum da lista dele está instalado. */

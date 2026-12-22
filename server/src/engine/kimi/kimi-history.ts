@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parseFromTail, readPositionedTail, type PositionedLine } from '../../tail.js'
+import { parseFromTail, readLinesBefore, readPositionedTail, type PositionedLine } from '../../tail.js'
 import type { HistoryPage, HistoryPageOptions, PositionedEvent } from '../../history-page.js'
 import type { AgentEvent } from '../types.js'
 import { eventTime, withTime } from '../event-time.js'
@@ -161,20 +161,33 @@ export function readHistory(projectPath: string, sessionId: string): Promise<Age
 }
 
 /**
- * O agente chamou alguma ferramenta a partir de `since` (epoch ms)? O stdout do
- * `kimi -p` só conta a chamada junto do resultado dela; o wire, na hora em que
- * começa. Sem `sessionId` (1º turno: a CLI só o anuncia no fim), vale a última
- * conversa da pasta. O `since` separa este turno dos antigos da mesma conversa.
- * Sem conversa, sem wire ou com a leitura falhando: false, nunca lança.
+ * Antes do resume_hint a conversa mais recente pode ser de OUTRO terminal.
+ * Sem identidade ou sem evidência legível, não autoriza repetir o pedido.
+ * Examina a cauda uma vez e exige cobertura até o início da tentativa.
  */
-export async function toolCalledSince(projectPath: string, sessionId: string | undefined, since: number): Promise<boolean> {
+export async function toolCalledSince(
+  projectPath: string, sessionId: string | undefined, since: number, home = kimiHomeFor(projectPath),
+): Promise<boolean | 'unknown'> {
+  if (!sessionId) return 'unknown'
   try {
-    const id = sessionId ?? latestSessionId(projectPath)
-    if (!id) return false
-    return (await readHistory(projectPath, id)).some((e) =>
-      e.kind === 'assistant' && Array.isArray(e.message.content) && e.message.content.some((b) => b.type === 'tool_use')
-      && Number((e.raw as { time?: unknown }).time) >= since)
-  } catch { return false }
+    const entry = readIndex(home).reverse().find((e) => e.sessionId === sessionId && e.workDir === projectPath)
+    if (!entry) return 'unknown'
+    const file = join(entry.sessionDir, 'agents', 'main', 'wire.jsonl')
+    const { lines, atStart } = await readLinesBefore(file, undefined, 4 * 1024 * 1024)
+    if (!lines.length) return 'unknown'
+    let covered = atStart
+    for (const { text } of lines) {
+      const raw = JSON.parse(text)
+      const at = eventTime(raw)
+      // Um timestamp em segundos inteiros pode ter perdido até 999 ms.
+      const last = at === undefined ? undefined : at + (Number.isInteger(raw.time) && raw.time < 1e12 ? 999 : 0)
+      if (last !== undefined && last < since) { covered = true; continue }
+      if (raw.type !== 'context.append_loop_event' || raw.event?.type !== 'tool.call') continue
+      if (last === undefined) return 'unknown'
+      return true
+    }
+    return covered ? false : 'unknown'
+  } catch { return 'unknown' }
 }
 
 /** Uma página do wire.jsonl: os eventos antes de `opts.before`, de trás para a frente. */

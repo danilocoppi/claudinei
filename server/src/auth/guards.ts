@@ -3,6 +3,20 @@
 // modo o hook global já barrou qualquer origem não-loopback.
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import type { AuthUser } from './plugin.js'
+import type { TerminalStateDto } from '../restart/terminal-state.js'
+
+/** O acesso à origem revela o próprio pedido, não o diagnóstico do destino. */
+export function terminalStateFor(user: AuthUser | undefined, state: TerminalStateDto): TerminalStateDto {
+  if (!state.wakeRequests?.some((card) => !canAccessProject(user, card.projectId))) return state
+  return {
+    ...state,
+    wakeRequests: state.wakeRequests.map((card) => {
+      if (canAccessProject(user, card.projectId)) return card
+      const { projectId, projectName, requests } = card
+      return { projectId, projectName, requests, restricted: true, engines: [], suggested: null, error: null, otherRequests: 0 }
+    }),
+  }
+}
 
 export function canAccessProject(user: AuthUser | undefined, projectId: number): boolean {
   if (!user) return true

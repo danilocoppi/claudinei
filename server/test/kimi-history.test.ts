@@ -71,23 +71,33 @@ describe('índice de sessões', () => {
 describe('toolCalledSince', () => {
   const call = (time: number) => ({ type: 'context.append_loop_event', event: { type: 'tool.call', toolCallId: 't', name: 'Bash', args: {} }, time })
 
-  it('só vale a chamada feita a partir do instante dado; sem id, olha a última conversa da pasta', async () => {
-    seed('session_a', PROJ, [call(1000), { type: 'context.append_loop_event', event: { type: 'content.part', part: { type: 'text', text: 'oi' } }, time: 3000 }])
-    expect(await toolCalledSince(PROJ, 'session_a', 1000)).toBe(true)
-    expect(await toolCalledSince(PROJ, 'session_a', 1001)).toBe(false)
-    seed('session_b', PROJ, [call(5000)])
-    expect(await toolCalledSince(PROJ, undefined, 5000)).toBe(true)
-    expect(await toolCalledSince(PROJ, 'session_a', 5000)).toBe(false)
+  it('não atribui a última sessão da pasta ao processo que caiu sem id', async () => {
+    const now = 1797984000123
+    seed('session_a', PROJ, [call(now)])
+    seed('session_b', PROJ, [call(now - 3000)])
+    expect(await toolCalledSince(PROJ, 'session_a', now)).toBe(true)
+    expect(await toolCalledSince(PROJ, 'session_a', now + 1)).toBe(false)
+    expect(await toolCalledSince(PROJ, 'session_b', now)).toBe(false)
+    expect(await toolCalledSince(PROJ, undefined, now)).toBe('unknown')
   })
 
-  it('sem conversa, sem wire ou com o índice ilegível → false, sem lançar', async () => {
-    expect(await toolCalledSince(PROJ, undefined, 0)).toBe(false)
-    expect(await toolCalledSince(PROJ, 'session_x', 0)).toBe(false)
-    writeFileSync(join(home, 'session_index.jsonl'), JSON.stringify({ sessionId: 'session_x', sessionDir: join(home, 'sumiu'), workDir: PROJ }) + '\n')
-    expect(await toolCalledSince(PROJ, 'session_x', 0)).toBe(false)
+  it('normaliza segundos inteiros ou fracionários e não descarta o segundo atual', async () => {
+    seed('session_a', PROJ, [call(1797984000)])
+    seed('session_b', PROJ, [call(1797984000.123)])
+    expect(await toolCalledSince(PROJ, 'session_a', 1797984000999)).toBe(true)
+    expect(await toolCalledSince(PROJ, 'session_a', 1797984001000)).toBe(false)
+    expect(await toolCalledSince(PROJ, 'session_b', 1797984000123)).toBe(true)
+  })
+
+  it('sem id, sem wire, com registro truncado ou índice ilegível exige conferência', async () => {
+    expect(await toolCalledSince(PROJ, undefined, 0)).toBe('unknown')
+    expect(await toolCalledSince(PROJ, 'session_x', 0)).toBe('unknown')
+    const dir = seed('session_x', PROJ, [call(123)])
+    writeFileSync(join(dir, 'agents', 'main', 'wire.jsonl'), '{"type":')
+    expect(await toolCalledSince(PROJ, 'session_x', 0)).toBe('unknown')
     rmSync(join(home, 'session_index.jsonl'))
     mkdirSync(join(home, 'session_index.jsonl'))
-    expect(await toolCalledSince(PROJ, undefined, 0)).toBe(false)
+    expect(await toolCalledSince(PROJ, 'session_x', 0)).toBe('unknown')
   })
 })
 

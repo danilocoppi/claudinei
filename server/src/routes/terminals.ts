@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Db } from '../db.js'
 import { createProjectsService } from '../projects.js'
-import { canAccessProject, requireProjectAccess } from '../auth/guards.js'
+import { canAccessProject, requireProjectAccess, terminalStateFor } from '../auth/guards.js'
 import { hasEngine } from '../engine/index.js'
 import { errorBody, fail, UserError } from '../user-error.js'
 import type { RestartService } from '../restart/boot.js'
@@ -65,7 +65,7 @@ export function registerTerminalStateRoutes(
   }
 
   app.get('/api/terminals/state', async (req) =>
-    deps.restart.list().filter((s) => canAccessProject(req.authUser, s.projectId)))
+    deps.restart.list().filter((s) => canAccessProject(req.authUser, s.projectId)).map((s) => terminalStateFor(req.authUser, s)))
 
   app.patch('/api/projects/:id/terminals/:engine/restart', async (req, reply) => {
     const t = target(req, reply)
@@ -80,7 +80,7 @@ export function registerTerminalStateRoutes(
     if (Object.keys(prefs).length === 0) {
       return reply.code(400).send({ error: 'informe autostart, autoResume ou autoResumeLimit (booleano)' })
     }
-    return deps.restart.setPrefs(t.projectId, t.engine, prefs)
+    return terminalStateFor(req.authUser, deps.restart.setPrefs(t.projectId, t.engine, prefs))
   })
 
   app.post('/api/projects/:id/terminals/:engine/continue', async (req, reply) => {
@@ -136,7 +136,7 @@ export function registerTerminalStateRoutes(
       return reply.code(400).send(errorBody(err))
     }
     // Decorado, como o que vai às telas: com os resultados de tarefa pendentes.
-    return deps.restart.state(t.projectId, t.engine)
+    return terminalStateFor(req.authUser, deps.restart.state(t.projectId, t.engine))
   })
 
   app.delete('/api/projects/:id/terminals/:engine/interruption', async (req, reply) => {
@@ -195,8 +195,9 @@ export function registerTerminalStateRoutes(
     if (req.authUser && req.authUser.kind !== 'user') return reply.code(403).send({ error: 'user_only' })
     const t = target(req, reply)
     if (!t) return
-    const body = (req.body ?? {}) as { projectId?: unknown; action?: unknown; ids?: unknown; engine?: unknown }
-    const { projectId, ids, engine } = body
+    const body = (req.body ?? {}) as { projectId?: unknown; action?: unknown; ids?: unknown; engine?: unknown; revision?: unknown }
+    const { projectId, ids, engine, revision } = body
+    if (revision !== undefined && typeof revision !== 'string') return reply.code(400).send({ error: 'revision inválida' })
     if (!isId(projectId)) return reply.code(400).send({ error: 'projectId inválido' })
     if (typeof body.action !== 'string' || !(WAKE_ACTIONS as readonly string[]).includes(body.action)) {
       return reply.code(400).send({ error: `action deve ser ${WAKE_ACTIONS.join(', ')}` })
@@ -208,10 +209,10 @@ export function registerTerminalStateRoutes(
     if (!requireProjectAccess(req, reply, projectId)) return
     try {
       switch (body.action as WakeActionBody) {
-        case 'wake': deps.wakeOffline.wake(t, projectId, ids, engine); break
-        case 'leave': deps.wakeOffline.leave(t, projectId, ids); break
+        case 'wake': deps.wakeOffline.wake(t, projectId, ids, engine, revision); break
+        case 'leave': deps.wakeOffline.leave(t, projectId, ids, revision); break
         case 'cancel': {
-          const result = deps.wakeOffline.cancel(t, projectId, ids)
+          const result = deps.wakeOffline.cancel(t, projectId, ids, revision)
           if (result.cancelled.length === 0) return reply.code(409).send(fail('already_delivered', 'estes pedidos já foram entregues'))
           return result
         }

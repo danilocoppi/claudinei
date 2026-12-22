@@ -216,7 +216,7 @@ describe('destino que morre antes de responder', () => {
     expect(ended).toEqual([])
   })
 
-  it('result com erro seguido de morte também devolve; seguido de sessão viva fecha como hoje', async () => {
+  it('result com erro seguido de morte também devolve; seguido de sessão viva fecha como falha uma só vez', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const { stub } = mount()
     const morre = pedido()
@@ -238,10 +238,10 @@ describe('destino que morre antes de responder', () => {
     outro.stub.emit('event', errorResult)
     outro.stub.set('needs_attention')
     vi.advanceTimersByTime(STILLBORN_GRACE_MS)
-    expect(tasks.get(vive)).toMatchObject({ status: 'completed', result: 'quebrou' })
+    expect(tasks.get(vive)).toMatchObject({ status: 'failed', result: 'quebrou' })
     expect(ended).toEqual([vive])
     outro.stub.set('dead')
-    expect(tasks.get(vive)?.status).toBe('completed')
+    expect(tasks.get(vive)?.status).toBe('failed')
     expect(ended).toEqual([vive])
   })
 
@@ -254,7 +254,7 @@ describe('destino que morre antes de responder', () => {
     const segundo = pedido('dois')
     expect(orch.drain(destino.id)).toBe(true)
     stub.emit('event', assistant)
-    expect(tasks.get(primeiro)).toMatchObject({ status: 'completed', result: 'quebrou' })
+    expect(tasks.get(primeiro)).toMatchObject({ status: 'failed', result: 'quebrou' })
     expect(tasks.get(segundo)?.status).toBe('in_progress')
   })
 
@@ -288,8 +288,8 @@ describe('destino que morre antes de responder', () => {
     stub.emit('event', { ...errorResult, resultText: 'erro do dois' })
     stub.set('needs_attention')
     vi.advanceTimersByTime(STILLBORN_GRACE_MS)
-    expect(tasks.get(primeiro)).toMatchObject({ status: 'completed', result: 'erro do um' })
-    expect(tasks.get(segundo)).toMatchObject({ status: 'completed', result: 'erro do dois' })
+    expect(tasks.get(primeiro)).toMatchObject({ status: 'failed', result: 'erro do um' })
+    expect(tasks.get(segundo)).toMatchObject({ status: 'failed', result: 'erro do dois' })
     expect(ended).toEqual([primeiro, segundo])
   })
 
@@ -358,14 +358,15 @@ describe('destino que morre antes de responder', () => {
     ['erro com ferramenta deste turno no wire', { KIMI_FAKE_EXIT: '1', KIMI_FAKE_WIRE_CALL: '1' }, undefined, 'failed'],
     ['erro na conversa retomada com ferramenta deste turno', { KIMI_FAKE_EXIT: '1', KIMI_FAKE_WIRE_CALL: '1' }, 'session_velha', 'failed'],
     ['erro na conversa retomada só com ferramenta antiga', { KIMI_FAKE_EXIT: '1' }, 'session_velha', 'queued'],
-    ['erro na conversa nova, com outra antiga na pasta', { KIMI_FAKE_EXIT: '1' }, 'nova', 'queued'],
-    ['erro sem conversa nem wire', { KIMI_FAKE_EXIT: '1' }, undefined, 'queued'],
+    ['erro na conversa nova, com outra antiga na pasta', { KIMI_FAKE_EXIT: '1' }, 'nova', 'failed'],
+    ['erro sem conversa nem wire', { KIMI_FAKE_EXIT: '1' }, undefined, 'failed'],
   ] as const)('Kimi que sai sem dizer nada (%s)', async (_caso, env, conversa, status) => {
     for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
     if (conversa) conversaAntiga()
     const resumeSessionId = conversa === 'session_velha' ? conversa : undefined
     const t = await morreNoMotor('kimi', (o) => new KimiSession({ ...o, ...fake('fake-kimi.mjs'), resumeSessionId }), 'trabalho')
     expect(t.status).toBe(status)
+    if (!resumeSessionId) expect(t.result).toContain('Confira os efeitos')
     expect(ended).toEqual(status === 'failed' ? [t.id] : [])
   })
 
@@ -508,7 +509,7 @@ describe('pergunta guardada na fila', () => {
     await m.stopAll()
   })
 
-  it('pergunta cujo turno acaba em erro na sessão viva fecha como failed, com o texto; a tarefa segue como hoje', () => {
+  it('pergunta ou tarefa com erro na sessão viva fecha como failed com o texto do erro', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const stub = new TurnBasedStub()
     const m = createSessionManager({ db, sessionFactory: () => stub as never, broadcast: () => {} })
@@ -539,7 +540,12 @@ describe('pergunta guardada na fila', () => {
     const tarefa = tasks.create(origem.id, destino.id, 'quatro', 'queued', 'claude').id
     orch.drain(destino.id)
     erro('erro da tarefa')
-    expect(tasks.get(tarefa)).toMatchObject({ status: 'completed', result: 'erro da tarefa' })
+    expect(tasks.get(tarefa)).toMatchObject({ status: 'failed', result: 'erro da tarefa' })
+    const recuperada = tasks.create(origem.id, destino.id, 'cinco', 'queued', 'claude').id
+    tasks.markInProgress(recuperada)
+    expect(orch.reattach(recuperada, localId)).toBe(true)
+    erro('erro após reinício')
+    expect(tasks.get(recuperada)).toMatchObject({ status: 'failed', result: 'erro após reinício' })
   })
 
   it('a pergunta devolvida à fila solta a marca, e soltar a antiga não tira a nova', () => {

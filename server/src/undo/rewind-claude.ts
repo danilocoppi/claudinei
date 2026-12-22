@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import { turnKey } from '../../../shared/undo.js'
 import type { SessionManager } from '../claude/manager.js'
 import { claudeConfigDir } from '../engine/claude-engine.js'
-import { transcriptPath } from '../history.js'
+import { queuedPrompt, transcriptPath } from '../history.js'
 import { UserError } from '../user-error.js'
 import type { ClaudeCut, RewindAdapter } from './rewind.js'
 
@@ -40,7 +40,7 @@ function contentTexts(content: unknown): string[] {
  * ferramenta e comando de barra.
  */
 function userTexts(entry: any): string[] {
-  if (!entry || entry.type !== 'user' || entry.isMeta || entry.isSidechain || entry.isCompactSummary) return []
+  if (!entry || entry.type !== 'user' || entry.isMeta || entry.isSidechain || entry.isCompactSummary || entry.isSynthetic) return []
   const content = entry.message?.content
   if (Array.isArray(content) && content.some((p: any) => p?.type === 'tool_result')) return []
   return contentTexts(content)
@@ -53,10 +53,9 @@ function userTexts(entry: any): string[] {
  * (`bash`…) não são mensagem ao agente.
  */
 function queuedTexts(entry: any): string[] {
-  if (!entry || entry.type !== 'attachment' || entry.isMeta || entry.isSidechain) return []
-  const att = entry.attachment
-  if (att?.type !== 'queued_command' || att.commandMode !== 'prompt') return []
-  return contentTexts(att.prompt)
+  const prompt = queuedPrompt(entry)
+  if (!prompt || prompt.mode !== 'prompt' || prompt.raw.isMeta || entry.isSynthetic || entry.isCompactSummary) return []
+  return contentTexts(prompt.content)
 }
 
 /**

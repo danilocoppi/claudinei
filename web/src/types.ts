@@ -347,6 +347,8 @@ export interface UsageLimit {
  * Espelha `WakeCard` de server/src/restart/terminal-state.ts.
  */
 export interface WakeCard {
+  restricted?: true
+  revision?: string
   /** O terminal de destino, o que está offline. */
   projectId: number
   projectName: string

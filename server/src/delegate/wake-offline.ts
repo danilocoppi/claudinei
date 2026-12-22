@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Db } from '../db.js'
 import type { SessionManager } from '../claude/manager.js'
 import type { RestartService } from '../restart/boot.js'
@@ -83,28 +84,38 @@ export function createWakeOffline(deps: {
     return out
   }
 
-  const cardOf = (toProjectId: number, requests: Task[]): WakeCard => {
+  const destination = (toProjectId: number) => {
     const { engines, suggested } = engineUses(db, toProjectId, deps.installed)
     return {
-      projectId: toProjectId, projectName: requests[0].toProjectName, suggested,
+      total: tasks.queuedTo(toProjectId).length, suggested,
       engines: engines.map((e) => {
-        const goal = store.get(toProjectId, e.id).goalStatus
+        const row = store.get(toProjectId, e.id)
+        const goal = row.goalStatus
         return {
-          ...e, blocked: blockedBy(toProjectId, e.id),
+          ...e, blocked: blockedBy(row),
           operatorMessages: queue.state(toProjectId, e.id).paused ? 0 : queue.list(toProjectId, e.id).length,
           goal: goal != null && GOAL_RUNNING.has(goal),
           taskResults: deps.resultsOnStart(toProjectId, e.id),
         }
       }),
-      requests: requests.map((t) => ({ id: t.id, kind: t.kind, excerpt: excerptOf(t.description) })),
-      otherRequests: tasks.queuedTo(toProjectId).length - requests.length,
-      error: latestError(requests),
     }
   }
 
+  const cardOf = (toProjectId: number, requests: Task[], target = destination(toProjectId)): WakeCard => {
+    const card: WakeCard = {
+      projectId: toProjectId, projectName: requests[0].toProjectName, suggested: target.suggested,
+      engines: target.engines,
+      requests: requests.map((t) => ({ id: t.id, kind: t.kind, excerpt: excerptOf(t.description) })),
+      otherRequests: target.total - requests.length,
+      error: latestError(requests),
+    }
+    // O clique aprova também o que sairá junto (fila, resultados e objetivo).
+    card.revision = createHash('sha256').update(JSON.stringify(card)).digest('base64url')
+    return card
+  }
+
   /** O aviso aberto que seguraria o pedido neste motor. */
-  const blockedBy = (projectId: number, engine: string): 'interrupted' | 'usage_limit' | null => {
-    const row = store.get(projectId, engine)
+  const blockedBy = (row: ReturnType<typeof store.get>): 'interrupted' | 'usage_limit' | null => {
     if (row.interruptedAt != null) return 'interrupted'
     return holdsForNotice(row) ? 'usage_limit' : null
   }
@@ -116,9 +127,20 @@ export function createWakeOffline(deps: {
     return origin != null && keyOf(origin) === keyOf(from)
   }
 
-  /** Dos ids pedidos, os que são deste cartão e seguem na fila; os outros são ignorados. */
-  const queuedOf = (from: Terminal, toProjectId: number, ids: number[]): number[] =>
-    tasks.queuedTo(toProjectId).filter((t) => ids.includes(t.id) && isFrom(t, from, toProjectId)).map((t) => t.id)
+  const stale = () => new UserError('wake_gone', 'o cartão mudou; confira os pedidos atualizados')
+
+  // Revalida antes de qualquer escrita, inclusive em cliques de outra aba.
+  // Clientes antigos não mandam revisão, mas um pedido guardado nunca vale.
+  const queuedOf = (from: Terminal, to: number, ids: number[], revision?: string): number[] => {
+    const selected = new Set(ids)
+    const mine = tasks.queuedTo(to).filter((t) => isFrom(t, from, to))
+    if (mine.some((t) => t.parked && selected.has(t.id))) throw stale()
+    const current = mine.filter((t) => !t.parked)
+    if (revision !== undefined && (!current.length || !isOffline(db, manager, to)
+      || current.length !== selected.size || current.some((t) => !selected.has(t.id))
+      || cardOf(to, current).revision !== revision)) throw stale()
+    return current.filter((t) => selected.has(t.id)).map((t) => t.id)
+  }
 
   /**
    * O `bringUp` volta antes de o processo provar que funciona. Se a sessão morre
@@ -153,6 +175,40 @@ export function createWakeOffline(deps: {
     if (origin) known.set(task.id, knownOf(task, origin))
   }
 
+  // Índice restrito à montagem síncrona de uma lista ou publicação. Nunca
+  // reutiliza um estado antigo no próximo clique, nem após uma exceção.
+  const groupCards = (rows: ReturnType<typeof carded>) => {
+    const origins = new Map<string, { origin: Terminal; groups: Map<number, Task[]> }>()
+    const targets = new Map<number, ReturnType<typeof destination>>()
+    for (const { task, origin } of rows) {
+      const key = keyOf(origin)
+      let entry = origins.get(key)
+      if (!entry) origins.set(key, entry = { origin, groups: new Map() })
+      const to = task.toProjectId
+      const group = entry.groups.get(to)
+      if (group) group.push(task)
+      else entry.groups.set(to, [task])
+    }
+    return {
+      terminals: () => Array.from(origins.values(), (entry) => entry.origin),
+      cardsFor: (origin: Terminal) => {
+        const entry = origins.get(keyOf(origin))
+        if (!entry) return []
+        return Array.from(entry.groups, ([to, requests]) => {
+          let info = targets.get(to)
+          if (!info) targets.set(to, info = destination(to))
+          return cardOf(to, requests, info)
+        })
+      },
+    }
+  }
+  let batch: ReturnType<typeof groupCards> | undefined
+  const withCards = <T>(read: () => T, rows = carded()): T => {
+    const previous = batch
+    batch = groupCards(rows)
+    try { return read() } finally { batch = previous }
+  }
+
   /** O que mudou desde a última publicação: os projetos, ou tudo. */
   let dirty: Set<number> | 'all' = new Set()
   let scheduled = false
@@ -166,7 +222,8 @@ export function createWakeOffline(deps: {
     if (manager.isShuttingDown()) return
     const inScope = (k: Known) =>
       scope === 'all' || scope.has(k.toProjectId) || (k.loose && scope.has(k.origin.projectId))
-    const now = new Map(carded().map(({ task, origin }) => [task.id, knownOf(task, origin)]))
+    const rows = carded()
+    const now = new Map(rows.map(({ task, origin }) => [task.id, knownOf(task, origin)]))
     const targets = new Map<string, Terminal>()
     const wokenProjects = new Set<number>()
     for (const [id, k] of [...known]) {
@@ -182,10 +239,13 @@ export function createWakeOffline(deps: {
     }
     for (const projectId of wokenProjects) attempt('acordar a triagem', () => deps.triageWaker?.wake(projectId, 'wake_request'))
     publishing = true
-    for (const t of targets.values()) {
-      if (projects.get(t.projectId)) attempt(`publicar ${keyOf(t)}`, () => { deps.restart.publish(t.projectId, t.engine) })
-    }
-    publishing = false
+    try {
+      withCards(() => {
+        for (const t of targets.values()) {
+          if (projects.get(t.projectId)) attempt(`publicar ${keyOf(t)}`, () => { deps.restart.publish(t.projectId, t.engine) })
+        }
+      }, rows)
+    } finally { publishing = false }
   }
 
   /**
@@ -206,19 +266,14 @@ export function createWakeOffline(deps: {
   }
 
   return {
-    /** Os cartões do terminal, um por destino offline. */
+    withCards,
+
     cardsFor(projectId: number, engine: string): WakeCard[] {
-      const byTarget = new Map<number, Task[]>()
-      for (const { task, origin } of carded()) {
-        if (keyOf(origin) !== keyOf({ projectId, engine })) continue
-        byTarget.set(task.toProjectId, [...(byTarget.get(task.toProjectId) ?? []), task])
-      }
-      return [...byTarget].map(([to, requests]) => cardOf(to, requests))
+      return (batch ?? groupCards(carded())).cardsFor({ projectId, engine })
     },
 
-    /** Terminais com cartão: entram na lista de estados mesmo sem linha própria. */
     terminals(): Terminal[] {
-      return [...new Map(carded().map(({ origin }) => [keyOf(origin), origin])).values()]
+      return (batch ?? groupCards(carded())).terminals()
     },
 
     /** O operador está vendo a pergunta deste pedido? Encerrando, todo terminal parece offline, e nenhum cartão sai. */
@@ -243,10 +298,11 @@ export function createWakeOffline(deps: {
      * árbitro, que entrega o que espera. Tudo no mesmo passo síncrono: o segundo
      * clique já encontra o destino ligado e só cutuca, e nunca sobem dois motores.
      */
-    wake(from: Terminal, toProjectId: number, ids: number[], engine?: string): void {
+    wake(from: Terminal, toProjectId: number, ids: number[], engine?: string, revision?: string): void {
       refuseWhileShuttingDown()
-      const mine = queuedOf(from, toProjectId, ids)
+      const mine = queuedOf(from, toProjectId, ids, revision)
       if (!isOffline(db, manager, toProjectId)) {
+        if (!mine.length) return
         const live = manager.list().filter((s) => s.projectId === toProjectId && ACTIVE.has(s.status))
         for (const s of live) {
           watchWake(s.localId, toProjectId, mine)
@@ -254,13 +310,13 @@ export function createWakeOffline(deps: {
         }
         return
       }
-      if (mine.length === 0) throw new UserError('wake_gone', 'estes pedidos não estão mais na fila')
+      if (!mine.length || mine.length !== new Set(ids).size) throw stale()
       const uses = engineUses(db, toProjectId, deps.installed)
       const chosen = engine ?? uses.suggested
       if (chosen == null || !uses.engines.some((e) => e.id === chosen)) {
         throw new UserError('wake_engine_unavailable', 'este motor não está na lista do terminal ou não está instalado')
       }
-      if (blockedBy(toProjectId, chosen)) {
+      if (blockedBy(store.get(toProjectId, chosen))) {
         throw new UserError('wake_engine_blocked', 'há um aviso aberto neste motor; resolva-o ou escolha outro motor')
       }
       tasks.setWakeError(mine, null)
@@ -275,9 +331,11 @@ export function createWakeOffline(deps: {
     },
 
     /** O cartão some, e os pedidos esperam até o destino subir por qualquer motivo. */
-    leave(from: Terminal, toProjectId: number, ids: number[]): void {
+    leave(from: Terminal, toProjectId: number, ids: number[], revision?: string): void {
       refuseWhileShuttingDown()
-      tasks.park(queuedOf(from, toProjectId, ids))
+      const mine = queuedOf(from, toProjectId, ids, revision)
+      if (!mine.length || !isOffline(db, manager, toProjectId)) throw stale()
+      tasks.park(mine)
       refresh(toProjectId)
     },
 
@@ -286,8 +344,9 @@ export function createWakeOffline(deps: {
      * os que foram entregues antes do clique, e por isso seguem como estão. O já
      * cancelado (clique repetido) conta como cancelado, sem um segundo aviso.
      */
-    cancel(from: Terminal, toProjectId: number, ids: number[]): { cancelled: number[]; delivered: number[] } {
+    cancel(from: Terminal, toProjectId: number, ids: number[], revision?: string): { cancelled: number[]; delivered: number[] } {
       refuseWhileShuttingDown()
+      queuedOf(from, toProjectId, ids, revision)
       const cancelled: number[] = []
       const delivered: number[] = []
       const closed: number[] = []

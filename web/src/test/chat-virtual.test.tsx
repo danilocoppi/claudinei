@@ -341,6 +341,27 @@ describe('a conversa numa lista virtual', () => {
     expect(chaves()).not.toContain('p950000')
   })
 
+  it('a medição da rajada não solta o fim, mas o gesto durante a rajada solta', async () => {
+    preparar(conversa(100))
+    await montar()
+    const el = caixa()
+    const append = () => act(() => {
+      useStore.setState((s) => ({ chat: { s1: [...s.chat.s1, ...conversa(3, 900_000 + s.chat.s1.length * 10)] } }))
+    })
+    append()
+    Object.defineProperty(el, 'scrollHeight', { value: 6000, configurable: true })
+    act(() => lista.avisaFim!(false))
+    expect(screen.queryByTestId('chat-tofoot')).toBeNull()
+    expect(el.scrollTop).toBe(6000)
+    fireEvent.wheel(el, { deltaY: -800 })
+    el.scrollTop = 4200
+    fireEvent.scroll(el)
+    append()
+    act(() => lista.avisaFim!(false))
+    expect(screen.getByTestId('chat-tofoot')).toBeTruthy()
+    expect(el.scrollTop).toBe(4200)
+  })
+
   it('chat-tofoot volta ao fim e volta a acompanhar', async () => {
     preparar(conversa(100))
     await montar()

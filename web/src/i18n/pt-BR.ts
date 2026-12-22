@@ -1240,7 +1240,7 @@ export const ptBR: typeof en = {
     engines_required: 'Escolha pelo menos uma engine conhecida.',
     nothing_to_continue: 'Não há trabalho interrompido para continuar.',
     shutting_down: 'O Claudinei está reiniciando; tente de novo quando ele voltar.',
-    wake_gone: 'Estes pedidos não estão mais na fila.',
+    wake_gone: 'O cartão mudou. Confira os pedidos atualizados.',
     wake_engine_blocked: 'Há um aviso aberto neste motor; resolva-o ou escolha outro motor.',
     wake_engine_unavailable: 'Este motor não está na lista do terminal ou não está instalado.',
     already_delivered: 'Estes pedidos já foram entregues.',

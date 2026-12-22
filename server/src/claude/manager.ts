@@ -398,14 +398,13 @@ function waitForResult(session: EngineSession, timeoutMs: number, ctx: TurnCtx):
  * Com `stillborn`, a sessão que morre sem o agente ter feito nada chama o `on`
  * dele, com o motivo, no lugar do `onComplete`: nunca os dois.
  *
- * O result com erro de uma sessão que segue viva fecha a tarefa como concluída,
- * com o texto do erro. Com `question`, fecha como falha: quem perguntou não pode
- * ler um erro como resposta.
+ * Erro de execução é falha também se a sessão continuar viva. O texto e o
+ * consumo seguem para a origem tanto em tarefas quanto em perguntas.
  */
 function watchTask(
   session: EngineSession, timeoutMs: number | undefined, ctx: TurnCtx,
   onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
-  opts?: { stillborn?: { unanswered: () => boolean; on: (reason: string) => void }; question?: boolean },
+  opts?: { stillborn?: { unanswered: () => boolean; on: (reason: string) => void } },
 ): () => void {
   return watchTurnEnd(session, timeoutMs, ctx, (end) => {
     if (end.kind === 'shutdown') return
@@ -417,7 +416,7 @@ function watchTask(
       // Interrompido no encerramento: a tarefa fica in_progress para ser religada.
       else if (end.interrupted) { if (!ctx.isShuttingDown()) complete('failed', TASK_INTERRUPTED_TEXT) }
       else if (end.died) complete('failed', end.text || 'target agent exited')
-      else complete(end.isError && opts?.question ? 'failed' : 'completed', end.text)
+      else complete(end.isError ? 'failed' : 'completed', end.text)
     }
     else onComplete('failed', end.kind === 'dead' ? 'target agent exited'
       : end.kind === 'stopped' ? 'target agent was stopped'
@@ -1346,12 +1345,11 @@ export function createSessionManager(deps: Deps) {
      * Acompanha o turno da sessão e fecha com o result dele, como o dispatchTask.
      * Serve para reanexar uma tarefa encaminhada depois do boot. Devolve false se
      * a sessão não está viva (nada a acompanhar). Sem `timeoutMs`, sem prazo.
-     * `opts.kind`: na pergunta, o turno que acaba em erro fecha como falha.
      */
-    watchTurn(localId: string, onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void, timeoutMs?: number, opts?: { kind?: 'task' | 'question' }): boolean {
+    watchTurn(localId: string, onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void, timeoutMs?: number): boolean {
       const entry = live.get(localId)
       if (!entry) return false
-      watchTask(entry.session, timeoutMs, turnCtx, onComplete, { question: opts?.kind === 'question' })
+      watchTask(entry.session, timeoutMs, turnCtx, onComplete)
       return true
     },
 
@@ -1919,8 +1917,7 @@ export function createSessionManager(deps: Deps) {
      * Sem `timeoutMs`, a tarefa não tem prazo: fecha com o result do turno ou como
      * falha quando a sessão alvo morre ou para.
      *
-     * `opts.kind`: a pergunta leva o selo do askAgent no lugar do de tarefa, e o
-     * turno dela que acaba em erro fecha como falha.
+     * `opts.kind`: a pergunta leva o selo do askAgent no lugar do de tarefa.
      * `opts.onStillborn`: chamado, no lugar do `onComplete`, quando a sessão morre
      * sem o agente ter respondido nem agido desde que ela subiu.
      */
@@ -1940,7 +1937,7 @@ export function createSessionManager(deps: Deps) {
       const session = target.session
       const question = opts?.kind === 'question'
       const cancel = watchTask(session, timeoutMs, turnCtx, onComplete, {
-        question, stillborn: opts?.onStillborn && { unanswered: () => !target.responded, on: opts.onStillborn },
+        stillborn: opts?.onStillborn && { unanswered: () => !target.responded, on: opts.onStillborn },
       })
       const seal = question ? `[Question from agent of ${fromLabel}]` : `[Task from ${fromLabel}]`
 

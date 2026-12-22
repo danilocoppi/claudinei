@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Virtuoso, type Components, type ContextProp, type ListProps } from 'react-virtuoso'
 import { useStore } from '../store'
@@ -70,6 +70,8 @@ const NO_LINES = new Map<number, TurnPlacement[]>()
 /** Desfazer/Refazer da linha do turno: a tela de prévia do turno, ou do último desfazer dele. */
 const undoRequestOf = (turn: TurnDto): UndoRequest => ({ turnIds: [turn.id] })
 const redoRequestOf = (turn: TurnDto): UndoRequest | null => (turn.lastRun ? { redoRunId: turn.lastRun.id } : null)
+// Cobre os avisos em lotes de 50 ms da lista e a remedição das novas linhas.
+const FOLLOW_SETTLE_MS = 150
 /** Teclas que rolam a conversa com o foco nela. */
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
@@ -244,12 +246,29 @@ export function ChatView() {
   const selMenu = useSelectionMenu(scrollerRef, activeLocalId ?? '')
   const mainRef = useRef<HTMLDivElement>(null)
   const followingRef = useRef(following)
-  useEffect(() => { followingRef.current = following }, [following])
+  const follow = useCallback((value: boolean) => {
+    followingRef.current = value
+    setFollowing(value)
+  }, [])
+  // A lista avisa o fim em lotes de 50 ms. Durante uma rajada a linha nova
+  // pode ter mais que SLACK antes da medição da anterior terminar.
+  const measuringUntil = useRef(0)
+  const gestureUntil = useRef(0)
+  const followOutput = useCallback((atBottom: boolean) =>
+    followingRef.current && (atBottom || performance.now() < measuringUntil.current) ? 'auto' as const : false, [])
+  const onBottom = useCallback((atBottom: boolean) => {
+    if (!atBottom && followingRef.current && performance.now() < measuringUntil.current) {
+      const el = scrollerRef.current
+      if (el && !isAtBottom(el)) el.scrollTop = el.scrollHeight
+      return
+    }
+    follow(atBottom)
+  }, [follow])
   // A busca solta o "grudado no fim" ao levar a tela a uma ocorrência.
   useEffect(() => {
-    chatFollow.release = () => { followingRef.current = false; setFollowing(false) }
+    chatFollow.release = () => { measuringUntil.current = 0; follow(false) }
     return () => { chatFollow.release = () => {} }
-  }, [])
+  }, [follow])
 
   const nodes = useMemo(() => groupActions(items, session?.status === 'working'), [items, session?.status])
   // Sem cursor a conversa é nova, ou a leitura não achou nada: não há o que
@@ -304,6 +323,15 @@ export function ChatView() {
   }, [items, undoTurns, atStart])
   const pagesAt = useChatPages(activeLocalId ?? null, session?.engineSessionId ?? null, items, undoTurns, atStart)
   const firstItemIndex = useFirstItemIndex(activeLocalId ?? undefined, nodes)
+  const endIndex = firstItemIndex + nodes.length
+  const previousEnd = useRef(endIndex)
+  useLayoutEffect(() => {
+    const now = performance.now()
+    if (endIndex > previousEnd.current && followingRef.current && now >= gestureUntil.current) {
+      measuringUntil.current = now + FOLLOW_SETTLE_MS
+    }
+    previousEnd.current = endIndex
+  }, [endIndex])
 
   // D4: (re)carrega o histórico sempre que a sessão ativa tiver um engineSessionId
   // ainda não carregado — cobre reviver e retorno do terminal, não só abertura inicial.
@@ -378,9 +406,19 @@ export function ChatView() {
     soltarGestos.current?.()
     soltarGestos.current = null
     if (!(el instanceof HTMLElement)) return
-    const gesto = () => { chatUserScroll.n++; fimNaLargura.current?.gesto() }
+    const gesto = () => {
+      chatUserScroll.n++
+      measuringUntil.current = 0
+      gestureUntil.current = performance.now() + FOLLOW_SETTLE_MS
+      fimNaLargura.current?.gesto()
+    }
+    // Solta antes do próximo lote da lista, mesmo se chegarem mais linhas.
+    const rolou = () => {
+      if (followingRef.current && performance.now() < gestureUntil.current && !isAtBottom(el)) follow(false)
+    }
     const tecla = (e: KeyboardEvent) => { if (SCROLL_KEYS.has(e.key)) gesto() }
     const opts = { passive: true } as const
+    el.addEventListener('scroll', rolou, opts)
     el.addEventListener('wheel', gesto, opts)
     el.addEventListener('touchmove', gesto, opts)
     el.addEventListener('mousedown', gesto, opts)
@@ -390,6 +428,7 @@ export function ChatView() {
     const fim = prenderFimNaLargura(el, () => followingRef.current)
     fimNaLargura.current = fim
     soltarGestos.current = () => {
+      el.removeEventListener('scroll', rolou)
       el.removeEventListener('wheel', gesto)
       el.removeEventListener('touchmove', gesto)
       el.removeEventListener('mousedown', gesto)
@@ -397,7 +436,7 @@ export function ChatView() {
       fim.soltar()
       if (fimNaLargura.current === fim) fimNaLargura.current = null
     }
-  }, [])
+  }, [follow])
   // Garantia redundante: a lista já chama `scrollerRef(null)` ao desmontar, o
   // que solta tudo acima; se um dia deixar de chamar, a desmontagem solta aqui.
   useEffect(() => () => { soltarGestos.current?.(); soltarGestos.current = null }, [])
@@ -438,7 +477,7 @@ export function ChatView() {
   }, [activeLocalId, loadOlder])
 
   // Terminal novo é conversa nova: chega-se no fim dela, não preso onde se estava.
-  useEffect(() => { setFollowing(true) }, [activeLocalId])
+  useEffect(() => { measuringUntil.current = gestureUntil.current = 0; follow(true) }, [activeLocalId, follow])
 
   // A busca é de uma conversa só: trocar de terminal (ou sair do chat) a fecha
   // e cancela o pedido no ar — nada dela cai em outra conversa.
@@ -701,9 +740,9 @@ export function ChatView() {
         initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
         computeItemKey={computeNodeKey}
         itemContent={renderNode}
-        followOutput={following ? 'auto' : false}
+        followOutput={following ? followOutput : false}
         atBottomThreshold={SLACK}
-        atBottomStateChange={setFollowing}
+        atBottomStateChange={onBottom}
         startReached={loadOlder}
         atTopStateChange={onAtTop}
         increaseViewportBy={{ top: 600, bottom: 600 }}
@@ -717,7 +756,7 @@ export function ChatView() {
           única saída. */}
       {!following && (
         <button className="chat-tofoot" data-testid="chat-tofoot"
-                onClick={() => { setFollowing(true); chatListRef.current?.scrollToIndex({ index: 'LAST', align: 'end' }) }}>
+                onClick={() => { follow(true); chatListRef.current?.scrollToIndex({ index: 'LAST', align: 'end' }) }}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12 5v14" /><path d="m19 12-7 7-7-7" />

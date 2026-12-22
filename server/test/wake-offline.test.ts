@@ -172,6 +172,7 @@ function build(): void {
     },
     closeInterruptedRuns: () => 0,
     log: (m) => logs.push(m),
+    withList: (read) => wake.withCards(read),
     decorate: (projectId, engine) => ({ ...taskWake.decorate(projectId, engine), wakeRequests: wake.cardsFor(projectId, engine) }),
     decoratedTerminals: () => [...taskWake.terminals(), ...wake.terminals()],
   })
@@ -203,12 +204,31 @@ async function up(p: Project, engine = 'claude'): Promise<string> {
 }
 
 describe('o cartão', () => {
+  it('uma consulta de motores por destino no lote e nenhuma decisão em cache entre listas', () => {
+    const c = project('C')
+    const first = ask('um')
+    const second = ask('dois', { from: c })
+    let checks = 0
+    installed = () => { checks++; return true }
+    const list = () => restart.list().flatMap((s) => s.wakeRequests)
+    expect(list().map((card) => card.requests[0].id)).toEqual([first, second])
+    expect(checks).toBe(2) // dois motores em B compartilhados por ambas as origens
+    wake.leave(A(), b.id, [first])
+    expect(list()).toMatchObject([{ requests: [{ id: second }], otherRequests: 1 }])
+    expect(checks).toBe(4)
+    expect(() => wake.withCards(() => { throw new Error('falha') })).toThrow('falha')
+    tasks().park([second])
+    expect(list()).toEqual([])
+    expect(wake.terminals()).toEqual([])
+  })
+
   it('tarefa a um B offline: cartão no terminal de origem, com o último motor', async () => {
     used(b, 'claude', '2026-12-01 10:00:00', '2026-12-22 10:00:00')
     used(b, 'codex', '2026-12-19 10:00:00')
     const id = ask('Revise o contrato')
     const outra = ask('de ninguém', { from: null })
     const card = {
+      revision: expect.any(String),
       projectId: b.id, projectName: 'B', suggested: 'codex',
       engines: [
         { id: 'claude', lastUsedAt: '2026-12-01 10:00:00', blocked: null, operatorMessages: 0, goal: false, taskResults: 0 },

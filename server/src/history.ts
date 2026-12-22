@@ -70,18 +70,25 @@ const QUEUED_MODES = new Set(['prompt', 'task-notification'])
  *
  * Só na leitura do transcript: ao vivo, quem enviou já a mostrou.
  */
-function queuedMessage(raw: unknown): ClaudeEvent | null {
-  const obj = raw as { type?: unknown; isSidechain?: unknown; attachment?: Record<string, unknown> | null } | null
-  const att = obj?.type === 'attachment' && !obj.isSidechain ? obj.attachment : null
+export function queuedPrompt(raw: unknown) {
+  const obj = raw as { type?: unknown; isMeta?: unknown; isSidechain?: unknown; attachment?: Record<string, unknown> | null } | null
+  if (obj?.type !== 'attachment' || obj.isSidechain) return null
+  const att = obj.attachment
   if (att?.type !== 'queued_command' || !QUEUED_MODES.has(att.commandMode as string)) return null
   const content = att.prompt
   if (!(typeof content === 'string' || Array.isArray(content)) || content.length === 0) return null
+  return { content: content as ApiMessage['content'], mode: att.commandMode, raw: att.isMeta ? { ...obj, isMeta: true } : obj }
+}
+
+function queuedMessage(raw: unknown): ClaudeEvent | null {
+  const prompt = queuedPrompt(raw)
+  if (!prompt) return null
   return withTime({
     kind: 'user',
-    message: { role: 'user', content: content as ApiMessage['content'] },
+    message: { role: 'user', content: prompt.content },
     midTurn: true,
-    raw: att.isMeta ? { ...obj, isMeta: true } : obj,
-  }, eventTime(obj))
+    raw: prompt.raw,
+  }, eventTime(raw))
 }
 
 /** Uma linha do transcript: a do stream, mais o que só o arquivo tem. Lixo → `null`. */

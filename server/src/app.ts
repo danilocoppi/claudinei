@@ -458,6 +458,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     onStarted,
     // Os resultados de tarefa pendentes e os cartões do terminal offline vão no
     // estado publicado e na lista (o goal já vem do próprio estado gravado).
+    withList: (read) => wakeOffline ? wakeOffline.withCards(read) : read(),
     decorate: (projectId, engine) => ({
       ...taskWake?.decorate(projectId, engine),
       wakeRequests: wakeOffline?.cardsFor(projectId, engine) ?? [],

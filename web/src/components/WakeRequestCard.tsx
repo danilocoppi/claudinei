@@ -32,7 +32,7 @@ export function WakeRequestCard({ from, card }: { from: { projectId: number; eng
   const { t, i18n } = useTranslation()
   const blockedId = useId()
   const engines = useStore((s) => s.engines)
-  const canAct = useStore((s) => s.projects.some((p) => p.id === card.projectId))
+  const canAct = useStore((s) => s.projects.some((p) => p.id === card.projectId)) && !card.restricted
   // A escolha do operador vale enquanto o motor estiver na lista; sem ela, o sugerido.
   const [picked, setPicked] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -63,7 +63,7 @@ export function WakeRequestCard({ from, card }: { from: { projectId: number; eng
     setBusy(true); setFailure(null)
     try {
       await wakeRequest(from.projectId, from.engine, {
-        projectId: card.projectId, action, ids, ...(action === 'wake' && chosen ? { engine: chosen.id } : {}),
+        projectId: card.projectId, action, ids, revision: card.revision, ...(action === 'wake' && chosen ? { engine: chosen.id } : {}),
       })
     } catch (err) {
       const e = err as Error & { serverError?: string }
@@ -74,25 +74,25 @@ export function WakeRequestCard({ from, card }: { from: { projectId: number; eng
   return (
     <div className="restart-notice wake-card" role="status">
       <div className="wake-card__title">{title}</div>
-      <div className="wake-card__engine-line">
+      {canAct && <div className="wake-card__engine-line">
         {!suggested ? t('wakeRequest.noEngine')
           : suggested.lastUsedAt
             ? t('wakeRequest.lastEngine', { engine: labelOf(suggested.id), when: lastUsedLabel(suggested.lastUsedAt, i18n.language) })
             : t('wakeRequest.neverUsed', { engine: labelOf(suggested.id) })}
-      </div>
+      </div>}
       <ul className="wake-card__requests">
         {card.requests.map((r) => (
           <li key={r.id}>{t(r.kind === 'question' ? 'wakeRequest.question' : 'wakeRequest.task', { id: r.id, text: r.excerpt })}</li>
         ))}
       </ul>
-      {also && <div className="wake-card__also">{t('wakeRequest.also', { list: also })}</div>}
-      {chosen?.blocked && (
+      {canAct && also && <div className="wake-card__also">{t('wakeRequest.also', { list: also })}</div>}
+      {canAct && chosen?.blocked && (
         <div id={blockedId} className="wake-card__blocked">{`${labelOf(chosen.id)}: ${blockedText(chosen.blocked)}`}</div>
       )}
-      {card.error && (
+      {canAct && card.error && (
         <div className="restart-notice__error">{t('wakeRequest.failed', { error: sameError ? callError.message : card.error })}</div>
       )}
-      {callError && !sameError && <div className="restart-notice__error">{callError.message}</div>}
+      {canAct && callError && !sameError && <div className="restart-notice__error">{callError.message}</div>}
       {canAct && (
         <div className="wake-card__actions" role="group" aria-label={title}>
           <button type="button" disabled={busy || !chosen || chosen.blocked != null}

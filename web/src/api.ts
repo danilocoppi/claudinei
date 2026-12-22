@@ -183,7 +183,7 @@ export const dismissTaskResults = (projectId: number, engine: string) =>
  */
 export const wakeRequest = (
   projectId: number, engine: string,
-  body: { projectId: number; action: 'wake' | 'leave' | 'cancel'; ids: number[]; engine?: string },
+  body: { projectId: number; action: 'wake' | 'leave' | 'cancel'; ids: number[]; engine?: string; revision?: string },
 ) =>
   req<{ ok: true } | { cancelled: number[]; delivered: number[] }>(
     `/api/projects/${projectId}/terminals/${encodeURIComponent(engine)}/wake-request`, { method: 'POST', body: JSON.stringify(body) })

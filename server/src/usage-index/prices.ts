@@ -1,7 +1,7 @@
 /**
  * Preços de API dos modelos Claude, em US$ por milhão de tokens, para a página Uso estimar o
  * custo equivalente (com assinatura, vale como proporção). Fonte: tabela de modelos da
- * Anthropic (cache de 03/11/2026); as leituras de cache sem valor publicado seguem 0,1 ×
+ * Anthropic (cache de 10/12/2026); as leituras de cache sem valor publicado seguem 0,1 ×
  * entrada. Gravação de cache: 5 min = 1,25 × entrada, 1 h = 2 × entrada.
  */
 export interface Price { input: number; output: number; cacheRead: number }
@@ -12,9 +12,11 @@ const TABLE: Array<[prefix: string, price: Price]> = [
   ['claude-fable-5', { input: 10, output: 50, cacheRead: 1 }],
   ['claude-mythos-5-2', { input: 8, output: 40, cacheRead: 0.2 }],
   ['claude-mythos-5-1', { input: 10, output: 50, cacheRead: 1 }],
+  ['claude-opus-5-6', { input: 4, output: 20, cacheRead: 0.2 }],
   ['claude-opus-5-5', { input: 4, output: 20, cacheRead: 0.2 }],
   ['claude-opus-5', { input: 5, output: 25, cacheRead: 0.5 }],
   ['claude-opus-4', { input: 5, output: 25, cacheRead: 0.5 }],
+  ['claude-sonnet-5-6', { input: 2, output: 10, cacheRead: 0.1 }],
   ['claude-sonnet-5-5', { input: 2, output: 10, cacheRead: 0.1 }],
   ['claude-sonnet-5', { input: 2, output: 10, cacheRead: 0.2 }],
   ['claude-sonnet-4-6', { input: 3, output: 15, cacheRead: 0.3 }],

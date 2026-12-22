@@ -295,7 +295,7 @@ describe('TaskResultNotice', () => {
       sessions: { s1: sess('s1', 'stopped') }, chat: { s1: [] }, unread: {}, streaming: {}, historyLoadedFor: {},
       view: 'chat', activeLocalId: 's1', engines: [],
     })
-    poe(pendente({ wakeRequests: [{ projectId: 2, projectName: 'NFE', suggested: 'codex', engines: [{ id: 'codex', lastUsedAt: null, blocked: null, operatorMessages: 0 }],
+    poe(pendente({ wakeRequests: [{ projectId: 2, projectName: 'NFE', suggested: 'codex', engines: [{ id: 'codex', lastUsedAt: null, blocked: null, operatorMessages: 0, taskResults: 0, goal: false }],
       requests: [{ id: 9, kind: 'task', excerpt: 'x' }], otherRequests: 0, error: null }] }))
     render(<WsContext.Provider value={{ send: vi.fn() }}><ChatView /></WsContext.Provider>)
     expect(await screen.findByText('A tarefa #7 enviada a Vaexa terminou.')).toBeTruthy()

@@ -52,7 +52,7 @@ No chat de A, junto dos outros avisos acima do campo (`TaskResultNotice` é o mo
 - **Motor ▾ [nossa]:** só aparece se o B tem mais de um motor na lista dele. Já vem no último usado; cada opção diz há quanto tempo foi usada, ou "sem uso recente" se não há registro.
 - **Deixar na fila [nossa]:** o cartão some e o pedido espera, como hoje, até o B ser ligado por qualquer motivo.
 - **Cancelar [nossa]:** encerra os pedidos e avisa o agente de A.
-- A linha "Vai receber também" existe porque ligar o B entrega tudo o que espera por ele: as mensagens da fila do operador e os pedidos de outros terminais. O operador precisa saber disso antes de clicar. Fila do operador pausada não conta, porque continua pausada.
+- A linha "Vai receber também" existe porque ligar o B entrega tudo o que espera por ele: as mensagens da fila do operador, os resultados das tarefas que ele delegou e os pedidos de outros terminais; e continua o objetivo (`/goal`) dele, se estiver ativo ou esperando tarefas. O operador precisa saber disso antes de clicar. A linha segue o motor escolhido e muda quando algo disso muda no B. Fila do operador pausada, resultados segurados (limite de uso ou Esc) e objetivo pausado não contam, porque continuam parados.
 - **Falha ao subir:** o cartão continua (ou volta), com o motivo, e dá para tentar de novo ou trocar o motor.
 - **Motor com aviso aberto (limite de uso ou trabalho interrompido):** a opção aparece com o motivo e o Acordar fica desligado para ela, porque o pedido não seria entregue. Outro motor sem aviso continua disponível.
 

@@ -5,6 +5,7 @@ import type { TerminalStateStore, WakeCard } from '../restart/terminal-state.js'
 import type { TriageWaker } from '../triage/wake.js'
 import { holdsForNotice, type NextSend } from '../queue/next-send.js'
 import { createOperatorQueueStore } from '../queue/operator-queue.js'
+import { RUNNING as GOAL_RUNNING } from '../goal/goal.js'
 import { createProjectsService } from '../projects.js'
 import { createTasksService, type Task } from '../tasks.js'
 import { UserError } from '../user-error.js'
@@ -48,6 +49,8 @@ export function createWakeOffline(deps: {
   nextSend: () => Pick<NextSend, 'poke'> | undefined
   /** O fim do pedido cancelado: grava o aviso e tenta entregá-lo a quem pediu. */
   onTaskEnded: (taskId: number) => void
+  /** Quantos resultados de tarefas do destino saem se ele subir com este motor. */
+  resultsOnStart: (projectId: number, engine: string) => number
   broadcast?: (msg: object) => void
   /** Um pedido passou a ter cartão: o terminal que pediu volta à atenção. */
   triageWaker?: Pick<TriageWaker, 'wake'>
@@ -84,10 +87,15 @@ export function createWakeOffline(deps: {
     const { engines, suggested } = engineUses(db, toProjectId, deps.installed)
     return {
       projectId: toProjectId, projectName: requests[0].toProjectName, suggested,
-      engines: engines.map((e) => ({
-        ...e, blocked: blockedBy(toProjectId, e.id),
-        operatorMessages: queue.state(toProjectId, e.id).paused ? 0 : queue.list(toProjectId, e.id).length,
-      })),
+      engines: engines.map((e) => {
+        const goal = store.get(toProjectId, e.id).goalStatus
+        return {
+          ...e, blocked: blockedBy(toProjectId, e.id),
+          operatorMessages: queue.state(toProjectId, e.id).paused ? 0 : queue.list(toProjectId, e.id).length,
+          goal: goal != null && GOAL_RUNNING.has(goal),
+          taskResults: deps.resultsOnStart(toProjectId, e.id),
+        }
+      }),
       requests: requests.map((t) => ({ id: t.id, kind: t.kind, excerpt: excerptOf(t.description) })),
       otherRequests: tasks.queuedTo(toProjectId).length - requests.length,
       error: latestError(requests),

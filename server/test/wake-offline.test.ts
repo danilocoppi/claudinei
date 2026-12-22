@@ -180,6 +180,7 @@ function build(): void {
   wake = card = createWakeOffline({
     db, manager: mgr, store, restart, nextSend: () => nextSend,
     onTaskEnded: (id) => taskWake.onTaskEnded(id),
+    resultsOnStart: (projectId, engine) => taskWake.resultsOnStart(projectId, engine),
     broadcast: (m) => updates.push((m as { task: { id: number; status: string } }).task),
     triageWaker: { wake: (projectId, reason) => triaged.push([projectId, reason]) },
     installed: (id) => installed(id),
@@ -210,8 +211,8 @@ describe('o cartão', () => {
     const card = {
       projectId: b.id, projectName: 'B', suggested: 'codex',
       engines: [
-        { id: 'claude', lastUsedAt: '2026-12-01 10:00:00', blocked: null, operatorMessages: 0 },
-        { id: 'codex', lastUsedAt: '2026-12-19 10:00:00', blocked: null, operatorMessages: 0 },
+        { id: 'claude', lastUsedAt: '2026-12-01 10:00:00', blocked: null, operatorMessages: 0, goal: false, taskResults: 0 },
+        { id: 'codex', lastUsedAt: '2026-12-19 10:00:00', blocked: null, operatorMessages: 0, goal: false, taskResults: 0 },
       ],
       requests: [{ id, kind: 'task', excerpt: 'Revise o contrato' }],
       otherRequests: 1, error: null,
@@ -323,6 +324,62 @@ describe('o cartão', () => {
     queue.setPaused(b.id, 'codex', 'manual')
     ask('trabalho')
     expect(cards()[0].engines.map((e) => [e.id, e.operatorMessages])).toEqual([['claude', 2], ['codex', 0]])
+  })
+
+  it('o /goal que a subida continuaria, por motor: só o ativo ou o que espera tarefas', () => {
+    ask('trabalho')
+    const goals = () => cards()[0].engines.map((e) => [e.id, e.goal])
+    expect(goals()).toEqual([['claude', false], ['codex', false]])
+    store.startGoal(b.id, 'codex', 'testes verdes')
+    expect(goals()).toEqual([['claude', false], ['codex', true]])
+    for (const [status, runs] of [['waiting', true], ['paused', false], ['cap', false], ['done', false]] as const) {
+      store.setGoalStatus(b.id, 'codex', status, status === 'paused' ? 'operator' : null)
+      expect(goals()).toEqual([['claude', false], ['codex', runs]])
+    }
+  })
+
+  it('os resultados das tarefas do B que a subida entregaria, por motor', () => {
+    const c = project('C')
+    /** Uma tarefa do B a C que já terminou, com o aviso por entregar. */
+    const feita = (engine: string | null) => {
+      const { id } = tasks().create(b.id, c.id, 'x', 'in_progress', engine)
+      tasks().setResult(id, 'completed', 'ok')
+      tasks().setNotify([id], 'pending')
+      return id
+    }
+    ask('trabalho')
+    const results = () => cards()[0].engines.map((e) => [e.id, e.taskResults])
+    expect(results()).toEqual([['claude', 0], ['codex', 0]])
+    const doClaude = feita('claude')
+    feita('claude'); feita('codex')
+    expect(results()).toEqual([['claude', 2], ['codex', 1]])
+    tasks().setNotify([doClaude], 'delivered')
+    // Sem motor de origem, vai ao motor que subir, seja qual for.
+    used(b, 'claude', '2026-12-20 10:00:00')
+    feita(null)
+    expect(results()).toEqual([['claude', 2], ['codex', 2]])
+    // Segurados pelo Esc, não saem na subida: como a fila pausada, não contam.
+    taskWake.onTurnResult(b.id, 'claude', { isError: false, interrupted: true, limited: false, origin: 'operator' })
+    expect(results()).toEqual([['claude', 0], ['codex', 2]])
+    // Limite adiado que já reabriu: o motor está livre, e os resultados seguem segurados.
+    store.recordUsageLimit(b.id, 'codex', { resetsAt: 1, origin: 'operator' })
+    store.setLimitAction(b.id, 'codex', 'snoozed')
+    expect(cards()[0].engines[1]).toMatchObject({ blocked: null, taskResults: 0 })
+  })
+
+  it('o que o cartão anuncia é o que a subida entrega: resultado, pedido e goal, no motor escolhido', async () => {
+    const c = project('C')
+    store.startGoal(b.id, 'claude', 'testes verdes')
+    const { id: feita } = tasks().create(b.id, c.id, 'x', 'in_progress', null)
+    tasks().setResult(feita, 'completed', 'ok')
+    tasks().setNotify([feita], 'pending')
+    used(b, 'codex', '2026-12-20 10:00:00')
+    const id = ask('trabalho')
+    expect(cards()[0].engines).toMatchObject([{ id: 'claude', goal: true, taskResults: 1 }, { id: 'codex', goal: false, taskResults: 1 }])
+    wake.wake(A(), b.id, [id], 'claude')
+    await waitUntil(() => tasks().get(id)?.status === 'completed')
+    expect(sent).toEqual([expect.stringContaining(`Task #${feita} sent to C completed.`)])
+    expect(tasks().get(feita)?.notify).toBe('delivered')
   })
 
   it('trecho em uma linha, 200 caracteres, sem partir emoji', () => {

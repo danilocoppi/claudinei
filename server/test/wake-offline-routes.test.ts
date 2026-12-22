@@ -231,6 +231,41 @@ describe('rota de acordar o terminal offline', () => {
     expect(shown(a.id)?.wakeRequests[0].engines).toMatchObject([{ operatorMessages: 1 }])
   })
 
+  it('o resultado que chega para o B offline, e o goal dele que para, atualizam o cartão de A', async () => {
+    const c = createProjectsService(db).create({ name: 'C', path: mkdtempSync(join(tmpdir(), 'wor-c-')) })
+    const store = createTerminalStateStore(db)
+    const engine = () => shown(a.id)?.wakeRequests[0].engines[0]
+    const doB = await app.inject({
+      method: 'POST', url: '/api/orchestrator/dispatch', headers: bearer(),
+      payload: { fromProjectId: b.id, fromEngine: 'claude', toProjectName: 'C', description: 'de B' },
+    })
+    store.startGoal(b.id, 'claude', 'testes verdes')
+    store.setGoalStatus(b.id, 'claude', 'waiting')
+    await dispatch()
+    expect(engine()).toMatchObject({ goal: true, taskResults: 0 })
+    // C sobe e termina a tarefa do B, que segue offline.
+    expect((await app.inject({ method: 'POST', url: `/api/projects/${c.id}/sessions`, cookies: admin })).statusCode).toBeLessThan(300)
+    await expect.poll(() => tasks().get(doB.json().id)?.status, { timeout: 5000, interval: 10 }).toBe('completed')
+    await flushed()
+    expect(engine()).toMatchObject({ goal: true, taskResults: 1 })
+    // O × no aviso do B dispensa o resultado e pausa o goal que esperava por ele.
+    expect((await app.inject({ method: 'DELETE', url: `/api/projects/${b.id}/terminals/claude/task-results`, cookies: admin })).statusCode).toBe(200)
+    await flushed()
+    expect(engine()).toMatchObject({ goal: false, taskResults: 0 })
+  })
+
+  it('excluir um terminal que devia um resultado ao B tira o resultado do cartão de A', async () => {
+    const c = createProjectsService(db).create({ name: 'C', path: mkdtempSync(join(tmpdir(), 'wor-c-')) })
+    const { id } = tasks().create(b.id, c.id, 'x', 'in_progress', 'claude')
+    tasks().setResult(id, 'completed', 'ok')
+    tasks().setNotify([id], 'pending')
+    await dispatch()
+    expect(shown(a.id)?.wakeRequests[0].engines).toMatchObject([{ taskResults: 1 }])
+    expect((await app.inject({ method: 'DELETE', url: `/api/projects/${c.id}`, cookies: admin })).statusCode).toBe(204)
+    await flushed()
+    expect(shown(a.id)?.wakeRequests[0].engines).toMatchObject([{ taskResults: 0 }])
+  })
+
   it('dois terminais offline com pedidos um ao outro: as publicações não se chamam em círculo', async () => {
     await dispatch()
     const volta = await app.inject({

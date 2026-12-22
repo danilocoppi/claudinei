@@ -79,8 +79,15 @@ export interface WakeCard {
   projectId: number; projectName: string
   /** O motor com que ele sobe por padrão (o último usado); null = nenhum da lista dele está instalado. */
   suggested: string | null
-  /** `blocked`: aviso aberto no motor, que seguraria o pedido. `operatorMessages`: o que a fila do operador entrega ao subir. */
-  engines: { id: string; lastUsedAt: string | null; blocked: 'interrupted' | 'usage_limit' | null; operatorMessages: number }[]
+  /**
+   * `blocked`: aviso aberto no motor, que seguraria o pedido. O resto é o que mais
+   * sai ao subir com ele: `operatorMessages`, da fila do operador; `taskResults`,
+   * das tarefas que o terminal delegou; `goal`, a continuação do `/goal`.
+   */
+  engines: {
+    id: string; lastUsedAt: string | null; blocked: 'interrupted' | 'usage_limit' | null
+    operatorMessages: number; taskResults: number; goal: boolean
+  }[]
   requests: { id: number; kind: 'task' | 'question'; excerpt: string }[]
   /** Os demais pedidos na fila do destino, fora deste cartão. */
   otherRequests: number

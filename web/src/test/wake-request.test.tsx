@@ -22,7 +22,7 @@ import type { EngineMeta, Project, TerminalState, WakeCard } from '../types'
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 19).replace('T', ' ')
 
 const engineOf = (id: string, o: Partial<WakeCard['engines'][number]> = {}): WakeCard['engines'][number] =>
-  ({ id, lastUsedAt: null, blocked: null, operatorMessages: 0, ...o })
+  ({ id, lastUsedAt: null, blocked: null, operatorMessages: 0, goal: false, taskResults: 0, ...o })
 
 const cardOf = (o: Partial<WakeCard> = {}): WakeCard => ({
   projectId: 2, projectName: 'Agencia-IA', suggested: 'codex',
@@ -69,6 +69,30 @@ describe('cartão do terminal offline', () => {
     expect(screen.getByText('Vai receber também: 2 mensagens suas, 1 outro pedido de agente')).toBeTruthy()
     expect([...select().options].map((o) => o.textContent)).toEqual(['Claude Code · sem uso recente', 'Codex · há 3 dias'])
     expect(select().value).toBe('codex')
+  })
+
+  it('o que mais vai receber, na ordem da entrega, segue o motor escolhido', () => {
+    put(cardOf({ engines: [engineOf('claude', { taskResults: 1 }), engineOf('codex', { operatorMessages: 2, taskResults: 3, goal: true })] }))
+    show()
+    const also = () => screen.getByText(/^Vai receber também/).textContent
+    expect(also()).toBe('Vai receber também: 2 mensagens suas, 3 resultados de tarefas, 1 outro pedido de agente, a continuação do objetivo (/goal)')
+    fireEvent.change(select(), { target: { value: 'claude' } })
+    expect(also()).toBe('Vai receber também: 1 resultado de tarefa, 1 outro pedido de agente')
+  })
+
+  it('só o objetivo a continuar já basta para a linha; nos três idiomas', async () => {
+    put(cardOf({ engines: [engineOf('codex', { goal: true, taskResults: 1 })], otherRequests: 0 }))
+    show()
+    for (const [lng, text] of [
+      ['en', 'It will also receive: 1 task result, the next turns of its goal (/goal)'],
+      ['es', 'También recibirá: 1 resultado de tarea, la continuación del objetivo (/goal)'],
+      ['pt-BR', 'Vai receber também: 1 resultado de tarefa, a continuação do objetivo (/goal)'],
+    ]) {
+      await act(async () => { await i18n.changeLanguage(lng) })
+      expect(screen.getByText(text)).toBeTruthy()
+    }
+    act(() => put(cardOf({ engines: [engineOf('codex', { goal: true })], otherRequests: 0 })))
+    expect(screen.getByText('Vai receber também: a continuação do objetivo (/goal)')).toBeTruthy()
   })
 
   it('sem nada a mais para receber, a linha não aparece; motor sem uso registrado diz isso', () => {

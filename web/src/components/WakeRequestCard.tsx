@@ -47,9 +47,12 @@ export function WakeRequestCard({ from, card }: { from: { projectId: number; eng
 
   const ids = card.requests.map((r) => r.id)
   const title = t('wakeRequest.title', { project: card.projectName })
+  // Na ordem em que o servidor entrega ao subir.
   const also = [
     ...(chosen?.operatorMessages ? [t('wakeRequest.alsoMessages', { count: chosen.operatorMessages })] : []),
+    ...(chosen?.taskResults ? [t('wakeRequest.alsoResults', { count: chosen.taskResults })] : []),
     ...(card.otherRequests > 0 ? [t('wakeRequest.alsoRequests', { count: card.otherRequests })] : []),
+    ...(chosen?.goal ? [t('wakeRequest.alsoGoal')] : []),
   ].join(', ')
 
   const callError = failure?.ids === ids.join(',') ? failure : null

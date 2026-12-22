@@ -442,7 +442,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const state = (m as { type?: string; state?: { projectId: number; engine: string } }).type === 'terminal_state'
       ? (m as { state: { projectId: number; engine: string } }).state : undefined
     if (!state) return
-    // O aviso que entra ou sai de um terminal offline muda os motores do cartão dele.
+    // O aviso, o goal ou o resultado de tarefa que muda num terminal offline muda os motores do cartão dele.
     wakeOffline?.refresh(state.projectId)
     queueMicrotask(() => {
       // Erro aqui seria uma exceção sem dono (derruba o processo): só no log.
@@ -493,6 +493,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const offlineCards = createWakeOffline({
     db: deps.db, manager: deps.manager, store: terminalState, restart, nextSend: () => nextSend,
     onTaskEnded: (taskId) => wake.onTaskEnded(taskId),
+    resultsOnStart: (projectId, engine) => wake.resultsOnStart(projectId, engine),
     broadcast: (m) => deps.wsHub?.broadcast(m),
     triageWaker,
   })

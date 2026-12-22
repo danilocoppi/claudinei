@@ -45,7 +45,7 @@ const keyOf = (t: Terminal) => `${t.projectId}:${t.engine}`
 /** Goal que ainda não acabou: o `goal_done` vale para ele. */
 const OPEN = new Set<GoalStatus>(['active', 'waiting', 'paused', 'cap'])
 /** Goal que gira: conta turnos e pausa. */
-const RUNNING = new Set<GoalStatus>(['active', 'waiting'])
+export const RUNNING: ReadonlySet<GoalStatus> = new Set<GoalStatus>(['active', 'waiting'])
 
 export function createGoalService(deps: {
   db: Db; manager: SessionManager; store: TerminalStateStore

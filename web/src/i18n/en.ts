@@ -945,6 +945,8 @@ export const en = {
     also: 'It will also receive: {{list}}',
     alsoMessages_one: '{{count}} message from you', alsoMessages_other: '{{count}} messages from you',
     alsoRequests_one: '{{count}} other agent request', alsoRequests_other: '{{count}} other agent requests',
+    alsoResults_one: '{{count}} task result', alsoResults_other: '{{count}} task results',
+    alsoGoal: 'the next turns of its goal (/goal)',
     wake: 'Wake and send', engine: 'Engine', leave: 'Leave in queue', cancel: 'Cancel',
     leaveHint: 'The request waits until this terminal is turned on',
     noRecentUse: 'no recent use',

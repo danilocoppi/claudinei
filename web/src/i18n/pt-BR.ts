@@ -948,6 +948,8 @@ export const ptBR: typeof en = {
     also: 'Vai receber também: {{list}}',
     alsoMessages_one: '{{count}} mensagem sua', alsoMessages_other: '{{count}} mensagens suas',
     alsoRequests_one: '{{count}} outro pedido de agente', alsoRequests_other: '{{count}} outros pedidos de agentes',
+    alsoResults_one: '{{count}} resultado de tarefa', alsoResults_other: '{{count}} resultados de tarefas',
+    alsoGoal: 'a continuação do objetivo (/goal)',
     wake: 'Acordar e enviar', engine: 'Motor', leave: 'Deixar na fila', cancel: 'Cancelar',
     leaveHint: 'O pedido espera até este terminal ser ligado',
     noRecentUse: 'sem uso recente',

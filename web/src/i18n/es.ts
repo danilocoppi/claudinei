@@ -947,6 +947,8 @@ export const es: typeof en = {
     also: 'También recibirá: {{list}}',
     alsoMessages_one: '{{count}} mensaje tuyo', alsoMessages_other: '{{count}} mensajes tuyos',
     alsoRequests_one: '{{count}} otra solicitud de agente', alsoRequests_other: '{{count}} otras solicitudes de agentes',
+    alsoResults_one: '{{count}} resultado de tarea', alsoResults_other: '{{count}} resultados de tareas',
+    alsoGoal: 'la continuación del objetivo (/goal)',
     wake: 'Despertar y enviar', engine: 'Motor', leave: 'Dejar en la cola', cancel: 'Cancelar',
     leaveHint: 'La solicitud espera hasta que se inicie este terminal',
     noRecentUse: 'sin uso reciente',

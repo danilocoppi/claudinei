@@ -80,7 +80,7 @@ describe('Precisa de mim', () => {
       projectId: 1, engine: 'codex', autostart: false, autoResume: false, interruption: null, autoResumeLimit: false,
       usageLimit: null, taskResults: [], taskResultsHeld: false, goal: null,
       wakeRequests: [{ projectId: 2, projectName: 'Agencia-IA', suggested: 'claude', otherRequests: 0, error: null,
-        engines: [{ id: 'claude', lastUsedAt: null, blocked: null, operatorMessages: 0 }],
+        engines: [{ id: 'claude', lastUsedAt: null, blocked: null, operatorMessages: 0, taskResults: 0, goal: false }],
         requests: [{ id: 7, kind: 'task', excerpt: 'Revise o contrato' }] }],
     }
     useStore.setState(s => ({ projects: [...s.projects, { id: 2, name: 'Agencia-IA', path: '/b', color: '', icon: '' }] }))

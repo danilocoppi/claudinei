@@ -90,6 +90,10 @@ export function createTaskWake(deps: {
     return held.has(keyOf(t))
   }
 
+  /** Segurado agora? Só lê: com o limite registrado, conta mesmo antes de a marca nascer (ela nasce na próxima oferta). */
+  const heldNow = (projectId: number, engine: string): boolean =>
+    held.has(keyOf({ projectId, engine })) || store.get(projectId, engine).limitHitAt != null
+
   const liveOf = (projectId: number, engine: string) =>
     manager.list().find((s) => s.projectId === projectId && s.engine === engine && ACTIVE.has(s.status))
 
@@ -291,16 +295,25 @@ export function createTaskWake(deps: {
     },
 
     /**
+     * Quantos resultados saem se o terminal, hoje offline, subir com este motor.
+     * Os sem motor de origem vão ao que subir, seja qual for; os segurados (limite
+     * de uso, Esc) seguem esperando.
+     */
+    resultsOnStart(projectId: number, engine: string): number {
+      if (heldNow(projectId, engine)) return 0
+      return tasks.pendingNotifyFor(projectId, engine).length + tasks.pendingNotifyFor(projectId, null).length
+    },
+
+    /**
      * O pedaço do estado do terminal que é deste serviço: os avisos pendentes e
-     * se a marca do limite os segura. Só lê: com o limite ativo conta como
-     * segurado mesmo antes de a marca nascer (ela nasce na próxima oferta).
+     * se a marca do limite (ou do Esc) os segura.
      */
     decorate(projectId: number, engine: string): Pick<TerminalStateDto, 'taskResults' | 'taskResultsHeld'> {
       return {
         taskResults: pendingFor(projectId, engine).map((t) => ({
           id: t.id, toProjectName: t.toProjectName, status: t.status as 'completed' | 'failed',
         })),
-        taskResultsHeld: held.has(keyOf({ projectId, engine })) || store.get(projectId, engine).limitHitAt != null,
+        taskResultsHeld: heldNow(projectId, engine),
       }
     },
 

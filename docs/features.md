@@ -193,7 +193,9 @@ coordinate without you copy-pasting between them.
 - **Waking an offline terminal.** A task or question for a terminal that is off is
   saved, and the asking terminal shows you a card with the target's last engine. You
   choose: wake it and send, with that engine or another one, leave the request queued,
-  or cancel it. No agent can wake a terminal on its own, and the answer reaches the
+  or cancel it. The card also lists what else that terminal will receive with the chosen
+  engine: your queued messages, task results, other requests and the next turn of an
+  active `/goal`. No agent can wake a terminal on its own, and the answer reaches the
   asking agent by itself. However a terminal is turned on, it receives what was waiting
   for it, including the next turn of an active `/goal`.
 - **Brakes on task chains.** A dispatch is refused when it would loop, go deeper than

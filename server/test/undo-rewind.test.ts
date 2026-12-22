@@ -906,7 +906,7 @@ describe('createRewindService (unidade)', () => {
 
   it('R22: com turnId, a chave e a ocorrência saem das linhas de turno (a enfileirada conta), não da web', async () => {
     const { svc, locate, a, b } = sameTextTurns()
-    // A web contou uma a menos (a enfileirada de C ainda não estava no transcript): manda 1.
+    // A lista da web está atrás do transcript (falta a enfileirada de C): manda 1.
     await svc.options('L', { turnId: a, text: 'continue', occurrence: 1 }, admin)
     expect(locate).toHaveBeenLastCalledWith(expect.objectContaining({ turn: expect.objectContaining({ id: a }) }), 'continue', 2)
     // Ocorrência e texto da web ignorados de todo.

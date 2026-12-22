@@ -46,9 +46,18 @@ describe('as linhas de dia', () => {
     expect([...timeline(nodes, items, Infinity, true).days]).toEqual([[0, em(21, 23, 50)], [2, em(22, 0, 5)]])
   })
 
-  it('a mensagem que esperou na fila guarda a hora em que foi mandada: dia que volta para trás não abre linha', () => {
+  it('a mensagem que esperou na fila guarda a hora em que foi mandada, e não abre linha de dia', () => {
     const items = [pedido(em(22, 23, 50)), acao(em(23, 0, 1)), pedido(em(22, 23, 59), { midTurn: true }), fala(em(23, 0, 3)), pedido(em(24, 8))]
     expect(dias(items).map(([, at]) => new Date(at).getDate())).toEqual([22, 23, 24])
+  })
+
+  it('registros copiados depois de uma compactação: a página antiga não tira as linhas que já estavam na tela', () => {
+    const copias = [fala(em(21, 9)), fala(em(22, 9)), fala(em(23, 9))]
+    const naTela = [fala(em(20, 9)), ...copias]
+    const comAntiga = [fala(em(21, 9)), fala(em(22, 9)), ...naTela]
+    const linhasDe = (items: ChatItem[]) => dias(items, false).map(([i]) => items[i])
+    expect(linhasDe(naTela)).toEqual(copias)
+    expect(linhasDe(comAntiga)).toEqual(expect.arrayContaining(copias))
   })
 
   it('no grupo vale o primeiro item com hora', () => {

@@ -567,6 +567,7 @@ export const ptBR: typeof en = {
     claudineiResume: 'O serviço do Claudinei reiniciou no meio do seu turno. Continue de onde parou; confira o estado dos arquivos antes de refazer algo.',
     claudineiLimitResume: 'A janela do limite de uso reabriu. Continue de onde parou; confira o estado dos arquivos antes de refazer algo.',
     claudineiTaskResult: 'Resultado de tarefa', claudineiTaskResult_other: 'Resultados de tarefas',
+    claudineiQuestionResult: 'Resposta de outro terminal',
     taskCompleted: 'concluída', taskFailed: 'falhou',
     taskResultItem: '#{{id}} · {{project}}',
     questionResultItem: 'Pergunta #{{id}} para {{project}}', questionAnswered: 'respondida',

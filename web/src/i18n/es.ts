@@ -566,6 +566,7 @@ export const es: typeof en = {
     claudineiResume: 'El servicio de Claudinei se reinició en medio de tu turno. Continúa donde lo dejaste; revisa el estado actual de los archivos antes de rehacer algo.',
     claudineiLimitResume: 'La ventana del límite de uso se reabrió. Continúa donde lo dejaste; revisa el estado actual de los archivos antes de rehacer algo.',
     claudineiTaskResult: 'Resultado de tarea', claudineiTaskResult_other: 'Resultados de tareas',
+    claudineiQuestionResult: 'Respuesta de otro terminal',
     taskCompleted: 'completada', taskFailed: 'falló',
     taskResultItem: '#{{id}} · {{project}}',
     questionResultItem: 'Pregunta #{{id}} para {{project}}', questionAnswered: 'respondida',

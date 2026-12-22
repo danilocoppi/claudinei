@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
 
 vi.mock('../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../api')>()
@@ -13,6 +13,7 @@ vi.mock('../api', async (importOriginal) => {
 })
 
 import * as api from '../api'
+import i18n from '../i18n'
 import { applyEvent } from '../chat/applyEvent'
 import { MessageBlock } from '../components/MessageBlock'
 import { TaskResultNotice } from '../components/TaskResultNotice'
@@ -168,6 +169,22 @@ describe('cartões do Claudinei', () => {
     expect(screen.getByText('#9 · NFE')).toBeTruthy()
     expect(screen.getByText('concluída')).toBeTruthy()
     expect(screen.queryByText(/sent to/)).toBeNull()
+  })
+
+  it('só perguntas respondidas: título próprio, nos três idiomas; com uma tarefa no meio, o de sempre', async () => {
+    const pergunta = (id: number) => ({ id, kind: 'question' as const, project: 'B', status: 'completed' as const, body: 'ok' })
+    const aviso = (tasks: Extract<ChatItem, { reason: 'task_result' }>['tasks']): ChatItem => ({ kind: 'claudinei_message', reason: 'task_result', text: 'x', tasks })
+    const { rerender } = render(<MessageBlock item={aviso([pergunta(1), pergunta(2)])} />)
+    for (const [lng, title] of [['en', 'Answer from another terminal'], ['es', 'Respuesta de otro terminal'], ['pt-BR', 'Resposta de outro terminal']]) {
+      await act(async () => { await i18n.changeLanguage(lng) })
+      expect(screen.getByText(title)).toBeTruthy()
+    }
+    expect(screen.queryByText(/Resultados? de tarefa/)).toBeNull()
+    rerender(<MessageBlock item={aviso([pergunta(1), { id: 3, project: 'P', status: 'completed', body: 'ok' }])} />)
+    expect(screen.getByText('Resultados de tarefas')).toBeTruthy()
+    // Fora do formato conhecido, sem entradas: o título de sempre.
+    rerender(<MessageBlock item={aviso([])} />)
+    expect(screen.getByText('Resultado de tarefa')).toBeTruthy()
   })
 
   it('estado trocado entre tarefa e pergunta não é cabeçalho do aviso', () => {

@@ -564,6 +564,7 @@ export const en = {
     claudineiResume: 'The Claudinei service restarted in the middle of your turn. Continue where you left off; check the current state of the files before redoing anything.',
     claudineiLimitResume: 'The usage limit window reopened. Continue where you left off; check the current state of the files before redoing anything.',
     claudineiTaskResult: 'Task result', claudineiTaskResult_other: 'Task results',
+    claudineiQuestionResult: 'Answer from another terminal',
     taskCompleted: 'completed', taskFailed: 'failed',
     taskResultItem: '#{{id}} · {{project}}',
     questionResultItem: 'Question #{{id}} to {{project}}', questionAnswered: 'answered',

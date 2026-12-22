@@ -381,7 +381,8 @@ function TaskMessageBubble({
  * - `restart`/`limit`: retomada do turno que um reinício do serviço cortou, ou
  *   que parou no limite de uso, quando a janela reabriu;
  * - `task_result`: o aviso de resultado das tarefas que este terminal delegou,
- *   uma entrada por tarefa (#id, projeto, estado e o resultado dobrável);
+ *   uma entrada por tarefa (#id, projeto, estado e o resultado dobrável); só com
+ *   respostas de perguntas guardadas, o título é o delas;
  * - `goal`/`goal_start`: o "continue" do goal (com o turno) e a partida, com o critério.
  * - `copy_answer`: uma cópia escondida da conversa respondeu a outro agente;
  *   uma entrada por pergunta (quem perguntou, a pergunta e a resposta).
@@ -403,7 +404,9 @@ function ClaudineiMessageBubble({ item, currentLocalId }: {
       break
     case 'task_result':
       icon = '↩'
-      title = t('chat.claudineiTaskResult', { count: Math.max(item.tasks.length, 1) })
+      title = item.tasks.length > 0 && item.tasks.every((task) => task.kind === 'question')
+        ? t('chat.claudineiQuestionResult')
+        : t('chat.claudineiTaskResult', { count: Math.max(item.tasks.length, 1) })
       body = item.tasks.length > 0
         ? (
           <ul className="msg-claudinei__tasks">

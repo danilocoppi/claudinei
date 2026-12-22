@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import Database from 'better-sqlite3'
 import { openDb, type Db } from '../src/db.js'
 import { createProjectsService, type Project } from '../src/projects.js'
 import { createSessionManager } from '../src/claude/manager.js'
 import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
+import type { EngineSession } from '../src/engine/index.js'
+import { EventEmitter } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { mkdtempSync } from 'node:fs'
@@ -34,6 +36,11 @@ let db: Db
 let project: Project
 let broadcasts: any[]
 const VELHO = '2026-12-10 08:00:00'
+
+beforeAll(() => {
+  // O revive procura a conversa no storage da CLI: nunca no do usuário.
+  process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), 'tm-home-'))
+})
 
 beforeEach(() => {
   db = openDb(':memory:')
@@ -111,6 +118,109 @@ describe('fim do último turno (turn_ended_at)', () => {
   })
 })
 
+/**
+ * A CLI que morre sem o agente responder não foi usada: o fim do último turno
+ * fica como estava, e a hora da morte vai para `stillborn_at`, que só o resumo
+ * de quando o operador volta (web/src/away.ts) lê.
+ */
+describe('morte sem resposta', () => {
+  const DATA = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
+
+  it('terminal já usado, retomado e morto antes de responder: o carimbo fica no turno de antes', async () => {
+    const mgr = makeManager()
+    const { localId } = mgr.start(project)
+    mgr.send(localId, 'oi')
+    await waitUntil(() => mgr.get(localId)?.status === 'needs_attention')
+    await mgr.stop(localId)
+    envelhece(localId)
+    mgr.revive(localId)
+    mgr.send(localId, 'crash')
+    await waitUntil(() => mgr.get(localId)?.status === 'dead')
+    expect(row(localId)).toMatchObject({ turn_ended_at: VELHO, stillborn_at: expect.stringMatching(DATA) })
+    expect(ultimoStatus(localId)).toMatchObject({ status: 'dead', turnEndedAt: VELHO, stillbornAt: row(localId).stillborn_at })
+    expect(mgr.get(localId)).toMatchObject({ turnEndedAt: VELHO, stillbornAt: row(localId).stillborn_at })
+  })
+
+  it('primeira conversa do motor: segue sem turno nenhum', async () => {
+    const mgr = makeManager()
+    const { localId } = mgr.start(project)
+    mgr.send(localId, 'crash')
+    await waitUntil(() => mgr.get(localId)?.status === 'dead')
+    expect(row(localId)).toMatchObject({ turn_ended_at: null, stillborn_at: expect.stringMatching(DATA) })
+  })
+
+  it('quem já respondeu neste processo e morre num turno seguinte: o carimbo anda', async () => {
+    const mgr = makeManager()
+    const { localId } = mgr.start(project)
+    mgr.send(localId, 'oi')
+    await waitUntil(() => mgr.get(localId)?.status === 'needs_attention')
+    envelhece(localId)
+    mgr.send(localId, 'crash')
+    await waitUntil(() => mgr.get(localId)?.status === 'dead')
+    expect(row(localId).turn_ended_at).not.toBe(VELHO)
+    expect(row(localId)).toMatchObject({ turn_ended_at: expect.stringMatching(DATA), stillborn_at: null })
+  })
+
+  /** Sessão sem processo: o teste dita os eventos e os status. */
+  class Stub extends EventEmitter {
+    status = 'idle'; sessionId = null; model = null; backgroundTasks = []; authExpired = false; lastStderr = ''
+    start() {}
+    send() { this.set('working') }
+    stop() { this.set('stopped'); return Promise.resolve() }
+    set(s: string) { if (s !== this.status) { this.status = s; this.emit('status', s) } }
+    result(isError: boolean) {
+      this.emit('event', { kind: 'result', subtype: isError ? 'error' : 'success', isError, resultText: 'x', costUsd: 0, raw: {} })
+      this.set('needs_attention')
+    }
+  }
+  const comStub = () => {
+    const stubs: Stub[] = []
+    const mgr = createSessionManager({
+      db, broadcast: (m) => broadcasts.push(m),
+      sessionFactory: () => { const s = new Stub(); stubs.push(s); return s as unknown as EngineSession },
+    })
+    const { localId } = mgr.start(project)
+    mgr.send(localId, 'oi')
+    stubs[0].result(false)
+    return { mgr, localId, stubs }
+  }
+
+  it('result com erro e a morte logo atrás: o fim que o result gravou é desfeito', async () => {
+    const { mgr, localId, stubs } = comStub()
+    await mgr.stop(localId)
+    envelhece(localId)
+    mgr.revive(localId)
+    mgr.send(localId, 'oi')
+    stubs[1].result(true)
+    expect(row(localId).turn_ended_at).not.toBe(VELHO) // sessão viva: o turno acabou, com erro
+    stubs[1].set('dead')
+    expect(row(localId)).toMatchObject({ turn_ended_at: VELHO, stillborn_at: expect.stringMatching(DATA) })
+  })
+
+  it('morte sem ninguém ter mandado nada: nenhum carimbo muda, como antes', async () => {
+    const { mgr, localId, stubs } = comStub()
+    await mgr.stop(localId)
+    envelhece(localId)
+    mgr.revive(localId)
+    stubs[1].set('dead')
+    expect(row(localId)).toMatchObject({ status: 'dead', turn_ended_at: VELHO, stillborn_at: null })
+  })
+
+  it('parada pelo operador ou derrubada pelo encerramento, sem resposta: o carimbo anda, como antes', async () => {
+    const { mgr, localId, stubs } = comStub()
+    await mgr.stop(localId)
+    for (const fim of ['stopped', 'dead']) {
+      envelhece(localId)
+      mgr.revive(localId)
+      mgr.send(localId, 'oi')
+      if (fim === 'dead') mgr.beginShutdown()
+      stubs.at(-1)!.set(fim)
+      expect(row(localId)).toMatchObject({ status: fim, stillborn_at: null })
+      expect(row(localId).turn_ended_at).not.toBe(VELHO)
+    }
+  })
+})
+
 describe('último contexto medido (context_tokens)', () => {
   it('grava o contexto do turno e o devolve em lastContextTokens', async () => {
     const mgr = makeManager()
@@ -164,8 +274,8 @@ describe('migração', () => {
     raw.prepare(`INSERT INTO sessions (local_id, project_id, status, updated_at) VALUES ('a', 1, 'stopped', ?)`).run(VELHO)
     raw.close()
     const novo = openDb(file)
-    const r = novo.prepare(`SELECT turn_ended_at, context_tokens FROM sessions WHERE local_id='a'`).get() as any
-    expect(r).toEqual({ turn_ended_at: VELHO, context_tokens: null })
+    const r = novo.prepare(`SELECT turn_ended_at, context_tokens, stillborn_at FROM sessions WHERE local_id='a'`).get() as any
+    expect(r).toEqual({ turn_ended_at: VELHO, context_tokens: null, stillborn_at: null })
     novo.close()
   })
 })

@@ -16,6 +16,7 @@ import { registerProjectRoutes } from './routes/projects.js'
 import { registerSessionRoutes } from './routes/sessions.js'
 import { registerHistorySearchRoutes } from './routes/history-search.js'
 import { registerEngineRoutes } from './routes/engines.js'
+import { createAnswering } from './delegate/answering.js'
 import { registerHermesRoutes } from './routes/hermes.js'
 import { registerProgressRoutes } from './routes/progress.js'
 import { createProgressStore } from './progress.js'
@@ -56,6 +57,7 @@ import { createOperatorQueueService, createOperatorQueueStore, type OperatorQueu
 import { createNextSend, holdsForNotice, holdsForSchedule, type NextSend } from './queue/next-send.js'
 import { registerOperatorQueueRoutes } from './routes/operator-queue.js'
 import { createTaskWake, type TaskWake } from './delegate/task-wake.js'
+import { createWakeOffline, type WakeOffline } from './delegate/wake-offline.js'
 import { createCopyNotices } from './delegate/copy-notice.js'
 import { createGoalService, type GoalService } from './goal/goal.js'
 import { getEngine } from './engine/index.js'
@@ -170,6 +172,11 @@ export interface AppDeps {
    */
   onTaskWakeReady?: (taskWake: TaskWake) => void
   /**
+   * Recebe o serviço do cartão do terminal offline: o `onPresenceChanged` do
+   * manager lê a referência que index.ts preenche aqui.
+   */
+  onWakeOfflineReady?: (wakeOffline: WakeOffline) => void
+  /**
    * Recebe o serviço do goal (lugar 6 do árbitro): o fim de turno, a mensagem
    * do operador e o `/goal` interceptado no manager leem a referência que
    * index.ts preenche aqui.
@@ -217,6 +224,9 @@ export const WS_MAX_PAYLOAD = 8 * 1024 * 1024
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Respostas visuais: nasce depois do desfazer (o turno aberto vem dele).
   let pages: PagesService | undefined
+  // O cartão do terminal offline nasce com o aviso de resultado; a exclusão de
+  // terminal, a fila de pedidos e os estados publicados o atualizam pela referência.
+  let wakeOffline: WakeOffline | undefined
   // O Fastify decide entre http e https no CONSTRUTOR, e tipa o servidor de forma
   // diferente em cada caso — daí os dois ramos e o cast. A API que usamos daqui
   // para baixo é idêntica nos dois (rotas, hooks, listen, server.address()).
@@ -244,11 +254,24 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     db: deps.db, manager: deps.manager, terminalManager: deps.terminalManager, scratchDir: deps.config.scratchDir,
     triage, broadcast: deps.wsHub?.broadcast,
     onRemoving: (projectId) => pages?.removeProject(projectId),
+    // Todos: o que o terminal excluído pediu ou devia a outros também sai do cartão deles.
+    onRemoved: () => wakeOffline?.refresh(),
   })
   registerTriageRoutes(app, { store: triage, db: deps.db, broadcast: deps.wsHub?.broadcast })
   const triageWaker = createTriageWaker({ store: triage, broadcast: (m) => deps.wsHub?.broadcast(m) })
   deps.onTriageWakerReady?.(triageWaker)
-  registerSessionRoutes(app, deps)
+  // O terminal que o operador (ou a subida do serviço) põe de pé recebe o que
+  // espera por ele, na ordem do árbitro. O Claude revivido fica em `starting` até a
+  // 1ª mensagem e nunca daria o "livre" sozinho. Só nesses pontos, e não em toda
+  // sessão que nasce: agendamento, ramificar, troca de motor, desfazer e retomada
+  // mandam a própria mensagem logo depois, e um pedido entregue antes tomaria o turno.
+  const onStarted = (projectId: number, engine: string): void => {
+    setImmediate(() => {
+      // Erro aqui seria uma exceção sem dono (derruba o processo): só no log.
+      try { nextSendRef?.poke(projectId, engine) } catch (err) { console.error('[próximo envio] cutucar o terminal que subiu falhou', err) }
+    })
+  }
+  registerSessionRoutes(app, { ...deps, onStarted })
   registerHistorySearchRoutes(app, { db: deps.db, manager: deps.manager })
   registerEngineRoutes(app)
   // O aviso de resultado e o goal nascem com o reinício, mais abaixo; as rotas
@@ -286,25 +309,31 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     manager: deps.manager, nextSend: () => nextSendRef,
     holds: (projectId, engine) => taskWake?.decorate(projectId, engine).taskResultsHeld ?? false,
   })
+  // A pergunta entregue na hora (Hermes) e a guardada (orchestrator) contam para a mesma profundidade.
+  const answering = createAnswering(deps.manager)
   registerHermesRoutes(app, {
-    db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, goal: () => goal,
+    db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, goal: () => goal, answering,
     canTake: (projectId, engine) => !holds(projectId, engine),
     // A lateral nasce depois (com o ramificar): a cópia é lida pela referência.
     branch: () => branchRef,
     copyNotices,
+    // O orchestrator também nasce depois: a pergunta a um terminal offline entra na fila dele.
+    enqueue: () => orchestrator.enqueue,
   })
   const progressStore = createProgressStore({ dir: deps.config.progressDir })
   const marks = createMarksService(deps.db)
   registerProgressRoutes(app, { db: deps.db, store: progressStore, marks, broadcast: deps.wsHub?.broadcast })
   registerOperatorMarksRoutes(app, { db: deps.db, broadcast: deps.wsHub?.broadcast })
   const orchestrator = registerOrchestratorRoutes(app, {
-    db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast,
+    db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, answering,
     canTake: (projectId, engine) => !holds(projectId, engine),
     originTurn: (projectId, engine) => {
       const localId = liveLocalId(projectId, engine)
       return localId ? undo.tracker.openSegment(localId) : undefined
     },
     onTaskEnded: (taskId) => taskWake?.onTaskEnded(taskId),
+    onQueueChanged: (projectId) => wakeOffline?.refresh(projectId),
+    hasCard: (taskId) => wakeOffline?.hasCard(taskId) ?? false,
     // O aviso nasce depois: a cadeia do terminal acordado é lida pela referência.
     wakeChainOf: (projectId, engine) => taskWake?.wakeChainOf(projectId, engine),
   })
@@ -340,10 +369,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const queueStore = createOperatorQueueStore(deps.db)
   const queue = createOperatorQueueService({
     store: queueStore, manager: deps.manager,
-    broadcast: (m) => deps.wsHub?.broadcast(m),
+    broadcast: (m) => {
+      deps.wsHub?.broadcast(m)
+      // O cartão diz quantas mensagens do operador o terminal offline vai receber.
+      wakeOffline?.refresh((m as { projectId: number }).projectId)
+    },
     holds,
     acceptsMidTurn: (engine) => !!getEngine(engine).capabilities().midTurnInput,
     liveLocalId,
+    resends: (localId, text) => branchRef?.resends(localId, text) ?? false,
     isShuttingDown: () => deps.manager.isShuttingDown(),
   })
   const nextSend = createNextSend({
@@ -408,6 +442,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const state = (m as { type?: string; state?: { projectId: number; engine: string } }).type === 'terminal_state'
       ? (m as { state: { projectId: number; engine: string } }).state : undefined
     if (!state) return
+    // O aviso, o goal ou o resultado de tarefa que muda num terminal offline muda os motores do cartão dele.
+    wakeOffline?.refresh(state.projectId)
     queueMicrotask(() => {
       // Erro aqui seria uma exceção sem dono (derruba o processo): só no log.
       try { nextSend.poke(state.projectId, state.engine) } catch (err) { console.error('[próximo envio] cutucar falhou', err) }
@@ -419,10 +455,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     broadcast: publishTerminalState,
     closeInterruptedRuns: () => schedulesStore.closeInterruptedRuns(),
     onHeld: (projectId) => triageWaker.wake(projectId, 'interrupted'),
-    // Os resultados de tarefa pendentes vão no estado publicado e na lista (o
-    // goal já vem do próprio estado gravado).
-    decorate: (projectId, engine) => taskWake?.decorate(projectId, engine) ?? {},
-    decoratedTerminals: () => taskWake?.terminals() ?? [],
+    onStarted,
+    // Os resultados de tarefa pendentes e os cartões do terminal offline vão no
+    // estado publicado e na lista (o goal já vem do próprio estado gravado).
+    decorate: (projectId, engine) => ({
+      ...taskWake?.decorate(projectId, engine),
+      wakeRequests: wakeOffline?.cardsFor(projectId, engine) ?? [],
+    }),
+    decoratedTerminals: () => [...(taskWake?.terminals() ?? []), ...(wakeOffline?.terminals() ?? [])],
   })
   // O limite nasce junto do reinício: revive e publica pelo serviço dele, e
   // absorve a marca do reinício quando o limite bate.
@@ -450,14 +490,23 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   })
   goal = goalService
   taskWake = wake
+  const offlineCards = createWakeOffline({
+    db: deps.db, manager: deps.manager, store: terminalState, restart, nextSend: () => nextSend,
+    onTaskEnded: (taskId) => wake.onTaskEnded(taskId),
+    resultsOnStart: (projectId, engine) => wake.resultsOnStart(projectId, engine),
+    broadcast: (m) => deps.wsHub?.broadcast(m),
+    triageWaker,
+  })
+  wakeOffline = offlineCards
   nextSend.register(wake.provider)
   // Mesmo lugar, registrado depois: com os dois pendentes, cada um sai numa folga.
   nextSend.register(copyNotices.provider)
   nextSend.register(goalService.provider)
-  registerTerminalStateRoutes(app, { db: deps.db, restart, limit, taskWake: wake, goal: goalService })
+  registerTerminalStateRoutes(app, { db: deps.db, restart, limit, taskWake: wake, goal: goalService, wakeOffline: offlineCards })
   deps.onRestartReady?.(restart)
   deps.onLimitReady?.(limit)
   deps.onTaskWakeReady?.(wake)
+  deps.onWakeOfflineReady?.(offlineCards)
   deps.onGoalReady?.(goalService)
   // Ramificar a conversa: depois do goal (a troca de motor pausa o goal do destino).
   const branch = createBranchService({

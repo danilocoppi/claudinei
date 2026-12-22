@@ -1,16 +1,33 @@
 import type { FastifyInstance } from 'fastify'
 import type { Db } from '../db.js'
 import type { SessionManager } from '../claude/manager.js'
-import { createProjectsService } from '../projects.js'
-import { createTasksService, type Task } from '../tasks.js'
+import { createProjectsService, type Project } from '../projects.js'
+import { createTasksService, type Task, type TaskKind } from '../tasks.js'
 import { requireAdmin, canAccessProject, requireProjectAccess } from '../auth/guards.js'
 import { hasEngine } from '../engine/index.js'
 import { RESTART_FAIL_TEXT } from '../restart/terminal-state.js'
 import { ancestorWalkStart, decideDispatch, type ChainFrom } from '../delegate/chain.js'
-import { TASK_CONTRACT } from '../delegate/texts.js'
+import { offlineTaskNote, TASK_CONTRACT, wakeErrorText } from '../delegate/texts.js'
+import type { Answering } from '../delegate/answering.js'
 
 /** Desfechos lidos para o corte: folga para as falhas que não contam serem puladas. */
 const RECENT_OUTCOMES = 20
+
+/** Um pedido de um agente a outro projeto: uma tarefa, ou a pergunta que fica guardada. */
+export interface AgentRequest {
+  fromProjectId: number | null
+  fromEngine: string | null
+  target: Project
+  text: string
+  kind: TaskKind
+  /** Nível da pergunta na cadeia de perguntas. */
+  askLevel?: number
+}
+
+/** O pedido guardado, ou a recusa dos freios, em texto ao agente (e aí nada fica em `tasks`). */
+export type EnqueueResult =
+  | { id: number; refused?: undefined }
+  | { refused: true; reason: string; message: string }
 
 /** O que o orchestrator expõe ao resto do servidor (manager e subida). */
 export interface OrchestratorHooks {
@@ -28,6 +45,11 @@ export interface OrchestratorHooks {
   reattach(taskId: number, localId: string): boolean
   /** Fecha como falha a tarefa cujo turno o reinício matou e não vai ser retomado. */
   failInterrupted(taskId: number): void
+  /**
+   * Passa o pedido pelos freios, guarda-o na fila do alvo e o entrega na hora se
+   * o alvo já estiver livre. O acesso aos dois projetos é de quem chama.
+   */
+  enqueue(req: AgentRequest): EnqueueResult
 }
 
 export function registerOrchestratorRoutes(
@@ -52,6 +74,12 @@ export function registerOrchestratorRoutes(
      * irmã dela. Ausente = nenhum terminal conta como acordado.
      */
     wakeChainOf?: (projectId: number, engine: string) => { taskId: number } | undefined
+    /** Quem está respondendo a uma pergunta agora, dividido com a rota do Hermes: a pergunta guardada conta para a profundidade. */
+    answering?: Answering
+    /** A fila do projeto alvo mudou: um pedido entrou, foi entregue ou voltou. Uma falha dele não desfaz a mudança. */
+    onQueueChanged?: (toProjectId: number) => void
+    /** O operador está vendo o cartão que pede para acordar o destino deste pedido? Ausente = nenhum tem cartão. */
+    hasCard?: (taskId: number) => boolean
   },
 ): OrchestratorHooks {
   const projects = createProjectsService(deps.db)
@@ -91,16 +119,26 @@ export function registerOrchestratorRoutes(
 
   const broadcastTask = (id: number): void => {
     const task = tasks.get(id)
-    if (task) deps.broadcast?.({ type: 'task_update', task })
+    // Uma falha da tela não desfaz o que já foi gravado, nem vira erro a quem pediu.
+    try { if (task) deps.broadcast?.({ type: 'task_update', task }) } catch (err) { console.error('[orchestrator] publicar a tarefa falhou', err) }
   }
 
   const taskEnded = (id: number): void => {
     try { deps.onTaskEnded?.(id) } catch (err) { console.error('[orchestrator] aviso de fim de tarefa falhou', err) }
   }
 
+  const queueChanged = (toProjectId: number): void => {
+    try { deps.onQueueChanged?.(toProjectId) } catch (err) { console.error('[orchestrator] aviso de mudança na fila falhou', err) }
+  }
+
+  /** Marca o nível da pergunta guardada na sessão que a recebe; devolve quem solta. Tarefa não marca nada. */
+  const markAnswering = (task: Task, localId: string | undefined): (() => void) | undefined =>
+    task.kind === 'question' && localId ? deps.answering?.mark(localId, task.askLevel ?? 1) : undefined
+
   // Fim do turno que executa a tarefa: grava o resultado e avisa. Mesmo fecho
   // para a entrega (drain) e para a tarefa religada depois de um reinício.
-  const onTaskEnd = (task: Task) => (status: 'completed' | 'failed', result: string, spent?: number): void => {
+  const onTaskEnd = (task: Task, release?: () => void) => (status: 'completed' | 'failed', result: string, spent?: number): void => {
+    release?.()
     tasks.setResult(task.id, status, result, spent)
     broadcastTask(task.id)
     taskEnded(task.id)
@@ -109,6 +147,24 @@ export function registerOrchestratorRoutes(
     // próximo POST /dispatch. setImmediate quebra a reentrância do caminho
     // em que o onComplete é chamado sincronamente pelo dispatchTask.
     if (status === 'failed') setImmediate(() => drain(task.toProjectId))
+  }
+
+  // O destino morreu antes de responder: o pedido volta à fila com o motivo. Não
+  // é um fim: quem pediu não é avisado e não conta como falha. Nada é reenviado
+  // sozinho a um destino offline (só o clique do operador); com outra sessão
+  // viva (outro motor), porém, não há cartão, e sem este drain o pedido ficaria
+  // parado em silêncio.
+  const onStillborn = (task: Task, release?: () => void) => (reason: string): void => {
+    release?.()
+    if (!tasks.requeue(task.id, wakeErrorText(reason))) return
+    // Quem perguntou foi excluído nesse meio tempo: a resposta não teria a quem chegar.
+    if (task.kind === 'question' && tasks.get(task.id)?.fromProjectId == null) {
+      tasks.cancelQueued(task.id)
+      taskEnded(task.id)
+    }
+    broadcastTask(task.id)
+    queueChanged(task.toProjectId)
+    if (deps.manager.hasActiveSession(task.toProjectId)) setImmediate(() => drain(task.toProjectId))
   }
 
   // Entrega a queued mais antiga do projeto alvo, se ele estiver livre agora.
@@ -130,12 +186,17 @@ export function registerOrchestratorRoutes(
     const next = tasks.nextQueued(projectId)
     if (!next) return false
     tasks.markInProgress(next.id)
-    // O contrato vai só na mensagem entregue; o banco guarda a descrição como veio.
-    const delivered = deps.manager.dispatchTask(next.toProjectId, next.fromProjectName ?? 'unknown', next.description + TASK_CONTRACT, onTaskEnd(next), undefined, target)
+    // A pergunta marca quem a recebe: a mesma escolha do dispatchTask, sem await no meio.
+    const release = markAnswering(next, localId ?? deps.manager.askTarget(projectId, target)?.localId)
+    // O contrato vai só na mensagem entregue, e só na tarefa; o banco guarda a descrição como veio.
+    const text = next.kind === 'question' ? next.description : next.description + TASK_CONTRACT
+    const delivered = deps.manager.dispatchTask(next.toProjectId, next.fromProjectName ?? 'unknown', text, onTaskEnd(next, release), undefined,
+      { ...target, kind: next.kind, onStillborn: onStillborn(next, release) })
     // A engine que executa só é conhecida na entrega (o dispatch pega a 1ª sessão
     // livre do projeto — pode ser o Claude, o Codex ou o OpenCode dele).
     if (delivered) tasks.setToEngine(next.id, delivered)
     broadcastTask(next.id)
+    queueChanged(next.toProjectId)
     return !!delivered
   }
 
@@ -161,6 +222,51 @@ export function registerOrchestratorRoutes(
       return { kind: 'child', mother: { id: mother.id, rootTaskId: mother.rootTaskId ?? mother.id, depth: mother.depth ?? 0 } }
     }
     return { kind: 'root' }
+  }
+
+  const enqueue = ({ fromProjectId, fromEngine, target, text, kind, askLevel }: AgentRequest): EnqueueResult => {
+    // Os freios, antes de criar o pedido.
+    const from = chainFrom(fromProjectId, fromEngine)
+    const walkStart = ancestorWalkStart(from)
+    const root = from.kind === 'child' ? from.mother.rootTaskId : from.kind === 'sibling' ? from.woken.rootTaskId : null
+    const decision = decideDispatch({
+      from,
+      targetProjectId: target.id,
+      targetName: target.name,
+      openAncestorOrigins: walkStart != null ? tasks.openAncestorOrigins(walkStart) : [],
+      tasksInRoot: root != null ? tasks.countInRoot(root) : 0,
+      recent: fromProjectId != null ? tasks.recentOutcomes(fromProjectId, fromEngine, target.id, RECENT_OUTCOMES) : [],
+      now: Date.now(),
+    })
+    if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
+    if (fromProjectId && fromEngine) {
+      const active = deps.db.prepare(`SELECT id FROM tasks WHERE from_project_id=? AND from_engine=? AND to_project_id=?
+        AND status IN ('queued','in_progress') AND kind=? AND description=? AND (? IS NULL OR root_task_id=?) LIMIT 1`)
+        .get(fromProjectId, fromEngine, target.id, kind, text, root, root) as { id: number } | undefined
+      if (active) {
+        return {
+          refused: true, reason: 'duplicate',
+          message: kind === 'question'
+            ? `Identical question #${active.id} is already pending. Do not ask it again.`
+            : `Identical task #${active.id} is already pending. Do not dispatch it again.`,
+        }
+      }
+    }
+    const limit = root == null ? 0 : chainLimit(root).limit
+    if (limit && root != null && tasks.spentInRoot(root) >= limit) {
+      return { refused: true, reason: 'budget', message: 'Chain token budget reached. Report the work completed so far.' }
+    }
+
+    // Lido antes de criar: depois que o pedido existe, nada mais pode recusá-lo.
+    const origin = from.kind === 'root' && fromProjectId && fromEngine ? deps.originTurn?.(fromProjectId, fromEngine) : undefined
+    // Sempre nasce queued; drain entrega na hora se o alvo já estiver livre
+    // (cobrindo também a janela entre o check de disponibilidade e o insert).
+    const { id } = tasks.create(fromProjectId, target.id, text, 'queued', fromEngine, decision.chain, { kind, askLevel })
+    if (origin) deps.db.prepare('UPDATE tasks SET origin_turn=? WHERE id=?').run(origin, id)
+    broadcastTask(id)
+    queueChanged(target.id)
+    drain(target.id)
+    return { id }
   }
 
   app.get('/api/orchestrator/tasks', async (req) => {
@@ -203,54 +309,25 @@ export function registerOrchestratorRoutes(
 
     const fromProject = body.fromProjectId ? projects.get(Number(body.fromProjectId)) : undefined
 
-    // Sempre nasce queued; drain entrega na hora se o alvo já estiver livre
-    // (cobrindo também a janela entre o check de disponibilidade e o insert).
     // fromEngine é auto-declarado pelo MCP (env da sessão); valida contra o registry.
     const fromEngine = typeof body.fromEngine === 'string' && hasEngine(body.fromEngine) ? body.fromEngine : null
     const fromProjectId = fromProject?.id ?? null
     if (fromProjectId != null && !requireProjectAccess(req, reply, fromProjectId)) return
 
-    // Os freios, antes de criar a tarefa: a recusa volta como resposta normal
-    // (200), para o hermes entregá-la ao agente como texto, sem quebrar o turno.
-    const from = chainFrom(fromProjectId, fromEngine)
-    const walkStart = ancestorWalkStart(from)
-    const root = from.kind === 'child' ? from.mother.rootTaskId : from.kind === 'sibling' ? from.woken.rootTaskId : null
-    const decision = decideDispatch({
-      from,
-      targetProjectId: target.id,
-      targetName: target.name,
-      openAncestorOrigins: walkStart != null ? tasks.openAncestorOrigins(walkStart) : [],
-      tasksInRoot: root != null ? tasks.countInRoot(root) : 0,
-      recent: fromProjectId != null ? tasks.recentOutcomes(fromProjectId, fromEngine, target.id, RECENT_OUTCOMES) : [],
-      now: Date.now(),
-    })
-    if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
-    if (fromProjectId && fromEngine) {
-      const active = deps.db.prepare(`SELECT id FROM tasks WHERE from_project_id=? AND from_engine=? AND to_project_id=?
-        AND status IN ('queued','in_progress') AND description=? AND (? IS NULL OR root_task_id=?) LIMIT 1`)
-        .get(fromProjectId, fromEngine, target.id, body.description, root, root) as { id: number } | undefined
-      if (active) return { refused: true, reason: 'duplicate', message: `Identical task #${active.id} is already pending. Do not dispatch it again.` }
-    }
-    const limit = root == null ? 0 : chainLimit(root).limit
-    if (limit && root != null && tasks.spentInRoot(root) >= limit) {
-      return { refused: true, reason: 'budget', message: 'Chain token budget reached. Report the work completed so far.' }
-    }
-
-    const { id } = tasks.create(fromProjectId, target.id, body.description, 'queued', fromEngine, decision.chain)
-    if (from.kind === 'root' && fromProjectId && fromEngine) {
-      const origin = deps.originTurn?.(fromProjectId, fromEngine)
-      if (origin) deps.db.prepare('UPDATE tasks SET origin_turn=? WHERE id=?').run(origin,id)
-    }
-    broadcastTask(id)
-    drain(target.id)
-
-    return { id }
+    const r = enqueue({ fromProjectId, fromEngine, target, text: body.description, kind: 'task' })
+    // A recusa volta como resposta normal (200), para o hermes entregá-la ao agente
+    // como texto, sem quebrar o turno.
+    if (r.refused) return r
+    return deps.hasCard?.(r.id) ? { id: r.id, note: offlineTaskNote(target.name) } : { id: r.id }
   })
 
   const reattach = (taskId: number, localId: string): boolean => {
     const task = tasks.get(taskId)
     if (task?.status !== 'in_progress') return false
-    return deps.manager.watchTurn(localId, onTaskEnd(task))
+    const release = markAnswering(task, localId)
+    if (deps.manager.watchTurn(localId, onTaskEnd(task, release), undefined, { kind: task.kind })) return true
+    release?.()
+    return false
   }
 
   const failInterrupted = (taskId: number): void => {
@@ -261,5 +338,5 @@ export function registerOrchestratorRoutes(
     taskEnded(taskId)
   }
 
-  return { drain, reattach, failInterrupted }
+  return { drain, reattach, failInterrupted, enqueue }
 }

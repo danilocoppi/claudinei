@@ -15,7 +15,7 @@ import { createTasksService } from '../src/tasks.js'
 import type { AgentEvent, EngineSession, EngineSessionOptions } from '../src/engine/types.js'
 import type { NextSend } from '../src/queue/next-send.js'
 import type { TaskWake } from '../src/delegate/task-wake.js'
-import { TASK_RESULT_PREFIX } from '../src/delegate/texts.js'
+import { offlineQuestionText, TASK_RESULT_PREFIX } from '../src/delegate/texts.js'
 import Fastify from 'fastify'
 import { registerHermesRoutes } from '../src/routes/hermes.js'
 import { COPY_EMPTY_MESSAGE } from '../src/branch/side.js'
@@ -156,13 +156,14 @@ describe('rotas hermes', () => {
     expect(res.json().error).toBeTruthy()
   })
 
-  it('POST /api/hermes/ask sem sessão ativa no alvo retorna 400', async () => {
+  it('POST /api/hermes/ask sem sessão ativa no alvo e sem projeto de origem retorna 400 e não guarda nada', async () => {
     const res = await app.inject({
       method: 'POST', url: '/api/hermes/ask',
-      payload: { fromProjectId: fromId, toProjectName: 'Destino', question: 'oi?' },
+      payload: { toProjectName: 'Destino', question: 'oi?' },
     })
     expect(res.statusCode).toBe(400)
-    expect(res.json().error).toMatch(/active session/)
+    expect(res.json().error).toBe('target project has no active session')
+    expect(createTasksService(db).list()).toEqual([])
   })
 
   it('POST /api/hermes/ask é case-insensitive no nome do projeto alvo', async () => {
@@ -467,13 +468,211 @@ describe('ask_agent: a cópia responde ao ocupado', () => {
     expect(bogus.json()).toMatchObject({ refused: true, reason: 'depth' })
 
     // Acabou o turno da pergunta de nível 4: P5 já não responde a nada, e a
-    // próxima pergunta dele abre cadeia nova (P6 sem sessão dá o erro de sempre).
+    // próxima pergunta dele abre cadeia nova (P6 está offline: fica guardada, no nível 1).
     await endTurn(ids[3])
     expect((await pendentes[3] as { statusCode: number }).statusCode).toBe(200)
     const nova = await ask(ps[4], 'P6', 'mais uma?', { fromEngine: 'claude' })
-    expect(nova.statusCode).toBe(400)
-    expect(nova.json().error).toMatch(/no active session/)
+    expect(nova.statusCode).toBe(200)
+    const guardadas = createTasksService(db).list()
+    expect(guardadas).toMatchObject([{ kind: 'question', status: 'queued', askLevel: 1 }])
+    expect(nova.json()).toEqual({ answer: offlineQuestionText('P6', guardadas[0].id) })
   }, 30000)
+})
+
+/**
+ * A pergunta a um terminal offline fica guardada, e quem pergunta sabe na hora.
+ * O app real com o manager e a CLI falsa, os ganchos ligados como em index.ts.
+ */
+describe('terminal offline: a pergunta guardada e o último motor', () => {
+  const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CLAUDINEI_CLAUDE_BIN', 'CLAUDINEI_CODEX_BIN'] as const
+  let envAntes: Record<string, string | undefined>
+  let tmp: string
+  let mgr: SessionManager
+  let sent: Array<{ localId: string; text: string }>
+  let a: Project, b: Project
+
+  const tasks = () => createTasksService(db)
+  const pasta = (n: string) => { const p = join(tmp, n); mkdirSync(p); return p }
+  const ask = (question: string, extra: object = {}) => app.inject({
+    method: 'POST', url: '/api/hermes/ask',
+    payload: { fromProjectId: a.id, fromEngine: 'claude', toProjectName: 'Destino', question, ...extra },
+  })
+  const dispatch = (description: string) => app.inject({
+    method: 'POST', url: '/api/orchestrator/dispatch',
+    payload: { fromProjectId: a.id, fromEngine: 'claude', toProjectName: 'Destino', description },
+  })
+  /** Sessão de antes, sem processo. */
+  const session = (p: Project, engine: string, status = 'stopped', endedAt: string | null = '2026-12-01 10:00:00') =>
+    db.prepare(`INSERT INTO sessions (local_id, project_id, engine, status, turn_ended_at) VALUES (?, ?, ?, ?, ?)`)
+      .run(`${p.id}-${engine}`, p.id, engine, status, endedAt)
+
+  beforeEach(async () => {
+    envAntes = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]))
+    tmp = mkdtempSync(join(tmpdir(), 'ask-offline-'))
+    process.env.CLAUDE_CONFIG_DIR = join(tmp, 'claude')
+    process.env.CODEX_HOME = join(tmp, 'codex')
+    // "Instalado" é o binário existir: aponta para o Node.
+    process.env.CLAUDINEI_CLAUDE_BIN = process.execPath
+    process.env.CLAUDINEI_CODEX_BIN = process.execPath
+    db = openDb(':memory:')
+    sent = []
+    let nextSend: NextSend | undefined
+    let taskWake: TaskWake | undefined
+    mgr = createSessionManager({
+      db, sessionFactory: fakeFactory,
+      broadcast: (m: any) => {
+        const text = m.type === 'session_event' && m.event?.kind === 'user' ? m.event.message?.content?.[0]?.text : undefined
+        if (text) sent.push({ localId: m.localId, text })
+      },
+      onSessionAvailable: (projectId, ctx) => { if (ctx && nextSend) nextSend.onSessionAvailable({ projectId, ...ctx }) },
+      onTurnResult: (projectId, engine, info) => taskWake?.onTurnResult(projectId, engine, info),
+      onSessionEnded: (projectId, engine) => taskWake?.onSessionEnded(projectId, engine),
+    })
+    app = await buildApp({
+      config: loadConfig({}), db, manager: mgr,
+      onNextSendReady: (n) => { nextSend = n },
+      onTaskWakeReady: (w) => { taskWake = w },
+    })
+    const projects = createProjectsService(db)
+    a = projects.create({ name: 'Origem', path: pasta('a') })
+    b = projects.create({ name: 'Destino', path: pasta('b'), engines: ['claude', 'codex'] })
+  })
+
+  afterEach(async () => {
+    await mgr.stopAll()
+    await app.close()
+    for (const k of ENV_KEYS) {
+      if (envAntes[k] === undefined) delete process.env[k]
+      else process.env[k] = envAntes[k]
+    }
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('ask a um B offline guarda a pergunta e responde na hora', async () => {
+    const res = await ask('qual a porta?')
+    expect(res.statusCode).toBe(200)
+    const [q, ...outras] = tasks().list()
+    expect(outras).toEqual([])
+    expect(res.json()).toEqual({ answer: offlineQuestionText('Destino', q.id) })
+    expect(q).toMatchObject({
+      kind: 'question', status: 'queued', askLevel: 1, description: 'qual a porta?',
+      fromProjectId: a.id, fromEngine: 'claude', toProjectId: b.id,
+    })
+    // O texto diz que o operador já foi consultado: o cartão está mesmo no terminal de quem perguntou.
+    const states = (await app.inject({ method: 'GET', url: '/api/terminals/state' })).json()
+    expect(states).toMatchObject([{ projectId: a.id, engine: 'claude', wakeRequests: [{ projectId: b.id, requests: [{ id: q.id, kind: 'question' }] }] }])
+  })
+
+  it('o texto da pergunta guardada', () => {
+    expect(offlineQuestionText('Destino', 7)).toBe(
+      'Destino is offline, so there is no answer yet. Claudinei has already asked the operator for permission to wake it; do not ask again. '
+      + 'Your question was saved as #7 and the answer will reach you in a Claudinei message. '
+      + 'Continue with whatever does not depend on it, or end your turn.',
+    )
+  })
+
+  it('sem o terminal de origem (projeto ausente, inexistente ou sem motor conhecido): o erro de hoje e nenhuma linha em tasks', async () => {
+    for (const extra of [{ fromProjectId: undefined }, { fromProjectId: 9999 }, { fromEngine: undefined }]) {
+      const res = await ask('oi?', extra)
+      expect([res.statusCode, res.json()]).toEqual([400, { error: 'target project has no active session' }])
+    }
+    expect(tasks().list()).toEqual([])
+  })
+
+  it('sem o motor de quem pergunta: vale o último dele, e com o A fechado a resposta espera por ele', async () => {
+    session(a, 'claude')
+    expect((await ask('qual a porta?', { fromEngine: undefined })).statusCode).toBe(200)
+    const [q] = tasks().list()
+    expect(q).toMatchObject({ kind: 'question', status: 'queued', fromEngine: 'claude' })
+    await app.inject({ method: 'POST', url: `/api/projects/${b.id}/sessions` })
+    await waitUntil(() => tasks().get(q.id)?.status === 'completed')
+    expect(tasks().get(q.id)!.notify).toBe('pending')
+    const states = (await app.inject({ method: 'GET', url: '/api/terminals/state' })).json()
+    expect(states).toMatchObject([{ projectId: a.id, engine: 'claude', taskResults: [{ id: q.id, status: 'completed' }] }])
+  })
+
+  it('B in_terminal: o erro de hoje e nenhuma linha em tasks', async () => {
+    session(b, 'claude', 'in_terminal')
+    const res = await ask('oi?')
+    expect([res.statusCode, res.json()]).toEqual([400, { error: 'target project has no active session' }])
+    expect(tasks().list()).toEqual([])
+  })
+
+  it('B ligado com aviso aberto: o erro de hoje e nenhuma linha em tasks', async () => {
+    const { localId } = mgr.start(b)
+    await waitUntil(() => mgr.get(localId)?.status === 'idle')
+    createTerminalStateStore(db).markInterrupted(b.id, 'claude', localId, null)
+    const res = await ask('oi?')
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error).toMatch(/notice open waiting for the operator/)
+    expect(tasks().list()).toEqual([])
+  })
+
+  it('ask passa pelos freios: a repetição volta como refused, e a tarefa de mesmo texto não conta', async () => {
+    await ask('qual a porta?')
+    const [{ id }] = tasks().list()
+    const res = await ask('qual a porta?')
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ refused: true, reason: 'duplicate', message: `Identical question #${id} is already pending. Do not ask it again.` })
+    expect(tasks().list()).toHaveLength(1)
+    expect((await dispatch('qual a porta?')).json().id).toBeGreaterThan(id)
+    expect((await dispatch('qual a porta?')).json()).toMatchObject({ refused: true, reason: 'duplicate' })
+  })
+
+  it('ask passa pelos freios: o corte por falhas volta como refused e não guarda nada', async () => {
+    for (let i = 0; i < 3; i++) tasks().setResult(tasks().create(a.id, b.id, `t${i}`, 'in_progress', 'claude').id, 'failed', 'quebrou')
+    const res = await ask('qual a porta?')
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toMatchObject({ refused: true, reason: 'breaker' })
+    expect(tasks().list()).toHaveLength(3)
+  })
+
+  it('list_projects: o último motor só dos offline que já foram usados', async () => {
+    const lastEngine = async () => (await app.inject({ method: 'GET', url: '/api/hermes/projects' })).json()
+      .find((p: { id: number }) => p.id === b.id).lastEngine
+    expect(await lastEngine()).toBeUndefined()
+    session(b, 'codex')
+    expect(await lastEngine()).toBe('Codex')
+    // Aberto no terminal embutido, não está offline.
+    session(b, 'claude', 'in_terminal')
+    expect(await lastEngine()).toBeUndefined()
+    db.prepare(`DELETE FROM sessions WHERE status='in_terminal'`).run()
+    mgr.start(b)
+    expect(await lastEngine()).toBeUndefined()
+  })
+
+  it('list_projects: o motor que morreu ao subir não vira o último usado', async () => {
+    session(b, 'codex')
+    await ask('crash')
+    const [{ id }] = tasks().list()
+    const res = await app.inject({
+      method: 'POST', url: `/api/projects/${a.id}/terminals/claude/wake-request`,
+      payload: { projectId: b.id, action: 'wake', ids: [id], engine: 'claude' },
+    })
+    expect(res.statusCode).toBe(200)
+    await waitUntil(() => !mgr.hasActiveSession(b.id))
+    expect(tasks().get(id)).toMatchObject({ status: 'queued' })
+    const list = (await app.inject({ method: 'GET', url: '/api/hermes/projects' })).json()
+    expect(list.find((p: { id: number }) => p.id === b.id).lastEngine).toBe('Codex')
+  })
+
+  it('ponta a ponta: pergunta guardada, acordar, resposta chega ao A como Question #N ... answered', async () => {
+    const la = mgr.start(a).localId
+    await waitUntil(() => mgr.get(la)?.status === 'idle')
+    await ask('qual a porta?')
+    const [{ id }] = tasks().list()
+    const res = await app.inject({
+      method: 'POST', url: `/api/projects/${a.id}/terminals/claude/wake-request`,
+      payload: { projectId: b.id, action: 'wake', ids: [id], engine: 'claude' },
+    })
+    expect(res.statusCode).toBe(200)
+    await waitUntil(() => sent.some((s) => s.localId === la && s.text.startsWith(TASK_RESULT_PREFIX)))
+    const aviso = sent.find((s) => s.localId === la && s.text.startsWith(TASK_RESULT_PREFIX))!.text
+    expect(aviso).toMatch(new RegExp(`Question #${id} sent to Destino answered\\.\\neco: \\[Question from agent of Origem\\]: qual a porta\\?`))
+    expect(tasks().get(id)).toMatchObject({ status: 'completed', toEngine: 'claude' })
+    // Depois de responder, o B continua ligado.
+    expect(mgr.hasActiveSession(b.id)).toBe(true)
+  }, 20000)
 })
 
 /**

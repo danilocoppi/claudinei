@@ -26,7 +26,7 @@ beforeEach(() => {
   process.env.CLAUDINEI_KIMI_HOMES = mkdtempSync(join(tmpdir(), 'kimi-homes-'))
 })
 afterEach(() => {
-  for (const k of ['KIMI_FAKE_HANG', 'KIMI_FAKE_CRASH', 'KIMI_FAKE_TOOL', 'KIMI_FAKE_ECHO_HOME']) delete process.env[k]
+  for (const k of ['KIMI_FAKE_HANG', 'KIMI_FAKE_CRASH', 'KIMI_FAKE_KILLED', 'KIMI_FAKE_EXIT', 'KIMI_FAKE_WIRE_CALL', 'KIMI_FAKE_TOOL', 'KIMI_FAKE_ECHO_HOME']) delete process.env[k]
   for (const [k, v] of Object.entries(envBackup)) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v
   }
@@ -103,6 +103,26 @@ describe('KimiSession (turn-based)', () => {
     const result = events.find((e) => e.kind === 'result') as any
     expect(result.isError).toBe(true)
     expect(result.resultText).toContain('boom')
+  })
+
+  it('morta por sinal sem saída: pode ter deixado uma ferramenta rodando, então anuncia trabalho; saída com erro não', async () => {
+    for (const [env, n] of [['KIMI_FAKE_KILLED', 1], ['KIMI_FAKE_CRASH', 0]] as const) {
+      process.env[env] = '1'
+      const s = mk(); let work = 0; s.on('agentWork', () => work++); s.start()
+      s.send('x'); await waitFor(() => s.status === 'dead')
+      expect(work).toBe(n)
+      delete process.env[env]
+    }
+  })
+
+  it('ferramenta começada só no wire.jsonl: anuncia o trabalho antes do result de erro', async () => {
+    process.env.KIMI_FAKE_EXIT = '1'
+    process.env.KIMI_FAKE_WIRE_CALL = '1'
+    const s = mk(); s.start()
+    const seen: string[] = []
+    s.on('agentWork', () => seen.push('agentWork')); s.on('event', (e) => seen.push(e.kind)); s.on('status', (st) => seen.push(st))
+    s.send('x'); await waitFor(() => s.status === 'dead')
+    expect(seen).toEqual(['working', 'agentWork', 'result', 'dead'])
   })
 
   it('stop() encerra e recusa novas mensagens', async () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { openDb, type Db } from '../src/db.js'
 import { createProjectsService, type Project } from '../src/projects.js'
 import { createSessionManager } from '../src/claude/manager.js'
@@ -1141,6 +1141,46 @@ describe('ganchos do árbitro do próximo envio', () => {
     stub.finish()
     await tick()
     expect(results).toEqual([{ isError: false, interrupted: false, limited: false, origin: 'operator' }])
+  })
+
+  it('onStillborn: só na morte sem resposta, com o motivo, do registro mais novo para o mais antigo', async () => {
+    const stubs: InstanceType<typeof TurnBasedStub>[] = []
+    const mgr = createSessionManager({
+      db, broadcast: () => {}, sessionFactory: () => { const s = new TurnBasedStub(); stubs.push(s); return s as never },
+    })
+    const calls: string[] = []
+    const open = () => {
+      const { localId } = mgr.start(project, { engine: 'kimi' })
+      mgr.onStillborn(localId, (reason) => calls.push(`1 ${reason}`))
+      mgr.onStillborn(localId, () => { throw new Error('ouvinte quebrado') })
+      mgr.onStillborn(localId, (reason) => calls.push(`2 ${reason}`))
+      return { localId, stub: stubs.at(-1)! }
+    }
+    const erros = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const morta = open()
+    morta.stub.lastStderr = 'CLI ausente'
+    morta.stub.die()
+    expect(calls).toEqual(['2 CLI ausente', '1 CLI ausente'])
+    expect(erros).toHaveBeenCalledTimes(1)
+    erros.mockRestore()
+    calls.length = 0
+
+    // Respondeu antes de morrer: nem os já registrados nem um novo.
+    const viva = open()
+    viva.stub.emit('event', { kind: 'result', subtype: 'success', isError: false, resultText: '', costUsd: 0, raw: {} })
+    mgr.onStillborn(viva.localId, () => calls.push('tarde'))
+    viva.stub.die()
+    // Parada não é morte, e o processo seguinte do mesmo terminal não herda o registro.
+    const parada = open()
+    await mgr.stop(parada.localId)
+    mgr.revive(parada.localId)
+    stubs.at(-1)!.die()
+    expect(calls).toEqual([])
+    // No encerramento, quem derrubou a sessão foi o Claudinei.
+    const fim = open()
+    mgr.beginShutdown()
+    fim.stub.die()
+    expect(calls).toEqual([])
   })
 
   it('onSessionDied não dispara no encerramento', async () => {

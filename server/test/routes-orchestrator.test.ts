@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { openDb, type Db } from '../src/db.js'
 import { loadConfig } from '../src/config.js'
 import { createSessionManager } from '../src/claude/manager.js'
 import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
+import { CodexSession } from '../src/engine/codex/codex-session.js'
+import { goalContinueText } from '../src/goal/texts.js'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,12 +15,22 @@ import type { NextSend } from '../src/queue/next-send.js'
 import type { OperatorQueueService } from '../src/queue/operator-queue.js'
 import { createTasksService } from '../src/tasks.js'
 import { createTerminalStateStore } from '../src/restart/terminal-state.js'
-import { TASK_CONTRACT } from '../src/delegate/texts.js'
+import { offlineQuestionText, offlineTaskNote, TASK_CONTRACT } from '../src/delegate/texts.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
-const fakeFactory = (opts: SessionOptions) =>
-  new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: [FAKE] })
+const FAKE_CODEX = join(__dirname, 'fake-codex.mjs')
+/** Com `--init-tardio`, o CLI falso só manda o init junto da 1ª mensagem: a sessão fica em `starting`, como a revivida na CLI real. */
+let cliArgs = [FAKE]
+/** A próxima sessão nasce com o Codex falso. */
+let codex = false
+/** Quantas sessões subiram. */
+let subidas = 0
+const fakeFactory = (opts: SessionOptions) => {
+  subidas++
+  if (codex) return new CodexSession({ ...opts, binOverride: process.execPath, extraArgsOverride: [FAKE_CODEX] })
+  return new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: cliArgs })
+}
 
 const waitUntil = async (cond: () => boolean, ms = 5000) => {
   const start = Date.now()
@@ -38,6 +50,9 @@ let orchestrator: OrchestratorHooks | undefined
 let mgrBroadcasts: any[]
 
 beforeEach(async () => {
+  cliArgs = [FAKE]
+  codex = false
+  subidas = 0
   db = openDb(':memory:')
   broadcasts = []
   mgrBroadcasts = []
@@ -430,6 +445,181 @@ describe('drain e o árbitro do próximo envio', () => {
     expect(res.statusCode).toBe(200)
     await waitUntil(() => (db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as any)?.status === 'completed')
     await manager.stop(localId)
+  })
+})
+
+describe('terminal que sobe recebe o que espera por ele', () => {
+  /** Textos que entraram no chat; só o Destino sobe nestes testes. */
+  const userTexts = () => mgrBroadcasts
+    .filter((b) => b.type === 'session_event' && b.event?.kind === 'user')
+    .map((b) => String(b.event.message?.content?.[0]?.text ?? ''))
+    .filter((t) => t)
+  const queued = (description: string) => createTasksService(db).create(fromId, toId, description, 'queued', 'claude').id
+  const statusOfTask = (id: number) => createTasksService(db).get(id)?.status
+  /** A sessão anterior do Destino, parada. */
+  const stopped = () => {
+    db.prepare(`INSERT INTO sessions (local_id, project_id, engine, status) VALUES ('ant', ?, 'claude', 'stopped')`).run(toId)
+    return 'ant'
+  }
+  const revive = (localId: string) => app.inject({ method: 'POST', url: `/api/sessions/${localId}/revive` })
+
+  beforeEach(() => { cliArgs = [FAKE, '--init-tardio'] })
+  afterEach(async () => { await manager.stopAll() })
+
+  it('revive entrega o pedido deixado na fila sem ninguém escrever', async () => {
+    const localId = stopped()
+    const id = queued('pedido guardado')
+    createTasksService(db).park([id])
+    const res = await revive(localId)
+    expect([res.statusCode, res.json().status]).toEqual([200, 'starting'])
+    await waitUntil(() => statusOfTask(id) === 'completed')
+    expect(userTexts()).toEqual([`[Task from Origem]: pedido guardado${TASK_CONTRACT}`])
+  })
+
+  it('start entrega a fila do operador antes do pedido de outro agente', async () => {
+    const id = queued('tarefa')
+    const q = await app.inject({ method: 'POST', url: `/api/projects/${toId}/terminals/claude/queue`, payload: { text: 'da fila' } })
+    expect(q.statusCode).toBe(201)
+    const res = await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })
+    expect(res.statusCode).toBe(201)
+    await waitUntil(() => statusOfTask(id) === 'completed')
+    expect(userTexts()).toEqual(['da fila', `[Task from Origem]: tarefa${TASK_CONTRACT}`])
+  })
+
+  it('com aviso de limite aberto, subir não entrega', async () => {
+    const localId = stopped()
+    const id = queued('tarefa')
+    createTerminalStateStore(db).recordUsageLimit(toId, 'claude', { resetsAt: Math.floor(Date.now() / 1000) + 3600, origin: 'operator' })
+    expect((await revive(localId)).statusCode).toBe(200)
+    await new Promise((r) => setTimeout(r, 80))
+    expect(statusOfTask(id)).toBe('queued')
+    expect(userTexts()).toEqual([])
+    expect(manager.get(localId)?.status).toBe('starting')
+  })
+
+  it('goal ativo: o Claude revivido recebe um continue só; pausado, nada', async () => {
+    // "demorada": o turno do CLI falso não fecha, e o goal não gira para o seguinte.
+    const goal = createTerminalStateStore(db)
+    goal.startGoal(toId, 'claude', 'a tarefa demorada')
+    goal.setGoalStatus(toId, 'claude', 'paused', 'operator')
+    const localId = stopped()
+    expect((await revive(localId)).json().status).toBe('starting')
+    await new Promise((r) => setTimeout(r, 150))
+    expect(userTexts()).toEqual([])
+    expect(manager.get(localId)?.status).toBe('starting')
+
+    await manager.stopAll()
+    await waitUntil(() => manager.get(localId)?.status === 'stopped')
+    goal.setGoalStatus(toId, 'claude', 'active')
+    expect((await revive(localId)).json().status).toBe('starting')
+    await waitUntil(() => manager.get(localId)?.status === 'working' && userTexts().length > 0)
+    await new Promise((r) => setTimeout(r, 150))
+    expect(userTexts()).toEqual([goalContinueText('a tarefa demorada', 1)])
+  })
+
+  it('Codex com conversa guardada: revivido, retoma a conversa e recebe o pedido uma vez só', async () => {
+    const home = process.env.CODEX_HOME
+    process.env.CODEX_HOME = mkdtempSync(join(tmpdir(), 'codexhome-'))
+    try {
+      codex = true
+      db.prepare(`INSERT INTO sessions (local_id, project_id, engine, status, claude_session_id) VALUES ('cx', ?, 'codex', 'stopped', 'THREAD-SALVA')`).run(toId)
+      const id = queued('pedido guardado')
+      expect((await revive('cx')).statusCode).toBe(200)
+      await waitUntil(() => statusOfTask(id) === 'completed')
+      await new Promise((r) => setTimeout(r, 150))
+      expect(userTexts()).toEqual([`[Task from Origem]: pedido guardado${TASK_CONTRACT}`])
+      expect(manager.get('cx')?.engineSessionId).toBe('THREAD-SALVA')
+      expect(subidas).toBe(1)
+    } finally {
+      if (home === undefined) delete process.env.CODEX_HOME
+      else process.env.CODEX_HOME = home
+    }
+  })
+
+  it('sessão que morre com o pedido, sem responder: ele volta à fila e nada sobe de novo sozinho', async () => {
+    cliArgs = ['-e', `process.stdin.once('data', () => { console.error('conversa inválida'); process.exit(1) })`]
+    const localId = stopped()
+    const id = queued('tarefa')
+    expect((await revive(localId)).statusCode).toBe(200)
+    await waitUntil(() => manager.get(localId)?.status === 'dead')
+    await new Promise((r) => setTimeout(r, 80))
+    expect(createTasksService(db).get(id)).toMatchObject({ status: 'queued', wakeError: expect.stringContaining('conversa inválida') })
+    expect(userTexts()).toHaveLength(1)
+    expect(subidas).toBe(1)
+  })
+})
+
+describe('pergunta guardada e a profundidade das perguntas', () => {
+  it('a pergunta em andamento conta para a profundidade até o turno acabar', async () => {
+    const { localId } = (await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })).json()
+    await waitUntil(() => manager.get(localId)?.status === 'idle')
+    const tasks = createTasksService(db)
+    const { id } = tasks.create(fromId, toId, 'devagar: qual a porta?', 'queued', 'claude', undefined, { kind: 'question', askLevel: 4 })
+    expect(orchestrator!.drain(toId)).toBe(true)
+    const ask = () => app.inject({
+      method: 'POST', url: '/api/hermes/ask',
+      payload: { fromProjectId: toId, fromEngine: 'claude', toProjectName: 'Origem', question: 'e você?' },
+    })
+    expect((await ask()).json()).toMatchObject({ refused: true, reason: 'depth' })
+    await waitUntil(() => tasks.get(id)?.status === 'completed')
+    // Origem está offline: a pergunta fica guardada no nível 1, e não é recusada por profundidade.
+    const depois = await ask()
+    expect(depois.statusCode).toBe(200)
+    const guardada = tasks.list()[0]
+    expect(guardada).toMatchObject({ kind: 'question', status: 'queued', askLevel: 1 })
+    expect(depois.json()).toEqual({ answer: offlineQuestionText('Origem', guardada.id) })
+    await manager.stop(localId)
+  })
+})
+
+describe('dispatch a um terminal offline', () => {
+  const dispatch = (description: string, fromProjectId: number | undefined = fromId) => app.inject({
+    method: 'POST', url: '/api/orchestrator/dispatch',
+    payload: { fromProjectId, fromEngine: 'claude', toProjectName: 'Destino', description },
+  })
+
+  it('traz a nota; a um B ligado, não', async () => {
+    const offline = (await dispatch('com o B offline')).json()
+    expect(offline).toEqual({ id: expect.any(Number), note: offlineTaskNote('Destino') })
+    expect(offline.note).toBe(
+      'Destino is offline. Claudinei has already asked the operator for permission to wake it; do not ask again. '
+      + 'The task starts once the terminal is on, and the result reaches you in a Claudinei message.',
+    )
+    createTasksService(db).cancelQueued(offline.id)
+
+    const { localId } = (await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })).json()
+    await waitUntil(() => manager.get(localId)?.status === 'idle')
+    // Entregue na hora, e depois na fila de um B ocupado: ninguém precisa acordá-lo.
+    expect((await dispatch('demorada')).json()).toEqual({ id: expect.any(Number) })
+    expect((await dispatch('na fila')).json()).toEqual({ id: expect.any(Number) })
+    await manager.stop(localId)
+  })
+
+  it('sem cartão (projeto de origem desconhecido, ou B in_terminal), sem nota', async () => {
+    expect((await dispatch('sem origem', 9999)).json()).toEqual({ id: expect.any(Number) })
+    db.prepare(`INSERT INTO sessions (local_id, project_id, engine, status) VALUES ('t', ?, 'claude', 'in_terminal')`).run(toId)
+    expect((await dispatch('embutido')).json()).toEqual({ id: expect.any(Number) })
+  })
+
+  it('uma falha ao avisar a tela não vira erro de um pedido que já foi guardado', async () => {
+    const isolated = await buildApp({
+      config: loadConfig({}), db, manager,
+      wsHub: { broadcast: () => { throw new Error('tela quebrada') }, register: () => {} } as any,
+    })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const res = await isolated.inject({
+        method: 'POST', url: '/api/hermes/ask',
+        payload: { fromProjectId: fromId, fromEngine: 'claude', toProjectName: 'Destino', question: 'oi?' },
+      })
+      const [q] = createTasksService(db).list()
+      expect([res.statusCode, res.json()]).toEqual([200, { answer: offlineQuestionText('Destino', q.id) }])
+      await new Promise((r) => setTimeout(r, 5))
+      expect(errors).toHaveBeenCalled()
+    } finally {
+      errors.mockRestore()
+      await isolated.close()
+    }
   })
 })
 

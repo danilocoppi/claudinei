@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { openDb } from '../src/db.js'
 import { createTasksService } from '../src/tasks.js'
 import { TASK_INTERRUPTED_TEXT } from '../src/claude/manager.js'
-import { decideDispatch, decideAsk, countsAsFailure, ancestorWalkStart, INTERRUPTED_TEXT, CHAIN_MAX_DEPTH, CHAIN_MAX_TASKS, ASK_MAX_DEPTH } from '../src/delegate/chain.js'
+import { decideDispatch, decideAsk, countsAsFailure, ancestorWalkStart, INTERRUPTED_TEXT, CANCELLED_TEXT, CHAIN_MAX_DEPTH, CHAIN_MAX_TASKS, ASK_MAX_DEPTH } from '../src/delegate/chain.js'
 
 const NOW = Date.parse('2026-11-29T12:00:00Z')
 const iso = (minAgo: number) => new Date(NOW - minAgo * 60_000).toISOString()
@@ -68,6 +68,11 @@ describe('decideDispatch', () => {
     }
     expect(countsAsFailure('boom')).toBe(true)
     expect(countsAsFailure(null)).toBe(true)
+  })
+  it('corte: pedido cancelado pelo operador não conta', () => {
+    expect(CANCELLED_TEXT).toBe('cancelled by the operator')
+    expect(countsAsFailure('cancelled by the operator')).toBe(false)
+    expect(decideDispatch(base({ recent: [failed(1, 'cancelled by the operator'), failed(2), failed(3)] })).ok).toBe(true)
   })
   it('corte: as que não contam são puladas e as 3 seguintes decidem', () => {
     expect(decideDispatch(base({ recent: [failed(1, 'target agent is busy'), failed(2), failed(3), failed(4)] })).ok).toBe(false)

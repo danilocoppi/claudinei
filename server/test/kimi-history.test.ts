@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { kimiHomeFor } from '../src/engine/kimi/kimi-home.js'
-import { latestSessionId, sessionDirOf, readHistory, parseWire, readLastTurnTokens } from '../src/engine/kimi/kimi-history.js'
+import { latestSessionId, sessionDirOf, readHistory, parseWire, readLastTurnTokens, toolCalledSince } from '../src/engine/kimi/kimi-history.js'
 
 const PROJ = '/tmp/proj-hist'
 const OTHER = '/tmp/proj-outro'
@@ -65,6 +65,29 @@ describe('índice de sessões', () => {
     const dir = seed('session_9', PROJ, [])
     expect(sessionDirOf(PROJ, 'session_9')).toBe(dir)
     expect(sessionDirOf(PROJ, 'session_inexistente')).toBeNull()
+  })
+})
+
+describe('toolCalledSince', () => {
+  const call = (time: number) => ({ type: 'context.append_loop_event', event: { type: 'tool.call', toolCallId: 't', name: 'Bash', args: {} }, time })
+
+  it('só vale a chamada feita a partir do instante dado; sem id, olha a última conversa da pasta', async () => {
+    seed('session_a', PROJ, [call(1000), { type: 'context.append_loop_event', event: { type: 'content.part', part: { type: 'text', text: 'oi' } }, time: 3000 }])
+    expect(await toolCalledSince(PROJ, 'session_a', 1000)).toBe(true)
+    expect(await toolCalledSince(PROJ, 'session_a', 1001)).toBe(false)
+    seed('session_b', PROJ, [call(5000)])
+    expect(await toolCalledSince(PROJ, undefined, 5000)).toBe(true)
+    expect(await toolCalledSince(PROJ, 'session_a', 5000)).toBe(false)
+  })
+
+  it('sem conversa, sem wire ou com o índice ilegível → false, sem lançar', async () => {
+    expect(await toolCalledSince(PROJ, undefined, 0)).toBe(false)
+    expect(await toolCalledSince(PROJ, 'session_x', 0)).toBe(false)
+    writeFileSync(join(home, 'session_index.jsonl'), JSON.stringify({ sessionId: 'session_x', sessionDir: join(home, 'sumiu'), workDir: PROJ }) + '\n')
+    expect(await toolCalledSince(PROJ, 'session_x', 0)).toBe(false)
+    rmSync(join(home, 'session_index.jsonl'))
+    mkdirSync(join(home, 'session_index.jsonl'))
+    expect(await toolCalledSince(PROJ, undefined, 0)).toBe(false)
   })
 })
 

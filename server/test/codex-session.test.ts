@@ -106,6 +106,16 @@ describe('CodexSession (App Server)', () => {
     await waitFor(() => s.status === 'dead')
     expect(events.some((e) => e.kind === 'result' && e.isError)).toBe(true)
   })
+  it('anuncia o trabalho do agente quando a ferramenta começa, não com o turno, a compactação ou a falha', async () => {
+    const work = async (text: string, end: string) => {
+      const s = mk(); let n = 0; s.on('agentWork', () => n++); s.start(); s.send(text)
+      await waitFor(() => s.status === end)
+      return n
+    }
+    expect(await work('__crash_in_tool__', 'dead')).toBe(1)
+    expect(await work('__crash_in_compaction__', 'dead')).toBe(0)
+    expect(await work('__fail__', 'needs_attention')).toBe(0)
+  })
   it('stop encerra o processo e recusa novas mensagens', async () => {
     const s = mk(); s.start(); s.send('__hang__')
     await waitFor(() => !!s.sessionId); await s.stop()

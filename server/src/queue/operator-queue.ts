@@ -187,7 +187,7 @@ const FREE = new Set(['starting', 'idle', 'needs_attention'])
 
 export function createOperatorQueueService(deps: {
   store: OperatorQueueStore
-  manager: Pick<SessionManager, 'send' | 'interrupt' | 'get' | 'list'>
+  manager: Pick<SessionManager, 'send' | 'interrupt' | 'get' | 'list' | 'onStillborn'>
   broadcast: (msg: object) => void
   /** Aviso aberto no terminal (interrompido pelo reinício ou limite): a fila segura. */
   holds: (projectId: number, engine: string) => boolean
@@ -195,6 +195,11 @@ export function createOperatorQueueService(deps: {
   acceptsMidTurn: (engine: string) => boolean
   /** Sessão viva do terminal, ou null. */
   liveLocalId: (projectId: number, engine: string) => string | null
+  /**
+   * Outro serviço já reenvia esta mensagem se a sessão morrer agora (o ramo cuja
+   * cópia foi recusada): a fila não a devolve também.
+   */
+  resends?: (localId: string, text: string) => boolean
   /** Avisos do serviço (envio que falhou); por padrão, o console. */
   warn?: (...args: unknown[]) => void
   /**
@@ -247,17 +252,34 @@ export function createOperatorQueueService(deps: {
   /**
    * Manda um item já tirado da fila. Se o envio falhar (a sessão morreu entre
    * o "livre" e o envio, ou o manager recusou), o item volta para a frente e a
-   * fila pausa com 'error': nada se perde.
+   * fila pausa com 'error': nada se perde. Se a sessão morrer sem o agente ter
+   * respondido desde que subiu (CLI ausente, conversa inválida), ninguém leu a
+   * mensagem, e ela também volta à frente, com a fila pausada. O `/goal` tratado
+   * pelo Claudinei não volta: já valeu, e valeria de novo ao retomar a fila.
    */
   const deliver = (projectId: number, engine: string, localId: string, item: QueueItem, asOperator = false): boolean => {
+    /** O item já não tem o que devolver: voltou, ou era um comando que valeu. */
+    let settled = false
+    let sending = true
+    let died = false
+    const giveBack = (): void => {
+      if (settled) return
+      settled = true
+      if (deps.resends?.(localId, item.text)) return
+      restore(projectId, engine, [item.text])
+    }
+    // Antes do envio: a morte pode vir dentro dele, e aí só o fim dele diz se o
+    // texto era um comando.
+    manager.onStillborn(localId, () => { if (sending) died = true; else giveBack() })
     try {
       // `queued`: o goal não pausa pelo item enfileirado de propósito (lugar 3
       // vem antes do 6). O "enviar agora" e o Enter com o motor ocupado são o
       // operador falando: saem como mensagem dele e pausam o goal.
       const queued = !asOperator && item.via === 'alt-enter'
-      manager.send(localId, item.text, { echo: true, queued })
+      if (manager.send(localId, item.text, { echo: true, queued }) === false) settled = true
     } catch (err) {
       try {
+        settled = true
         store.putFirst(projectId, engine, item)
         store.setPaused(projectId, engine, 'error')
       } catch (rollbackErr) {
@@ -267,6 +289,8 @@ export function createOperatorQueueService(deps: {
       warn(`[operator-queue] envio do item ${item.id} falhou; fila pausada:`, err instanceof Error ? err.message : err)
       return false
     }
+    sending = false
+    if (died) giveBack()
     // Fora do try do envio: o item já saiu, e uma falha daqui em diante não pode
     // devolvê-lo à fila (seria mandado de novo). Fila que esvaziou não fica
     // pausada: não sobrou nada a proteger.
@@ -276,6 +300,13 @@ export function createOperatorQueueService(deps: {
       warn(`[operator-queue] item ${item.id} enviado, mas a pausa da fila vazia não saiu:`, err instanceof Error ? err.message : err)
     }
     return true
+  }
+
+  const restore = (projectId: number, engine: string, texts: string[]): QueueDto => {
+    if (texts.length === 0) return dto(projectId, engine)
+    store.putFirstTexts(projectId, engine, texts, 'enter-busy')
+    store.setPaused(projectId, engine, 'error')
+    return emit(projectId, engine)
   }
 
   /** Tira um item pelo id (não necessariamente o primeiro) e manda; é o "enviar agora", do operador. */
@@ -412,18 +443,13 @@ export function createOperatorQueueService(deps: {
     },
 
     /**
-     * Mensagens do operador que o ramificar não conseguiu entregar (a sessão do
-     * ramo não voltou, o desfazer segurou o terminal por tempo demais, o
-     * terminal terminou na espera): voltam à frente da fila gravada, na ordem,
+     * Mensagens do operador que não chegaram ao agente (a sessão do ramo não
+     * voltou, o desfazer segurou o terminal por tempo demais, o terminal terminou
+     * na espera, a sessão morreu ao subir): voltam à frente da fila gravada, na ordem,
      * como mensagens dele (`enter-busy`), com a fila pausada por erro. Ficam à
      * vista e sobrevivem ao reinício; nada sai sem o operador retomar.
      */
-    restore(projectId: number, engine: string, texts: string[]): QueueDto {
-      if (texts.length === 0) return dto(projectId, engine)
-      store.putFirstTexts(projectId, engine, texts, 'enter-busy')
-      store.setPaused(projectId, engine, 'error')
-      return emit(projectId, engine)
-    },
+    restore,
 
     pause(projectId: number, engine: string): QueueDto {
       store.setPaused(projectId, engine, 'manual')

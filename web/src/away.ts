@@ -52,12 +52,15 @@ export function awayResult(id: string, failed: boolean, text: string) {
   useAway.setState({ results: { ...results, [id]: { failed, summary: text.trim().slice(0, 200) } } })
 }
 
+const parsed = (date: string | null | undefined) =>
+  date ? Date.parse(date.includes('T') ? date : date.replace(' ', 'T') + 'Z') : 0
+
 export function awayRows(sessions: SessionInfo[], state: State, waiting: (s: SessionInfo) => boolean) {
   if (!state.returned) return []
   return sessions.flatMap(session => {
     const result = state.results[session.localId]
-    const date = session.turnEndedAt
-    const ended = date ? Date.parse(date.includes('T') ? date : date.replace(' ', 'T') + 'Z') : 0
+    // A morte sem resposta não é fim de turno, mas aconteceu na ausência: também conta.
+    const ended = Math.max(parsed(session.turnEndedAt), parsed(session.stillbornAt))
     const pending = session.pendingQuestion || session.pendingPermissions?.length || waiting(session)
     const working = session.status === 'working'
     if (session.status === 'stopped' || session.status === 'in_terminal') return []

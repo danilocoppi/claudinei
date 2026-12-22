@@ -1,6 +1,10 @@
 import type { Db } from './db.js'
+import { CANCELLED_TEXT } from './delegate/chain.js'
 
 export type TaskStatus = 'queued' | 'in_progress' | 'completed' | 'failed'
+
+/** `question`: pergunta (ask_agent) guardada para um terminal offline; a resposta é o texto final do turno. */
+export type TaskKind = 'task' | 'question'
 
 /**
  * Estado do aviso de resultado ao terminal que delegou: `pending` (esperando a
@@ -28,6 +32,13 @@ export interface Task {
   parentTaskId: number | null
   rootTaskId: number | null
   depth: number | null
+  kind: TaskKind
+  /** 1 = o operador escolheu "deixar na fila": segue entregável, só não tem cartão. */
+  parked: 0 | 1
+  /** Por que a última tentativa de acordar o destino falhou. */
+  wakeError: string | null
+  /** Nível da pergunta na cadeia de perguntas (null nas tarefas). */
+  askLevel: number | null
   createdAt: string
   updatedAt: string
 }
@@ -40,6 +51,7 @@ const SELECT_TASK = `SELECT t.id as id,
        t.description as description, t.status as status, t.result as result,
        t.notify as notify, t.spent_tokens as spentTokens,
        t.parent_task_id as parentTaskId, t.root_task_id as rootTaskId, t.depth as depth,
+       t.kind as kind, t.parked as parked, t.wake_error as wakeError, t.ask_level as askLevel,
        t.created_at as createdAt, t.updated_at as updatedAt
   FROM tasks t
   LEFT JOIN projects fp ON fp.id = t.from_project_id
@@ -54,10 +66,12 @@ export function createTasksService(db: Db) {
     create(
       fromProjectId: number | null, toProjectId: number, description: string, status: TaskStatus = 'queued', fromEngine: string | null = null,
       chain?: { parentTaskId: number | null; rootTaskId: number | null; depth: number },
+      opts?: { kind?: TaskKind; askLevel?: number },
     ): { id: number } {
       const info = db
-        .prepare(`INSERT INTO tasks (from_project_id, to_project_id, description, status, from_engine, parent_task_id, root_task_id, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(fromProjectId, toProjectId, description, status, fromEngine, chain?.parentTaskId ?? null, chain?.rootTaskId ?? null, chain?.depth ?? 0)
+        .prepare(`INSERT INTO tasks (from_project_id, to_project_id, description, status, from_engine, parent_task_id, root_task_id, depth, kind, ask_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(fromProjectId, toProjectId, description, status, fromEngine, chain?.parentTaskId ?? null, chain?.rootTaskId ?? null, chain?.depth ?? 0,
+          opts?.kind ?? 'task', opts?.askLevel ?? null)
       const id = Number(info.lastInsertRowid)
       if (chain?.rootTaskId == null) db.prepare(`UPDATE tasks SET root_task_id=? WHERE id=?`).run(id, id)
       return { id }
@@ -106,10 +120,10 @@ export function createTasksService(db: Db) {
       db.prepare(`UPDATE tasks SET to_engine=?, updated_at=datetime('now') WHERE id=?`).run(engine, id)
     },
 
-    /** Promove a queued mais antiga do projeto alvo para in_progress (entrega da fila). */
+    /** Promove a queued mais antiga do projeto alvo para in_progress (entrega da fila). O motivo da última falha ao acordar sai. */
     markInProgress(id: number): void {
       db.prepare(
-        `UPDATE tasks SET status='in_progress', started_at=datetime('now'), updated_at=datetime('now') WHERE id=?`,
+        `UPDATE tasks SET status='in_progress', started_at=datetime('now'), wake_error=NULL, updated_at=datetime('now') WHERE id=?`,
       ).run(id)
     },
 
@@ -123,6 +137,83 @@ export function createTasksService(db: Db) {
            LIMIT 1`,
         )
         .get(toProjectId) as Task | undefined
+    },
+
+    /** Pedidos na fila que podem ter cartão: com projeto de origem e sem a marca de "deixar na fila". */
+    queuedWithOrigin(): Task[] {
+      return db
+        .prepare(
+          `${SELECT_TASK}
+           WHERE t.status = 'queued' AND t.parked = 0 AND t.from_project_id IS NOT NULL
+           ORDER BY t.id ASC`,
+        )
+        .all() as Task[]
+    },
+
+    /** Tudo o que espera pelo projeto alvo, marcadas e sem origem inclusive, da mais antiga para a mais nova. */
+    queuedTo(toProjectId: number): Task[] {
+      return db
+        .prepare(
+          `${SELECT_TASK}
+           WHERE t.to_project_id = ? AND t.status = 'queued'
+           ORDER BY t.id ASC`,
+        )
+        .all(toProjectId) as Task[]
+    },
+
+    /** "Deixar na fila": o pedido espera sem cartão até o destino subir por qualquer motivo. */
+    park(ids: number[]): void {
+      const stmt = db.prepare(`UPDATE tasks SET parked=1 WHERE id=?`)
+      db.transaction(() => { for (const id of ids) stmt.run(id) })()
+    },
+
+    /** Grava (ou limpa, com null) o motivo da falha ao acordar o destino. */
+    setWakeError(ids: number[], error: string | null): void {
+      const stmt = db.prepare(`UPDATE tasks SET wake_error=? WHERE id=?`)
+      db.transaction(() => { for (const id of ids) stmt.run(error, id) })()
+    },
+
+    /** O destino respondeu: o motivo da falha de antes sai de tudo o que ainda espera por ele. */
+    clearWakeErrors(toProjectId: number): void {
+      db.prepare(`UPDATE tasks SET wake_error=NULL WHERE to_project_id=? AND status='queued' AND wake_error IS NOT NULL`).run(toProjectId)
+    },
+
+    /**
+     * Devolve à fila a entregue cujo destino morreu antes de responder: volta a
+     * não ter executora nem início, e o cartão reaparece com o motivo. O uso da
+     * tentativa que morreu sai também: ele só é gravado enquanto está vazio, e
+     * barraria o da entrega de verdade. Só vale para a que está em andamento;
+     * `false` = nada mudou.
+     */
+    requeue(id: number, reason: string): boolean {
+      return db
+        .prepare(
+          `UPDATE tasks SET status='queued', to_engine=NULL, started_at=NULL, usage_json=NULL, parked=0, wake_error=?, updated_at=datetime('now')
+           WHERE id=? AND status='in_progress'`,
+        )
+        .run(reason, id).changes > 0
+    },
+
+    /** Cancelamento do operador: só fecha a que ainda está na fila (`false` = já foi entregue ou encerrada). */
+    cancelQueued(id: number): boolean {
+      return db
+        .prepare(`UPDATE tasks SET status='failed', result=?, updated_at=datetime('now') WHERE id=? AND status='queued'`)
+        .run(CANCELLED_TEXT, id).changes > 0
+    },
+
+    /**
+     * O projeto vai ser excluído: as perguntas dele que esperam na fila fecham
+     * como canceladas, porque a resposta não teria a quem chegar (e por isso não
+     * há aviso). As tarefas ficam: valem sem quem as pediu. Devolve o que fechou.
+     */
+    cancelQuestionsFrom(fromProjectId: number): number[] {
+      const rows = db
+        .prepare(
+          `UPDATE tasks SET status='failed', result=?, notify='none', updated_at=datetime('now')
+           WHERE from_project_id=? AND kind='question' AND status='queued' RETURNING id`,
+        )
+        .all(CANCELLED_TEXT, fromProjectId) as { id: number }[]
+      return rows.map((r) => r.id)
     },
 
     spentInRoot(id: number): number {

@@ -31,7 +31,7 @@ const sess = (localId: string, engine: string, status: SessionStatus): SessionIn
 
 const state = (engine: string, o: Partial<TerminalState> = {}): TerminalState => ({
   projectId: 1, engine, autostart: false, autoResume: false, interruption: null, autoResumeLimit: false,
-  usageLimit: null, taskResults: [], taskResultsHeld: false, goal: null, ...o,
+  usageLimit: null, taskResults: [], taskResultsHeld: false, wakeRequests: [], goal: null, ...o,
 })
 const queue = (engine: string, n: number): OperatorQueue => ({
   projectId: 1, engine, paused: false, pauseReason: null,

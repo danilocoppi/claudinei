@@ -111,6 +111,12 @@ describe('store', () => {
     expect(useStore.getState().sessions['l1'].lastContextTokens).toBeNull()
   })
 
+  it('session_status traz stillbornAt (morte sem resposta); ausente, fica o anterior', () => {
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'dead', engineSessionId: 'c1', stillbornAt: '2026-12-10 08:00:00' })
+    useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'stopped', engineSessionId: 'c1' })
+    expect(useStore.getState().sessions['l1'].stillbornAt).toBe('2026-12-10 08:00:00')
+  })
+
   it('mudança de status não carimba activeAt (mark_read: needs_attention → idle não é atividade)', () => {
     useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'needs_attention', engineSessionId: 'c1' })
     useStore.getState().applyWsMessage({ type: 'session_status', localId: 'l1', status: 'idle', engineSessionId: 'c1' })

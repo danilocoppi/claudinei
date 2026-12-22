@@ -62,9 +62,12 @@ export interface SessionInfo {
    * Fim do último turno (SQLite UTC, "AAAA-MM-DD HH:MM:SS"): só anda quando o
    * status sai de `working` ou volta do terminal. Abrir a conversa, reviver ou
    * trocar opções mexem no `updatedAt`, não aqui. null = nenhum turno ainda.
-   * É o relógio do aviso de cache frio.
+   * É o relógio do aviso de cache frio e diz o último motor usado no terminal:
+   * por isso a morte sem resposta não o move (veja `stillbornAt`).
    */
   turnEndedAt: string | null
+  /** A última vez que a sessão morreu sem o agente ter respondido (SQLite UTC). null = nunca. */
+  stillbornAt: string | null
   /** Último contexto medido da conversa principal, persistido: sobrevive ao reinício (o `contextTokens` vivo não). null = desconhecido (nunca medido, ou compactou desde então). */
   lastContextTokens: number | null
   /** Aviso do plugin "You should know" desenhado agora (árvore do plugin) — só sessão VIVA do Claude. Ausente = nenhum. */
@@ -154,6 +157,17 @@ interface Deps {
    */
   onSessionEnded?: (projectId: number, engine: EngineId, localId: string) => void
   /**
+   * Uma sessão do projeto subiu ou saiu do ar, ou o terminal embutido abriu ou
+   * fechou: quem pergunta se o terminal está offline confere de novo. Pode vir
+   * antes de os ouvintes do turno (a tarefa entregue) tratarem a mesma morte.
+   */
+  onPresenceChanged?: (projectId: number) => void
+  /**
+   * O agente respondeu ou começou a agir pela primeira vez desde que a sessão
+   * subiu: o motor está de pé de verdade, e não só o processo.
+   */
+  onAgentAnswered?: (projectId: number) => void
+  /**
    * O turno bateu no limite de uso do Claude. Chamado no result, ANTES do
    * onTurnResult. `resetsAt` em epoch SEGUNDOS (null = desconhecido); `origin` é
    * quem mandou a última mensagem da sessão.
@@ -210,6 +224,20 @@ export const ASK_TIMEOUT_TEXT = 'timed out waiting for the agent response'
 /** `/goal` sozinho ou seguido de espaço: o comando do objetivo, não `/goalx`. */
 const GOAL_COMMAND = /^\/goal(\s|$)/
 
+/**
+ * Quanto o result com erro de uma sessão que nunca respondeu espera pela morte
+ * do processo: o Codex, o Kimi e o OpenCode mandam os dois juntos; no Claude, o
+ * processo sai alguns ms depois.
+ */
+export const STILLBORN_GRACE_MS = 1000
+
+/** Evento que só existe se o agente respondeu. O result com erro não conta: a CLI que não conseguiu nem começar também manda um. */
+const isAgentReply = (evt: ClaudeEvent): boolean =>
+  evt.kind === 'assistant' || evt.kind === 'stream' || (evt.kind === 'result' && !evt.isError)
+
+/** O motivo da morte, para quem espera a sessão: o fim do stderr dela, ou o texto padrão. */
+const deathReason = (session: EngineSession): string => session.lastStderr || 'target agent exited'
+
 const ACTIVE = new Set<SessionStatus>(['starting', 'idle', 'working', 'needs_attention'])
 
 /** Restrição da sessão que recebe uma tarefa de outro agente (veja pickTaskTarget). */
@@ -224,10 +252,13 @@ type TurnEnd =
   /**
    * `limited`: o turno bateu no limite de uso; `resetsAt` em epoch segundos, null = desconhecido.
    * `interrupted`: o operador interrompeu o turno (o result é o do turno cortado).
+   * `isError`: o result veio com erro; `died`: e a sessão morreu com ele (só para quem passa `unanswered`).
    */
-  | { kind: 'result'; text: string; spent?: number; limited?: { resetsAt: number | null }; interrupted?: true }
+  | { kind: 'result'; text: string; spent?: number; limited?: { resetsAt: number | null }; interrupted?: true; isError?: true; died?: true }
   /** O turno interrompido pelo operador fechou sem result (Kimi, OpenCode, ou o result póstumo descartado). */
   | { kind: 'interrupted' }
+  /** A sessão morreu sem o agente ter feito nada desde que subiu (só para quem passa `unanswered`). */
+  | { kind: 'stillborn' }
   | { kind: 'dead' | 'stopped' | 'timeout' | 'shutdown' }
 
 /**
@@ -239,9 +270,10 @@ interface TurnCtx {
   isShuttingDown: () => boolean
   limitOf: (session: EngineSession) => { resetsAt: number | null } | undefined
   /**
-   * O result que acabou de chegar fecha um turno interrompido pelo operador. O
-   * ouvinte do wire() roda antes dos ouvintes de turno e consome a marca do Esc;
-   * por isso ele guarda o veredito, lido aqui no mesmo result.
+   * O result que acabou de chegar fecha um turno interrompido pelo operador, ou a
+   * sessão que acabou de morrer levou um. O ouvinte do wire() roda antes dos
+   * ouvintes de turno e consome a marca do Esc; por isso ele guarda o veredito,
+   * lido aqui no mesmo evento.
    */
   wasInterrupted: (session: EngineSession) => boolean
   /**
@@ -263,12 +295,21 @@ interface TurnCtx {
  * `isShuttingDown`: com o serviço encerrando, a sessão que para não terminou o
  * turno por conta própria — foi o reinício que a derrubou. Quem espera precisa
  * saber disso para não registrar a interrupção como falha do agente.
+ *
+ * `unanswered`: o agente ainda não respondeu nem agiu nesta sessão? Com ele, a
+ * morte sem resposta termina como `stillborn`, e o result com erro (sem limite nem
+ * interrupção) fica guardado, porque a morte pode vir logo atrás: até
+ * STILLBORN_GRACE_MS se o agente não fez nada, senão só até o fim deste instante
+ * (os motores que mandam os dois juntos). Se ela não vem, ou se o agente responde
+ * nesse meio tempo (outro turno), o turno termina com o result guardado.
  */
 function watchTurnEnd(
   session: EngineSession, timeoutMs: number | undefined, ctx: TurnCtx, onEnd: (end: TurnEnd) => void,
-  opts?: { cut?: boolean },
+  opts?: { cut?: boolean; unanswered?: () => boolean },
 ): () => void {
   let settled = false
+  let held: Extract<TurnEnd, { kind: 'result' }> | undefined
+  let grace: ReturnType<typeof setTimeout> | undefined
   const finish = (end: TurnEnd) => {
     if (settled) return
     settled = true; cleanup(); onEnd(end)
@@ -278,12 +319,24 @@ function watchTurnEnd(
     session.removeListener('status', onStatus)
     offCut?.()
     if (timer) clearTimeout(timer)
+    if (grace) clearTimeout(grace)
   }
   const onEvent = (evt: ClaudeEvent) => {
+    // O turno já acabou: daqui em diante, os eventos são de outro.
+    if (held) { if (isAgentReply(evt)) finish(held); return }
     if (evt.kind === 'result') {
       const limited = ctx.limitOf(session)
       const interrupted = ctx.wasInterrupted(session)
-      finish({ kind: 'result', text: evt.resultText, spent: taskSpent(evt), ...(limited ? { limited } : {}), ...(interrupted ? { interrupted: true as const } : {}) })
+      const end = {
+        kind: 'result' as const, text: evt.resultText, spent: taskSpent(evt),
+        ...(limited ? { limited } : {}), ...(interrupted ? { interrupted: true as const } : {}), ...(evt.isError ? { isError: true as const } : {}),
+      }
+      if (evt.isError && !limited && !interrupted && opts?.unanswered) {
+        held = end
+        grace = setTimeout(() => finish(end), opts.unanswered() ? STILLBORN_GRACE_MS : 0)
+        return
+      }
+      finish(end)
     }
   }
   const onStatus = (status: SessionStatus) => {
@@ -291,12 +344,17 @@ function watchTurnEnd(
     // sem isso o ouvinte ficaria pendurado até o prazo (ou para sempre, sem
     // prazo) com o agente já fora.
     if (status !== 'dead' && status !== 'stopped') return
-    finish({ kind: ctx.isShuttingDown() ? 'shutdown' : status })
+    // Parada depois do result guardado: o turno já tinha terminado com ele.
+    if (held && status === 'stopped') finish(held)
+    else if (ctx.isShuttingDown()) finish({ kind: 'shutdown' })
+    // Quem morre depois do Esc do operador não "morreu ao subir".
+    else if (status === 'dead' && opts?.unanswered?.() && !ctx.wasInterrupted(session)) finish({ kind: 'stillborn' })
+    else finish(held ? { ...held, died: true } : { kind: status })
   }
-  const timer = timeoutMs ? setTimeout(() => finish({ kind: 'timeout' }), timeoutMs) : undefined
+  const timer = timeoutMs ? setTimeout(() => finish(held ?? { kind: 'timeout' }), timeoutMs) : undefined
   // Só quem pede (a tarefa): o turno cortado sem result também é um fim. No
   // encerramento não termina aqui: a parada que vem depois dá o 'shutdown'.
-  const offCut = opts?.cut ? ctx.onCutEnd(session, () => { if (!ctx.isShuttingDown()) finish({ kind: 'interrupted' }) }) : undefined
+  const offCut = opts?.cut ? ctx.onCutEnd(session, () => { if (!ctx.isShuttingDown()) finish(held ?? { kind: 'interrupted' }) }) : undefined
   session.on('event', onEvent)
   session.on('status', onStatus)
   return () => { if (!settled) { settled = true; cleanup() } }
@@ -335,25 +393,35 @@ function waitForResult(session: EngineSession, timeoutMs: number, ctx: TurnCtx):
  * bateu no limite fecha a tarefa como falha, com o texto do limite. Turno que o
  * operador interrompeu (com result ou sem) fecha como falha, com o texto da
  * interrupção (R18); o limite tem prioridade sobre ele.
+ *
+ * Com `stillborn`, a sessão que morre sem o agente ter feito nada chama o `on`
+ * dele, com o motivo, no lugar do `onComplete`: nunca os dois.
+ *
+ * O result com erro de uma sessão que segue viva fecha a tarefa como concluída,
+ * com o texto do erro. Com `question`, fecha como falha: quem perguntou não pode
+ * ler um erro como resposta.
  */
 function watchTask(
   session: EngineSession, timeoutMs: number | undefined, ctx: TurnCtx,
   onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
+  opts?: { stillborn?: { unanswered: () => boolean; on: (reason: string) => void }; question?: boolean },
 ): () => void {
   return watchTurnEnd(session, timeoutMs, ctx, (end) => {
     if (end.kind === 'shutdown') return
+    if (end.kind === 'stillborn') { opts?.stillborn?.on(deathReason(session)); return }
     if (end.kind === 'result') {
       const complete = (status: 'completed' | 'failed', text: string) => end.spent === undefined
         ? onComplete(status, text) : onComplete(status, text, end.spent)
       if (end.limited) complete('failed', usageLimitFailText(end.limited.resetsAt))
       // Interrompido no encerramento: a tarefa fica in_progress para ser religada.
       else if (end.interrupted) { if (!ctx.isShuttingDown()) complete('failed', TASK_INTERRUPTED_TEXT) }
-      else complete('completed', end.text)
+      else if (end.died) complete('failed', end.text || 'target agent exited')
+      else complete(end.isError && opts?.question ? 'failed' : 'completed', end.text)
     }
     else onComplete('failed', end.kind === 'dead' ? 'target agent exited'
       : end.kind === 'stopped' ? 'target agent was stopped'
         : end.kind === 'interrupted' ? TASK_INTERRUPTED_TEXT : 'timed out')
-  }, { cut: true })
+  }, { cut: true, unanswered: opts?.stillborn?.unanswered })
 }
 
 export function createSessionManager(deps: Deps) {
@@ -372,6 +440,12 @@ export function createSessionManager(deps: Deps) {
     compactTurn?: boolean
     /** Quem mandou a última mensagem desta sessão: decide se o limite pode retomar sozinho. */
     origin: LimitOrigin
+    /** O agente já respondeu ou começou a agir nesta sessão (isAgentReply, ou o 'agentWork' do motor): a morte dela deixa de ser "morreu ao subir". */
+    responded: boolean
+    /** O `turn_ended_at` de antes deste processo: se ele morre sem responder, a coluna volta a este valor. */
+    turnEndedBefore: string | null
+    /** Quem quer saber se a sessão morrer sem o agente ter respondido (onStillborn). Some com a entrada: um processo novo começa sem ninguém. */
+    stillborn: Array<(reason: string) => void>
     /** Início (epoch ms) do turno em curso: o corte da conversa lateral deixa de fora o que veio depois. */
     turnStartedAt?: number
     /** Avisos do plugin You should know (só Claude): o cartão de agora e o controlador da superfície. */
@@ -424,11 +498,15 @@ export function createSessionManager(deps: Deps) {
    * marca no fim, dê certo ou não; se falhar depois de engolir o fim, anuncia.
    */
   const relaunchStopping = new Map<EngineSession, boolean>()
+  const presenceChanged = (projectId: number): void => {
+    try { deps.onPresenceChanged?.(projectId) } catch (err) { console.error('[manager] onPresenceChanged falhou', err) }
+  }
   const announceEnd = (projectId: number, engine: EngineId, localId: string): void => {
     try { deps.onSessionEnded?.(projectId, engine, localId) } catch (err) { console.error('[manager] onSessionEnded falhou', err) }
     // A folha do terminal sai com ele. Com um servidor que o agente subiu ainda
     // vivo lá dentro, o rmdir falha e ela fica (o arranque seguinte limpa).
     removeLeafIfEmpty(leafForMarker(terminalMarker(projectId, engine)))
+    presenceChanged(projectId)
   }
 
   /**
@@ -461,7 +539,8 @@ export function createSessionManager(deps: Deps) {
   /**
    * O veredito do último result de cada sessão: era um turno interrompido pelo
    * operador? Gravado pelo ouvinte do wire() (que consome a marca do Esc) antes
-   * de os ouvintes de turno lerem o mesmo result (TurnCtx.wasInterrupted).
+   * de os ouvintes de turno lerem o mesmo result (TurnCtx.wasInterrupted). A
+   * morte grava o dela do mesmo jeito.
    */
   const lastResultInterrupted = new WeakMap<EngineSession, boolean>()
   /** Quem espera o fim sintetizado do turno interrompido sem result, por sessão (TurnCtx.onCutEnd). */
@@ -626,6 +705,17 @@ export function createSessionManager(deps: Deps) {
   }
 
   /**
+   * O processo morreu sem o agente responder: o motor não foi usado. O fim de
+   * turno que ele gravou (na morte, ou no result com erro logo antes dela) volta
+   * ao de antes de ele subir, e a hora fica em `stillborn_at`.
+   */
+  const forgetTurnEnd = (localId: string, before: string | null): void => {
+    deps.db.prepare(
+      'UPDATE sessions SET stillborn_at=turn_ended_at, turn_ended_at=? WHERE local_id=? AND turn_ended_at IS NOT ?',
+    ).run(before, localId, before)
+  }
+
+  /**
    * Grava o último contexto medido da conversa principal (null: a compactação o
    * invalidou). Só escreve quando muda: chega a cada mensagem do agente.
    */
@@ -679,7 +769,18 @@ export function createSessionManager(deps: Deps) {
       try { root = realpathSync(root) } catch { /* a pasta pode ter sido removida */ }
     }
     session.on('activity', () => { if(live.get(localId)?.session===session) activity.touch(localId) })
-    live.set(localId, { session, projectId, engine, origin: 'operator' })
+    const answered = (): void => {
+      const own = live.get(localId)
+      if (own?.session !== session || own.responded) return
+      own.responded = true
+      // Roda dentro do stdout da engine: nunca lança daqui.
+      try { deps.onAgentAnswered?.(projectId) } catch (err) { console.error('[manager] onAgentAnswered falhou', err) }
+    }
+    session.on('agentWork', answered)
+    const saved = deps.db.prepare('SELECT turn_ended_at FROM sessions WHERE local_id=?').get(localId) as { turn_ended_at: string | null } | undefined
+    live.set(localId, {
+      session, projectId, engine, origin: 'operator', responded: false, turnEndedBefore: saved?.turn_ended_at ?? null, stillborn: [],
+    })
     if (opts?.holdEngineId) heldEngineId.set(localId, session); else heldEngineId.delete(localId)
     if (opts?.awaitInit) awaitingInit.set(localId, session); else awaitingInit.delete(localId)
     // Avisos do plugin "You should know" (heads-up.ts): só no Claude, e só com o
@@ -743,6 +844,7 @@ export function createSessionManager(deps: Deps) {
         resting: info?.resting,
         compactingSince: info?.compactingSince,
         turnEndedAt: info?.turnEndedAt ?? null,
+        stillbornAt: info?.stillbornAt ?? null,
         lastContextTokens: info?.lastContextTokens ?? null,
       }
     }
@@ -757,7 +859,10 @@ export function createSessionManager(deps: Deps) {
         if (status === 'working') entryT.turnStartedAt ??= sendingSince ?? Date.now()
         else entryT.turnStartedAt = undefined
       }
+      // No encerramento, a sessão que morre foi derrubada pelo próprio Claudinei.
+      const stillborn = status === 'dead' && !shuttingDown && entryT?.session === session && !entryT.responded
       persist(localId, status, session.sessionId ?? null)
+      if (stillborn) forgetTurnEnd(localId, entryT.turnEndedBefore)
       try { deps.turnObserver?.onStatus({ localId, projectId, engine }, status, { compaction: () => !!live.get(localId)?.compactTurn, engineSessionId: session.sessionId ?? null, shuttingDown }) } catch (err) { console.error('[manager] onStatus do desfazer falhou', err) }
       // A pergunta aberta vai ao banco porque o processo não sobrevive ao reinício:
       // é dela que o boot seguinte sabe que a interrupção esperava uma decisão.
@@ -784,9 +889,13 @@ export function createSessionManager(deps: Deps) {
         try { deps.onNeedsOperator?.(projectId, 'permission') } catch {}
       }
       hadPermission.set(localId, hasPermission)
-      // No encerramento, a sessão que morre foi derrubada pelo próprio Claudinei.
       if (status === 'dead' && !shuttingDown) {
         try { deps.onNeedsOperator?.(projectId, 'dead') } catch {}
+        if (stillborn) {
+          for (const cb of entryT.stillborn.reverse()) {
+            try { cb(deathReason(session)) } catch (err) { console.error('[manager] onStillborn falhou', err) }
+          }
+        }
         try { deps.onSessionDied?.(projectId, engine) } catch {}
       }
       if (status === 'dead' || status === 'stopped') {
@@ -796,7 +905,7 @@ export function createSessionManager(deps: Deps) {
         if (live.get(localId)?.session === session) live.delete(localId)
         hadQuestion.delete(localId)
         hadPermission.delete(localId)
-        interruptedTurn.delete(localId)
+        lastResultInterrupted.set(session, interruptedTurn.delete(localId))
         if (relaunchStopping.has(session)) relaunchStopping.set(session, true) // o relaunch decide
         else announceEnd(projectId, engine, localId)
         if (heldEngineId.get(localId) === session) heldEngineId.delete(localId)
@@ -837,7 +946,11 @@ export function createSessionManager(deps: Deps) {
       deps.broadcast(statusMsg())
     })
     session.on('event', (event) => {
-      if(live.get(localId)?.session===session) activity.observe(localId,event)
+      const own = live.get(localId)
+      if (own?.session === session) {
+        activity.observe(localId, event)
+        if (isAgentReply(event)) answered()
+      }
       try { deps.turnObserver?.onEvent({ localId, projectId, engine }, event) } catch (err) { console.error('[manager] onEvent do desfazer falhou', err) }
       // O primeiro result do processo relançado: a conversa nova existe, o id vai ao banco e à web.
       if (event.kind === 'result' && heldEngineId.get(localId) === session) { heldEngineId.delete(localId); persist(localId, session.status, session.sessionId ?? null); deps.broadcast(statusMsg()) }
@@ -992,6 +1105,7 @@ export function createSessionManager(deps: Deps) {
     // "stopped" com o processo de pé — e excluir o terminal não achava o que parar.
     persist(localId, session.status, session.sessionId ?? null)
     deps.broadcast(statusMsg())
+    presenceChanged(projectId)
   }
 
   /**
@@ -1040,6 +1154,7 @@ export function createSessionManager(deps: Deps) {
       compactingSince: liveEntry?.session.compactingSince,
       headsUp: liveEntry?.headsUp ?? undefined,
       turnEndedAt: row.turn_ended_at ?? null,
+      stillbornAt: row.stillborn_at ?? null,
       lastContextTokens: row.context_tokens ?? null,
     }
   }
@@ -1154,13 +1269,15 @@ export function createSessionManager(deps: Deps) {
      * Mensagem do operador. `echo`: a sessão emite também o evento `user`, para a
      * mensagem aparecer no chat quando não foi digitada nele (ex.: item da fila).
      * `queued`: vem da fila do operador (repassado ao `onOperatorMessage`).
+     * Devolve false se era um comando do Claudinei (`interceptCommand`): já valeu,
+     * e o texto não foi à sessão.
      */
-    send(localId: string, text: string, opts?: { echo?: boolean; queued?: boolean }): void {
+    send(localId: string, text: string, opts?: { echo?: boolean; queued?: boolean }): boolean {
       const entry = live.get(localId)
       if (!entry) throw new UserError('session_not_active', `sessão ${localId} não está ativa`)
       // O /goal tratado pelo Claudinei não vai à sessão nem conta como mensagem do operador.
       if (deps.interceptCommand && typeof text === 'string' && GOAL_COMMAND.test(text.trim())) {
-        if (deps.interceptCommand({ projectId: entry.projectId, engine: entry.engine, localId }, text)) return
+        if (deps.interceptCommand({ projectId: entry.projectId, engine: entry.engine, localId }, text)) return false
       }
       // O /compact não passa pelo sendVia: a guarda da reabertura vem antes dele.
       notSwapping(localId)
@@ -1174,6 +1291,7 @@ export function createSessionManager(deps: Deps) {
       if (!opts?.echo) entry.session.emit('operatorText', text)
       // Só depois do envio aceito: mensagem recusada não conta como o operador agindo.
       try { deps.onOperatorMessage?.(entry.projectId, entry.engine, { queued: !!opts?.queued, localId, text }) } catch {}
+      return true
     },
 
     /**
@@ -1185,6 +1303,19 @@ export function createSessionManager(deps: Deps) {
       if (!entry) throw new UserError('session_not_active', `sessão ${localId} não está ativa`)
       sendVia(entry, localId, text, 'claudinei', (t) => entry.session.send(t, { echoToClients: true }))
       entry.origin = 'claudinei'
+    },
+
+    /**
+     * Avisa, com o motivo, se a sessão viva morrer sem o agente ter respondido
+     * nem agido desde que ela subiu: o que foi mandado a ela não chegou a
+     * ninguém. Vale só para este processo: quem já respondeu, para ou é trocado
+     * não avisa, nem a morte no encerramento do serviço. Chama do registro mais
+     * novo para o mais antigo: quem devolve mensagens à frente da fila as deixa na
+     * ordem em que saíram.
+     */
+    onStillborn(localId: string, cb: (reason: string) => void): void {
+      const entry = live.get(localId)
+      if (entry && !entry.responded) entry.stillborn.push(cb)
     },
 
     /** O serviço vai parar: daqui em diante, sessão que para foi derrubada pelo reinício. */
@@ -1213,11 +1344,12 @@ export function createSessionManager(deps: Deps) {
      * Acompanha o turno da sessão e fecha com o result dele, como o dispatchTask.
      * Serve para reanexar uma tarefa encaminhada depois do boot. Devolve false se
      * a sessão não está viva (nada a acompanhar). Sem `timeoutMs`, sem prazo.
+     * `opts.kind`: na pergunta, o turno que acaba em erro fecha como falha.
      */
-    watchTurn(localId: string, onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void, timeoutMs?: number): boolean {
+    watchTurn(localId: string, onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void, timeoutMs?: number, opts?: { kind?: 'task' | 'question' }): boolean {
       const entry = live.get(localId)
       if (!entry) return false
-      watchTask(entry.session, timeoutMs, turnCtx, onComplete)
+      watchTask(entry.session, timeoutMs, turnCtx, onComplete, { question: opts?.kind === 'question' })
       return true
     },
 
@@ -1545,6 +1677,7 @@ export function createSessionManager(deps: Deps) {
       // Persiste o id recuperado (COALESCE não sobrescreve com null): uma sessão que
       // retomou via fallback passa a conhecer o próprio thread nas próximas aberturas.
       persist(localId, 'in_terminal', resumeId)
+      presenceChanged(row.project_id)
       try { deps.turnObserver?.onInteractive({ localId, projectId: row.project_id, engine: engineId }, 'open') } catch (err) { console.error('[manager] onInteractive do desfazer falhou', err) }
       // Sem pendingQuestion aqui de propósito: `stop()` acima só resolve depois do
       // 'close' do processo, e o handler desse 'close' já zera `this.pending` ANTES
@@ -1605,6 +1738,7 @@ export function createSessionManager(deps: Deps) {
               // permanente — os outros pontos só mostravam conversa alheia.
               const nextId = latest ?? resumeId
               persist(localId, 'stopped', nextId)
+              presenceChanged(row.project_id)
               try { deps.turnObserver?.onInteractive({ localId, projectId: row.project_id, engine: engineId }, 'close') } catch (err) { console.error('[manager] onInteractive do desfazer falhou', err) }
               // Sem pendingQuestion aqui: a entrada já saiu de `live` antes do
               // terminal sequer abrir (acima) — não existe sessão viva, única
@@ -1782,6 +1916,11 @@ export function createSessionManager(deps: Deps) {
      * Devolve a engine da sessão que recebeu a task (ou null se a entrega falhou na hora).
      * Sem `timeoutMs`, a tarefa não tem prazo: fecha com o result do turno ou como
      * falha quando a sessão alvo morre ou para.
+     *
+     * `opts.kind`: a pergunta leva o selo do askAgent no lugar do de tarefa, e o
+     * turno dela que acaba em erro fecha como falha.
+     * `opts.onStillborn`: chamado, no lugar do `onComplete`, quando a sessão morre
+     * sem o agente ter respondido nem agido desde que ela subiu.
      */
     dispatchTask(
       toProjectId: number,
@@ -1789,7 +1928,7 @@ export function createSessionManager(deps: Deps) {
       description: string,
       onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
       timeoutMs?: number,
-      opts?: TaskTarget,
+      opts?: TaskTarget & { kind?: 'task' | 'question'; onStillborn?: (reason: string) => void },
     ): EngineId | null {
       const { target, anyActive } = pickTaskTarget(toProjectId, opts)
       if (!target) {
@@ -1797,13 +1936,17 @@ export function createSessionManager(deps: Deps) {
         return null
       }
       const session = target.session
-      const cancel = watchTask(session, timeoutMs, turnCtx, onComplete)
+      const question = opts?.kind === 'question'
+      const cancel = watchTask(session, timeoutMs, turnCtx, onComplete, {
+        question, stillborn: opts?.onStillborn && { unanswered: () => !target.responded, on: opts.onStillborn },
+      })
+      const seal = question ? `[Question from agent of ${fromLabel}]` : `[Task from ${fromLabel}]`
 
       try {
         // echoToClients: a UI não tem como saber desta mensagem sozinha (o CLI não
         // ecoa e ninguém a inseriu localmente) — sem isso a task só aparecia no
         // chat do terminal-alvo depois de um refresh.
-        sendVia(target, idOf(target), `[Task from ${fromLabel}]: ${description}`, 'task', (t) => session.send(t, { echoToClients: true }))
+        sendVia(target, idOf(target), `${seal}: ${description}`, 'task', (t) => session.send(t, { echoToClients: true }))
       } catch (err) {
         cancel()
         onComplete('failed', (err as Error).message)

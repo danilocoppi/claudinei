@@ -7,7 +7,7 @@ import { userEchoEvent } from '../echo.js'
 import { buildTurnArgs } from './kimi-args.js'
 import { createKimiTurnParser } from './kimi-parser.js'
 import { ensureKimiHome, ensureKimiHomeAt } from './kimi-home.js'
-import { readLastTurnTokens, type TurnTokens } from './kimi-history.js'
+import { readLastTurnTokens, toolCalledSince, type TurnTokens } from './kimi-history.js'
 import { withMarker } from '../../local-servers/marker.js'
 import { placeTerminal } from '../../cgroup/terminal-cgroups.js'
 
@@ -28,6 +28,9 @@ const MAX_PROMPT_BYTES = 120_000
  * que isto, então esta janela só entra em ação quando a CLI trava.
  */
 const TURN_END_GRACE_MS = 5_000
+
+/** Saídas da CLI ao tratar SIGHUP, SIGINT e SIGTERM (medido na 0.38.0): o `signal` do close vem nulo. */
+const SIGNAL_EXITS: ReadonlySet<number | null> = new Set([129, 130, 143])
 
 /** Sessão Kimi turn-based: 1 processo `kimi -p` por turno. */
 export class KimiSession extends EventEmitter implements EngineSession {
@@ -81,6 +84,7 @@ export class KimiSession extends EventEmitter implements EngineSession {
         ? ensureKimiHomeAt(this.opts.dataRoot)
         : ensureKimiHome(this.opts.projectPath, this.opts.hermes),
     }, this.opts.terminalMarker)
+    const spawnedAt = Date.now()
     this.proc = spawn(bin, args, { cwd: this.opts.projectPath, stdio: ['ignore', 'pipe', 'pipe'], env })
     // Um processo por turno: cada um entra na folha do terminal.
     placeTerminal(this.proc.pid, this.opts.terminalMarker)
@@ -115,7 +119,7 @@ export class KimiSession extends EventEmitter implements EngineSession {
     this.proc.stderr.on('data', (d) => {
       const s = d.toString(); this.stderrTail.push(s); if (this.stderrTail.length > 20) this.stderrTail.shift(); this.emit('stderr', s)
     })
-    this.proc.on('close', async (code) => {
+    this.proc.on('close', async (code, signal) => {
       this.proc = undefined
       clearReaper()
       if (this.stopping) { this.setStatus('stopped'); return }
@@ -134,6 +138,13 @@ export class KimiSession extends EventEmitter implements EngineSession {
       // vem por sinal (code null) — mas o turno tinha TERMINADO. Sem isto, um
       // turno bem-sucedido viraria "dead" com mensagem de erro.
       const failed = code !== 0 && !sawOutput && !sawTurnEnd
+      // A CLI só escreve a chamada de uma ferramenta no stdout junto do resultado
+      // dela: a saída vazia não prova que nada rodou. Derrubada por sinal (o SIGHUP,
+      // o SIGINT e o SIGTERM ela trata, e sai com 128+n), conta como trabalho; saindo
+      // com outro erro, quem diz é o wire.jsonl.
+      if (failed && (signal || SIGNAL_EXITS.has(code) || await toolCalledSince(this.opts.projectPath, this.sessionId, spawnedAt))) this.emit('agentWork')
+      // Parada durante a leitura do wire: o stop() já publicou o fim, e não houve falha.
+      if (failed && this.stopping) return
       this.emit('event', {
         kind: 'result' as const,
         subtype: failed ? 'error' : 'success',

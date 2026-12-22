@@ -381,7 +381,8 @@ function TaskMessageBubble({
  * - `restart`/`limit`: retomada do turno que um reinício do serviço cortou, ou
  *   que parou no limite de uso, quando a janela reabriu;
  * - `task_result`: o aviso de resultado das tarefas que este terminal delegou,
- *   uma entrada por tarefa (#id, projeto, estado e o resultado dobrável);
+ *   uma entrada por tarefa (#id, projeto, estado e o resultado dobrável); só com
+ *   respostas de perguntas guardadas, o título é o delas;
  * - `goal`/`goal_start`: o "continue" do goal (com o turno) e a partida, com o critério.
  * - `copy_answer`: uma cópia escondida da conversa respondeu a outro agente;
  *   uma entrada por pergunta (quem perguntou, a pergunta e a resposta).
@@ -403,7 +404,9 @@ function ClaudineiMessageBubble({ item, currentLocalId }: {
       break
     case 'task_result':
       icon = '↩'
-      title = t('chat.claudineiTaskResult', { count: Math.max(item.tasks.length, 1) })
+      title = item.tasks.length > 0 && item.tasks.every((task) => task.kind === 'question')
+        ? t('chat.claudineiQuestionResult')
+        : t('chat.claudineiTaskResult', { count: Math.max(item.tasks.length, 1) })
       body = item.tasks.length > 0
         ? (
           <ul className="msg-claudinei__tasks">
@@ -512,11 +515,12 @@ function parseCopyAnswers(body: string, known: ReadonlySet<string>): Array<{ fro
   return out
 }
 
-/** Uma tarefa no cartão do resultado: #id, projeto, estado e o corpo em markdown, dobrado quando longo. */
+/** Uma tarefa (ou pergunta respondida) no cartão do resultado: #id, projeto, estado e o corpo em markdown, dobrado quando longo. */
 function ClaudineiTaskEntry({ task, currentLocalId }: { task: ClaudineiTaskResult; currentLocalId?: string }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
 
+  const question = task.kind === 'question'
   const lines = task.body.split('\n')
   const overflow = lines.length - COLLAPSE_LINES
   const collapsed = overflow > 0 && !expanded
@@ -525,9 +529,9 @@ function ClaudineiTaskEntry({ task, currentLocalId }: { task: ClaudineiTaskResul
   return (
     <li className="msg-claudinei__task">
       <div className="msg-claudinei__task-head">
-        <span className="msg-claudinei__task-name">{t('chat.taskResultItem', { id: task.id, project: task.project })}</span>
+        <span className="msg-claudinei__task-name">{t(question ? 'chat.questionResultItem' : 'chat.taskResultItem', { id: task.id, project: task.project })}</span>
         <span className={`msg-claudinei__status msg-claudinei__status--${task.status}`}>
-          {task.status === 'failed' ? t('chat.taskFailed') : t('chat.taskCompleted')}
+          {t(task.status === 'failed' ? 'chat.taskFailed' : question ? 'chat.questionAnswered' : 'chat.taskCompleted')}
         </span>
       </div>
       {task.body && (

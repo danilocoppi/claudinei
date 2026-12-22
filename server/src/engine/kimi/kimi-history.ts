@@ -158,6 +158,23 @@ export function readHistory(projectPath: string, sessionId: string): Promise<Age
   return parseWire(join(dir, 'agents', 'main', 'wire.jsonl'))
 }
 
+/**
+ * O agente chamou alguma ferramenta a partir de `since` (epoch ms)? O stdout do
+ * `kimi -p` só conta a chamada junto do resultado dela; o wire, na hora em que
+ * começa. Sem `sessionId` (1º turno: a CLI só o anuncia no fim), vale a última
+ * conversa da pasta. O `since` separa este turno dos antigos da mesma conversa.
+ * Sem conversa, sem wire ou com a leitura falhando: false, nunca lança.
+ */
+export async function toolCalledSince(projectPath: string, sessionId: string | undefined, since: number): Promise<boolean> {
+  try {
+    const id = sessionId ?? latestSessionId(projectPath)
+    if (!id) return false
+    return (await readHistory(projectPath, id)).some((e) =>
+      e.kind === 'assistant' && Array.isArray(e.message.content) && e.message.content.some((b) => b.type === 'tool_use')
+      && Number((e.raw as { time?: unknown }).time) >= since)
+  } catch { return false }
+}
+
 /** Uma página do wire.jsonl: os eventos antes de `opts.before`, de trás para a frente. */
 export async function readHistoryPage(projectPath: string, sessionId: string, opts: HistoryPageOptions): Promise<HistoryPage> {
   const dir = sessionDirOf(projectPath, sessionId)

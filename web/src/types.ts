@@ -91,9 +91,11 @@ export interface SessionInfo {
    * Fim do último turno, do servidor (SQLite UTC, "AAAA-MM-DD HH:MM:SS"): só anda
    * quando o status sai de `working` ou volta do terminal — abrir a conversa,
    * reviver ou trocar opções movem o `updatedAt`, não este. null = nenhum turno.
-   * É o relógio do aviso de cache frio.
+   * É o relógio do aviso de cache frio. A morte sem resposta não o move (`stillbornAt`).
    */
   turnEndedAt?: string | null
+  /** A última vez que a sessão morreu sem o agente ter respondido, do servidor (mesmo formato). null = nunca. */
+  stillbornAt?: string | null
   /** Último contexto medido da conversa principal, gravado no servidor: sobrevive ao reinício (o `contextTokens` vivo não). null = desconhecido. */
   lastContextTokens?: number | null
   /** Só do navegador (epoch ms, relógio local): a resposta ao aviso de cache frio ("Enviar assim", "Compactar antes"). */
@@ -292,6 +294,8 @@ export interface ClaudineiTaskResult {
   status: 'completed' | 'failed'
   body: string
   truncated?: boolean
+  /** Ausente = tarefa. A pergunta respondida vem como `completed`. */
+  kind?: 'question'
 }
 
 /**
@@ -330,6 +334,31 @@ export interface UsageLimit {
   action: UsageLimitAction
   origin: 'operator' | 'schedule' | 'task' | 'claudinei'
 }
+/**
+ * Pedidos deste terminal a outro que está offline: o cartão "posso acordar?".
+ * Espelha `WakeCard` de server/src/restart/terminal-state.ts.
+ */
+export interface WakeCard {
+  /** O terminal de destino, o que está offline. */
+  projectId: number
+  projectName: string
+  /** O motor com que ele sobe por padrão (o último usado); null = nenhum da lista dele está instalado. */
+  suggested: string | null
+  /**
+   * `blocked`: aviso aberto no motor, que seguraria o pedido. O resto é o que mais
+   * sai ao subir com ele: `operatorMessages`, da fila do operador; `taskResults`,
+   * das tarefas que o terminal delegou; `goal`, a continuação do `/goal`.
+   */
+  engines: {
+    id: string; lastUsedAt: string | null; blocked: 'interrupted' | 'usage_limit' | null
+    operatorMessages: number; taskResults: number; goal: boolean
+  }[]
+  requests: { id: number; kind: 'task' | 'question'; excerpt: string }[]
+  /** Os demais pedidos na fila do destino, fora deste cartão. */
+  otherRequests: number
+  /** Por que a última tentativa de acordar falhou. */
+  error: string | null
+}
 export interface TerminalState {
   projectId: number
   engine: string
@@ -346,6 +375,8 @@ export interface TerminalState {
    * ativo, ou já saiu e o terminal ainda não voltou a trabalhar.
    */
   taskResultsHeld: boolean
+  /** Um cartão por terminal offline a que este mandou pedidos. */
+  wakeRequests: WakeCard[]
   /** O goal (`/goal`) do terminal; null = sem goal. */
   goal: null | TerminalGoal
 }

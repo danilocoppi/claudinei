@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildApp } from '../src/app.js'
+import type { GoalService } from '../src/goal/goal.js'
+import { goalStartText } from '../src/goal/texts.js'
 import type { Undo } from '../src/undo/index.js'
 import { loadConfig } from '../src/config.js'
 import { openDb, type Db } from '../src/db.js'
@@ -86,6 +88,7 @@ let auth: AuthService
 let manager: ReturnType<typeof createSessionManager>
 let branch: BranchService | undefined
 let undo: Undo | undefined
+let goal: GoalService | undefined
 /** O árbitro do próximo envio: o desfazer o cutuca quando solta a pasta. */
 let nextSend: NextSend | undefined
 let created: FakeSession[]
@@ -131,6 +134,7 @@ beforeEach(async () => {
   fakeCuts = {}
   fakePacks = {}
   branch = undefined
+  goal = undefined
   nextSend = undefined
   manager = createSessionManager({
     db, broadcast: () => {},
@@ -140,6 +144,7 @@ beforeEach(async () => {
     onSessionDied: (p, e) => branch?.onSessionDied(p, e),
     onSessionEnded: (p, e, l) => branch?.onSessionEnded(p, e, l),
     onOperatorMessage: (p, e, i) => branch?.onOperatorMessage(p, e, i),
+    interceptCommand: (ctx, text) => goal?.command(ctx, text) ?? false,
     onSessionAvailable: (_p, ctx) => { available.push({ localId: ctx?.localId, status: ctx && manager.get(ctx.localId)?.status }) },
   })
   app = await buildApp({
@@ -147,6 +152,7 @@ beforeEach(async () => {
     wsHub: { broadcast: (m: unknown) => { broadcasts.push(m) }, register: () => {} } as never,
     onBranchReady: (b) => { branch = b },
     onUndoReady: (u) => { undo = u },
+    onGoalReady: (g) => { goal = g },
     onNextSendReady: (n) => { nextSend = n },
     branchTest: {
       // Claude e Codex usam o corte e o pacote de verdade, sobre o storage temporário.
@@ -746,6 +752,53 @@ describe('cópia recusada', () => {
     s2.set('dead')
     await tick()
     expect(created).toHaveLength(n + 1)
+  })
+
+  /** Enfileira pela rota: com o ramo livre, o item sai na hora para a sessão dele. */
+  const enfileira = async (pid: number, engine: string, text: string) => {
+    const res = await app.inject({ method: 'POST', url: `/api/projects/${pid}/terminals/${engine}/queue`, cookies: adminCookie, payload: { text } })
+    expect(res.statusCode, res.body).toBeLessThan(300)
+  }
+
+  it('cópia recusada no item da fila do operador: o ramo o reenvia, e a fila não o devolve também', async () => {
+    doisTurnos(p1.path)
+    startMain(p1, 'claude', SRC)
+    const { project, session } = await forkOk(p1.id, { engine: 'claude' })
+    const n = created.length
+    await enfileira(project.id, 'claude', 'veio da fila')
+    expect(created.at(-1)!.writes.map((w) => w.text)).toEqual(['veio da fila'])
+    created.at(-1)!.set('dead')
+    await expect.poll(() => created.length === n + 1 && created.at(-1)!.writes.length >= 2).toBe(true)
+    await tick()
+    expect(created.at(-1)!.writes.map((w) => w.text)).toEqual([expect.stringContaining(HANDOFF_PREFIX), 'veio da fila'])
+    expect(filaDe(project.id, 'claude').texts).toEqual([])
+    ramoSegueVivo(session.localId)
+  })
+
+  it('cópia recusada no /goal da fila: o ramo reenvia a partida, e o comando não volta à fila', async () => {
+    doisTurnos(p1.path)
+    startMain(p1, 'claude', SRC)
+    const { project } = await forkOk(p1.id, { engine: 'claude' })
+    const n = created.length
+    await enfileira(project.id, 'claude', '/goal terminar X')
+    created.at(-1)!.set('dead')
+    await expect.poll(() => created.length === n + 1 && created.at(-1)!.writes.length >= 2).toBe(true)
+    await tick()
+    expect(created.at(-1)!.writes.map((w) => w.text)).toEqual([expect.stringContaining(HANDOFF_PREFIX), goalStartText('terminar X')])
+    expect(filaDe(project.id, 'claude').texts).toEqual([])
+  })
+
+  it('ramo com a cópia já gravada morre sem responder: ninguém reenvia o item, e ele volta à fila uma vez', async () => {
+    doisTurnos(p1.path)
+    startMain(p1, 'claude', SRC)
+    const { project, session } = await forkOk(p1.id, { engine: 'claude' })
+    const n = created.length
+    await enfileira(project.id, 'claude', 'veio da fila')
+    doisTurnos(project.path, rowOf(session.localId).claude_session_id!)
+    created.at(-1)!.set('dead')
+    await tick()
+    expect(created).toHaveLength(n)
+    expect(filaDe(project.id, 'claude')).toEqual({ texts: ['veio da fila'], paused: true })
   })
 
   it('Codex: thread/fork recusado com a mensagem do operador a caminho (result de erro e logo dead): o pacote sai e a mensagem é reenviada uma vez', async () => {

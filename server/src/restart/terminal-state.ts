@@ -73,6 +73,28 @@ export interface TerminalStateRow {
   goalStartedAt: string | null
 }
 
+/** Pedidos deste terminal a outro que está offline: a pergunta "posso acordar?" (delegate/wake-offline.ts). */
+export interface WakeCard {
+  /** O terminal de destino, o que está offline. */
+  projectId: number; projectName: string
+  /** O motor com que ele sobe por padrão (o último usado); null = nenhum da lista dele está instalado. */
+  suggested: string | null
+  /**
+   * `blocked`: aviso aberto no motor, que seguraria o pedido. O resto é o que mais
+   * sai ao subir com ele: `operatorMessages`, da fila do operador; `taskResults`,
+   * das tarefas que o terminal delegou; `goal`, a continuação do `/goal`.
+   */
+  engines: {
+    id: string; lastUsedAt: string | null; blocked: 'interrupted' | 'usage_limit' | null
+    operatorMessages: number; taskResults: number; goal: boolean
+  }[]
+  requests: { id: number; kind: 'task' | 'question'; excerpt: string }[]
+  /** Os demais pedidos na fila do destino, fora deste cartão. */
+  otherRequests: number
+  /** Por que a última tentativa de acordar falhou. */
+  error: string | null
+}
+
 export interface TerminalStateDto {
   projectId: number; engine: string; autostart: boolean; autoResume: boolean
   interruption: null | { at: string; reason: HoldReason | 'queued'; question?: Question[] }
@@ -91,6 +113,11 @@ export interface TerminalStateDto {
    * `decorate` do aviso de tarefa; o `toDto` sozinho dá false.
    */
   taskResultsHeld: boolean
+  /**
+   * Um cartão por terminal offline a que este mandou pedidos. Vem do serviço de
+   * acordar, pelo `decorate`; o `toDto` sozinho dá a lista vazia.
+   */
+  wakeRequests: WakeCard[]
   /** O goal do terminal (`/goal`), do próprio estado gravado; null = sem goal. */
   goal: null | { criterion: string; status: GoalStatus; pause: GoalPause | null; turns: number; max: typeof GOAL_MAX_TURNS; evidence: string | null }
 }
@@ -449,7 +476,7 @@ export function toDto(row: TerminalStateRow): TerminalStateDto {
     : null
   return {
     projectId: row.projectId, engine: row.engine, autostart: row.autostart, autoResume: row.autoResume,
-    interruption, autoResumeLimit: row.autoResumeLimit, usageLimit, taskResults: [], taskResultsHeld: false, goal,
+    interruption, autoResumeLimit: row.autoResumeLimit, usageLimit, taskResults: [], taskResultsHeld: false, wakeRequests: [], goal,
   }
 }
 

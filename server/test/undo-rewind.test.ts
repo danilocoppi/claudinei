@@ -314,7 +314,7 @@ describe('editar a partir daqui: opções', () => {
     vi.spyOn(manager, 'liveSession').mockReturnValue({
       sessionId: 'T-ramo', status: 'idle', revertConversation, forkConversation: vi.fn(), listTurns: vi.fn(async () => []),
     } as any)
-    vi.spyOn(manager, 'send').mockImplementation(() => {})
+    vi.spyOn(manager, 'send').mockImplementation(() => true)
     const res = await undo.rewind.execute('LR', { target: { turnId: id, text: 'dois', occurrence: 0 }, mode: 'conversation', editedText: 'dois editado' },
       { isAdmin: true, projectIds: 'all' })
     expect(res).toMatchObject({ conversationRewound: true })
@@ -336,7 +336,7 @@ describe('editar a partir daqui: opções', () => {
       sessionId: 'T-ramo', status: 'idle', revertConversation: vi.fn(async () => { throw new Error('falha de rede') }),
       forkConversation: vi.fn(), listTurns: vi.fn(async () => []),
     } as any)
-    const send = vi.spyOn(manager, 'send').mockImplementation(() => {})
+    const send = vi.spyOn(manager, 'send').mockImplementation(() => true)
     const res = await undo.rewind.execute('LR2', { target: { turnId: id, text: 'dois', occurrence: 0 }, mode: 'conversation', editedText: 'x' },
       { isAdmin: true, projectIds: 'all' })
     expect(res.conversationRewound).toBe(false)

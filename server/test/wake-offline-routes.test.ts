@@ -1,0 +1,320 @@
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
+import Fastify from 'fastify'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { buildApp } from '../src/app.js'
+import { loadConfig } from '../src/config.js'
+import { openDb, type Db } from '../src/db.js'
+import { createSessionManager } from '../src/claude/manager.js'
+import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
+import { createAuthService, type AuthService } from '../src/auth/index.js'
+import { COOKIE_NAME } from '../src/auth/plugin.js'
+import { createProjectsService, type Project } from '../src/projects.js'
+import { createTerminalStateStore, type TerminalStateDto } from '../src/restart/terminal-state.js'
+import { createTasksService } from '../src/tasks.js'
+import { createTriageStore } from '../src/triage/store.js'
+import type { NextSend } from '../src/queue/next-send.js'
+import { registerTerminalStateRoutes } from '../src/routes/terminals.js'
+import type { WakeOffline } from '../src/delegate/wake-offline.js'
+import { CANCELLED_TEXT } from '../src/delegate/chain.js'
+
+/**
+ * A rota do cartão, no app inteiro com autenticação: quem pode acordar, os
+ * códigos de erro e a montagem (o estado de A publicado e na lista).
+ */
+
+const FAKE = join(fileURLToPath(new URL('.', import.meta.url)), 'fake-claude.mjs')
+
+let app: Awaited<ReturnType<typeof buildApp>>
+let db: Db
+let auth: AuthService
+let manager: ReturnType<typeof createSessionManager>
+let wake: WakeOffline | undefined
+let nextSend: NextSend | undefined
+let broadcasts: any[]
+let started: number
+let broken: boolean
+let a: Project, b: Project
+let admin: Record<string, string>, ana: Record<string, string>, bia: Record<string, string>
+
+const tasks = () => createTasksService(db)
+const flushed = () => new Promise((r) => setTimeout(r, 5))
+const shown = (projectId: number): TerminalStateDto | undefined =>
+  broadcasts.filter((m) => m.type === 'terminal_state' && m.state.projectId === projectId).at(-1)?.state
+
+const login = async (username: string): Promise<Record<string, string>> => {
+  const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username, password: 'abcd1234' } })
+  return { [COOKIE_NAME]: res.cookies.find((c) => c.name === COOKIE_NAME)!.value }
+}
+
+beforeAll(() => {
+  const home = mkdtempSync(join(tmpdir(), 'wor-home-'))
+  process.env.CLAUDE_CONFIG_DIR = join(home, 'claude')
+  process.env.CODEX_HOME = join(home, 'codex')
+  // "Instalado" é o binário existir: o do Claude aponta para o Node; o do Codex, para nada.
+  process.env.CLAUDINEI_CLAUDE_BIN = process.execPath
+  process.env.CLAUDINEI_CODEX_BIN = '/nao/existe/codex'
+})
+
+beforeEach(async () => {
+  db = openDb(':memory:')
+  auth = createAuthService({ db })
+  broadcasts = []; started = 0; broken = false; wake = undefined; nextSend = undefined
+  manager = createSessionManager({
+    db, broadcast: () => {},
+    sessionFactory: (opts: SessionOptions) => {
+      if (broken) throw new Error('motor recusou')
+      started += 1
+      return new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: [FAKE] })
+    },
+    onPresenceChanged: (projectId) => wake?.refresh(projectId),
+    onSessionAvailable: (projectId, ctx) => { if (ctx) nextSend?.onSessionAvailable({ projectId, ...ctx }) },
+  })
+  const dir = mkdtempSync(join(tmpdir(), 'wor-data-'))
+  app = await buildApp({
+    config: loadConfig({
+      CLAUDINEI_DB: join(dir, 'x.db'), CLAUDINEI_UPLOADS: join(dir, 'up'), CLAUDINEI_SCHEDULES: join(dir, 'sch'),
+      CLAUDINEI_SCRATCH: join(dir, 'scr'), CLAUDINEI_PROGRESS: join(dir, 'pro'), CLAUDINEI_PAGES: join(dir, 'pag'),
+    }),
+    db, manager, auth,
+    wsHub: { broadcast: (m: object) => broadcasts.push(m), register: () => {} } as never,
+    onWakeOfflineReady: (w) => { wake = w },
+    onNextSendReady: (n) => { nextSend = n },
+  })
+  const projects = createProjectsService(db)
+  a = projects.create({ name: 'A', path: mkdtempSync(join(tmpdir(), 'wor-a-')) })
+  b = projects.create({ name: 'B', path: mkdtempSync(join(tmpdir(), 'wor-b-')), engines: ['claude', 'codex'] })
+  auth.users.create({ username: 'root', password: 'abcd1234', isAdmin: true })
+  auth.users.create({ username: 'ana', password: 'abcd1234', projectIds: [a.id] })
+  auth.users.create({ username: 'bia', password: 'abcd1234', projectIds: [a.id, b.id] })
+  ;[admin, ana, bia] = [await login('root'), await login('ana'), await login('bia')]
+})
+
+afterEach(async () => {
+  await manager.stopAll()
+  await app.close()
+})
+
+/** O pedido de A a B pela rota do Hermes, com o token de serviço, como o agente faz. */
+async function dispatch(description = 'trabalho'): Promise<number> {
+  const res = await app.inject({
+    method: 'POST', url: '/api/orchestrator/dispatch', headers: bearer(),
+    payload: { fromProjectId: a.id, fromEngine: 'claude', toProjectName: 'B', description },
+  })
+  expect(res.statusCode).toBe(200)
+  await flushed()
+  return res.json().id
+}
+const bearer = () => ({ authorization: `Bearer ${auth.tokens.signService(auth.users.serviceTokenVersion())}` })
+const post = (payload: object, cookies = admin, engine = 'claude') =>
+  app.inject({ method: 'POST', url: `/api/projects/${a.id}/terminals/${engine}/wake-request`, cookies, payload })
+
+describe('rota de acordar o terminal offline', () => {
+  it('o cartão chega à tela pelo estado de A e pela lista; o clique sobe o B', async () => {
+    const id = await dispatch()
+    expect(shown(a.id)).toMatchObject({ engine: 'claude', wakeRequests: [{ projectId: b.id, suggested: 'claude', engines: [{ id: 'claude' }], requests: [{ id }] }] })
+    const list = await app.inject({ method: 'GET', url: '/api/terminals/state', cookies: ana })
+    expect(list.json()).toMatchObject([{ projectId: a.id, wakeRequests: [{ projectId: b.id }] }])
+    const res = await post({ projectId: b.id, action: 'wake', ids: [id] })
+    expect([res.statusCode, res.json()]).toEqual([200, { ok: true }])
+    expect(tasks().get(id)).toMatchObject({ status: 'in_progress', toEngine: 'claude' })
+    await flushed()
+    expect(shown(a.id)?.wakeRequests).toEqual([])
+  })
+
+  it('token de serviço: 403 e nada sobe', async () => {
+    const id = await dispatch()
+    for (const action of ['wake', 'leave', 'cancel']) {
+      const res = await app.inject({
+        method: 'POST', url: `/api/projects/${a.id}/terminals/claude/wake-request`, headers: bearer(),
+        payload: { projectId: b.id, action, ids: [id] },
+      })
+      expect(res.statusCode).toBe(403)
+    }
+    expect(started).toBe(0)
+    expect(tasks().get(id)).toMatchObject({ status: 'queued', parked: 0 })
+  })
+
+  it('a pergunta guardada exige acesso ao projeto de origem, como a tarefa: 403 e nenhuma linha', async () => {
+    auth.users.create({ username: 'caio', password: 'abcd1234', projectIds: [b.id] })
+    const cookies = await login('caio')
+    const payload = { fromProjectId: a.id, fromEngine: 'claude', toProjectName: 'B' }
+    const ask = await app.inject({ method: 'POST', url: '/api/hermes/ask', cookies, payload: { ...payload, question: 'oi?' } })
+    const task = await app.inject({ method: 'POST', url: '/api/orchestrator/dispatch', cookies, payload: { ...payload, description: 'oi' } })
+    for (const res of [ask, task]) expect([res.statusCode, res.json()]).toEqual([403, { error: 'forbidden_project' }])
+    expect(tasks().list()).toEqual([])
+  })
+
+  it('a própria rota recusa o serviço, sem depender do prefixo; sem autenticação ligada, aceita', async () => {
+    const id = await dispatch()
+    for (const [user, status] of [[{ kind: 'service' }, 403], [undefined, 200]] as const) {
+      const solta = Fastify()
+      solta.addHook('onRequest', async (req) => { req.authUser = user })
+      registerTerminalStateRoutes(solta, { db, restart: { isShuttingDown: () => false }, wakeOffline: wake } as never)
+      const res = await solta.inject({
+        method: 'POST', url: `/api/projects/${a.id}/terminals/claude/wake-request`, payload: { projectId: b.id, action: 'leave', ids: [id] },
+      })
+      expect(res.statusCode).toBe(status)
+      expect(tasks().get(id)?.parked).toBe(status === 200 ? 1 : 0)
+      await solta.close()
+    }
+  })
+
+  it('usuário com acesso só ao A: 403; com acesso aos dois: 200', async () => {
+    const id = await dispatch()
+    for (const action of ['wake', 'leave', 'cancel']) {
+      expect((await post({ projectId: b.id, action, ids: [id] }, ana)).statusCode).toBe(403)
+    }
+    expect(started).toBe(0)
+    expect(tasks().get(id)).toMatchObject({ status: 'queued', parked: 0 })
+    expect((await post({ projectId: b.id, action: 'wake', ids: [id] }, bia)).statusCode).toBe(200)
+    expect(started).toBe(1)
+  })
+
+  it('encerrando: 409 shutting_down e o pedido segue na fila', async () => {
+    const id = await dispatch()
+    manager.beginShutdown()
+    for (const action of ['wake', 'leave', 'cancel']) {
+      const res = await post({ projectId: b.id, action, ids: [id] })
+      expect([res.statusCode, res.json().code]).toEqual([409, 'shutting_down'])
+    }
+    expect(tasks().get(id)).toMatchObject({ status: 'queued', parked: 0 })
+  })
+
+  it('os erros do acordar têm código e status próprios', async () => {
+    const id = await dispatch()
+    const wakeWith = async (body: object) => {
+      const res = await post({ projectId: b.id, action: 'wake', ids: [id], ...body })
+      return [res.statusCode, res.json().code ?? res.json().error]
+    }
+    expect(await wakeWith({ ids: [9999] })).toEqual([409, 'wake_gone'])
+    expect(await wakeWith({ engine: 'codex' })).toEqual([400, 'wake_engine_unavailable'])
+    broken = true
+    expect(await wakeWith({})).toEqual([400, 'motor recusou'])
+    broken = false
+    createTerminalStateStore(db).recordUsageLimit(b.id, 'claude', { resetsAt: null, origin: 'operator' })
+    expect(await wakeWith({ engine: 'claude' })).toEqual([409, 'wake_engine_blocked'])
+    expect(started).toBe(0)
+  })
+
+  it('cancelar devolve o que fechou; sem sobrar nenhum, 409 already_delivered', async () => {
+    const id = await dispatch()
+    const res = await post({ projectId: b.id, action: 'cancel', ids: [id] })
+    expect([res.statusCode, res.json()]).toEqual([200, { cancelled: [id], delivered: [] }])
+    expect(broadcasts.filter((m) => m.type === 'task_update').at(-1).task).toMatchObject({ id, status: 'failed' })
+    const entregue = await dispatch('outra')
+    await post({ projectId: b.id, action: 'wake', ids: [entregue] })
+    const tarde = await post({ projectId: b.id, action: 'cancel', ids: [entregue] })
+    expect([tarde.statusCode, tarde.json().code]).toEqual([409, 'already_delivered'])
+  })
+
+  it('corpo inválido: 400', async () => {
+    const ok = { projectId: b.id, action: 'leave', ids: [1] }
+    for (const over of [{ projectId: 'x' }, { action: 'boot' }, { ids: [] }, { ids: 'todos' }, { ids: [1.5] }, { engine: 3 }]) {
+      expect((await post({ ...ok, ...over })).statusCode).toBe(400)
+    }
+  })
+
+  it('o aviso que sai no B, ou a fila do operador dele, atualiza o cartão de A', async () => {
+    createTerminalStateStore(db).recordUsageLimit(b.id, 'claude', { resetsAt: null, origin: 'operator' })
+    await dispatch()
+    expect(shown(a.id)?.wakeRequests[0].engines).toMatchObject([{ blocked: 'usage_limit', operatorMessages: 0 }])
+    const fora = await app.inject({ method: 'POST', url: `/api/projects/${b.id}/terminals/claude/limit`, cookies: admin, payload: { action: 'cancel' } })
+    expect(fora.statusCode).toBe(200)
+    await flushed()
+    expect(shown(a.id)?.wakeRequests[0].engines).toMatchObject([{ blocked: null, operatorMessages: 0 }])
+    const queued = await app.inject({ method: 'POST', url: `/api/projects/${b.id}/terminals/claude/queue`, cookies: admin, payload: { text: 'oi' } })
+    expect(queued.statusCode).toBeLessThan(300)
+    await flushed()
+    expect(shown(a.id)?.wakeRequests[0].engines).toMatchObject([{ operatorMessages: 1 }])
+  })
+
+  it('o resultado que chega para o B offline, e o goal dele que para, atualizam o cartão de A', async () => {
+    const c = createProjectsService(db).create({ name: 'C', path: mkdtempSync(join(tmpdir(), 'wor-c-')) })
+    const store = createTerminalStateStore(db)
+    const engine = () => shown(a.id)?.wakeRequests[0].engines[0]
+    const doB = await app.inject({
+      method: 'POST', url: '/api/orchestrator/dispatch', headers: bearer(),
+      payload: { fromProjectId: b.id, fromEngine: 'claude', toProjectName: 'C', description: 'de B' },
+    })
+    store.startGoal(b.id, 'claude', 'testes verdes')
+    store.setGoalStatus(b.id, 'claude', 'waiting')
+    await dispatch()
+    expect(engine()).toMatchObject({ goal: true, taskResults: 0 })
+    // C sobe e termina a tarefa do B, que segue offline.
+    expect((await app.inject({ method: 'POST', url: `/api/projects/${c.id}/sessions`, cookies: admin })).statusCode).toBeLessThan(300)
+    await expect.poll(() => tasks().get(doB.json().id)?.status, { timeout: 5000, interval: 10 }).toBe('completed')
+    await flushed()
+    expect(engine()).toMatchObject({ goal: true, taskResults: 1 })
+    // O × no aviso do B dispensa o resultado e pausa o goal que esperava por ele.
+    expect((await app.inject({ method: 'DELETE', url: `/api/projects/${b.id}/terminals/claude/task-results`, cookies: admin })).statusCode).toBe(200)
+    await flushed()
+    expect(engine()).toMatchObject({ goal: false, taskResults: 0 })
+  })
+
+  it('excluir um terminal que devia um resultado ao B tira o resultado do cartão de A', async () => {
+    const c = createProjectsService(db).create({ name: 'C', path: mkdtempSync(join(tmpdir(), 'wor-c-')) })
+    const { id } = tasks().create(b.id, c.id, 'x', 'in_progress', 'claude')
+    tasks().setResult(id, 'completed', 'ok')
+    tasks().setNotify([id], 'pending')
+    await dispatch()
+    expect(shown(a.id)?.wakeRequests[0].engines).toMatchObject([{ taskResults: 1 }])
+    expect((await app.inject({ method: 'DELETE', url: `/api/projects/${c.id}`, cookies: admin })).statusCode).toBe(204)
+    await flushed()
+    expect(shown(a.id)?.wakeRequests[0].engines).toMatchObject([{ taskResults: 0 }])
+  })
+
+  it('dois terminais offline com pedidos um ao outro: as publicações não se chamam em círculo', async () => {
+    await dispatch()
+    const volta = await app.inject({
+      method: 'POST', url: '/api/orchestrator/dispatch', headers: bearer(),
+      payload: { fromProjectId: b.id, fromEngine: 'claude', toProjectName: 'A', description: 'volta' },
+    })
+    expect(volta.statusCode).toBe(200)
+    await flushed()
+    expect([shown(a.id), shown(b.id)]).toMatchObject([{ wakeRequests: [{ projectId: b.id }] }, { wakeRequests: [{ projectId: a.id }] }])
+    const n = broadcasts.length
+    await new Promise((r) => setTimeout(r, 30))
+    expect(broadcasts).toHaveLength(n)
+  })
+
+  it('excluir quem perguntou: a pergunta fecha como cancelada, a tarefa espera, e o B só recebe a tarefa', async () => {
+    const c = createProjectsService(db).create({ name: 'C', path: mkdtempSync(join(tmpdir(), 'wor-c-')) })
+    const request = async (from: Project, url: string, body: object) => {
+      const res = await app.inject({ method: 'POST', url, headers: bearer(), payload: { fromProjectId: from.id, fromEngine: 'claude', toProjectName: 'B', ...body } })
+      expect(res.statusCode).toBe(200)
+      return tasks().list(1)[0].id
+    }
+    const pergunta = await request(a, '/api/hermes/ask', { question: 'qual a porta?' })
+    const tarefa = await request(a, '/api/orchestrator/dispatch', { description: 'trabalho de A' })
+    const deC = await request(c, '/api/orchestrator/dispatch', { description: 'trabalho de C' })
+    await flushed()
+    expect(shown(c.id)?.wakeRequests).toMatchObject([{ otherRequests: 2 }])
+
+    expect((await app.inject({ method: 'DELETE', url: `/api/projects/${a.id}`, cookies: admin })).statusCode).toBe(204)
+    await flushed()
+    expect(tasks().get(pergunta)).toMatchObject({ kind: 'question', status: 'failed', result: CANCELLED_TEXT, notify: 'none' })
+    expect(tasks().get(tarefa)).toMatchObject({ kind: 'task', status: 'queued', fromProjectId: null })
+    // O painel de tarefas e o cartão de quem também espera pelo B ficam sabendo.
+    expect(broadcasts.filter((m) => m.type === 'task_update').at(-1).task).toMatchObject({ id: pergunta, status: 'failed' })
+    expect(shown(c.id)?.wakeRequests).toMatchObject([{ otherRequests: 1 }])
+
+    const url = `/api/projects/${c.id}/terminals/claude/wake-request`
+    expect((await app.inject({ method: 'POST', url, cookies: admin, payload: { projectId: b.id, action: 'wake', ids: [deC] } })).statusCode).toBe(200)
+    await expect.poll(() => [tarefa, deC].map((id) => tasks().get(id)?.status), { timeout: 5000, interval: 10 }).toEqual(['completed', 'completed'])
+    expect(tasks().get(pergunta)?.result).toBe(CANCELLED_TEXT)
+  })
+
+  it('excluir o B republica A sem o cartão; o cartão novo tira A de Assentados', async () => {
+    const triage = createTriageStore(db)
+    triage.update(1, a.id, { settled: true })
+    await dispatch()
+    expect(triage.get(1, a.id).settled).toBe(false)
+    expect(shown(a.id)?.wakeRequests).toHaveLength(1)
+    expect((await app.inject({ method: 'DELETE', url: `/api/projects/${b.id}`, cookies: admin })).statusCode).toBe(204)
+    await flushed()
+    expect(shown(a.id)?.wakeRequests).toEqual([])
+  })
+})

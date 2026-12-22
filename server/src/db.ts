@@ -228,10 +228,21 @@ export function openDb(path: string): Db {
   try { db.exec(`ALTER TABLE tasks ADD COLUMN parent_task_id INTEGER`) } catch { /* já migrado */ }
   try { db.exec(`ALTER TABLE tasks ADD COLUMN root_task_id INTEGER`) } catch { /* já migrado */ }
   try { db.exec(`ALTER TABLE tasks ADD COLUMN depth INTEGER`) } catch { /* já migrado */ }
+  // Pedido a um terminal offline: o tipo ('task' | 'question'), a marca de "deixar
+  // na fila" (sem cartão), o motivo da última subida que falhou e, na pergunta, o
+  // nível dela na cadeia. Linhas antigas são tarefas comuns, sem a marca.
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'`) } catch { /* já migrado */ }
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN parked INTEGER NOT NULL DEFAULT 0`) } catch { /* já migrado */ }
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN wake_error TEXT`) } catch { /* já migrado */ }
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN ask_level INTEGER`) } catch { /* já migrado */ }
   if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='spent_tokens'").get()) {
     db.exec('ALTER TABLE tasks ADD COLUMN spent_tokens INTEGER')
   }
   db.exec(`CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id)`)
+  // Só os pedidos na fila, já na ordem de entrega: o cartão do terminal offline
+  // os lê a cada estado publicado, e por `to_project_id` o SQLite preferia varrer
+  // a tabela inteira a ordenar.
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_tasks_queued ON tasks(id) WHERE status='queued'`)
   try { db.exec(`ALTER TABLE mural RENAME COLUMN titulo TO title`) } catch { /* já migrado */ }
   try { db.exec(`ALTER TABLE mural RENAME COLUMN conteudo TO content`) } catch { /* já migrado */ }
   // Agendamentos por terminal. O resultado NÃO mora aqui: o banco guarda o título e
@@ -370,6 +381,9 @@ export function openDb(path: string): Db {
     db.exec(`UPDATE sessions SET turn_ended_at = updated_at`)
   } catch { /* já existe */ }
   try { db.exec(`ALTER TABLE sessions ADD COLUMN context_tokens INTEGER`) } catch { /* já existe */ }
+  // A última morte sem o agente ter respondido: não é fim de turno (o motor não
+  // foi usado), mas o resumo de quando o operador volta a mostra como falha.
+  try { db.exec(`ALTER TABLE sessions ADD COLUMN stillborn_at TEXT`) } catch { /* já existe */ }
 
   // Motores de cada terminal (terminal-engines.ts). Depois de project_threads,
   // que o preenchimento lê, e antes de migrarPathNaoUnico, que recria projects.

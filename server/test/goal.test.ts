@@ -37,8 +37,10 @@ import '../src/engine/index.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
+/** Com `semCli`, a sessão morre ao subir, sem o agente responder. */
+let semCli = false
 const fakeFactory = (opts: SessionOptions) =>
-  new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: [FAKE] })
+  new ClaudeSession({ ...opts, claudeBin: semCli ? '/nao/existe/cli' : process.execPath, extraArgsOverride: [FAKE] })
 
 const waitUntil = async (cond: () => boolean, ms = 8000) => {
   const start = Date.now()
@@ -98,6 +100,7 @@ beforeEach(() => {
   logs = []
   scheduleNext = null
   compactPct = 0
+  semCli = false
   midTurn = true
   clock = Date.now()
   timers = []
@@ -135,6 +138,7 @@ function build(): void {
       limit?.onOperatorMessage(projectId, engine)
       goal?.onOperatorMessage(projectId, engine, info)
     },
+    onSessionDied: (projectId, engine) => queue?.onSessionDied(projectId, engine),
     onUsageLimit: (projectId, engine, p) => limit?.onUsageLimit(projectId, engine, p),
     interceptCommand: (ctx, text) => goal?.command(ctx, text) ?? false,
   })
@@ -574,6 +578,39 @@ describe('/goal resume e /goal stop', () => {
     expect(queue.dto(origem.id, 'claude').items).toEqual([])
   })
 
+  describe('/goal da fila numa sessão que morre sem responder', () => {
+    /** Sobe a sessão que vai morrer, entrega `text` pela fila e espera a morte. */
+    const entregaEMorre = async (text: string) => {
+      semCli = true
+      const { localId } = mgr.start(origem, { engine: 'claude' })
+      queue.add(origem.id, 'claude', text)
+      await waitUntil(() => mgr.get(localId)?.status === 'dead')
+      await pause(30)
+    }
+    const fila = () => queue.dto(origem.id, 'claude')
+
+    it('/goal X já valeu: o goal fica e o comando não volta à fila', async () => {
+      await entregaEMorre('/goal terminar X')
+      expect(goalOf()).toMatchObject({ goalStatus: 'active', goalCriterion: 'terminar X' })
+      expect(fila()).toMatchObject({ items: [], paused: false })
+    })
+
+    it('/goal stop já valeu: não volta à fila para apagar um goal futuro', async () => {
+      store.startGoal(origem.id, 'claude', 'goal antigo')
+      await entregaEMorre('/goal stop')
+      expect(goalOf().goalStatus).toBeNull()
+      expect(fila()).toMatchObject({ items: [], paused: false })
+    })
+
+    it('/goal recusado (critério longo demais) não valeu: volta à fila, uma vez só', async () => {
+      const text = `/goal ${'x'.repeat(2001)}`
+      await entregaEMorre(text)
+      expect(goalOf().goalStatus).toBeNull()
+      expect(fila().items.map((i) => i.text)).toEqual([text])
+      expect(fila().paused).toBe(true)
+    })
+  })
+
   it('/goal resume sem goal: nada enviado, e a fila segue', async () => {
     const o = await up(origem)
     mgr.send(o, 'devagar ocupar', { echo: true })
@@ -632,6 +669,27 @@ describe('/goal com tarefas delegadas', () => {
     expect(notice).toBeLessThan(r.indexOf(continues(o)[0]))
     // O turno do aviso contou (2) e o laço voltou com o turno 3.
     expect(continues(o)[0]).toBe(goalContinueText('devagar delegar', 3))
+  })
+
+  it('aviso entregue a uma sessão que morre sem responder: o goal já ativo recebe o aviso de novo antes do continue', async () => {
+    store.startGoal(origem.id, 'claude', 'devagar delegar')
+    store.setGoalStatus(origem.id, 'claude', 'waiting')
+    const { id } = tasks().create(origem.id, destino.id, 'trabalho', 'completed', 'claude')
+    tasks().setNotify([id], 'pending')
+    semCli = true
+    const morta = mgr.start(origem, { engine: 'claude' }).localId
+    nextSend.poke(origem.id, 'claude')
+    expect(tasks().get(id)!.notify).toBe('delivered')
+    await waitUntil(() => mgr.get(morta)?.status === 'dead')
+    await pause()
+    // O gancho do goal já rodou (ativo), e o resultado voltou a pendente.
+    expect(goalOf()).toMatchObject({ goalStatus: 'active', goalTurns: 0 })
+    expect(tasks().get(id)!.notify).toBe('pending')
+    semCli = false
+    const o = mgr.start(origem, { engine: 'claude' }).localId
+    await waitUntil(() => continues(o).length === 1)
+    expect(received(o).slice(0, 2)).toEqual([expect.stringContaining(TASK_RESULT_PREFIX), goalContinueText('devagar delegar', 2)])
+    expect(tasks().get(id)!.notify).toBe('delivered')
   })
 
   it('aviso pendente e goal no mesmo fim de turno: sai só o aviso', async () => {

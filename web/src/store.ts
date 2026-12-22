@@ -909,6 +909,7 @@ export const useStore = create<State>((set, get) => ({
             // contexto gravado vêm do servidor; os broadcasts que não os trazem
             // mantêm os anteriores. A resposta ao aviso (activeAt) é só daqui.
             turnEndedAt: msg.turnEndedAt !== undefined ? msg.turnEndedAt : s.sessions[msg.localId]?.turnEndedAt,
+            stillbornAt: msg.stillbornAt !== undefined ? msg.stillbornAt : s.sessions[msg.localId]?.stillbornAt,
             lastContextTokens: msg.lastContextTokens !== undefined ? msg.lastContextTokens : s.sessions[msg.localId]?.lastContextTokens,
             activeAt: s.sessions[msg.localId]?.activeAt,
             // Atividade do TUI só sobrevive à PERMANÊNCIA em in_terminal; na entrada

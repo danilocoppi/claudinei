@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { openDb, type Db } from '../src/db.js'
 import { createProjectsService, type Project } from '../src/projects.js'
 import { createTasksService } from '../src/tasks.js'
@@ -137,5 +137,122 @@ describe('engine de quem despachou/executou (colaboração entre engines do mesm
     const svc = createTasksService(db)
     const { id } = svc.create(null, p2.id, 'tarefa')
     expect(svc.get(id)?.fromEngine).toBeNull()
+  })
+})
+
+describe('pedidos guardados para um terminal offline', () => {
+  it('linha antiga é task sem marca', () => {
+    const svc = createTasksService(db)
+    const info = db.prepare(`INSERT INTO tasks (from_project_id, to_project_id, description, status) VALUES (?, ?, 'antiga', 'queued')`).run(p1.id, p2.id)
+    expect(svc.get(Number(info.lastInsertRowid))).toMatchObject({ kind: 'task', parked: 0, wakeError: null, askLevel: null })
+  })
+
+  it('create grava o tipo e o nível da pergunta; sem opts é task', () => {
+    const svc = createTasksService(db)
+    const { id } = svc.create(p1.id, p2.id, 'qual a porta?', 'queued', 'claude', undefined, { kind: 'question', askLevel: 2 })
+    expect(svc.get(id)).toMatchObject({ kind: 'question', askLevel: 2, parked: 0, wakeError: null, rootTaskId: id })
+    expect(svc.get(svc.create(p1.id, p2.id, 'faça').id)).toMatchObject({ kind: 'task', askLevel: null })
+  })
+
+  it('queuedWithOrigin exclui as marcadas e as sem origem; queuedTo inclui todas', () => {
+    const svc = createTasksService(db)
+    const a = svc.create(p1.id, p2.id, 'a').id
+    const marcada = svc.create(p1.id, p2.id, 'marcada').id
+    const semOrigem = svc.create(null, p2.id, 'sem origem').id
+    const outroAlvo = svc.create(p2.id, p1.id, 'outro alvo').id
+    const entregue = svc.create(p1.id, p2.id, 'entregue').id
+    svc.park([marcada, entregue])
+    svc.markInProgress(entregue)
+    expect(svc.queuedWithOrigin().map((t) => t.id)).toEqual([a, outroAlvo])
+    expect(svc.queuedTo(p2.id).map((t) => t.id)).toEqual([a, marcada, semOrigem])
+    // "Deixar na fila" só esconde o cartão: a marcada segue entregável.
+    svc.markInProgress(a)
+    expect(svc.nextQueued(p2.id)).toMatchObject({ id: marcada, parked: 1 })
+  })
+
+  it('setWakeError grava e limpa o motivo só dos ids dados', () => {
+    const svc = createTasksService(db)
+    const a = svc.create(p1.id, p2.id, 'a').id
+    const b = svc.create(p1.id, p2.id, 'b').id
+    const c = svc.create(p1.id, p2.id, 'c').id
+    svc.setWakeError([a, b], 'spawn codex ENOENT')
+    expect([a, b, c].map((id) => svc.get(id)?.wakeError)).toEqual(['spawn codex ENOENT', 'spawn codex ENOENT', null])
+    svc.setWakeError([a], null)
+    expect([a, b].map((id) => svc.get(id)?.wakeError)).toEqual([null, 'spawn codex ENOENT'])
+  })
+
+  it('clearWakeErrors limpa o motivo só do que espera na fila daquele destino', () => {
+    const svc = createTasksService(db)
+    const ids = [svc.create(p1.id, p2.id, 'a').id, svc.create(null, p2.id, 'b').id, svc.create(p2.id, p1.id, 'outro destino').id]
+    const cancelada = svc.create(p1.id, p2.id, 'cancelada').id
+    svc.setWakeError([...ids, cancelada], 'spawn codex ENOENT')
+    svc.cancelQueued(cancelada)
+    svc.clearWakeErrors(p2.id)
+    expect([...ids, cancelada].map((id) => svc.get(id)?.wakeError)).toEqual([null, null, 'spawn codex ENOENT', 'spawn codex ENOENT'])
+  })
+
+  it('as consultas da fila usam o índice parcial, sem varrer as tarefas encerradas', () => {
+    const svc = createTasksService(db)
+    const sqls: string[] = []
+    const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => { sqls.push(sql); return { all: () => [] } }) as never)
+    svc.queuedWithOrigin(); svc.queuedTo(1)
+    spy.mockRestore()
+    expect(sqls).toHaveLength(2)
+    for (const sql of sqls) {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...(sql.includes('?') ? [1] : [])) as { detail: string }[]
+      expect(plan.map((r) => r.detail).join('\n')).toContain('USING INDEX idx_tasks_queued')
+    }
+  })
+
+  it('requeue devolve à fila com o motivo e desmarca parked', () => {
+    const svc = createTasksService(db)
+    const { id } = svc.create(p1.id, p2.id, 'faça algo')
+    svc.park([id])
+    svc.markInProgress(id)
+    svc.setToEngine(id, 'codex')
+    expect(svc.requeue(id, 'spawn codex ENOENT')).toBe(true)
+    expect(svc.get(id)).toMatchObject({ status: 'queued', toEngine: null, parked: 0, wakeError: 'spawn codex ENOENT' })
+    expect(db.prepare('SELECT started_at FROM tasks WHERE id=?').get(id)).toEqual({ started_at: null })
+    expect(svc.nextQueued(p2.id)?.id).toBe(id)
+  })
+
+  it('requeue apaga o uso da tentativa que morreu: o da entrega de verdade ainda pode ser gravado', () => {
+    const svc = createTasksService(db)
+    const { id } = svc.create(p1.id, p2.id, 'faça algo')
+    svc.markInProgress(id)
+    db.prepare(`UPDATE tasks SET usage_json='{"input":1}' WHERE id=?`).run(id)
+    svc.requeue(id, 'morreu')
+    expect(db.prepare('SELECT usage_json FROM tasks WHERE id=?').get(id)).toEqual({ usage_json: null })
+  })
+
+  it('markInProgress limpa o motivo da falha anterior: o pedido entregue não carrega erro velho', () => {
+    const svc = createTasksService(db)
+    const { id } = svc.create(p1.id, p2.id, 'faça algo')
+    svc.setWakeError([id], 'spawn codex ENOENT')
+    svc.markInProgress(id)
+    expect(svc.get(id)).toMatchObject({ status: 'in_progress', wakeError: null })
+  })
+
+  it('requeue só devolve a que está em andamento', () => {
+    const svc = createTasksService(db)
+    const naFila = svc.create(p1.id, p2.id, 'na fila').id
+    const feita = svc.create(p1.id, p2.id, 'feita', 'in_progress').id
+    svc.setResult(feita, 'completed', 'ok')
+    expect(svc.requeue(naFila, 'x')).toBe(false)
+    expect(svc.requeue(feita, 'x')).toBe(false)
+    expect(svc.get(naFila)?.wakeError).toBeNull()
+    expect(svc.get(feita)).toMatchObject({ status: 'completed', result: 'ok', wakeError: null })
+  })
+
+  it('cancelQueued só fecha a que está na fila', () => {
+    const svc = createTasksService(db)
+    const naFila = svc.create(p1.id, p2.id, 'na fila').id
+    const entregue = svc.create(p1.id, p2.id, 'entregue').id
+    svc.markInProgress(entregue)
+    expect(svc.cancelQueued(naFila)).toBe(true)
+    expect(svc.cancelQueued(entregue)).toBe(false)
+    expect(svc.cancelQueued(naFila)).toBe(false)
+    expect(svc.get(naFila)).toMatchObject({ status: 'failed', result: 'cancelled by the operator' })
+    expect(svc.get(entregue)).toMatchObject({ status: 'in_progress', result: null })
   })
 })

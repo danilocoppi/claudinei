@@ -31,10 +31,18 @@ const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
 /** Com `tardio`, o CLI falso só manda o init junto da 1ª mensagem: a sessão fica em `starting`, como a revivida na subida. */
 let tardio = false
+/** Com `semCli`, a sessão morre ao subir, sem o agente responder. */
+let semCli = false
+/** Quantas sessões subiram. */
+let subidas = 0
+/** Quantas vezes o aviso disse ao goal que saiu. */
+let entregues = 0
 /** Com `compactando`, o fim de turno chega ao aviso de tarefa como de compactação (o Esc no meio de uma). */
 let compactando = false
-const fakeFactory = (opts: SessionOptions) =>
-  new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: tardio ? [FAKE, '--init-tardio'] : [FAKE] })
+const fakeFactory = (opts: SessionOptions) => {
+  subidas++
+  return new ClaudeSession({ ...opts, claudeBin: semCli ? '/nao/existe/cli' : process.execPath, extraArgsOverride: tardio ? [FAKE, '--init-tardio'] : [FAKE] })
+}
 
 const waitUntil = async (cond: () => boolean, ms = 5000) => {
   const start = Date.now()
@@ -84,6 +92,9 @@ beforeEach(async () => {
   timers = []
   tardio = false
   compactando = false
+  semCli = false
+  subidas = 0
+  entregues = 0
   const projects = createProjectsService(db)
   origem = projects.create({ name: 'Origem', path: mkdtempSync(join(tmpdir(), 'tw-o-')) })
   destino = projects.create({ name: 'Destino', path: mkdtempSync(join(tmpdir(), 'tw-d-')) })
@@ -164,7 +175,7 @@ function build(): void {
     sleep: async () => {},
     log: (m) => logs.push(m),
   })
-  wake = createTaskWake({ db, manager: mgr, store, restart, nextSend: () => nextSend, holds, log: (m) => logs.push(m) })
+  wake = createTaskWake({ db, manager: mgr, store, restart, nextSend: () => nextSend, holds, onDelivered: () => { entregues++ }, log: (m) => logs.push(m) })
   nextSend.register(wake.provider)
 }
 
@@ -226,6 +237,15 @@ describe('textos do aviso de resultado', () => {
       .toBe('[Claudinei: task result]: Task #8 sent to Destino failed.')
   })
 
+  it('o aviso diz que é a resposta da pergunta', () => {
+    expect(taskResultText([{ id: 7, kind: 'question', toProjectName: 'B', status: 'completed', result: '9198' }]))
+      .toBe('[Claudinei: task result]: Question #7 sent to B answered.\n9198')
+    expect(taskResultText([{ id: 8, kind: 'question', toProjectName: 'B', status: 'failed', result: null }]))
+      .toBe('[Claudinei: task result]: Question #8 sent to B failed.')
+    expect(taskResultText([{ id: 9, kind: 'task', toProjectName: 'B', status: 'completed', result: null }]))
+      .toBe('[Claudinei: task result]: Task #9 sent to B completed.')
+  })
+
   it('resultado de 5000 caracteres é cortado em 4000 com o rodapé', () => {
     const longo = 'x'.repeat(5000)
     const text = taskResultText([{ id: 9, toProjectName: 'Destino', status: 'completed', result: longo }])
@@ -239,6 +259,16 @@ describe('textos do aviso de resultado', () => {
 })
 
 describe('aviso de resultado ao terminal que delegou', () => {
+  it('pergunta guardada que termina: o aviso sai como resposta de pergunta', async () => {
+    await up(origem)
+    await up(destino)
+    const { id } = tasks().create(origem.id, destino.id, 'qual a porta?', 'queued', 'claude', undefined, { kind: 'question', askLevel: 1 })
+    expect(orch.drain(destino.id)).toBe(true)
+    await waitUntil(() => notices().length === 1)
+    expect(notices()[0].text).toBe(
+      `${TASK_RESULT_PREFIX}: Question #${id} sent to Destino answered.\neco: [Question from agent of Origem]: qual a porta?`)
+  })
+
   it('tarefa encaminhada que termina acorda o terminal de origem livre com o resultado', async () => {
     const o = await up(origem)
     await up(destino)
@@ -314,6 +344,85 @@ describe('aviso de resultado ao terminal que delegou', () => {
     expect(wake.decorate(origem.id, 'claude')).toEqual({ taskResults: [], taskResultsHeld: false })
     // Nada mais pendente: false.
     expect(wake.continueNow(origem.id, 'claude')).toBe(false)
+  })
+
+  it('resultado entregue a uma sessão que morre sem responder: volta a pendente e à vista, sem subir outra sessão', async () => {
+    // Retomar ligado: é o caso em que reenviar sozinho viraria um laço.
+    store.setPrefs(origem.id, 'claude', { autoResume: true })
+    await up(destino)
+    semCli = true
+    const antes = subidas
+    const id = await dispatch('faça algo')
+    await waitUntil(() => notices().length === 1)
+    await waitUntil(() => mgr.get(notices()[0].localId)?.status === 'dead')
+    await pause()
+    expect(entregues).toBe(1)
+    expect(tasks().get(id)!.notify).toBe('pending')
+    expect(lastState(origem.id)!.taskResults.map((t) => t.id)).toEqual([id])
+    expect(notices()).toHaveLength(1)
+    expect(subidas).toBe(antes + 1)
+
+    // O Continuar do aviso entrega de novo, a uma sessão que funciona.
+    semCli = false
+    expect(wake.continueNow(origem.id, 'claude')).toBe(true)
+    await waitUntil(() => notices().length === 2)
+    expect(notices()[1].text).toBe(notices()[0].text)
+    expect(tasks().get(id)!.notify).toBe('delivered')
+  })
+
+  it('resultado sem motor de origem entregue a uma sessão que morre sem responder também volta à vista', async () => {
+    await up(destino)
+    const id = await dispatch('faça algo', { fromProjectId: origem.id })
+    await waitUntil(ended(id))
+    tasks().setNotify([id], 'pending')
+    semCli = true
+    const { localId } = mgr.start(origem, { engine: 'claude' })
+    nextSend.poke(origem.id, 'claude')
+    expect(notices()).toHaveLength(1)
+    await waitUntil(() => mgr.get(localId)?.status === 'dead')
+    await pause()
+    expect(tasks().get(id)!.notify).toBe('pending')
+    expect(lastState(origem.id)!.taskResults.map((t) => t.id)).toEqual([id])
+  })
+
+  it('envio que falhou: a morte daquela sessão não devolve o resultado entregue depois por outra', async () => {
+    await up(destino)
+    // Sem motor de origem, o aviso segue a sessão viva mais recente do projeto.
+    const id = await dispatch('faça algo', { fromProjectId: origem.id })
+    await waitUntil(ended(id))
+    tasks().setNotify([id], 'pending')
+    tardio = true
+    const { localId: recusa } = mgr.start(origem, { engine: 'claude' })
+    const enviar = mgr.sendAsClaudinei
+    mgr.sendAsClaudinei = () => { throw new Error('envio recusado') }
+    nextSend.poke(origem.id, 'claude')
+    mgr.sendAsClaudinei = enviar
+    expect(tasks().get(id)!.notify).toBe('pending')
+
+    const { localId: recebe } = mgr.start(origem, { engine: 'codex' })
+    db.prepare(`UPDATE sessions SET updated_at=datetime('now', '+1 minute') WHERE local_id=?`).run(recebe)
+    nextSend.poke(origem.id, 'codex')
+    expect(notices().map((n) => n.localId)).toEqual([recebe])
+    expect(tasks().get(id)!.notify).toBe('delivered')
+
+    mgr.send(recusa, 'crash')
+    await waitUntil(() => mgr.get(recusa)?.status === 'dead')
+    await pause()
+    expect(tasks().get(id)!.notify).toBe('delivered')
+    expect(notices()).toHaveLength(1)
+  })
+
+  it('resultado entregue a um agente que já respondeu segue entregue quando a sessão morre', async () => {
+    const o = await up(origem)
+    await up(destino)
+    const id = await dispatch('faça algo')
+    await waitUntil(() => notices().length === 1)
+    await waitUntil(() => mgr.get(o)?.status === 'idle' || mgr.get(o)?.status === 'needs_attention')
+    mgr.send(o, 'crash')
+    await waitUntil(() => mgr.get(o)?.status === 'dead')
+    await pause()
+    expect(tasks().get(id)!.notify).toBe('delivered')
+    expect(wake.decorate(origem.id, 'claude').taskResults).toEqual([])
   })
 
   it('dismiss tira do DTO e o resultado segue em list_tasks', async () => {

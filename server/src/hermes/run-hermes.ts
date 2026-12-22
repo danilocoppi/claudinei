@@ -13,6 +13,8 @@ import { loadInstructions } from './instructions.js'
 interface Project {
   name: string
   hasActiveSession: boolean
+  /** O último motor de um terminal offline (rótulo); ausente se está aberto ou nunca foi usado. */
+  lastEngine?: string
 }
 
 /** A resposta, ou a recusa dos freios (a cadeia de perguntas funda demais), em texto ao agente. */
@@ -24,9 +26,9 @@ interface BoardPost {
   content: string
 }
 
-/** Aceita (o id da tarefa) ou recusada pelos freios da cadeia (o texto que o agente lê). */
+/** Aceita (o id da tarefa e, com o destino offline, a nota) ou recusada pelos freios da cadeia (o texto que o agente lê). */
 type DispatchResponse =
-  | { id: number; refused?: undefined }
+  | { id: number; note?: string; refused?: undefined }
   | { refused: true; reason: string; message: string }
 
 interface OrchestratorTask {
@@ -98,13 +100,15 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
       description:
         'Lists the Claudinei projects you can reach and whether each one has an agent session running right now. '
         + 'Call it before ask_agent or dispatch_task: the names it prints are the routing key those tools expect, so copy them verbatim. '
-        + 'Returns one line per project, with "(active)" marking the ones with a live session; your own project is in the list too, so skip your own name. '
-        + 'A project with no active session can still receive dispatch_task (the task waits in the queue), but cannot answer ask_agent.',
+        + 'Returns one line per project, with "(active)" marking the ones with a live session and "(offline, last engine: …)" the ones that are off, with the engine they last used; your own project is in the list too, so skip your own name. '
+        + "A bare name has no engine on record or is open in the operator's own terminal; in the latter case ask_agent fails, and dispatch_task waits in the queue. "
+        + 'An offline project can still receive dispatch_task and ask_agent: the request is saved and Claudinei itself asks the operator for permission to wake that terminal, so do not ask the operator yourself.',
       inputSchema: {},
     },
     async () => {
       const projs = (await call('/api/hermes/projects')) as Project[]
-      return text(projs.map((p) => `${p.name}${p.hasActiveSession ? ' (active)' : ''}`).join('\n') || 'no projects')
+      const mark = (p: Project) => p.hasActiveSession ? ' (active)' : p.lastEngine ? ` (offline, last engine: ${p.lastEngine})` : ''
+      return text(projs.map((p) => `${p.name}${mark(p)}`).join('\n') || 'no projects')
     },
   )
 
@@ -114,9 +118,10 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
       description:
         "Asks the agent of another project a question and waits for its answer, which comes back as this tool's result. "
         + 'Use it when you cannot continue without the answer; when you just want work done, use dispatch_task instead. '
-        + 'The call blocks for up to 120 seconds and fails when the target project has no active session. '
+        + 'The call blocks for up to 120 seconds. '
+        + 'When the target project is offline, the call returns at once without the answer: the question is saved, Claudinei itself asks the operator for permission to wake that terminal (do not ask the operator yourself), and the answer reaches you later in a Claudinei message. '
         + 'When the target is in the middle of a turn, a read-only copy of its conversation answers instead, and the original is told afterwards. '
-        + "What comes back is the other agent's own reply text, not a delivery status.",
+        + "Except when the target is offline, what comes back is the other agent's own reply text, not a delivery status.",
       inputSchema: {
         project: z.string().describe('exact project name, as list_projects prints it'),
         question: z.string().describe('the question, self-contained: the other agent cannot see your conversation'),
@@ -177,6 +182,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
         "Delegates a task to another project's agent and returns immediately, without waiting for the work to be done. "
         + 'Use it to run work in parallel; when you cannot continue without the answer, use ask_agent instead. '
         + 'The task is queued even when the target has no session running, so it does not fail for unavailability — it starts once that project has an agent. '
+        + 'When the target is offline, Claudinei itself asks the operator for permission to wake that terminal; do not ask the operator yourself. '
         + 'There is no time limit: the task runs as long as the other agent needs to finish its turn. '
         + 'Refused when it would loop, go deeper than 4 levels, exceed 20 tasks in one chain, or follow 3 recent failures; the refusal explains what to do. '
         + 'What comes back is a task id. '
@@ -193,7 +199,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
       })) as DispatchResponse
       // A recusa é texto normal (sem isError): o turno segue e o agente lê o que fazer.
       if (r.refused) return text(r.message)
-      return text(`task dispatched (id ${r.id})`)
+      return text(`task dispatched (id ${r.id})${r.note ? `\n${r.note}` : ''}`)
     },
   )
 

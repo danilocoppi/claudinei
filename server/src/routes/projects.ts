@@ -1,6 +1,7 @@
 import { registerWorktrees } from './worktrees.js'
 import type { FastifyInstance } from 'fastify'
 import { createProjectsService } from '../projects.js'
+import { createTasksService } from '../tasks.js'
 import type { Db } from '../db.js'
 import type { SessionManager } from '../claude/manager.js'
 import { canAccessProject, requireAdmin, requireProjectAccess } from '../auth/guards.js'
@@ -39,6 +40,8 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   broadcast?: (msg: object) => void
   /** O terminal vai ser excluído: o que não sai pela cascata (os arquivos das páginas) sai aqui. */
   onRemoving?: (projectId: number) => void
+  /** O terminal foi excluído, e com ele os pedidos que esperavam por ele e as perguntas que ele tinha na fila de outros. */
+  onRemoved?: () => void
 }) {
   registerWorktrees(app, deps.db)
   const svc = createProjectsService(deps.db)
@@ -301,7 +304,9 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
     } catch (e) {
       console.error(`[projetos] apagar as páginas do terminal ${id}: ${(e as Error).message}`)
     }
-    svc.remove(id)
+    const tasks = createTasksService(deps.db)
+    for (const taskId of svc.remove(id)) deps.broadcast?.({ type: 'task_update', task: tasks.get(taskId) })
+    deps.onRemoved?.()
     return reply.code(204).send()
   })
 }

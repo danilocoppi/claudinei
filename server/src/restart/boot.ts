@@ -127,6 +127,13 @@ export function createRestartService(deps: {
    */
   onHeld?: (projectId: number) => void
   /**
+   * A subida pôs de pé um terminal sem trabalho a retomar: ele recebe o que
+   * esperava na fila. A retomada não passa por aqui, porque manda a própria
+   * mensagem, e a fila sai no fim do turno dela. Não pode lançar (a sessão já
+   * está de pé).
+   */
+  onStarted?: (projectId: number, engine: string) => void
+  /**
    * Acrescenta ao estado publicado (e à lista) o que é de outros serviços, como
    * os resultados de tarefa pendentes. Lido a cada publicação.
    */
@@ -284,6 +291,7 @@ export function createRestartService(deps: {
         resumeTerminal(a.projectId, a.engine, { auto: true })
       } else {
         bringUp(a.projectId, a.engine, a.localId)
+        deps.onStarted?.(a.projectId, a.engine)
       }
     } catch (err) {
       log(`[reinício] terminal ${a.projectId}/${a.engine} não subiu: ${(err as Error)?.message ?? err}`)

@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs'
 import type { Db } from './db.js'
 import { UserError } from './user-error.js'
 import { parseEngines, sortEngines } from './terminal-engines.js'
+import { createTasksService } from './tasks.js'
 
 export interface Project {
   worktreeBase?: string
@@ -108,8 +109,16 @@ export function createProjectsService(db: Db) {
       tx(ids)
       return this.list()
     },
-    remove(id: number): void {
-      db.prepare(`DELETE FROM projects WHERE id = ?`).run(id)
+    /**
+     * Exclui o projeto e, antes que a chave estrangeira apague a origem, fecha as
+     * perguntas dele que esperavam na fila de outro. Devolve os ids delas.
+     */
+    remove(id: number): number[] {
+      return db.transaction(() => {
+        const cancelled = createTasksService(db).cancelQuestionsFrom(id)
+        db.prepare(`DELETE FROM projects WHERE id = ?`).run(id)
+        return cancelled
+      })()
     },
   }
 }

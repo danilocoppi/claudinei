@@ -118,6 +118,8 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
    * `live` do manager quando vai para o PTY, então manager.stop() não a alcança.
    */
   terminalManager?: { closeAndWait(localId: string, timeoutMs?: number): Promise<void> }
+  /** O operador subiu o terminal: ele recebe o que esperava na fila. Não pode lançar (a sessão já está de pé). */
+  onStarted?: (projectId: number, engine: string) => void
 }) {
   const projects = createProjectsService(deps.db)
   const settings = createSettingsService(deps.db)
@@ -222,12 +224,14 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
       ? (body.permissionMode as PermissionMode)
       : 'bypassPermissions'
     try {
-      return reply.code(201).send(deps.manager.start(project, {
+      const started = deps.manager.start(project, {
         continueLatest: body?.continueConversation ?? true,
         permissionMode,
         model,
         engine,
-      }))
+      })
+      deps.onStarted?.(started.projectId, started.engine)
+      return reply.code(201).send(started)
     } catch (err) {
       return reply.code(409).send(errorBody(err))
     }
@@ -328,7 +332,9 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     const { localId } = req.params as { localId: string }
     if (!guardSession(req, reply, localId)) return
     try {
-      return deps.manager.revive(localId)
+      const revived = deps.manager.revive(localId)
+      deps.onStarted?.(revived.projectId, revived.engine)
+      return revived
     } catch (err) {
       return reply.code(400).send(errorBody(err))
     }

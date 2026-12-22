@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { openDb, type Db } from '../src/db.js'
 import { loadConfig } from '../src/config.js'
@@ -17,8 +17,14 @@ import { offlineQuestionText, offlineTaskNote, TASK_CONTRACT } from '../src/dele
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
-const fakeFactory = (opts: SessionOptions) =>
-  new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: [FAKE] })
+/** Com `--init-tardio`, o CLI falso só manda o init junto da 1ª mensagem: a sessão fica em `starting`, como a revivida na CLI real. */
+let cliArgs = [FAKE]
+/** Quantas sessões subiram. */
+let subidas = 0
+const fakeFactory = (opts: SessionOptions) => {
+  subidas++
+  return new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: cliArgs })
+}
 
 const waitUntil = async (cond: () => boolean, ms = 5000) => {
   const start = Date.now()
@@ -38,6 +44,8 @@ let orchestrator: OrchestratorHooks | undefined
 let mgrBroadcasts: any[]
 
 beforeEach(async () => {
+  cliArgs = [FAKE]
+  subidas = 0
   db = openDb(':memory:')
   broadcasts = []
   mgrBroadcasts = []
@@ -430,6 +438,68 @@ describe('drain e o árbitro do próximo envio', () => {
     expect(res.statusCode).toBe(200)
     await waitUntil(() => (db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as any)?.status === 'completed')
     await manager.stop(localId)
+  })
+})
+
+describe('terminal que sobe recebe o que espera por ele', () => {
+  /** Textos que entraram no chat; só o Destino sobe nestes testes. */
+  const userTexts = () => mgrBroadcasts
+    .filter((b) => b.type === 'session_event' && b.event?.kind === 'user')
+    .map((b) => String(b.event.message?.content?.[0]?.text ?? ''))
+    .filter((t) => t)
+  const queued = (description: string) => createTasksService(db).create(fromId, toId, description, 'queued', 'claude').id
+  const statusOfTask = (id: number) => createTasksService(db).get(id)?.status
+  /** A sessão anterior do Destino, parada. */
+  const stopped = () => {
+    db.prepare(`INSERT INTO sessions (local_id, project_id, engine, status) VALUES ('ant', ?, 'claude', 'stopped')`).run(toId)
+    return 'ant'
+  }
+  const revive = (localId: string) => app.inject({ method: 'POST', url: `/api/sessions/${localId}/revive` })
+
+  beforeEach(() => { cliArgs = [FAKE, '--init-tardio'] })
+  afterEach(async () => { await manager.stopAll() })
+
+  it('revive entrega o pedido deixado na fila sem ninguém escrever', async () => {
+    const localId = stopped()
+    const id = queued('pedido guardado')
+    createTasksService(db).park([id])
+    const res = await revive(localId)
+    expect([res.statusCode, res.json().status]).toEqual([200, 'starting'])
+    await waitUntil(() => statusOfTask(id) === 'completed')
+    expect(userTexts()).toEqual([`[Task from Origem]: pedido guardado${TASK_CONTRACT}`])
+  })
+
+  it('start entrega a fila do operador antes do pedido de outro agente', async () => {
+    const id = queued('tarefa')
+    const q = await app.inject({ method: 'POST', url: `/api/projects/${toId}/terminals/claude/queue`, payload: { text: 'da fila' } })
+    expect(q.statusCode).toBe(201)
+    const res = await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })
+    expect(res.statusCode).toBe(201)
+    await waitUntil(() => statusOfTask(id) === 'completed')
+    expect(userTexts()).toEqual(['da fila', `[Task from Origem]: tarefa${TASK_CONTRACT}`])
+  })
+
+  it('com aviso de limite aberto, subir não entrega', async () => {
+    const localId = stopped()
+    const id = queued('tarefa')
+    createTerminalStateStore(db).recordUsageLimit(toId, 'claude', { resetsAt: Math.floor(Date.now() / 1000) + 3600, origin: 'operator' })
+    expect((await revive(localId)).statusCode).toBe(200)
+    await new Promise((r) => setTimeout(r, 80))
+    expect(statusOfTask(id)).toBe('queued')
+    expect(userTexts()).toEqual([])
+    expect(manager.get(localId)?.status).toBe('starting')
+  })
+
+  it('sessão que morre com o pedido, sem responder: ele volta à fila e nada sobe de novo sozinho', async () => {
+    cliArgs = ['-e', `process.stdin.once('data', () => { console.error('conversa inválida'); process.exit(1) })`]
+    const localId = stopped()
+    const id = queued('tarefa')
+    expect((await revive(localId)).statusCode).toBe(200)
+    await waitUntil(() => manager.get(localId)?.status === 'dead')
+    await new Promise((r) => setTimeout(r, 80))
+    expect(createTasksService(db).get(id)).toMatchObject({ status: 'queued', wakeError: expect.stringContaining('conversa inválida') })
+    expect(userTexts()).toHaveLength(1)
+    expect(subidas).toBe(1)
   })
 })
 

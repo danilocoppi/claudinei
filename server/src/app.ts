@@ -259,7 +259,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerTriageRoutes(app, { store: triage, db: deps.db, broadcast: deps.wsHub?.broadcast })
   const triageWaker = createTriageWaker({ store: triage, broadcast: (m) => deps.wsHub?.broadcast(m) })
   deps.onTriageWakerReady?.(triageWaker)
-  registerSessionRoutes(app, deps)
+  // O terminal que o operador (ou a subida do serviço) põe de pé recebe o que
+  // espera por ele, na ordem do árbitro. O Claude revivido fica em `starting` até a
+  // 1ª mensagem e nunca daria o "livre" sozinho. Só nesses pontos, e não em toda
+  // sessão que nasce: agendamento, ramificar, troca de motor, desfazer e retomada
+  // mandam a própria mensagem logo depois, e um pedido entregue antes tomaria o turno.
+  const onStarted = (projectId: number, engine: string): void => {
+    setImmediate(() => {
+      // Erro aqui seria uma exceção sem dono (derruba o processo): só no log.
+      try { nextSendRef?.poke(projectId, engine) } catch (err) { console.error('[próximo envio] cutucar o terminal que subiu falhou', err) }
+    })
+  }
+  registerSessionRoutes(app, { ...deps, onStarted })
   registerHistorySearchRoutes(app, { db: deps.db, manager: deps.manager })
   registerEngineRoutes(app)
   // O aviso de resultado e o goal nascem com o reinício, mais abaixo; as rotas
@@ -443,6 +454,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     broadcast: publishTerminalState,
     closeInterruptedRuns: () => schedulesStore.closeInterruptedRuns(),
     onHeld: (projectId) => triageWaker.wake(projectId, 'interrupted'),
+    onStarted,
     // Os resultados de tarefa pendentes e os cartões do terminal offline vão no
     // estado publicado e na lista (o goal já vem do próprio estado gravado).
     decorate: (projectId, engine) => ({

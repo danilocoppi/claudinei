@@ -18,8 +18,10 @@ import {
 } from '../src/restart/terminal-state.js'
 import {
   planBoot, createRestartService, startAfterListen, RESUME_PREFIX, RESUME_TEXT, MAX_AUTO_RESUMES,
+  type RestartService,
 } from '../src/restart/boot.js'
 import type { OrchestratorHooks } from '../src/routes/orchestrator.js'
+import type { NextSend } from '../src/queue/next-send.js'
 import '../src/engine/index.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
@@ -240,10 +242,15 @@ let appBroadcasts: any[]
 let stateBroadcasts: any[]
 let brokenPaths: Set<string>
 let orch: OrchestratorHooks
+/** O serviço do reinício montado pelo app, com o cutucão do árbitro que o app liga. */
+let appRestart: RestartService
+let nextSend: NextSend | undefined
+/** Com `tardio`, o CLI falso só manda o init junto da 1ª mensagem: a sessão revivida fica em `starting`. */
+let tardio = false
 
 const fakeFactory = (opts: SessionOptions) => {
   if (brokenPaths.has(opts.projectPath)) throw new Error('motor recusou')
-  return new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: [FAKE] })
+  return new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: tardio ? [FAKE, '--init-tardio'] : [FAKE] })
 }
 
 const newProject = (name: string) =>
@@ -267,12 +274,19 @@ beforeEach(async () => {
   appBroadcasts = []
   stateBroadcasts = []
   brokenPaths = new Set()
-  mgr = createSessionManager({ db, sessionFactory: fakeFactory, broadcast: (m) => mgrBroadcasts.push(m) })
+  tardio = false
+  nextSend = undefined
+  mgr = createSessionManager({
+    db, sessionFactory: fakeFactory, broadcast: (m) => mgrBroadcasts.push(m),
+    onSessionAvailable: (projectId, ctx) => { if (ctx) nextSend?.onSessionAvailable({ projectId, ...ctx }) },
+  })
   store = createTerminalStateStore(db)
   await buildApp({
     config: loadConfig({}), db, manager: mgr,
     wsHub: { broadcast: (m: object) => appBroadcasts.push(m), register: () => {} } as any,
     onOrchestratorReady: (o) => { orch = o },
+    onRestartReady: (r) => { appRestart = r },
+    onNextSendReady: (n) => { nextSend = n },
   })
 })
 
@@ -553,6 +567,42 @@ describe('createRestartService.boot', () => {
     await svc.boot()
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ id: p.id }), { engine: 'claude', continueLatest: true })
     expect(activeOf(p)).toBeDefined()
+  })
+})
+
+describe('a subida e o que espera na fila', () => {
+  const userTexts = (localId: string) => mgrBroadcasts
+    .filter((b) => b.type === 'session_event' && b.localId === localId && b.event?.kind === 'user')
+    .map((b) => String(b.event.message?.content?.[0]?.text ?? ''))
+    .filter((t) => t)
+
+  it('a subida automática do serviço entrega o que esperava', async () => {
+    tardio = true
+    const p = newProject('P')
+    const localId = seedSession(p)
+    store.setPrefs(p.id, 'claude', { autostart: true })
+    const tasks = createTasksService(db)
+    const { id } = tasks.create(null, p.id, 'guardada', 'queued')
+
+    await appRestart.boot()
+
+    await waitUntil(() => tasks.get(id)?.status === 'completed')
+    expect(userTexts(localId)).toEqual([`[Task from unknown]: guardada${TASK_CONTRACT}`])
+  })
+
+  it('a retomada de trabalho interrompido manda a retomada primeiro', async () => {
+    tardio = true
+    const p = newProject('P')
+    const localId = seedSession(p)
+    store.setPrefs(p.id, 'claude', { autostart: true, autoResume: true })
+    store.markInterrupted(p.id, 'claude', localId, null)
+    const tasks = createTasksService(db)
+    const { id } = tasks.create(null, p.id, 'guardada', 'queued')
+
+    await appRestart.boot()
+
+    await waitUntil(() => tasks.get(id)?.status === 'completed')
+    expect(userTexts(localId)).toEqual([RESUME_TEXT, `[Task from unknown]: guardada${TASK_CONTRACT}`])
   })
 })
 

@@ -228,6 +228,13 @@ export function openDb(path: string): Db {
   try { db.exec(`ALTER TABLE tasks ADD COLUMN parent_task_id INTEGER`) } catch { /* já migrado */ }
   try { db.exec(`ALTER TABLE tasks ADD COLUMN root_task_id INTEGER`) } catch { /* já migrado */ }
   try { db.exec(`ALTER TABLE tasks ADD COLUMN depth INTEGER`) } catch { /* já migrado */ }
+  // Pedido a um terminal offline: o tipo ('task' | 'question'), a marca de "deixar
+  // na fila" (sem cartão), o motivo da última subida que falhou e, na pergunta, o
+  // nível dela na cadeia. Linhas antigas são tarefas comuns, sem a marca.
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'`) } catch { /* já migrado */ }
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN parked INTEGER NOT NULL DEFAULT 0`) } catch { /* já migrado */ }
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN wake_error TEXT`) } catch { /* já migrado */ }
+  try { db.exec(`ALTER TABLE tasks ADD COLUMN ask_level INTEGER`) } catch { /* já migrado */ }
   if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='spent_tokens'").get()) {
     db.exec('ALTER TABLE tasks ADD COLUMN spent_tokens INTEGER')
   }

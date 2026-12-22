@@ -14,6 +14,8 @@ export const BREAKER_WINDOW_MS = 30 * 60_000
 // política seguir pura e sem ciclo de import.
 export const INTERRUPTED_TEXT = 'interrupted by the operator'
 const BUSY_TEXT = 'target agent is busy'
+/** Pedido que o operador cancelou antes da entrega (tasks.cancelQueued). */
+export const CANCELLED_TEXT = 'cancelled by the operator'
 
 /**
  * De onde a nova tarefa nasce. Cada modo carrega a própria tarefa de referência,
@@ -48,6 +50,7 @@ export function countsAsFailure(result: string | null): boolean {
   if (result == null) return true
   return !(
     result === INTERRUPTED_TEXT ||
+    result === CANCELLED_TEXT ||
     result === SCHEDULE_RUN_TEXTS.restart ||
     result.startsWith(USAGE_LIMIT_FAIL_PREFIX) ||
     result.startsWith(BUSY_TEXT)

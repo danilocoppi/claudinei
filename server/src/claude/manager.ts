@@ -62,9 +62,12 @@ export interface SessionInfo {
    * Fim do último turno (SQLite UTC, "AAAA-MM-DD HH:MM:SS"): só anda quando o
    * status sai de `working` ou volta do terminal. Abrir a conversa, reviver ou
    * trocar opções mexem no `updatedAt`, não aqui. null = nenhum turno ainda.
-   * É o relógio do aviso de cache frio.
+   * É o relógio do aviso de cache frio e diz o último motor usado no terminal:
+   * por isso a morte sem resposta não o move (veja `stillbornAt`).
    */
   turnEndedAt: string | null
+  /** A última vez que a sessão morreu sem o agente ter respondido (SQLite UTC). null = nunca. */
+  stillbornAt: string | null
   /** Último contexto medido da conversa principal, persistido: sobrevive ao reinício (o `contextTokens` vivo não). null = desconhecido (nunca medido, ou compactou desde então). */
   lastContextTokens: number | null
   /** Aviso do plugin "You should know" desenhado agora (árvore do plugin) — só sessão VIVA do Claude. Ausente = nenhum. */
@@ -434,6 +437,8 @@ export function createSessionManager(deps: Deps) {
     origin: LimitOrigin
     /** O agente já respondeu ou começou a agir nesta sessão (isAgentReply, ou o 'agentWork' do motor): a morte dela deixa de ser "morreu ao subir". */
     responded: boolean
+    /** O `turn_ended_at` de antes deste processo: se ele morre sem responder, a coluna volta a este valor. */
+    turnEndedBefore: string | null
     /** Quem quer saber se a sessão morrer sem o agente ter respondido (onStillborn). Some com a entrada: um processo novo começa sem ninguém. */
     stillborn: Array<(reason: string) => void>
     /** Início (epoch ms) do turno em curso: o corte da conversa lateral deixa de fora o que veio depois. */
@@ -695,6 +700,17 @@ export function createSessionManager(deps: Deps) {
   }
 
   /**
+   * O processo morreu sem o agente responder: o motor não foi usado. O fim de
+   * turno que ele gravou (na morte, ou no result com erro logo antes dela) volta
+   * ao de antes de ele subir, e a hora fica em `stillborn_at`.
+   */
+  const forgetTurnEnd = (localId: string, before: string | null): void => {
+    deps.db.prepare(
+      'UPDATE sessions SET stillborn_at=turn_ended_at, turn_ended_at=? WHERE local_id=? AND turn_ended_at IS NOT ?',
+    ).run(before, localId, before)
+  }
+
+  /**
    * Grava o último contexto medido da conversa principal (null: a compactação o
    * invalidou). Só escreve quando muda: chega a cada mensagem do agente.
    */
@@ -749,7 +765,10 @@ export function createSessionManager(deps: Deps) {
     }
     session.on('activity', () => { if(live.get(localId)?.session===session) activity.touch(localId) })
     session.on('agentWork', () => { const own = live.get(localId); if (own?.session === session) own.responded = true })
-    live.set(localId, { session, projectId, engine, origin: 'operator', responded: false, stillborn: [] })
+    const saved = deps.db.prepare('SELECT turn_ended_at FROM sessions WHERE local_id=?').get(localId) as { turn_ended_at: string | null } | undefined
+    live.set(localId, {
+      session, projectId, engine, origin: 'operator', responded: false, turnEndedBefore: saved?.turn_ended_at ?? null, stillborn: [],
+    })
     if (opts?.holdEngineId) heldEngineId.set(localId, session); else heldEngineId.delete(localId)
     if (opts?.awaitInit) awaitingInit.set(localId, session); else awaitingInit.delete(localId)
     // Avisos do plugin "You should know" (heads-up.ts): só no Claude, e só com o
@@ -813,6 +832,7 @@ export function createSessionManager(deps: Deps) {
         resting: info?.resting,
         compactingSince: info?.compactingSince,
         turnEndedAt: info?.turnEndedAt ?? null,
+        stillbornAt: info?.stillbornAt ?? null,
         lastContextTokens: info?.lastContextTokens ?? null,
       }
     }
@@ -827,7 +847,10 @@ export function createSessionManager(deps: Deps) {
         if (status === 'working') entryT.turnStartedAt ??= sendingSince ?? Date.now()
         else entryT.turnStartedAt = undefined
       }
+      // No encerramento, a sessão que morre foi derrubada pelo próprio Claudinei.
+      const stillborn = status === 'dead' && !shuttingDown && entryT?.session === session && !entryT.responded
       persist(localId, status, session.sessionId ?? null)
+      if (stillborn) forgetTurnEnd(localId, entryT.turnEndedBefore)
       try { deps.turnObserver?.onStatus({ localId, projectId, engine }, status, { compaction: () => !!live.get(localId)?.compactTurn, engineSessionId: session.sessionId ?? null, shuttingDown }) } catch (err) { console.error('[manager] onStatus do desfazer falhou', err) }
       // A pergunta aberta vai ao banco porque o processo não sobrevive ao reinício:
       // é dela que o boot seguinte sabe que a interrupção esperava uma decisão.
@@ -854,12 +877,10 @@ export function createSessionManager(deps: Deps) {
         try { deps.onNeedsOperator?.(projectId, 'permission') } catch {}
       }
       hadPermission.set(localId, hasPermission)
-      // No encerramento, a sessão que morre foi derrubada pelo próprio Claudinei.
       if (status === 'dead' && !shuttingDown) {
         try { deps.onNeedsOperator?.(projectId, 'dead') } catch {}
-        const own = live.get(localId)
-        if (own?.session === session && !own.responded) {
-          for (const cb of own.stillborn.reverse()) {
+        if (stillborn) {
+          for (const cb of entryT.stillborn.reverse()) {
             try { cb(deathReason(session)) } catch (err) { console.error('[manager] onStillborn falhou', err) }
           }
         }
@@ -1121,6 +1142,7 @@ export function createSessionManager(deps: Deps) {
       compactingSince: liveEntry?.session.compactingSince,
       headsUp: liveEntry?.headsUp ?? undefined,
       turnEndedAt: row.turn_ended_at ?? null,
+      stillbornAt: row.stillborn_at ?? null,
       lastContextTokens: row.context_tokens ?? null,
     }
   }

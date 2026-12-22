@@ -641,6 +641,21 @@ describe('terminal offline: a pergunta guardada e o último motor', () => {
     expect(await lastEngine()).toBeUndefined()
   })
 
+  it('list_projects: o motor que morreu ao subir não vira o último usado', async () => {
+    session(b, 'codex')
+    await ask('crash')
+    const [{ id }] = tasks().list()
+    const res = await app.inject({
+      method: 'POST', url: `/api/projects/${a.id}/terminals/claude/wake-request`,
+      payload: { projectId: b.id, action: 'wake', ids: [id], engine: 'claude' },
+    })
+    expect(res.statusCode).toBe(200)
+    await waitUntil(() => !mgr.hasActiveSession(b.id))
+    expect(tasks().get(id)).toMatchObject({ status: 'queued' })
+    const list = (await app.inject({ method: 'GET', url: '/api/hermes/projects' })).json()
+    expect(list.find((p: { id: number }) => p.id === b.id).lastEngine).toBe('Codex')
+  })
+
   it('ponta a ponta: pergunta guardada, acordar, resposta chega ao A como Question #N ... answered', async () => {
     const la = mgr.start(a).localId
     await waitUntil(() => mgr.get(la)?.status === 'idle')

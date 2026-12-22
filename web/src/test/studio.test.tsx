@@ -41,6 +41,14 @@ describe('Revisão e operação', () => {
     dismissAway()
     expect(useAway.getState().results).toEqual({})
   })
+  it('sessão que morreu sem responder na ausência entra como falha, mesmo sem fim de turno', () => {
+    useAway.setState({since:Date.parse('2026-01-01T00:00:00Z'),returned:true})
+    const dead = {projectId:1,engine:'claude',engineSessionId:null,updatedAt:'2026-01-01 00:01:00',status:'dead' as const,turnEndedAt:'2025-12-01 00:00:00'}
+    const rows = awayRows([{...dead,localId:'agora',stillbornAt:'2026-01-01 00:01:00'}, {...dead,localId:'antes',stillbornAt:'2025-12-31 23:00:00'},
+      // O reinício do serviço marca como morta quem estava só aberta: não é falha.
+      {...dead,localId:'reinicio',stillbornAt:null}],useAway.getState(),()=>false)
+    expect(rows.map(r=>[r.session.localId,r.status])).toEqual([['agora','failed']])
+  })
   it('soma valores disponíveis e avisa ao atingir o teto', async () => {
     vi.spyOn(globalThis,'fetch').mockResolvedValue(Response.json({limit:200,ceiling:300,rows:[
       {id:1,project:1,tokens:130},{id:2,project:2,tokens:70},{id:3,project:2,tokens:null}]}))

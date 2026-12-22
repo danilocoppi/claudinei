@@ -91,9 +91,11 @@ export interface SessionInfo {
    * Fim do último turno, do servidor (SQLite UTC, "AAAA-MM-DD HH:MM:SS"): só anda
    * quando o status sai de `working` ou volta do terminal — abrir a conversa,
    * reviver ou trocar opções movem o `updatedAt`, não este. null = nenhum turno.
-   * É o relógio do aviso de cache frio.
+   * É o relógio do aviso de cache frio. A morte sem resposta não o move (`stillbornAt`).
    */
   turnEndedAt?: string | null
+  /** A última vez que a sessão morreu sem o agente ter respondido, do servidor (mesmo formato). null = nunca. */
+  stillbornAt?: string | null
   /** Último contexto medido da conversa principal, gravado no servidor: sobrevive ao reinício (o `contextTokens` vivo não). null = desconhecido. */
   lastContextTokens?: number | null
   /** Só do navegador (epoch ms, relógio local): a resposta ao aviso de cache frio ("Enviar assim", "Compactar antes"). */

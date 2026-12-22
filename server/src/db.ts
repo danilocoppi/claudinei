@@ -381,6 +381,9 @@ export function openDb(path: string): Db {
     db.exec(`UPDATE sessions SET turn_ended_at = updated_at`)
   } catch { /* já existe */ }
   try { db.exec(`ALTER TABLE sessions ADD COLUMN context_tokens INTEGER`) } catch { /* já existe */ }
+  // A última morte sem o agente ter respondido: não é fim de turno (o motor não
+  // foi usado), mas o resumo de quando o operador volta a mostra como falha.
+  try { db.exec(`ALTER TABLE sessions ADD COLUMN stillborn_at TEXT`) } catch { /* já existe */ }
 
   // Motores de cada terminal (terminal-engines.ts). Depois de project_threads,
   // que o preenchimento lê, e antes de migrarPathNaoUnico, que recria projects.

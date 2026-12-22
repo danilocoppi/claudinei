@@ -73,7 +73,7 @@ Textos nos três idiomas (pt-BR, en, es).
 
 **Offline** é um terminal sem sessão viva em nenhum motor e sem sessão aberta no terminal embutido (`in_terminal`). Codex em repouso conta como ligado. Com o B em `in_terminal`, tudo fica como hoje: a tarefa espera na fila sem cartão, e a pergunta dá o erro atual.
 
-**Último motor:** o da sessão com o `turn_ended_at` mais recente, entre os motores que estão na lista do terminal e instalados. Sessão que nunca fechou um turno (`turn_ended_at` vazio) só entra se não houver nenhuma outra, pela `updated_at`: o reinício do serviço atualiza essa data em terminais que ninguém usou. Se nenhum motor da lista tem sessão, vale o primeiro instalado dela. Sem nenhum motor instalado, o cartão mostra o motivo e o Acordar fica desligado.
+**Último motor:** o da sessão com o `turn_ended_at` mais recente, entre os motores que estão na lista do terminal e instalados. Sessão que nunca fechou um turno (`turn_ended_at` vazio) só entra se não houver nenhuma outra, pela `updated_at`: o reinício do serviço atualiza essa data em terminais que ninguém usou. A sessão que morre sem o agente ter respondido não move o `turn_ended_at`: o motor que não subiu não passa a ser o último usado. Se nenhum motor da lista tem sessão, vale o primeiro instalado dela. Sem nenhum motor instalado, o cartão mostra o motivo e o Acordar fica desligado.
 
 **Acordar** usa a subida que já existe (`restart.bringUp`): retoma a sessão mais recente daquele motor com o que está gravado nela; sem sessão gravada, continua a conversa mais recente da pasta naquele motor, se houver, ou abre uma nova (a regra atual do `bringUp`, sem mudança).
 

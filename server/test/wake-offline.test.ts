@@ -411,6 +411,27 @@ describe('acordar', () => {
     expect(sent).toEqual([])
   })
 
+  it('motor escolhido à mão que morre ao subir não vira o último usado', async () => {
+    used(b, 'claude', '2026-12-01 10:00:00')
+    used(b, 'codex', '2026-12-19 10:00:00')
+    const id = ask('trabalho')
+    const antes = cards()[0].engines
+    cli = 'ausente'
+    wake.wake(A(), b.id, [id], 'claude')
+    await waitUntil(() => liveOf(b).length === 0)
+    await flushed()
+    expect(shown(a.id)).toMatchObject([{ suggested: 'codex', engines: antes, error: expect.stringContaining('/nao/existe/cli') }])
+    // O motor que responde e depois morre foi usado.
+    cli = 'ok'
+    wake.wake(A(), b.id, [id], 'claude')
+    await waitUntil(() => tasks().get(id)?.status === 'completed')
+    mgr.send(liveOf(b)[0].localId, 'crash')
+    await waitUntil(() => liveOf(b).length === 0)
+    ask('outro')
+    expect(cards()[0]).toMatchObject({ suggested: 'claude' })
+    expect(cards()[0].engines[0].lastUsedAt! > '2026-12-19 10:00:00').toBe(true)
+  })
+
   it('B que morre com a mensagem da fila do operador: ela volta à frente, pausada, e o cartão mostra o motivo', async () => {
     const id = ask('trabalho')
     queue.add(b.id, 'claude', 'primeira'); queue.add(b.id, 'claude', 'segunda')

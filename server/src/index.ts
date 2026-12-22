@@ -294,6 +294,7 @@ if (process.argv.includes('--hermes')) {
       () => branch?.onSessionEnded(projectId, engine, localId),
       () => taskWake?.onSessionEnded(projectId, engine)),
     onPresenceChanged: (projectId) => wakeOffline?.refresh(projectId),
+    onAgentAnswered: (projectId) => wakeOffline?.onAgentAnswered(projectId),
     onOperatorMessage: (projectId, engine, info) => both('mensagem do operador',
       () => restart?.onOperatorMessage(projectId, engine),
       () => limit?.onOperatorMessage(projectId, engine),

@@ -131,6 +131,7 @@ function build(): void {
     db, sessionFactory: fakeFactory, broadcast: () => {},
     onSessionAvailable: (projectId, ctx) => { if (ctx) arbiter?.onSessionAvailable({ projectId, ...ctx }) },
     onPresenceChanged: (projectId) => card?.refresh(projectId),
+    onAgentAnswered: (projectId) => card?.onAgentAnswered(projectId),
     onTurnResult: (projectId, engine, info) => queue.onTurnResult(projectId, engine, info),
     onSessionDied: (projectId, engine) => queue.onSessionDied(projectId, engine),
     terminalLauncher: (opts) => { closeTui = opts.onExit; return 'token' },
@@ -458,6 +459,34 @@ describe('acordar', () => {
     await flushed()
     const card = [{ error: expect.stringContaining('/nao/existe/cli') }]
     expect([shown(a.id), shown(c.id)]).toMatchObject([card, card])
+  })
+
+  it('o motivo de uma falha antiga sai de todos os pedidos quando o agente do B responde, e só então', async () => {
+    const c = project('C')
+    const deA = ask('demorada')
+    const deC = ask('de C', { from: c })
+    const erros = () => [deA, deC].map((id) => tasks().get(id)?.wakeError)
+    const falha = expect.stringContaining('/nao/existe/cli')
+    cli = 'ausente'
+    wake.wake({ projectId: c.id, engine: 'claude' }, b.id, [deC], 'claude')
+    await waitUntil(() => liveOf(b).length === 0)
+    expect(erros()).toEqual([falha, falha])
+
+    // O processo sobe e morre logo depois, sem resposta: o motivo do pedido de C fica.
+    cli = 'ok'
+    queue.add(b.id, 'claude', 'crash')
+    wake.wake(A(), b.id, [deA], 'claude')
+    await waitUntil(() => liveOf(b).length === 0)
+    expect(erros()).toEqual([expect.any(String), falha])
+
+    // O agente responde o pedido de A (a mensagem do operador ficou pausada); o de C segue na fila, e o B para sem recebê-lo.
+    wake.wake(A(), b.id, [deA], 'claude')
+    expect(tasks().get(deC)?.wakeError).toEqual(falha)
+    await waitUntil(() => tasks().get(deC)?.wakeError === null)
+    expect(tasks().get(deC)?.status).toBe('queued')
+    await mgr.stop(liveOf(b)[0].localId)
+    await flushed()
+    expect(shown(c.id)).toMatchObject([{ error: null, requests: [{ id: deC }] }])
   })
 
   it('o agente já tinha respondido: a morte não devolve a mensagem do operador nem marca o pedido', async () => {

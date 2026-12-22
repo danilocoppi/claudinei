@@ -181,6 +181,16 @@ describe('pedidos guardados para um terminal offline', () => {
     expect([a, b].map((id) => svc.get(id)?.wakeError)).toEqual([null, 'spawn codex ENOENT'])
   })
 
+  it('clearWakeErrors limpa o motivo só do que espera na fila daquele destino', () => {
+    const svc = createTasksService(db)
+    const ids = [svc.create(p1.id, p2.id, 'a').id, svc.create(null, p2.id, 'b').id, svc.create(p2.id, p1.id, 'outro destino').id]
+    const cancelada = svc.create(p1.id, p2.id, 'cancelada').id
+    svc.setWakeError([...ids, cancelada], 'spawn codex ENOENT')
+    svc.cancelQueued(cancelada)
+    svc.clearWakeErrors(p2.id)
+    expect([...ids, cancelada].map((id) => svc.get(id)?.wakeError)).toEqual([null, null, 'spawn codex ENOENT', 'spawn codex ENOENT'])
+  })
+
   it('as consultas da fila usam o índice parcial, sem varrer as tarefas encerradas', () => {
     const svc = createTasksService(db)
     const sqls: string[] = []

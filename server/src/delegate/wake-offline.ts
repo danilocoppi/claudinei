@@ -221,6 +221,16 @@ export function createWakeOffline(deps: {
     refresh,
 
     /**
+     * O agente do destino respondeu: o motor está de pé, e a falha de antes já não
+     * vale para nenhum pedido que espera por ele, de quem quer que seja. Só aqui, e
+     * não na subida: o processo que sobe ainda pode morrer sem responder. Ligado,
+     * o destino não tem cartão a republicar.
+     */
+    onAgentAnswered(toProjectId: number): void {
+      tasks.clearWakeErrors(toProjectId)
+    },
+
+    /**
      * Sobe o destino com o motor escolhido (sem ele, o sugerido) e cutuca o
      * árbitro, que entrega o que espera. Tudo no mesmo passo síncrono: o segundo
      * clique já encontra o destino ligado e só cutuca, e nunca sobem dois motores.

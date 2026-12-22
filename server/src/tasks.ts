@@ -173,6 +173,11 @@ export function createTasksService(db: Db) {
       db.transaction(() => { for (const id of ids) stmt.run(error, id) })()
     },
 
+    /** O destino respondeu: o motivo da falha de antes sai de tudo o que ainda espera por ele. */
+    clearWakeErrors(toProjectId: number): void {
+      db.prepare(`UPDATE tasks SET wake_error=NULL WHERE to_project_id=? AND status='queued' AND wake_error IS NOT NULL`).run(toProjectId)
+    },
+
     /**
      * Devolve à fila a entregue cujo destino morreu antes de responder: volta a
      * não ter executora nem início, e o cartão reaparece com o motivo. O uso da

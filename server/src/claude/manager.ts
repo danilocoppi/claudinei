@@ -163,6 +163,11 @@ interface Deps {
    */
   onPresenceChanged?: (projectId: number) => void
   /**
+   * O agente respondeu ou começou a agir pela primeira vez desde que a sessão
+   * subiu: o motor está de pé de verdade, e não só o processo.
+   */
+  onAgentAnswered?: (projectId: number) => void
+  /**
    * O turno bateu no limite de uso do Claude. Chamado no result, ANTES do
    * onTurnResult. `resetsAt` em epoch SEGUNDOS (null = desconhecido); `origin` é
    * quem mandou a última mensagem da sessão.
@@ -764,7 +769,14 @@ export function createSessionManager(deps: Deps) {
       try { root = realpathSync(root) } catch { /* a pasta pode ter sido removida */ }
     }
     session.on('activity', () => { if(live.get(localId)?.session===session) activity.touch(localId) })
-    session.on('agentWork', () => { const own = live.get(localId); if (own?.session === session) own.responded = true })
+    const answered = (): void => {
+      const own = live.get(localId)
+      if (own?.session !== session || own.responded) return
+      own.responded = true
+      // Roda dentro do stdout da engine: nunca lança daqui.
+      try { deps.onAgentAnswered?.(projectId) } catch (err) { console.error('[manager] onAgentAnswered falhou', err) }
+    }
+    session.on('agentWork', answered)
     const saved = deps.db.prepare('SELECT turn_ended_at FROM sessions WHERE local_id=?').get(localId) as { turn_ended_at: string | null } | undefined
     live.set(localId, {
       session, projectId, engine, origin: 'operator', responded: false, turnEndedBefore: saved?.turn_ended_at ?? null, stillborn: [],
@@ -937,7 +949,7 @@ export function createSessionManager(deps: Deps) {
       const own = live.get(localId)
       if (own?.session === session) {
         activity.observe(localId, event)
-        if (isAgentReply(event)) own.responded = true
+        if (isAgentReply(event)) answered()
       }
       try { deps.turnObserver?.onEvent({ localId, projectId, engine }, event) } catch (err) { console.error('[manager] onEvent do desfazer falhou', err) }
       // O primeiro result do processo relançado: a conversa nova existe, o id vai ao banco e à web.

@@ -33,7 +33,7 @@ import type { ChatItem, EngineMeta, SessionInfo, SessionStatus, TerminalState } 
 
 const estado = (o: Partial<TerminalState> = {}): TerminalState => ({
   projectId: 1, engine: 'claude', autostart: false, autoResume: false, interruption: null,
-  autoResumeLimit: false, usageLimit: null, taskResults: [], taskResultsHeld: false, goal: null, ...o,
+  autoResumeLimit: false, usageLimit: null, taskResults: [], taskResultsHeld: false, wakeRequests: [], goal: null, ...o,
 })
 const pendente = (o: Partial<TerminalState> = {}): TerminalState =>
   estado({ taskResults: [{ id: 7, toProjectName: 'Vaexa', status: 'completed' }], ...o })
@@ -156,6 +156,27 @@ describe('cartões do Claudinei', () => {
     expect(screen.queryByTitle(/editar/i)).toBeNull()
   })
 
+  it('Question #7 sent to B answered vira o cartão de resposta', () => {
+    const texto = '[Claudinei: task result]: Question #7 sent to B answered.\nA porta é **8080**.\n\nQuestion #8 sent to B failed.\ncancelled by the operator\n\nTask #9 sent to NFE completed.'
+    const [item] = applyEvent([], userEvt(texto) as never)
+    const { container } = render(<MessageBlock item={item} />)
+    expect(screen.getByText('Pergunta #7 para B')).toBeTruthy()
+    expect(screen.getByText('respondida')).toBeTruthy()
+    expect(container.querySelector('strong')?.textContent).toBe('8080')
+    expect(screen.getByText('Pergunta #8 para B')).toBeTruthy()
+    expect(screen.getByText('falhou')).toBeTruthy()
+    expect(screen.getByText('#9 · NFE')).toBeTruthy()
+    expect(screen.getByText('concluída')).toBeTruthy()
+    expect(screen.queryByText(/sent to/)).toBeNull()
+  })
+
+  it('estado trocado entre tarefa e pergunta não é cabeçalho do aviso', () => {
+    for (const head of ['Task #7 sent to B answered.', 'Question #7 sent to B completed.']) {
+      const [item] = applyEvent([], userEvt(`[Claudinei: task result]: ${head}`) as never)
+      expect((item as { tasks: unknown[] }).tasks).toEqual([])
+    }
+  })
+
   it('cartão de uma tarefa só usa o título no singular', () => {
     const item: ChatItem = { kind: 'claudinei_message', reason: 'task_result', text: 'x', tasks: [{ id: 3, project: 'P', status: 'completed', body: 'ok' }] }
     render(<MessageBlock item={item} />)
@@ -274,9 +295,11 @@ describe('TaskResultNotice', () => {
       sessions: { s1: sess('s1', 'stopped') }, chat: { s1: [] }, unread: {}, streaming: {}, historyLoadedFor: {},
       view: 'chat', activeLocalId: 's1', engines: [],
     })
-    poe(pendente())
+    poe(pendente({ wakeRequests: [{ projectId: 2, projectName: 'NFE', suggested: 'codex', engines: [{ id: 'codex', lastUsedAt: null, blocked: null, operatorMessages: 0 }],
+      requests: [{ id: 9, kind: 'task', excerpt: 'x' }], otherRequests: 0, error: null }] }))
     render(<WsContext.Provider value={{ send: vi.fn() }}><ChatView /></WsContext.Provider>)
     expect(await screen.findByText('A tarefa #7 enviada a Vaexa terminou.')).toBeTruthy()
+    expect(screen.getByText('NFE está offline. Posso acordar?')).toBeTruthy()
   })
 })
 

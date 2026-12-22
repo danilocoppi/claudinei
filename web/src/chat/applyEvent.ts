@@ -26,10 +26,11 @@ export { HANDOFF_PREFIX }
 
 /**
  * Cabeçalho de cada bloco do aviso de tarefa (`taskResultText` no servidor):
- * `Task #<id> sent to <Projeto> completed|failed.`, no começo da mensagem ou
+ * `Task #<id> sent to <Projeto> completed|failed.` ou, da pergunta guardada,
+ * `Question #<id> sent to <Projeto> answered|failed.`, no começo da mensagem ou
  * depois de uma linha em branco, sozinho na linha.
  */
-const TASK_HEAD = /(?:^|\n\n)Task #(\d+) sent to (.+?) (completed|failed)\.(?=\n|$)/g
+const TASK_HEAD = /(?:^|\n\n)(?:Task #(\d+) sent to (.+?) (completed|failed)|Question #(\d+) sent to (.+?) (answered|failed))\.(?=\n|$)/g
 
 /**
  * O servidor fecha cada task entregue com `TASK_CONTRACT` (instruções ao agente);
@@ -52,13 +53,17 @@ function parseTaskResults(body: string): ClaudineiTaskResult[] {
   const heads = [...body.matchAll(TASK_HEAD)]
   if (heads.length === 0 || heads[0].index !== 0) return []
   return heads.map((m, i) => {
-    const id = Number(m[1])
+    const question = m[4] != null
+    const id = Number(m[1] ?? m[4])
     const end = i + 1 < heads.length ? heads[i + 1].index : body.length
     let text = body.slice(m.index + m[0].length, end).trim()
     const footer = `(full text: list_tasks #${id})`
     const truncated = text.endsWith(footer)
     if (truncated) text = text.slice(0, -footer.length).trim()
-    return { id, project: m[2], status: m[3] as 'completed' | 'failed', body: text, ...(truncated ? { truncated } : {}) }
+    return {
+      id, project: m[2] ?? m[5], status: (m[3] ?? m[6]) === 'failed' ? 'failed' : 'completed', body: text,
+      ...(truncated ? { truncated } : {}), ...(question ? { kind: 'question' } : {}),
+    }
   })
 }
 

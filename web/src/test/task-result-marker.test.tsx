@@ -11,7 +11,7 @@ import type { SessionInfo, TerminalState } from '../types'
  * terminal parar, a marca é o que diz em qual cartão procurar.
  */
 const estado = (o: Partial<TerminalState> = {}): TerminalState =>
-  ({ projectId: 1, engine: 'claude', autostart: false, autoResume: false, interruption: null, autoResumeLimit: false, usageLimit: null, taskResults: [], taskResultsHeld: false, goal: null, ...o })
+  ({ projectId: 1, engine: 'claude', autostart: false, autoResume: false, interruption: null, autoResumeLimit: false, usageLimit: null, taskResults: [], taskResultsHeld: false, wakeRequests: [], goal: null, ...o })
 const comResultado = (o: Partial<TerminalState> = {}): TerminalState =>
   estado({ taskResults: [{ id: 7, toProjectName: 'Beta', status: 'completed' }], ...o })
 const sess = (o: Partial<SessionInfo> = {}): SessionInfo =>

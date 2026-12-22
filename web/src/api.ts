@@ -176,6 +176,17 @@ export const continueTaskResults = (projectId: number, engine: string) =>
 /** O × do aviso de resultado: dispensa os pendentes (o agente ainda os lê em list_tasks). */
 export const dismissTaskResults = (projectId: number, engine: string) =>
   req<{ ok: true }>(`/api/projects/${projectId}/terminals/${encodeURIComponent(engine)}/task-results`, { method: 'DELETE' })
+/**
+ * As ações do cartão do terminal offline. `projectId` e `engine`: o terminal que
+ * pediu (A); no corpo, o destino (B) e os pedidos listados. 409 `wake_gone`,
+ * `wake_engine_blocked` ou `already_delivered` quando o cartão ficou velho.
+ */
+export const wakeRequest = (
+  projectId: number, engine: string,
+  body: { projectId: number; action: 'wake' | 'leave' | 'cancel'; ids: number[]; engine?: string },
+) =>
+  req<{ ok: true } | { cancelled: number[]; delivered: number[] }>(
+    `/api/projects/${projectId}/terminals/${encodeURIComponent(engine)}/wake-request`, { method: 'POST', body: JSON.stringify(body) })
 export const setProjectHeadsUp = (id: number, headsUp: boolean) =>
   req<Project>(`/api/projects/${id}/heads-up`, { method: 'PATCH', body: JSON.stringify({ headsUp }) })
 /** Grava a lista de motores do terminal. O servidor ordena e devolve o terminal atualizado; não avisa os outros clientes. */

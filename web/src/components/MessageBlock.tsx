@@ -512,11 +512,12 @@ function parseCopyAnswers(body: string, known: ReadonlySet<string>): Array<{ fro
   return out
 }
 
-/** Uma tarefa no cartão do resultado: #id, projeto, estado e o corpo em markdown, dobrado quando longo. */
+/** Uma tarefa (ou pergunta respondida) no cartão do resultado: #id, projeto, estado e o corpo em markdown, dobrado quando longo. */
 function ClaudineiTaskEntry({ task, currentLocalId }: { task: ClaudineiTaskResult; currentLocalId?: string }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
 
+  const question = task.kind === 'question'
   const lines = task.body.split('\n')
   const overflow = lines.length - COLLAPSE_LINES
   const collapsed = overflow > 0 && !expanded
@@ -525,9 +526,9 @@ function ClaudineiTaskEntry({ task, currentLocalId }: { task: ClaudineiTaskResul
   return (
     <li className="msg-claudinei__task">
       <div className="msg-claudinei__task-head">
-        <span className="msg-claudinei__task-name">{t('chat.taskResultItem', { id: task.id, project: task.project })}</span>
+        <span className="msg-claudinei__task-name">{t(question ? 'chat.questionResultItem' : 'chat.taskResultItem', { id: task.id, project: task.project })}</span>
         <span className={`msg-claudinei__status msg-claudinei__status--${task.status}`}>
-          {task.status === 'failed' ? t('chat.taskFailed') : t('chat.taskCompleted')}
+          {t(task.status === 'failed' ? 'chat.taskFailed' : question ? 'chat.questionAnswered' : 'chat.taskCompleted')}
         </span>
       </div>
       {task.body && (

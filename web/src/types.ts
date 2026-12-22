@@ -292,6 +292,8 @@ export interface ClaudineiTaskResult {
   status: 'completed' | 'failed'
   body: string
   truncated?: boolean
+  /** Ausente = tarefa. A pergunta respondida vem como `completed`. */
+  kind?: 'question'
 }
 
 /**
@@ -330,6 +332,24 @@ export interface UsageLimit {
   action: UsageLimitAction
   origin: 'operator' | 'schedule' | 'task' | 'claudinei'
 }
+/**
+ * Pedidos deste terminal a outro que está offline: o cartão "posso acordar?".
+ * Espelha `WakeCard` de server/src/restart/terminal-state.ts.
+ */
+export interface WakeCard {
+  /** O terminal de destino, o que está offline. */
+  projectId: number
+  projectName: string
+  /** O motor com que ele sobe por padrão (o último usado); null = nenhum da lista dele está instalado. */
+  suggested: string | null
+  /** `blocked`: aviso aberto no motor, que seguraria o pedido. `operatorMessages`: o que a fila do operador entrega ao subir. */
+  engines: { id: string; lastUsedAt: string | null; blocked: 'interrupted' | 'usage_limit' | null; operatorMessages: number }[]
+  requests: { id: number; kind: 'task' | 'question'; excerpt: string }[]
+  /** Os demais pedidos na fila do destino, fora deste cartão. */
+  otherRequests: number
+  /** Por que a última tentativa de acordar falhou. */
+  error: string | null
+}
 export interface TerminalState {
   projectId: number
   engine: string
@@ -346,6 +366,8 @@ export interface TerminalState {
    * ativo, ou já saiu e o terminal ainda não voltou a trabalhar.
    */
   taskResultsHeld: boolean
+  /** Um cartão por terminal offline a que este mandou pedidos. */
+  wakeRequests: WakeCard[]
   /** O goal (`/goal`) do terminal; null = sem goal. */
   goal: null | TerminalGoal
 }

@@ -4,7 +4,7 @@ import { useStore } from '../store'
 import { useColumnStore } from '../browser/columnStore'
 import { Decisions, DecisionShortcut } from '../components/Decisions'
 import { Dashboard } from '../components/Dashboard'
-import type { SessionInfo } from '../types'
+import type { SessionInfo, TerminalState } from '../types'
 
 const session: SessionInfo = { localId: 'a', projectId: 1, status: 'working', engineSessionId: 'thread', updatedAt: '', engine: 'codex' }
 const question = { toolUseId: 'q1', questions: [{ header: 'Projeto', question: 'Qual versão?', options: [], multiSelect: false }] }
@@ -16,7 +16,7 @@ const snapshot = (sessions: SessionInfo[], waiting: string[] = [], done: string[
 beforeEach(() => {
   useStore.setState({ projects: [{ id: 1, name: 'Catálogo', path: '/tmp', color: '#fff', icon: 'C' }],
     view: 'dashboard', sessions: {}, activeLocalId: undefined, decisions: {}, progress: {}, marks: {},
-    progressOpen: false, authStatus: 'ready', zen: false, unread: {} })
+    terminalStates: {}, progressOpen: false, authStatus: 'ready', zen: false, unread: {} })
   useColumnStore.setState({ fullscreen: false, view: 'side' })
 })
 
@@ -72,6 +72,39 @@ describe('Precisa de mim', () => {
     render(<Decisions />)
     expect(screen.getByText('Qual versão?')).toBeTruthy()
     act(() => useStore.getState().applyWsMessage({ type: 'session_status', ...session }))
+    expect(screen.queryByRole('region')).toBeNull()
+  })
+
+  it('o pedido entra em Precisa de mim com o A parado, conta no atalho e abre com os mesmos botões', () => {
+    const state: TerminalState = {
+      projectId: 1, engine: 'codex', autostart: false, autoResume: false, interruption: null, autoResumeLimit: false,
+      usageLimit: null, taskResults: [], taskResultsHeld: false, goal: null,
+      wakeRequests: [{ projectId: 2, projectName: 'Agencia-IA', suggested: 'claude', otherRequests: 0, error: null,
+        engines: [{ id: 'claude', lastUsedAt: null, blocked: null, operatorMessages: 0 }],
+        requests: [{ id: 7, kind: 'task', excerpt: 'Revise o contrato' }] }],
+    }
+    useStore.setState(s => ({ projects: [...s.projects, { id: 2, name: 'Agencia-IA', path: '/b', color: '', icon: '' }] }))
+    snapshot([{ ...session, status: 'stopped' }])
+    act(() => useStore.getState().setTerminalState(state))
+    render(<><DecisionShortcut /><Decisions /></>)
+    const region = screen.getByRole('region', { name: 'Precisa de mim (1)' })
+    expect(region.querySelector('.decision-row')?.textContent).toContain('Agencia-IA está offline. Posso acordar?')
+    expect(region.querySelector('.decision-row')?.textContent).toContain('Catálogo')
+    fireEvent.click(screen.getByText('Responder aqui'))
+    expect(screen.getByText('Tarefa #7: "Revise o contrato"')).toBeTruthy()
+    for (const name of ['Acordar e enviar', 'Deixar na fila', 'Cancelar']) expect(screen.getByRole('button', { name })).toBeTruthy()
+    fireEvent.click(region.querySelector('.decision-row')!)
+    expect(useStore.getState()).toMatchObject({ view: 'chat', activeLocalId: 'a' })
+    expect(screen.getByRole('button', { name: 'Precisa de mim (1)' })).toBeTruthy()
+    // Outro caminho resolveu: a linha sai.
+    act(() => useStore.getState().setTerminalState({ ...state, wakeRequests: [] }))
+    expect(screen.queryByRole('region')).toBeNull()
+    // Quem pediu não tem sessão guardada para abrir: a linha abre o cartão.
+    act(() => { snapshot([]); useStore.getState().setTerminalState(state) })
+    fireEvent.click(document.querySelector('.decision-row')!)
+    expect(screen.getByRole('button', { name: 'Acordar e enviar' })).toBeTruthy()
+    // Terminal que o usuário não vê: sem linha.
+    act(() => { useStore.setState({ terminalStates: {} }); useStore.getState().setTerminalState({ ...state, projectId: 9 }) })
     expect(screen.queryByRole('region')).toBeNull()
   })
 })

@@ -41,7 +41,7 @@ const objetivo = (o: Partial<TerminalGoal> = {}): TerminalGoal => ({
 })
 const estado = (o: Partial<TerminalState> = {}): TerminalState => ({
   projectId: 1, engine: 'claude', autostart: false, autoResume: false, interruption: null,
-  autoResumeLimit: false, usageLimit: null, taskResults: [], taskResultsHeld: false, goal: null, ...o,
+  autoResumeLimit: false, usageLimit: null, taskResults: [], taskResultsHeld: false, wakeRequests: [], goal: null, ...o,
 })
 const comGoal = (g: Partial<TerminalGoal> = {}, o: Partial<TerminalState> = {}) => estado({ goal: objetivo(g), ...o })
 const sess = (localId: string, status: SessionStatus, o: Partial<SessionInfo> = {}): SessionInfo =>

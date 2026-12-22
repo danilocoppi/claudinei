@@ -193,6 +193,23 @@ describe('pedidos guardados para um terminal offline', () => {
     expect(svc.nextQueued(p2.id)?.id).toBe(id)
   })
 
+  it('requeue apaga o uso da tentativa que morreu: o da entrega de verdade ainda pode ser gravado', () => {
+    const svc = createTasksService(db)
+    const { id } = svc.create(p1.id, p2.id, 'faça algo')
+    svc.markInProgress(id)
+    db.prepare(`UPDATE tasks SET usage_json='{"input":1}' WHERE id=?`).run(id)
+    svc.requeue(id, 'morreu')
+    expect(db.prepare('SELECT usage_json FROM tasks WHERE id=?').get(id)).toEqual({ usage_json: null })
+  })
+
+  it('markInProgress limpa o motivo da falha anterior: o pedido entregue não carrega erro velho', () => {
+    const svc = createTasksService(db)
+    const { id } = svc.create(p1.id, p2.id, 'faça algo')
+    svc.setWakeError([id], 'spawn codex ENOENT')
+    svc.markInProgress(id)
+    expect(svc.get(id)).toMatchObject({ status: 'in_progress', wakeError: null })
+  })
+
   it('requeue só devolve a que está em andamento', () => {
     const svc = createTasksService(db)
     const naFila = svc.create(p1.id, p2.id, 'na fila').id

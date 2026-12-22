@@ -226,6 +226,15 @@ describe('textos do aviso de resultado', () => {
       .toBe('[Claudinei: task result]: Task #8 sent to Destino failed.')
   })
 
+  it('o aviso diz que é a resposta da pergunta', () => {
+    expect(taskResultText([{ id: 7, kind: 'question', toProjectName: 'B', status: 'completed', result: '9198' }]))
+      .toBe('[Claudinei: task result]: Question #7 sent to B answered.\n9198')
+    expect(taskResultText([{ id: 8, kind: 'question', toProjectName: 'B', status: 'failed', result: null }]))
+      .toBe('[Claudinei: task result]: Question #8 sent to B failed.')
+    expect(taskResultText([{ id: 9, kind: 'task', toProjectName: 'B', status: 'completed', result: null }]))
+      .toBe('[Claudinei: task result]: Task #9 sent to B completed.')
+  })
+
   it('resultado de 5000 caracteres é cortado em 4000 com o rodapé', () => {
     const longo = 'x'.repeat(5000)
     const text = taskResultText([{ id: 9, toProjectName: 'Destino', status: 'completed', result: longo }])
@@ -239,6 +248,16 @@ describe('textos do aviso de resultado', () => {
 })
 
 describe('aviso de resultado ao terminal que delegou', () => {
+  it('pergunta guardada que termina: o aviso sai como resposta de pergunta', async () => {
+    await up(origem)
+    await up(destino)
+    const { id } = tasks().create(origem.id, destino.id, 'qual a porta?', 'queued', 'claude', undefined, { kind: 'question', askLevel: 1 })
+    expect(orch.drain(destino.id)).toBe(true)
+    await waitUntil(() => notices().length === 1)
+    expect(notices()[0].text).toBe(
+      `${TASK_RESULT_PREFIX}: Question #${id} sent to Destino answered.\neco: [Question from agent of Origem]: qual a porta?`)
+  })
+
   it('tarefa encaminhada que termina acorda o terminal de origem livre com o resultado', async () => {
     const o = await up(origem)
     await up(destino)

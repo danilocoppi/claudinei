@@ -12,6 +12,7 @@ import { ASK_TIMEOUT_TEXT } from '../claude/manager.js'
 import type { BranchService } from '../branch/service.js'
 import { COPY_CLOSED_MESSAGE, COPY_EMPTY_MESSAGE, COPY_TIMEOUT_MESSAGE, copySupported } from '../branch/side.js'
 import type { CopyNotices } from '../delegate/copy-notice.js'
+import { createAnswering, type Answering } from '../delegate/answering.js'
 import { decideAsk } from '../delegate/chain.js'
 import { copyAnswerText } from '../delegate/texts.js'
 import { readTurnPacket } from '../delegate/turn-packet.js'
@@ -32,6 +33,8 @@ export function registerHermesRoutes(
      * Ausente = todos podem.
      */
     canTake?: (projectId: number, engine: string) => boolean
+    /** Quem está respondendo a uma pergunta agora, dividido com o orchestrator (as guardadas). Ausente = só as desta rota. */
+    answering?: Answering
     /** O serviço do goal (nasce depois destas rotas, por isso a referência tardia). Ausente = nenhum goal ativo. */
     goal?: () => Pick<GoalService, 'done'> | undefined
     /**
@@ -121,28 +124,10 @@ export function registerHermesRoutes(
     return { ok: true }
   })
 
-  /**
-   * As sessões que estão respondendo a uma pergunta agora, com o nível dela.
-   * Preenchido quando a pergunta vai à sessão principal; apagado no fim do
-   * turno dela (no prazo vencido, o turno segue aberto e a marca também).
-   */
-  const answering = new Map<string, { level: number }>()
+  const answering = deps.answering ?? createAnswering(deps.manager)
 
-  /** O nível da pergunta que o terminal que pergunta responde; sem motor, o maior do projeto. */
-  const askerLevel = (projectId: number | undefined, engine: string | undefined): number | undefined => {
-    if (projectId == null) return undefined
-    let level: number | undefined
-    for (const s of deps.manager.list()) {
-      if (s.projectId !== projectId || (engine && s.engine !== engine)) continue
-      const l = answering.get(s.localId)?.level
-      if (l !== undefined && (level === undefined || l > level)) level = l
-    }
-    return level
-  }
-
-  /** Solta a marca da sessão no fim do turno da pergunta; a marca de outra pergunta fica. */
-  const release = (localId: string, mark: { level: number }, err: unknown): void => {
-    const drop = () => { if (answering.get(localId) === mark) answering.delete(localId) }
+  /** Solta a marca da sessão no fim do turno da pergunta. */
+  const release = (localId: string, drop: () => void, err: unknown): void => {
     // Prazo vencido: o turno ainda está aberto, e a marca vale até ele acabar.
     if ((err as Error | undefined)?.message === ASK_TIMEOUT_TEXT && deps.manager.watchTurn(localId, drop)) return
     drop()
@@ -172,7 +157,7 @@ export function registerHermesRoutes(
     }
     // Motor desconhecido vale como ausente: a profundidade usa o maior nível do projeto.
     const fromEngine = typeof body.fromEngine === 'string' && hasEngine(body.fromEngine) ? body.fromEngine : undefined
-    const decision = decideAsk(askerLevel(fromProject?.id, fromEngine))
+    const decision = decideAsk(answering.levelOf(fromProject?.id, fromEngine))
     // Recusa em texto, nunca como erro: o turno de quem pergunta segue.
     if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
 
@@ -235,8 +220,7 @@ export function registerHermesRoutes(
     }
 
     // Livre (ou sem sessão aceita, e o askAgent dá o erro de sempre): como sempre.
-    const mark = pick && !pick.busy ? { level: decision.level } : undefined
-    if (pick && mark) answering.set(pick.localId, mark)
+    const drop = pick && !pick.busy ? answering.mark(pick.localId, decision.level) : undefined
     let failure: unknown
     try {
       const answer = await deps.manager.askAgent(target.id, fromLabel, question, undefined, { accept })
@@ -245,7 +229,7 @@ export function registerHermesRoutes(
       failure = err
       return reply.code(400).send({ error: (err as Error).message })
     } finally {
-      if (pick && mark) release(pick.localId, mark, failure)
+      if (pick && drop) release(pick.localId, drop, failure)
     }
   })
 }

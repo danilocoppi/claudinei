@@ -433,6 +433,27 @@ describe('drain e o árbitro do próximo envio', () => {
   })
 })
 
+describe('pergunta guardada e a profundidade das perguntas', () => {
+  it('a pergunta em andamento conta para a profundidade até o turno acabar', async () => {
+    const { localId } = (await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })).json()
+    await waitUntil(() => manager.get(localId)?.status === 'idle')
+    const tasks = createTasksService(db)
+    const { id } = tasks.create(fromId, toId, 'devagar: qual a porta?', 'queued', 'claude', undefined, { kind: 'question', askLevel: 4 })
+    expect(orchestrator!.drain(toId)).toBe(true)
+    const ask = () => app.inject({
+      method: 'POST', url: '/api/hermes/ask',
+      payload: { fromProjectId: toId, fromEngine: 'claude', toProjectName: 'Origem', question: 'e você?' },
+    })
+    expect((await ask()).json()).toMatchObject({ refused: true, reason: 'depth' })
+    await waitUntil(() => tasks.get(id)?.status === 'completed')
+    // Origem está sem sessão: o erro de sempre, e não a recusa por profundidade.
+    const depois = await ask()
+    expect(depois.statusCode).toBe(400)
+    expect(depois.json().error).toMatch(/no active session/)
+    await manager.stop(localId)
+  })
+})
+
 describe('cadeia de tarefas no dispatch', () => {
   const dispatchFrom = (from: number, toName: string, description: string, fromEngine?: string) => app.inject({
     method: 'POST', url: '/api/orchestrator/dispatch',

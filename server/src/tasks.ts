@@ -120,10 +120,10 @@ export function createTasksService(db: Db) {
       db.prepare(`UPDATE tasks SET to_engine=?, updated_at=datetime('now') WHERE id=?`).run(engine, id)
     },
 
-    /** Promove a queued mais antiga do projeto alvo para in_progress (entrega da fila). */
+    /** Promove a queued mais antiga do projeto alvo para in_progress (entrega da fila). O motivo da última falha ao acordar sai. */
     markInProgress(id: number): void {
       db.prepare(
-        `UPDATE tasks SET status='in_progress', started_at=datetime('now'), updated_at=datetime('now') WHERE id=?`,
+        `UPDATE tasks SET status='in_progress', started_at=datetime('now'), wake_error=NULL, updated_at=datetime('now') WHERE id=?`,
       ).run(id)
     },
 
@@ -175,13 +175,15 @@ export function createTasksService(db: Db) {
 
     /**
      * Devolve à fila a entregue cujo destino morreu antes de responder: volta a
-     * não ter executora nem início, e o cartão reaparece com o motivo. Só vale
-     * para a que está em andamento; `false` = nada mudou.
+     * não ter executora nem início, e o cartão reaparece com o motivo. O uso da
+     * tentativa que morreu sai também: ele só é gravado enquanto está vazio, e
+     * barraria o da entrega de verdade. Só vale para a que está em andamento;
+     * `false` = nada mudou.
      */
     requeue(id: number, reason: string): boolean {
       return db
         .prepare(
-          `UPDATE tasks SET status='queued', to_engine=NULL, started_at=NULL, parked=0, wake_error=?, updated_at=datetime('now')
+          `UPDATE tasks SET status='queued', to_engine=NULL, started_at=NULL, usage_json=NULL, parked=0, wake_error=?, updated_at=datetime('now')
            WHERE id=? AND status='in_progress'`,
         )
         .run(reason, id).changes > 0

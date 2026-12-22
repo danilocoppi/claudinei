@@ -173,7 +173,7 @@ export function createTaskWake(deps: {
       const pending = pendingFor(ctx.projectId, ctx.engine)
       if (pending.length === 0) return false
       manager.sendAsClaudinei(ctx.localId, taskResultText(pending.map((t) => ({
-        id: t.id, toProjectName: t.toProjectName, status: t.status as 'completed' | 'failed', result: t.result,
+        id: t.id, kind: t.kind, toProjectName: t.toProjectName, status: t.status as 'completed' | 'failed', result: t.result,
       }))))
       // Já mandou: daqui em diante nada pode lançar, senão o árbitro ofereceria
       // a sessão ao lugar seguinte e sairiam duas mensagens na mesma folga.

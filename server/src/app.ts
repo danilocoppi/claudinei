@@ -16,6 +16,7 @@ import { registerProjectRoutes } from './routes/projects.js'
 import { registerSessionRoutes } from './routes/sessions.js'
 import { registerHistorySearchRoutes } from './routes/history-search.js'
 import { registerEngineRoutes } from './routes/engines.js'
+import { createAnswering } from './delegate/answering.js'
 import { registerHermesRoutes } from './routes/hermes.js'
 import { registerProgressRoutes } from './routes/progress.js'
 import { createProgressStore } from './progress.js'
@@ -286,8 +287,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     manager: deps.manager, nextSend: () => nextSendRef,
     holds: (projectId, engine) => taskWake?.decorate(projectId, engine).taskResultsHeld ?? false,
   })
+  // A pergunta entregue na hora (Hermes) e a guardada (orchestrator) contam para a mesma profundidade.
+  const answering = createAnswering(deps.manager)
   registerHermesRoutes(app, {
-    db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, goal: () => goal,
+    db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, goal: () => goal, answering,
     canTake: (projectId, engine) => !holds(projectId, engine),
     // A lateral nasce depois (com o ramificar): a cópia é lida pela referência.
     branch: () => branchRef,
@@ -298,7 +301,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerProgressRoutes(app, { db: deps.db, store: progressStore, marks, broadcast: deps.wsHub?.broadcast })
   registerOperatorMarksRoutes(app, { db: deps.db, broadcast: deps.wsHub?.broadcast })
   const orchestrator = registerOrchestratorRoutes(app, {
-    db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast,
+    db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, answering,
     canTake: (projectId, engine) => !holds(projectId, engine),
     originTurn: (projectId, engine) => {
       const localId = liveLocalId(projectId, engine)

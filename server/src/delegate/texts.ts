@@ -13,6 +13,8 @@ export const TASK_RESULT_MAX = 4000
 /** Uma tarefa que terminou, como o aviso a mostra. */
 export interface TaskResultItem {
   id: number
+  /** Ausente = tarefa. */
+  kind?: 'task' | 'question'
   toProjectName: string
   status: 'completed' | 'failed'
   result: string | null
@@ -39,7 +41,9 @@ function cutText(text: string, max: number): string {
 
 /** Um bloco por tarefa: a linha do cabeçalho e, abaixo, o resultado (cortado). */
 function block(t: TaskResultItem): string {
-  const head = `Task #${t.id} sent to ${t.toProjectName} ${t.status}.`
+  const head = t.kind === 'question'
+    ? `Question #${t.id} sent to ${t.toProjectName} ${t.status === 'completed' ? 'answered' : 'failed'}.`
+    : `Task #${t.id} sent to ${t.toProjectName} ${t.status}.`
   return t.result ? `${head}\n${cutResult(t.id, t.result)}` : head
 }
 
@@ -47,6 +51,7 @@ function block(t: TaskResultItem): string {
  * A mensagem inteira: o selo uma vez e um bloco por tarefa, na ordem dada,
  * separados por uma linha em branco. Uma tarefa só:
  * `[Claudinei: task result]: Task #<id> sent to <Projeto> completed.` + o resultado.
+ * A pergunta guardada sai como `Question #<id> sent to <Projeto> answered.` + a resposta.
  */
 export function taskResultText(tasks: TaskResultItem[]): string {
   return `${TASK_RESULT_PREFIX}: ${tasks.map(block).join('\n\n')}`

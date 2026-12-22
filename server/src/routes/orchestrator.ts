@@ -8,6 +8,7 @@ import { hasEngine } from '../engine/index.js'
 import { RESTART_FAIL_TEXT } from '../restart/terminal-state.js'
 import { ancestorWalkStart, decideDispatch, type ChainFrom } from '../delegate/chain.js'
 import { TASK_CONTRACT } from '../delegate/texts.js'
+import type { Answering } from '../delegate/answering.js'
 
 /** Desfechos lidos para o corte: folga para as falhas que não contam serem puladas. */
 const RECENT_OUTCOMES = 20
@@ -52,6 +53,10 @@ export function registerOrchestratorRoutes(
      * irmã dela. Ausente = nenhum terminal conta como acordado.
      */
     wakeChainOf?: (projectId: number, engine: string) => { taskId: number } | undefined
+    /** Quem está respondendo a uma pergunta agora, dividido com a rota do Hermes: a pergunta guardada conta para a profundidade. */
+    answering?: Answering
+    /** A fila do projeto alvo mudou: um pedido entrou, foi entregue ou voltou. Uma falha dele não desfaz a mudança. */
+    onQueueChanged?: (toProjectId: number) => void
   },
 ): OrchestratorHooks {
   const projects = createProjectsService(deps.db)
@@ -98,9 +103,18 @@ export function registerOrchestratorRoutes(
     try { deps.onTaskEnded?.(id) } catch (err) { console.error('[orchestrator] aviso de fim de tarefa falhou', err) }
   }
 
+  const queueChanged = (toProjectId: number): void => {
+    try { deps.onQueueChanged?.(toProjectId) } catch (err) { console.error('[orchestrator] aviso de mudança na fila falhou', err) }
+  }
+
+  /** Marca o nível da pergunta guardada na sessão que a recebe; devolve quem solta. Tarefa não marca nada. */
+  const markAnswering = (task: Task, localId: string | undefined): (() => void) | undefined =>
+    task.kind === 'question' && localId ? deps.answering?.mark(localId, task.askLevel ?? 1) : undefined
+
   // Fim do turno que executa a tarefa: grava o resultado e avisa. Mesmo fecho
   // para a entrega (drain) e para a tarefa religada depois de um reinício.
-  const onTaskEnd = (task: Task) => (status: 'completed' | 'failed', result: string, spent?: number): void => {
+  const onTaskEnd = (task: Task, release?: () => void) => (status: 'completed' | 'failed', result: string, spent?: number): void => {
+    release?.()
     tasks.setResult(task.id, status, result, spent)
     broadcastTask(task.id)
     taskEnded(task.id)
@@ -109,6 +123,19 @@ export function registerOrchestratorRoutes(
     // próximo POST /dispatch. setImmediate quebra a reentrância do caminho
     // em que o onComplete é chamado sincronamente pelo dispatchTask.
     if (status === 'failed') setImmediate(() => drain(task.toProjectId))
+  }
+
+  // O destino morreu antes de responder: o pedido volta à fila com o motivo. Não
+  // é um fim: quem pediu não é avisado e não conta como falha. Nada é reenviado
+  // sozinho a um destino offline (só o clique do operador); com outra sessão
+  // viva (outro motor), porém, não há cartão, e sem este drain o pedido ficaria
+  // parado em silêncio.
+  const onStillborn = (task: Task, release?: () => void) => (reason: string): void => {
+    release?.()
+    if (!tasks.requeue(task.id, reason)) return
+    broadcastTask(task.id)
+    queueChanged(task.toProjectId)
+    if (deps.manager.hasActiveSession(task.toProjectId)) setImmediate(() => drain(task.toProjectId))
   }
 
   // Entrega a queued mais antiga do projeto alvo, se ele estiver livre agora.
@@ -130,12 +157,17 @@ export function registerOrchestratorRoutes(
     const next = tasks.nextQueued(projectId)
     if (!next) return false
     tasks.markInProgress(next.id)
-    // O contrato vai só na mensagem entregue; o banco guarda a descrição como veio.
-    const delivered = deps.manager.dispatchTask(next.toProjectId, next.fromProjectName ?? 'unknown', next.description + TASK_CONTRACT, onTaskEnd(next), undefined, target)
+    // A pergunta marca quem a recebe: a mesma escolha do dispatchTask, sem await no meio.
+    const release = markAnswering(next, localId ?? deps.manager.askTarget(projectId, target)?.localId)
+    // O contrato vai só na mensagem entregue, e só na tarefa; o banco guarda a descrição como veio.
+    const text = next.kind === 'question' ? next.description : next.description + TASK_CONTRACT
+    const delivered = deps.manager.dispatchTask(next.toProjectId, next.fromProjectName ?? 'unknown', text, onTaskEnd(next, release), undefined,
+      { ...target, kind: next.kind, onStillborn: onStillborn(next, release) })
     // A engine que executa só é conhecida na entrega (o dispatch pega a 1ª sessão
     // livre do projeto — pode ser o Claude, o Codex ou o OpenCode dele).
     if (delivered) tasks.setToEngine(next.id, delivered)
     broadcastTask(next.id)
+    queueChanged(next.toProjectId)
     return !!delivered
   }
 
@@ -242,6 +274,7 @@ export function registerOrchestratorRoutes(
       if (origin) deps.db.prepare('UPDATE tasks SET origin_turn=? WHERE id=?').run(origin,id)
     }
     broadcastTask(id)
+    queueChanged(target.id)
     drain(target.id)
 
     return { id }
@@ -250,7 +283,10 @@ export function registerOrchestratorRoutes(
   const reattach = (taskId: number, localId: string): boolean => {
     const task = tasks.get(taskId)
     if (task?.status !== 'in_progress') return false
-    return deps.manager.watchTurn(localId, onTaskEnd(task))
+    const release = markAnswering(task, localId)
+    if (deps.manager.watchTurn(localId, onTaskEnd(task, release))) return true
+    release?.()
+    return false
   }
 
   const failInterrupted = (taskId: number): void => {

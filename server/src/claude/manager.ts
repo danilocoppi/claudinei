@@ -210,6 +210,13 @@ export const ASK_TIMEOUT_TEXT = 'timed out waiting for the agent response'
 /** `/goal` sozinho ou seguido de espaço: o comando do objetivo, não `/goalx`. */
 const GOAL_COMMAND = /^\/goal(\s|$)/
 
+/**
+ * Quanto o result com erro de uma sessão que nunca respondeu espera pela morte
+ * do processo: o Codex, o Kimi e o OpenCode mandam os dois juntos; no Claude, o
+ * processo sai alguns ms depois.
+ */
+export const STILLBORN_GRACE_MS = 1000
+
 const ACTIVE = new Set<SessionStatus>(['starting', 'idle', 'working', 'needs_attention'])
 
 /** Restrição da sessão que recebe uma tarefa de outro agente (veja pickTaskTarget). */
@@ -228,6 +235,8 @@ type TurnEnd =
   | { kind: 'result'; text: string; spent?: number; limited?: { resetsAt: number | null }; interrupted?: true }
   /** O turno interrompido pelo operador fechou sem result (Kimi, OpenCode, ou o result póstumo descartado). */
   | { kind: 'interrupted' }
+  /** A sessão morreu sem o agente ter respondido nada desde que subiu (só para quem passa `unanswered`). */
+  | { kind: 'stillborn' }
   | { kind: 'dead' | 'stopped' | 'timeout' | 'shutdown' }
 
 /**
@@ -239,9 +248,10 @@ interface TurnCtx {
   isShuttingDown: () => boolean
   limitOf: (session: EngineSession) => { resetsAt: number | null } | undefined
   /**
-   * O result que acabou de chegar fecha um turno interrompido pelo operador. O
-   * ouvinte do wire() roda antes dos ouvintes de turno e consome a marca do Esc;
-   * por isso ele guarda o veredito, lido aqui no mesmo result.
+   * O result que acabou de chegar fecha um turno interrompido pelo operador, ou a
+   * sessão que acabou de morrer levou um. O ouvinte do wire() roda antes dos
+   * ouvintes de turno e consome a marca do Esc; por isso ele guarda o veredito,
+   * lido aqui no mesmo evento.
    */
   wasInterrupted: (session: EngineSession) => boolean
   /**
@@ -263,12 +273,20 @@ interface TurnCtx {
  * `isShuttingDown`: com o serviço encerrando, a sessão que para não terminou o
  * turno por conta própria — foi o reinício que a derrubou. Quem espera precisa
  * saber disso para não registrar a interrupção como falha do agente.
+ *
+ * `unanswered`: o agente ainda não respondeu nada nesta sessão? Com ele, a morte
+ * sem resposta termina como `stillborn`, e o result com erro (sem limite nem
+ * interrupção) fica guardado até STILLBORN_GRACE_MS, porque a morte pode vir logo
+ * atrás. Se ela não vem, ou se o agente responde nesse meio tempo (outro turno),
+ * o turno termina com o result guardado.
  */
 function watchTurnEnd(
   session: EngineSession, timeoutMs: number | undefined, ctx: TurnCtx, onEnd: (end: TurnEnd) => void,
-  opts?: { cut?: boolean },
+  opts?: { cut?: boolean; unanswered?: () => boolean },
 ): () => void {
   let settled = false
+  let held: TurnEnd | undefined
+  let grace: ReturnType<typeof setTimeout> | undefined
   const finish = (end: TurnEnd) => {
     if (settled) return
     settled = true; cleanup(); onEnd(end)
@@ -278,12 +296,21 @@ function watchTurnEnd(
     session.removeListener('status', onStatus)
     offCut?.()
     if (timer) clearTimeout(timer)
+    if (grace) clearTimeout(grace)
   }
   const onEvent = (evt: ClaudeEvent) => {
+    // O turno já acabou: daqui em diante, os eventos são de outro.
+    if (held) { if (!opts?.unanswered?.()) finish(held); return }
     if (evt.kind === 'result') {
       const limited = ctx.limitOf(session)
       const interrupted = ctx.wasInterrupted(session)
-      finish({ kind: 'result', text: evt.resultText, spent: taskSpent(evt), ...(limited ? { limited } : {}), ...(interrupted ? { interrupted: true as const } : {}) })
+      const end: TurnEnd = { kind: 'result', text: evt.resultText, spent: taskSpent(evt), ...(limited ? { limited } : {}), ...(interrupted ? { interrupted: true as const } : {}) }
+      if (evt.isError && !limited && !interrupted && opts?.unanswered?.()) {
+        held = end
+        grace = setTimeout(() => finish(end), STILLBORN_GRACE_MS)
+        return
+      }
+      finish(end)
     }
   }
   const onStatus = (status: SessionStatus) => {
@@ -291,12 +318,17 @@ function watchTurnEnd(
     // sem isso o ouvinte ficaria pendurado até o prazo (ou para sempre, sem
     // prazo) com o agente já fora.
     if (status !== 'dead' && status !== 'stopped') return
-    finish({ kind: ctx.isShuttingDown() ? 'shutdown' : status })
+    // Parada depois do result guardado: o turno já tinha terminado com ele.
+    if (held && status === 'stopped') finish(held)
+    else if (ctx.isShuttingDown()) finish({ kind: 'shutdown' })
+    // Quem morre depois do Esc do operador não "morreu ao subir".
+    else if (status === 'dead' && opts?.unanswered?.() && !ctx.wasInterrupted(session)) finish({ kind: 'stillborn' })
+    else finish(held ?? { kind: status })
   }
-  const timer = timeoutMs ? setTimeout(() => finish({ kind: 'timeout' }), timeoutMs) : undefined
+  const timer = timeoutMs ? setTimeout(() => finish(held ?? { kind: 'timeout' }), timeoutMs) : undefined
   // Só quem pede (a tarefa): o turno cortado sem result também é um fim. No
   // encerramento não termina aqui: a parada que vem depois dá o 'shutdown'.
-  const offCut = opts?.cut ? ctx.onCutEnd(session, () => { if (!ctx.isShuttingDown()) finish({ kind: 'interrupted' }) }) : undefined
+  const offCut = opts?.cut ? ctx.onCutEnd(session, () => { if (!ctx.isShuttingDown()) finish(held ?? { kind: 'interrupted' }) }) : undefined
   session.on('event', onEvent)
   session.on('status', onStatus)
   return () => { if (!settled) { settled = true; cleanup() } }
@@ -335,13 +367,18 @@ function waitForResult(session: EngineSession, timeoutMs: number, ctx: TurnCtx):
  * bateu no limite fecha a tarefa como falha, com o texto do limite. Turno que o
  * operador interrompeu (com result ou sem) fecha como falha, com o texto da
  * interrupção (R18); o limite tem prioridade sobre ele.
+ *
+ * Com `stillborn`, a sessão que morre sem ter respondido nada chama o `on` dele,
+ * com o motivo, no lugar do `onComplete`: nunca os dois.
  */
 function watchTask(
   session: EngineSession, timeoutMs: number | undefined, ctx: TurnCtx,
   onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
+  stillborn?: { unanswered: () => boolean; on: (reason: string) => void },
 ): () => void {
   return watchTurnEnd(session, timeoutMs, ctx, (end) => {
     if (end.kind === 'shutdown') return
+    if (end.kind === 'stillborn') { stillborn?.on(session.lastStderr || 'target agent exited'); return }
     if (end.kind === 'result') {
       const complete = (status: 'completed' | 'failed', text: string) => end.spent === undefined
         ? onComplete(status, text) : onComplete(status, text, end.spent)
@@ -353,7 +390,7 @@ function watchTask(
     else onComplete('failed', end.kind === 'dead' ? 'target agent exited'
       : end.kind === 'stopped' ? 'target agent was stopped'
         : end.kind === 'interrupted' ? TASK_INTERRUPTED_TEXT : 'timed out')
-  }, { cut: true })
+  }, { cut: true, unanswered: stillborn?.unanswered })
 }
 
 export function createSessionManager(deps: Deps) {
@@ -372,6 +409,8 @@ export function createSessionManager(deps: Deps) {
     compactTurn?: boolean
     /** Quem mandou a última mensagem desta sessão: decide se o limite pode retomar sozinho. */
     origin: LimitOrigin
+    /** O agente já respondeu alguma coisa nesta sessão (assistant, stream ou result sem erro): a morte dela deixa de ser "morreu ao subir". */
+    responded: boolean
     /** Início (epoch ms) do turno em curso: o corte da conversa lateral deixa de fora o que veio depois. */
     turnStartedAt?: number
     /** Avisos do plugin You should know (só Claude): o cartão de agora e o controlador da superfície. */
@@ -461,7 +500,8 @@ export function createSessionManager(deps: Deps) {
   /**
    * O veredito do último result de cada sessão: era um turno interrompido pelo
    * operador? Gravado pelo ouvinte do wire() (que consome a marca do Esc) antes
-   * de os ouvintes de turno lerem o mesmo result (TurnCtx.wasInterrupted).
+   * de os ouvintes de turno lerem o mesmo result (TurnCtx.wasInterrupted). A
+   * morte grava o dela do mesmo jeito.
    */
   const lastResultInterrupted = new WeakMap<EngineSession, boolean>()
   /** Quem espera o fim sintetizado do turno interrompido sem result, por sessão (TurnCtx.onCutEnd). */
@@ -679,7 +719,7 @@ export function createSessionManager(deps: Deps) {
       try { root = realpathSync(root) } catch { /* a pasta pode ter sido removida */ }
     }
     session.on('activity', () => { if(live.get(localId)?.session===session) activity.touch(localId) })
-    live.set(localId, { session, projectId, engine, origin: 'operator' })
+    live.set(localId, { session, projectId, engine, origin: 'operator', responded: false })
     if (opts?.holdEngineId) heldEngineId.set(localId, session); else heldEngineId.delete(localId)
     if (opts?.awaitInit) awaitingInit.set(localId, session); else awaitingInit.delete(localId)
     // Avisos do plugin "You should know" (heads-up.ts): só no Claude, e só com o
@@ -796,7 +836,7 @@ export function createSessionManager(deps: Deps) {
         if (live.get(localId)?.session === session) live.delete(localId)
         hadQuestion.delete(localId)
         hadPermission.delete(localId)
-        interruptedTurn.delete(localId)
+        lastResultInterrupted.set(session, interruptedTurn.delete(localId))
         if (relaunchStopping.has(session)) relaunchStopping.set(session, true) // o relaunch decide
         else announceEnd(projectId, engine, localId)
         if (heldEngineId.get(localId) === session) heldEngineId.delete(localId)
@@ -837,7 +877,11 @@ export function createSessionManager(deps: Deps) {
       deps.broadcast(statusMsg())
     })
     session.on('event', (event) => {
-      if(live.get(localId)?.session===session) activity.observe(localId,event)
+      const own = live.get(localId)
+      if (own?.session === session) {
+        activity.observe(localId, event)
+        if (event.kind === 'assistant' || event.kind === 'stream' || (event.kind === 'result' && !event.isError)) own.responded = true
+      }
       try { deps.turnObserver?.onEvent({ localId, projectId, engine }, event) } catch (err) { console.error('[manager] onEvent do desfazer falhou', err) }
       // O primeiro result do processo relançado: a conversa nova existe, o id vai ao banco e à web.
       if (event.kind === 'result' && heldEngineId.get(localId) === session) { heldEngineId.delete(localId); persist(localId, session.status, session.sessionId ?? null); deps.broadcast(statusMsg()) }
@@ -1782,6 +1826,10 @@ export function createSessionManager(deps: Deps) {
      * Devolve a engine da sessão que recebeu a task (ou null se a entrega falhou na hora).
      * Sem `timeoutMs`, a tarefa não tem prazo: fecha com o result do turno ou como
      * falha quando a sessão alvo morre ou para.
+     *
+     * `opts.kind`: a pergunta leva o selo do askAgent no lugar do de tarefa.
+     * `opts.onStillborn`: chamado, no lugar do `onComplete`, quando a sessão morre
+     * sem o agente ter respondido nada desde que ela subiu.
      */
     dispatchTask(
       toProjectId: number,
@@ -1789,7 +1837,7 @@ export function createSessionManager(deps: Deps) {
       description: string,
       onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
       timeoutMs?: number,
-      opts?: TaskTarget,
+      opts?: TaskTarget & { kind?: 'task' | 'question'; onStillborn?: (reason: string) => void },
     ): EngineId | null {
       const { target, anyActive } = pickTaskTarget(toProjectId, opts)
       if (!target) {
@@ -1797,13 +1845,15 @@ export function createSessionManager(deps: Deps) {
         return null
       }
       const session = target.session
-      const cancel = watchTask(session, timeoutMs, turnCtx, onComplete)
+      const cancel = watchTask(session, timeoutMs, turnCtx, onComplete,
+        opts?.onStillborn && { unanswered: () => !target.responded, on: opts.onStillborn })
+      const seal = opts?.kind === 'question' ? `[Question from agent of ${fromLabel}]` : `[Task from ${fromLabel}]`
 
       try {
         // echoToClients: a UI não tem como saber desta mensagem sozinha (o CLI não
         // ecoa e ninguém a inseriu localmente) — sem isso a task só aparecia no
         // chat do terminal-alvo depois de um refresh.
-        sendVia(target, idOf(target), `[Task from ${fromLabel}]: ${description}`, 'task', (t) => session.send(t, { echoToClients: true }))
+        sendVia(target, idOf(target), `${seal}: ${description}`, 'task', (t) => session.send(t, { echoToClients: true }))
       } catch (err) {
         cancel()
         onComplete('failed', (err as Error).message)

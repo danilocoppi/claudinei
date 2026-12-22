@@ -18,6 +18,10 @@ describe('priceFor', () => {
     expect(priceFor('claude-sonnet-5-5')).toEqual({ input: 2, output: 10, cacheRead: 0.1 })
     expect(priceFor('claude-haiku-5-5')).toEqual({ input: 0.1, output: 0.5, cacheRead: 0.01 })
   })
+  it('os 5.6 têm preço próprio, e não o do Opus 5 e do Sonnet 5', () => {
+    for (const id of ['claude-opus-5-6', 'claude-opus-5-6[1m]']) expect(priceFor(id), id).toEqual({ input: 4, output: 20, cacheRead: 0.2 })
+    expect(priceFor('claude-sonnet-5-6')).toEqual({ input: 2, output: 10, cacheRead: 0.1 })
+  })
   it('sem preço: outros fornecedores e desconhecidos', () => {
     for (const m of ['gpt-6-astra', 'desconhecido', '', 'claude-', 'claude-opus-9']) expect(priceFor(m), m).toBeNull()
   })

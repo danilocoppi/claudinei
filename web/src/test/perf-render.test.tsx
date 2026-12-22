@@ -234,15 +234,16 @@ describe('o refetch do fim de turno não re-renderiza blocos que não mudaram', 
 })
 
 /**
- * A hora e a duração entram por props primitivas. Quem perde ou ganha o "levou"
- * redesenha; o resto da conversa não paga nada por um evento novo.
+ * A hora e a duração entram por props primitivas. Quem ganha o "levou" (a última
+ * resposta, quando a releitura a confirma) redesenha; o resto da conversa não
+ * paga nada por um evento novo.
  */
 describe('a hora nas mensagens não fura o memo', () => {
   const T = new Date(2026, 11, 22, 14, 0).getTime()
   const evento = (kind: 'user' | 'assistant', i: number, at: number): ClaudeEvent =>
     ({ kind, pos: i * 100, at, message: { role: kind, content: [{ type: 'text', text: `${kind} **${i}**` }] }, raw: {} })
 
-  it('um evento novo não redesenha os blocos anteriores; o fim do turno, só o que ganha a duração', async () => {
+  it('um evento novo não redesenha os blocos anteriores; a releitura do fim do turno, só o que ganha a duração', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }))
     useStore.setState({ historyLoadedFor: { s1: 'c' }, historyCursor: {}, folds: {}, orphanResults: {}, sessions: { s1: { ...sess('s1', 1), status: 'working' } } })
     const historico = Array.from({ length: 12 }, (_, i) => evento(i % 2 ? 'assistant' : 'user', i, T + i * 60_000))
@@ -265,7 +266,12 @@ describe('a hora nas mensagens não fura o memo', () => {
     renders.length = 0
     act(() => useStore.setState((s) => ({ sessions: { s1: { ...s.sessions.s1, status: 'idle' } } })))
     await esperar()
-    expect([...new Set(renders)], 'só o último texto ganha a duração').toEqual(['assistant **99**'])
+    expect(renders, 'encerrar o turno não muda nenhum bloco').toEqual([])
+    expect([...document.querySelectorAll('.msg-time')].at(-1)!.textContent).not.toMatch(/levou/)
+
+    act(() => useStore.getState().setHistoryTail('s1', { events: [...historico, evento('assistant', 99, T + 13 * 60_000)], before: 0, atStart: true }, 'c'))
+    await esperar()
+    expect([...new Set(renders)], 'só o último texto, confirmado, ganha a duração').toEqual(['assistant **99**'])
     expect([...document.querySelectorAll('.msg-time')].at(-1)!.textContent).toMatch(/levou 3 min$/)
   })
 })

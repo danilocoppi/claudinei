@@ -1,20 +1,24 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { dayLabel, durationLabel, fullLabel, timeLabel } from '../chat/times'
+import { dayLabel, durationLabel, fullLabel, isTime, timeLabel } from '../chat/times'
 
 /**
  * A hora da mensagem, com a duração do turno ao lado quando há. A data completa
  * aparece ao passar o mouse e, no toque, ao clicar. Sem hora conhecida, nada.
+ *
+ * Fora da ordem do Tab: seria uma parada a mais por mensagem, e quem lê a tela
+ * já ouve a data inteira no nome, que começa pelo que está escrito.
  */
 export function MessageTime({ at, took }: { at?: number; took?: number }) {
   const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
-  if (at === undefined) return null
+  if (!isTime(at)) return null
   const full = fullLabel(at, i18n.language)
-  const duration = took === undefined ? null : t('chat.took', { duration: durationLabel(took) })
+  const duration = took === undefined ? '' : ` · ${t('chat.took', { duration: durationLabel(took) })}`
+  const shown = (open ? full : timeLabel(at, i18n.language)) + duration
   return (
-    <button type="button" className="msg-time" title={full} aria-label={duration ? `${full}, ${duration}` : full} onClick={() => setOpen(!open)}>
-      {open ? full : timeLabel(at, i18n.language)}{duration && ` · ${duration}`}
+    <button type="button" className="msg-time" tabIndex={-1} title={full} aria-label={open ? shown : `${shown} · ${full}`} onClick={() => setOpen(!open)}>
+      {shown}
     </button>
   )
 }

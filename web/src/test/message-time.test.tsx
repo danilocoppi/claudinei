@@ -11,7 +11,7 @@ import { ChatView } from '../components/ChatView'
 import { SideColumn } from '../components/SideColumn'
 import { useSideStore } from '../branch/sideStore'
 import { WsContext } from '../wsContext'
-import { useStore } from '../store'
+import { useStore, type HistoryCursor } from '../store'
 import { DEFAULT_APPEARANCE } from '../appearance'
 import { paintFindMatches } from '../chat/findHighlight'
 import { readChatSelection } from '../chat/selection'
@@ -31,12 +31,12 @@ const sess: SessionInfo = { localId: 's1', projectId: 1, status: 'idle', engineS
 const ws = { send: () => {} } as never
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
 
-function preparar(items: ChatItem[] = [], status: SessionInfo['status'] = 'idle', cursor = { before: 0, atStart: true, conv: 'c' }) {
+function preparar(items: ChatItem[] = [], status: SessionInfo['status'] = 'idle', cursor: HistoryCursor | null = { before: 0, atStart: true, conv: 'c' }) {
   useStore.setState({
     projects: [{ id: 1, name: 'Alpha', path: '/a', color: '#fff', icon: '📁' }],
     groups: [], sectors: [], schedules: [], sessions: { s1: { ...sess, status } },
     chat: { s1: items }, unread: {}, streaming: {}, historyLoadedFor: { s1: 'c' },
-    historyCursor: { s1: cursor }, folds: {}, orphanResults: {}, find: null,
+    historyCursor: cursor ? { s1: cursor } : {}, folds: {}, orphanResults: {}, find: null,
     view: 'chat', activeLocalId: 's1', engines: [CLAUDE], appearance: DEFAULT_APPEARANCE,
     me: { setupRequired: false, id: 1, username: 'u', isAdmin: true },
   })
@@ -77,7 +77,8 @@ describe('a hora escrita na mensagem', () => {
       expect(b.textContent, nome(it)).toBe('14:32')
       expect(b.type).toBe('button')
       expect(b.title).toBe(COMPLETA)
-      expect(b.getAttribute('aria-label')).toBe(COMPLETA)
+      expect(b.getAttribute('aria-label')).toBe(`14:32 · ${COMPLETA}`)
+      expect(b.tabIndex, 'fora da ordem do Tab').toBe(-1)
       unmount()
     }
   })
@@ -91,6 +92,20 @@ describe('a hora escrita na mensagem', () => {
     }
   })
 
+  it('hora impossível (linha ruim, servidor antigo): nenhum elemento, e a mensagem aparece', () => {
+    for (const at of [NaN, 1e300]) {
+      for (const it of escritas) {
+        const { unmount } = bloco({ ...it, at }, 9 * 60_000)
+        expect(hora(), nome(it)).toBeNull()
+        unmount()
+      }
+      const { container, unmount } = bloco({ kind: 'system_note', text: 'fim', at })
+      expect(container.firstElementChild!.hasAttribute('title')).toBe(false)
+      expect(container.textContent).toContain('fim')
+      unmount()
+    }
+  })
+
   it('embaixo da bolha, e no começo da linha do Encaminhar na resposta', () => {
     const { container, unmount } = bloco({ kind: 'user_text', text: 'faz', at: T })
     expect(container.querySelector('.msg-bubble')!.nextElementSibling).toBe(hora())
@@ -99,10 +114,13 @@ describe('a hora escrita na mensagem', () => {
     expect(document.querySelector('.msg-foot')!.firstElementChild).toBe(hora())
   })
 
-  it('a duração sai ao lado da hora, e quem lê a tela também a ouve', () => {
+  it('a duração sai ao lado da hora; o nome lido começa pelo que está escrito, fechada ou aberta', () => {
     bloco({ kind: 'assistant_text', text: 'feito', at: T }, 9 * 60_000)
     expect(hora()!.textContent).toBe('14:32 · levou 9 min')
-    expect(hora()!.getAttribute('aria-label')).toBe(`${COMPLETA}, levou 9 min`)
+    expect(hora()!.getAttribute('aria-label')).toBe(`14:32 · levou 9 min · ${COMPLETA}`)
+    fireEvent.click(hora()!)
+    expect(hora()!.getAttribute('aria-label')).toBe(`${COMPLETA} · levou 9 min`)
+    expect(hora()!.getAttribute('aria-label')).toBe(hora()!.textContent)
   })
 
   it('o clique alterna entre a hora e a data completa', () => {
@@ -209,7 +227,7 @@ describe('na conversa', () => {
     expect(linhas()).toHaveLength(1)
   })
 
-  it('página antiga do mesmo dia: a linha da antiga primeira some, sem virar linha da lista nem tirar a tela do lugar', async () => {
+  it('página antiga do mesmo dia: a primeira da tela não ganha nem perde linha, e a tela fica nos mesmos itens', async () => {
     const TOPO = 100_000
     const tela = Array.from({ length: 100 }, (_, i) => fala(TOPO + i * 10, em(18, 12) + i * 1000))
     preparar(tela, 'idle', { before: TOPO, atStart: false, conv: 'c' })
@@ -222,17 +240,85 @@ describe('na conversa', () => {
       Object.defineProperty(el, k, { value: v, configurable: true, writable: true })
     }
     fireEvent.scroll(el)
-    // Antes de a página chegar: a primeira da tela abre com a linha do dia.
+    // Antes de a página chegar: não se sabe se o dia muda na primeira da tela, e ela fica sem linha.
     await act(async () => {})
-    expect(linhas()).toEqual([[`p${TOPO}`, expect.stringContaining('18 de dezembro')]])
+    expect(linhas()).toEqual([])
     const antes = [...document.querySelectorAll<HTMLElement>('.chat-entry')].map((e) => e.dataset.key)
     await esperar(600)
     expect(useStore.getState().chat.s1).toHaveLength(130)
-    expect(document.querySelector(`.chat-entry[data-key="p${TOPO}"] .chat-day`), 'a antiga primeira perdeu a linha').toBeNull()
-    // A linha de dia mora dentro da entrada: a lista conta os mesmos nós, e a tela fica nos mesmos itens.
+    expect(document.querySelector(`.chat-entry[data-key="p${TOPO}"] .chat-day`)).toBeNull()
     const depois = [...document.querySelectorAll<HTMLElement>('.chat-entry')].map((e) => e.dataset.key)
     expect(depois).toEqual(expect.arrayContaining(antes))
     expect(depois.at(-1)).toBe(antes.at(-1))
+  })
+
+  it('a primeira mensagem só tem a linha quando nada mais antigo falta carregar', async () => {
+    const ev = (pos: number, at: number): ClaudeEvent => ({ kind: 'user', pos, at, message: { role: 'user', content: `pedido ${pos}` }, raw: {} })
+    const st = useStore.getState
+    const dia19 = expect.stringContaining('19 de dezembro')
+    const dia21 = expect.stringContaining('21 de dezembro')
+    // Conversa nova, sem cursor: o que há é só o que nasceu na tela.
+    preparar([], 'idle', null)
+    await montar()
+    vi.spyOn(Date, 'now').mockReturnValue(em(21, 9))
+    act(() => { st().addLocalUserText('s1', 'pedido 500') })
+    await esperar()
+    expect(st().historyCursor.s1).toBeUndefined()
+    expect(linhas()).toEqual([[expect.stringMatching(/^l/), dia21]])
+    // A releitura diz que há histórico acima: a linha espera.
+    act(() => { st().setHistoryTail('s1', { events: [ev(500, em(21, 9))], before: 500, atStart: false }, 'c') })
+    await esperar()
+    expect(linhas()).toEqual([])
+    // Página do mesmo dia, e ainda há mais acima: ninguém ganha.
+    act(() => { st().prependHistory('s1', { events: [ev(400, em(21, 8))], before: 400, atStart: false }, 500) })
+    await esperar()
+    expect(linhas()).toEqual([])
+    // Página de outro dia: a troca aparece; a nova primeira espera.
+    act(() => { st().prependHistory('s1', { events: [ev(300, em(19, 8))], before: 300, atStart: false }, 400) })
+    await esperar()
+    expect(linhas()).toEqual([['p400', dia21]])
+    // O começo da conversa: a primeira ganha a dela.
+    act(() => { st().prependHistory('s1', { events: [ev(200, em(19, 7))], before: 200, atStart: true }, 300) })
+    await esperar()
+    expect(linhas()).toEqual([['p200', dia19], ['p400', dia21]])
+  })
+
+  it('motor sem páginas entrega a conversa inteira: a primeira tem a linha', async () => {
+    preparar([], 'idle', null)
+    await montar()
+    // O que o `readPage` do servidor devolve quando o motor não lê por posição (OpenCode).
+    act(() => { useStore.getState().setHistoryTail('s1', { events: [{ kind: 'user', pos: 0, at: em(19, 8), message: { role: 'user', content: 'oi' }, raw: {} }], before: 0, atStart: true }, 'c') })
+    await esperar()
+    expect(linhas()).toEqual([['p0', expect.stringContaining('19 de dezembro')]])
+  })
+
+  it('turno aberto pelo aviso de uma tarefa: a resposta anterior guarda a duração, e a nova espera a releitura', async () => {
+    const st = useStore.getState
+    const texto = (kind: 'user' | 'assistant', pos: number, text: string, at: number): ClaudeEvent => ({ kind, pos, at, message: { role: kind, content: [{ type: 'text', text }] }, raw: {} })
+    const historico = [
+      texto('user', 10, 'compila', em(22, 9)), texto('assistant', 20, 'disparei', em(22, 9, 9)),
+      texto('user', 30, '<task-notification><summary>terminou</summary></task-notification>', em(22, 10, 30)), texto('assistant', 40, 'compilou', em(22, 10, 31)),
+    ]
+    const status = (s: SessionInfo['status']) => act(() => { useStore.setState((x) => ({ sessions: { s1: { ...x.sessions.s1, status: s } } })) })
+    const aoVivo = (event: ClaudeEvent) => act(() => { st().applyWsMessage({ type: 'session_event', localId: 's1', event }) })
+    const relida = (n: number) => act(() => { st().setHistoryTail('s1', { events: historico.slice(0, n), before: 10, atStart: true }, 'c') })
+    preparar([])
+    relida(2)
+    await montar()
+    expect(horas()).toEqual(['09:00', '09:09 · levou 9 min'])
+    status('working')
+    aoVivo({ kind: 'system', subtype: 'task_notification', at: em(22, 10, 30), raw: { subtype: 'task_notification', task_id: 'b1', status: 'completed', summary: 'terminou' } })
+    aoVivo({ ...historico[3], pos: undefined } as ClaudeEvent)
+    await esperar()
+    expect(screen.getAllByText(/terminou/)).toHaveLength(1)
+    expect(horas()).toEqual(['09:00', '09:09 · levou 9 min', '10:31'])
+    status('idle')
+    await esperar()
+    expect(horas()).toEqual(['09:00', '09:09 · levou 9 min', '10:31'])
+    relida(4)
+    await esperar()
+    expect(screen.getAllByText(/terminou/)).toHaveLength(1)
+    expect(horas()).toEqual(['09:00', '09:09 · levou 9 min', '10:31 · levou 1 min'])
   })
 
   it('mensagens sem hora (servidor antigo): a conversa aparece como antes', async () => {
@@ -284,10 +370,12 @@ describe('a hora fica fora da busca, da seleção e da cópia', () => {
   })
 
   // Mesma especificidade: vale a última do arquivo, e a do toque tem de ser ela.
-  it('no toque, a hora do pé da resposta cresce para 40 px', () => {
-    const alturas = regras.filter((r) => r.seletor.split(',').some((s) => s.trim() === '.msg-foot > .msg-time'))
-      .map((r) => /min-height:\s*(\d+)px/.exec(r.corpo)?.[1])
-    expect(alturas).toEqual(['28', '40'])
+  it('no pé da resposta, a hora e o contador de marcas têm a mesma altura, e no toque crescem para 40 px', () => {
+    for (const classe of ['.msg-time', '.msg-marks']) {
+      const alturas = regras.filter((r) => r.seletor.split(',').some((s) => s.trim() === `.msg-foot > ${classe}`))
+        .flatMap((r) => /min-height:\s*(\d+)px/.exec(r.corpo)?.[1] ?? [])
+      expect(alturas, classe).toEqual(['28', '40'])
+    }
   })
 
   it('nada na hora nem na linha de dia anima', () => {

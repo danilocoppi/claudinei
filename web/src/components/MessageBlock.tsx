@@ -14,7 +14,7 @@ import { PageCard } from './PageCard'
 import { pageIdOfToolCall } from '../pages/anchors'
 import { HandoffCard } from './HandoffCard'
 import { MessageTime } from './MessageTime'
-import { fullLabel } from '../chat/times'
+import { fullLabel, isTime } from '../chat/times'
 import { useStore } from '../store'
 import { COLLAPSE_LINES, useFold } from '../chat/folds'
 import { WsContext } from '../wsContext'
@@ -68,7 +68,7 @@ export const MessageBlock = memo(function MessageBlock({ item, currentLocalId, e
   // passam por ele como antes), para a marca não remontar o conteúdo.
   return (
     <div className={hit ? 'chat-hit' : undefined}
-         title={item.at !== undefined && TIME_ON_HOVER.has(item.kind) ? fullLabel(item.at, i18n.language) : undefined}>
+         title={isTime(item.at) && TIME_ON_HOVER.has(item.kind) ? fullLabel(item.at, i18n.language) : undefined}>
       {item.fromSubagent ? <SubagentWrapper>{content}</SubagentWrapper> : content}
     </div>
   )

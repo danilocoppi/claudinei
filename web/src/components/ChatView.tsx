@@ -251,16 +251,19 @@ export function ChatView() {
   }, [])
 
   const nodes = useMemo(() => groupActions(items, session?.status === 'working'), [items, session?.status])
+  // Sem cursor a conversa é nova, ou a leitura não achou nada: não há o que
+  // carregar acima. Motor sem páginas entrega tudo de uma vez, com `atStart`.
+  const fromStart = !historyCursor || historyCursor.atStart
   // As linhas de dia e a duração dos turnos, pelo ITEM e não pelo índice: logo
   // depois de entrar uma página no topo, a lista ainda desenha nós de antes dela,
   // com os índices velhos, e a linha de dia sairia na mensagem errada.
   const times = useMemo(() => {
-    const { days, took } = timeline(nodes, items, session?.status === 'working')
+    const { days, took } = timeline(nodes, items, session?.status === 'working', fromStart)
     return {
       days: new Map([...days].map(([n, at]) => [firstItemOf(nodes[n]), at])),
       took: new Map([...took].map(([i, ms]) => [items[i], ms])),
     }
-  }, [nodes, items, session?.status])
+  }, [nodes, items, session?.status, fromStart])
 
   // Desfazer turno: os turnos do terminal ao abrir; a linha de cada um vai
   // depois do último item do bloco dele. O cálculo só refaz quando a lista de

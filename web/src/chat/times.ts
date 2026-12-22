@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next'
 import type { ChatItem } from '../types'
 import type { ChatNode } from './grouping'
 import { isEditableUserText } from './history'
+import { keyPos } from './reconcile'
 
 /**
  * A hora na conversa: os rótulos, e o que se calcula da lista inteira (as linhas
@@ -14,6 +15,11 @@ export const TIME_SELECTOR = '.msg-time, .chat-day'
 
 /** Duração menor que isto não diz nada. */
 const MIN_TOOK_MS = 1000
+
+/** Uma hora que o `Date` aceita. Fora disso (linha ruim, servidor antigo), formatar lança erro: conta como hora nenhuma. */
+export function isTime(at: number | undefined): at is number {
+  return at !== undefined && Math.abs(at) <= 8.64e15
+}
 
 interface Formats { time: Intl.DateTimeFormat; full: Intl.DateTimeFormat; day: Intl.DateTimeFormat; weekday: Intl.DateTimeFormat; weekdayYear: Intl.DateTimeFormat }
 // Criar um `Intl.DateTimeFormat` custa bem mais que usá-lo: um jogo por língua.
@@ -34,14 +40,14 @@ function formatsOf(lang: string): Formats {
   return f
 }
 
-/** "14:32", ou "2:32 PM" em inglês. */
+/** "14:32", ou "2:32 PM" em inglês; vazio se `at` não é uma hora. */
 export function timeLabel(at: number, lang: string): string {
-  return formatsOf(lang).time.format(at)
+  return isTime(at) ? formatsOf(lang).time.format(at) : ''
 }
 
-/** Data e hora com segundos: "22 de dezembro de 2026 às 14:32:05". */
+/** Data e hora com segundos: "22 de dezembro de 2026 às 14:32:05"; vazio se `at` não é uma hora. */
 export function fullLabel(at: number, lang: string): string {
-  return formatsOf(lang).full.format(at)
+  return isTime(at) ? formatsOf(lang).full.format(at) : ''
 }
 
 /** Meia-noite (local) do dia de `at`, andando `days` dias no calendário (o horário de verão muda o tamanho do dia). */
@@ -69,41 +75,59 @@ export function durationLabel(ms: number): string {
 }
 
 /**
+ * Slash command (`/compact`), que é só o nome: os argumentos vêm à parte. O
+ * `!comando` usa o mesmo tipo de item sem o `!`, e um caminho absoluto
+ * (`!/bin/ls`) também começa com barra, mas tem outra.
+ */
+const SLASH_COMMAND = /^\/[^/]+$/
+
+/**
  * O item abre um trecho da conversa: alguém (ou algo) pôs o agente para
  * trabalhar. O aviso de tarefa em segundo plano conta, senão a espera ociosa
- * por ela entraria na duração do turno anterior.
+ * por ela entraria na duração do turno anterior. O `!comando` não: quem o roda
+ * é o Claudinei.
  */
 function opensStretch(it: ChatItem): boolean {
   if (it.fromSubagent) return false
   switch (it.kind) {
     case 'user_text': return isEditableUserText(it)
     case 'claudinei_message': return it.reason !== 'files_reverted' && it.reason !== 'conversation_rewound'
-    case 'local_command': case 'task_message': case 'scheduled_message': case 'system_note': return true
+    case 'local_command': return SLASH_COMMAND.test(it.command)
+    case 'task_message': case 'scheduled_message': case 'system_note': return true
     default: return false
   }
 }
 
+const timeOf = (it: ChatItem | undefined) => (isTime(it?.at) ? it.at : undefined)
+
 /** A hora de um nó da lista: no grupo, a do primeiro item que a tem. */
 function nodeTime(node: ChatNode): number | undefined {
-  return node.kind === 'item' ? node.item.at : node.items.find((x) => x.item.at !== undefined)?.item.at
+  return node.kind === 'item' ? timeOf(node.item) : timeOf(node.items.find((x) => isTime(x.item.at))?.item)
 }
 
 /**
  * As linhas de dia e as durações da conversa.
  * - `days`: índice do nó → o `at` do dia que a linha antes dele anuncia. O dia
- *   é comparado com o último ANUNCIADO: um grupo que atravessa a meia-noite não
- *   engole a troca, ela sai antes do nó seguinte.
+ *   é comparado com o do último nó que o mudou: um grupo que atravessa a
+ *   meia-noite não engole a troca, ela sai antes do nó seguinte. O primeiro nó
+ *   com hora só ganha linha com `fromStart` (nada mais antigo falta carregar):
+ *   antes disso não se sabe se o dia muda ali, e a linha que some quando a
+ *   página anterior entra empurra a tela.
  * - `took`: índice do item → a duração do trecho em ms, no último texto do
- *   agente (fora os subagentes). O último trecho só conta com o turno encerrado.
+ *   agente (fora os subagentes). O último trecho só conta com o turno encerrado,
+ *   e o texto, só depois de confirmado pelo histórico: ao vivo pode faltar o que
+ *   abriu o trecho, e uma mensagem no meio do turno fecha um que não acabou.
  */
-export function timeline(nodes: ChatNode[], items: ChatItem[], working: boolean): { days: Map<number, number>; took: Map<number, number> } {
+export function timeline(nodes: ChatNode[], items: ChatItem[], working: boolean, fromStart: boolean): { days: Map<number, number>; took: Map<number, number> } {
   const days = new Map<number, number>()
+  let known = fromStart
   let from = 0
   let until = 0
   nodes.forEach((node, i) => {
     const at = nodeTime(node)
     if (at === undefined || (at >= from && at < until)) return
-    days.set(i, at)
+    if (known) days.set(i, at)
+    known = true
     from = dayStart(at)
     until = dayStart(at, 1)
   })
@@ -112,13 +136,13 @@ export function timeline(nodes: ChatNode[], items: ChatItem[], working: boolean)
   let openedAt: number | undefined
   let last = -1
   const close = () => {
-    const end = last < 0 ? undefined : items[last].at
+    const end = last < 0 || keyPos(items[last].key) === undefined ? undefined : timeOf(items[last])
     if (openedAt !== undefined && end !== undefined && end - openedAt >= MIN_TOOK_MS) took.set(last, end - openedAt)
   }
   items.forEach((it, i) => {
     if (opensStretch(it)) {
       close()
-      openedAt = it.at
+      openedAt = timeOf(it)
       last = -1
     } else if (it.kind === 'assistant_text' && !it.fromSubagent) last = i
   })

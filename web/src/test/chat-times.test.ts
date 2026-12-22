@@ -3,7 +3,7 @@ import i18n from '../i18n'
 import { dayLabel, durationLabel, fullLabel, timeLabel, timeline } from '../chat/times'
 import { groupActions } from '../chat/grouping'
 import { applyEvent, applyEventInto } from '../chat/applyEvent'
-import { mergeOlder, reconcileByKey, reducePage } from '../chat/reconcile'
+import { mergeOlder, mergeTail, reconcileByKey, reducePage } from '../chat/reconcile'
 import { applySideMessage, useSideStore } from '../branch/sideStore'
 import { useStore } from '../store'
 import type { ChatItem, ClaudeEvent } from '../types'
@@ -16,9 +16,11 @@ const fala = (at?: number, extra: object = {}): ChatItem => ({ kind: 'assistant_
 const acao = (at?: number): ChatItem => ({ kind: 'tool_call', id: `t${at}`, name: 'Bash', input: {}, result: 'ok', ...(at !== undefined ? { at } : {}) })
 const nota = (at?: number): ChatItem => ({ kind: 'system_note', text: 'tarefa terminou', ...(at !== undefined ? { at } : {}) })
 
-const linha = (items: ChatItem[], working = false) => timeline(groupActions(items, working), items, working)
-const dias = (items: ChatItem[]) => [...linha(items).days]
-const duracoes = (items: ChatItem[], working = false) => [...linha(items, working).took]
+/** Como vem do histórico: cada item com a chave confirmada. O que já tem chave (o ao vivo) fica como está. */
+const doHistorico = (items: ChatItem[]) => items.map((it, i): ChatItem => (it.key ? it : { ...it, key: `p${i}` }))
+const linha = (items: ChatItem[], working = false, fromStart = true) => timeline(groupActions(items, working), items, working, fromStart)
+const dias = (items: ChatItem[], fromStart = true) => [...linha(items, false, fromStart).days]
+const duracoes = (items: ChatItem[], working = false) => [...linha(doHistorico(items), working).took]
 
 describe('as linhas de dia', () => {
   it('um dia só: uma linha, antes do primeiro nó', () => {
@@ -40,18 +42,32 @@ describe('as linhas de dia', () => {
     const items = [pedido(em(21, 23, 50)), acao(em(21, 23, 55)), acao(em(21, 23, 59)), acao(em(22, 0, 3)), fala(em(22, 0, 5))]
     const nodes = groupActions(items, false)
     expect(nodes.map((n) => n.kind)).toEqual(['item', 'group', 'item'])
-    expect([...timeline(nodes, items, false).days]).toEqual([[0, em(21, 23, 50)], [2, em(22, 0, 5)]])
+    expect([...timeline(nodes, items, false, true).days]).toEqual([[0, em(21, 23, 50)], [2, em(22, 0, 5)]])
   })
 
   it('no grupo vale o primeiro item com hora', () => {
     expect(dias([acao(), acao(em(21, 9)), acao(em(21, 10))])).toEqual([[0, em(21, 9)]])
   })
 
-  it('página antiga do mesmo dia tira a linha da antiga primeira mensagem; de outro dia, ela fica', () => {
+  it('com histórico por carregar acima, a primeira com hora fica sem linha; as trocas seguintes a têm', () => {
+    const tela = [pedido(), fala(em(21, 9)), fala(em(21, 10)), pedido(em(22, 9))]
+    expect(dias(tela, false)).toEqual([[3, em(22, 9)]])
+    expect(dias(tela, true)).toEqual([[1, em(21, 9)], [3, em(22, 9)]])
+    expect(dias([pedido(em(22, 9))], false)).toEqual([])
+  })
+
+  it('página antiga: a antiga primeira só ganha a linha se o dia muda nela; a nova primeira, se é o começo da conversa', () => {
     const tela = [pedido(em(22, 9)), fala(em(22, 10))]
-    expect(dias(tela)).toEqual([[0, em(22, 9)]])
-    expect(dias([pedido(em(22, 7)), fala(em(22, 8)), ...tela])).toEqual([[0, em(22, 7)]])
-    expect(dias([pedido(em(21, 7)), fala(em(21, 8)), ...tela])).toEqual([[0, em(21, 7)], [2, em(22, 9)]])
+    const mesmoDia = [pedido(em(22, 7)), fala(em(22, 8)), ...tela]
+    const outroDia = [pedido(em(21, 7)), fala(em(21, 8)), ...tela]
+    expect(dias(mesmoDia, false)).toEqual([])
+    expect(dias(mesmoDia, true)).toEqual([[0, em(22, 7)]])
+    expect(dias(outroDia, false)).toEqual([[2, em(22, 9)]])
+    expect(dias(outroDia, true)).toEqual([[0, em(21, 7)], [2, em(22, 9)]])
+  })
+
+  it('hora impossível conta como nenhuma', () => {
+    expect(dias([pedido(1e300), fala(NaN), fala(em(22, 9))])).toEqual([[2, em(22, 9)]])
   })
 })
 
@@ -75,6 +91,29 @@ describe('a duração do turno', () => {
       const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), { ...it, at: em(22, 12) } as ChatItem, fala(em(22, 12, 3))]
       expect(duracoes(items), it.kind).toEqual([[1, 60_000], [3, 3 * 60_000]])
     }
+  })
+
+  it('o `!comando` não abre trecho: quem o roda é o Claudinei, nem com caminho absoluto', () => {
+    for (const command of ['ls -la', '/bin/ls', '/bin/ls -la /tmp']) {
+      const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), { kind: 'local_command', command, at: em(22, 9, 2) } as ChatItem, fala(em(22, 9, 4))]
+      expect(duracoes(items), command).toEqual([[3, 4 * 60_000]])
+    }
+  })
+
+  it('texto ao vivo não a recebe, nem com o turno encerrado; confirmado, recebe', () => {
+    const vivo = [pedido(em(22, 9), { key: 'p1' }), fala(em(22, 9, 9), { key: 'l7' })]
+    expect(duracoes(vivo)).toEqual([])
+    expect([...linha([pedido(em(22, 9)), fala(em(22, 9, 9))]).took], 'sem chave é ao vivo').toEqual([])
+    // A mensagem no meio do turno fecha o trecho, mas o turno não acabou: a resposta dele ainda é ao vivo.
+    expect(duracoes([...vivo, pedido(em(22, 9, 10), { key: 'l8' })], true)).toEqual([])
+    // A parte confirmada antes dela não herda a duração.
+    expect(duracoes([pedido(em(22, 9)), fala(em(22, 9, 1)), fala(em(22, 9, 9), { key: 'l7' })])).toEqual([])
+    expect(duracoes([vivo[0], { ...vivo[1], key: 'p2' }])).toEqual([[1, 9 * 60_000]])
+  })
+
+  it('hora impossível não vira duração', () => {
+    expect(duracoes([pedido(em(22, 9)), fala(1e300)])).toEqual([])
+    expect(duracoes([pedido(-1e300), fala(em(22, 9))])).toEqual([])
   })
 
   it('mensagem no meio do turno abre trecho, e o que ficou para trás já conta', () => {
@@ -137,6 +176,14 @@ describe('os rótulos', () => {
     expect(timeLabel(t, 'en')).toBe('2:32 PM')
     expect(timeLabel(em(22, 0, 7), 'pt-BR')).toBe('00:07')
     expect(timeLabel(em(22, 9, 7), 'es')).toBe('09:07')
+  })
+
+  it('número que o `Date` não aceita: rótulo vazio, sem erro', () => {
+    for (const at of [NaN, Infinity, 8.64e15 + 1, -1e300]) {
+      expect(timeLabel(at, 'pt-BR'), String(at)).toBe('')
+      expect(fullLabel(at, 'pt-BR'), String(at)).toBe('')
+    }
+    expect(timeLabel(8.64e15, 'pt-BR')).not.toBe('')
   })
 
   it('a data completa traz o dia, o ano e os segundos', () => {
@@ -234,6 +281,43 @@ describe('a hora chega aos itens', () => {
     const { items } = mergeOlder(tela, { events: [usuario('antes', { pos: 10, at: T - 5000 })], before: 10, atStart: true }, {})
     expect(items.map((it) => it.at)).toEqual([T - 5000, T])
     expect(items[1]).toBe(tela[0])
+  })
+})
+
+/**
+ * Uma tarefa em segundo plano termina e o CLI abre um turno sozinho. Ao vivo, o
+ * aviso é um evento `system`; no transcript, uma mensagem com `<task-notification>`.
+ */
+describe('o turno aberto pelo aviso de tarefa em segundo plano', () => {
+  const bloco = (text: string) => [{ type: 'text', text }]
+  const RESUMO = 'Background command "npm run build && echo ok" completed (exit code 0)'
+  const historico: ClaudeEvent[] = [
+    { kind: 'user', pos: 10, at: em(22, 9), message: { role: 'user', content: bloco('compila em segundo plano') }, raw: {} },
+    { kind: 'assistant', pos: 20, at: em(22, 9, 9), message: { role: 'assistant', content: bloco('disparei') }, raw: {} },
+    { kind: 'user', pos: 30, at: em(22, 10, 30), raw: {}, message: { role: 'user', content:
+      `<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>${RESUMO.replace('&&', '&amp;&amp;')}</summary>\n</task-notification>` } },
+    { kind: 'assistant', pos: 40, at: em(22, 10, 31), message: { role: 'assistant', content: bloco('compilou') }, raw: {} },
+  ]
+  const aviso: ClaudeEvent = { kind: 'system', subtype: 'task_notification', at: em(22, 10, 30), raw: {
+    type: 'system', subtype: 'task_notification', task_id: 'b1', tool_use_id: 't1', status: 'completed', output_file: '/tmp/b1.output', summary: RESUMO } }
+
+  it('nos quatro momentos: a primeira resposta guarda os 9 min; a nova só diz 1 min depois de confirmada', () => {
+    const took = (items: ChatItem[], working: boolean) =>
+      [...timeline(groupActions(items, working), items, working, true).took].map(([i, ms]) => [(items[i] as { text: string }).text, ms / 60_000])
+    // 1. O primeiro turno acabou e já foi relido.
+    let items = reducePage(historico.slice(0, 2)).items
+    expect(took(items, false)).toEqual([['disparei', 9]])
+    // 2. O turno do aviso está rodando.
+    items = applyEvent(items, aviso)
+    items = applyEvent(items, { ...historico[3], pos: undefined } as ClaudeEvent)
+    expect(items.map((it) => it.kind)).toEqual(['user_text', 'assistant_text', 'system_note', 'assistant_text'])
+    expect(took(items, true)).toEqual([['disparei', 9]])
+    // 3. Acabou, e a releitura ainda não chegou.
+    expect(took(items, false)).toEqual([['disparei', 9]])
+    // 4. Relido: o aviso ao vivo casa com o do transcript, sem repetir.
+    items = mergeTail(items, { events: historico, before: 10, atStart: true }, {}).items
+    expect(items.map((it) => it.key)).toEqual(['p10', 'p20', 'p30', 'p40'])
+    expect(took(items, false)).toEqual([['disparei', 9], ['compilou', 1]])
   })
 })
 

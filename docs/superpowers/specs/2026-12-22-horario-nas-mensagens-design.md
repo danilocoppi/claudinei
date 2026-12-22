@@ -31,18 +31,23 @@ demorou. Os quatro motores já gravam a hora de cada mensagem; o Claudinei não 
 ## Como funciona
 
 - **Origem da hora.** Claude e Codex: `timestamp` da linha. Kimi: `time` da linha. OpenCode: a
-  hora da parte ou, sem ela, a da mensagem. Ao vivo, a hora de chegada no servidor. A mensagem que
-  o operador acabou de mandar usa o relógio do aparelho até o histórico a confirmar.
+  hora da parte (na resposta, a do fim dela) ou, sem ela, a da mensagem. Ao vivo, a hora de chegada
+  no servidor. A mensagem que o operador acabou de mandar usa o relógio do aparelho até o histórico
+  a confirmar.
 - **Formato.** Hora do aparelho: `14:32` em pt-BR e es, `2:32 PM` em en. A data completa inclui os
   segundos.
 - **Onde.** Embaixo das bolhas, à direita; na resposta do agente, no começo da linha do Encaminhar.
   Pequena e apagada. Não entra na seleção de texto, na busca nem na cópia.
 - **Troca de dia.** "Hoje, 22 de dezembro", "Ontem, 21 de dezembro" ou "sábado, 19 de dezembro"
-  (com o ano, se for outro). Aparece antes da primeira mensagem carregada e sempre que o dia muda.
+  (com o ano, se for outro). Aparece antes da primeira mensagem da conversa e sempre que o dia muda.
+  Enquanto houver histórico por carregar acima, a primeira mensagem carregada fica sem linha: ainda
+  não se sabe se o dia muda nela, e a linha que sai com a página anterior empurra a tela.
 - **Duração.** Da mensagem que abriu o trecho até a última resposta antes da próxima mensagem.
-  Abrem trecho: mensagem do operador, comando, tarefa, agendamento, mensagem do Claudinei e aviso
-  de tarefa em segundo plano (senão a espera ociosa entraria na conta). No turno em andamento não
-  aparece. Menos de 1 s não aparece.
+  Abrem trecho: mensagem do operador, slash command (o `!comando` não, porque não aciona o agente),
+  tarefa, agendamento, mensagem do Claudinei e aviso de tarefa em segundo plano (senão a espera
+  ociosa entraria na conta). Só a recebe uma resposta já confirmada pelo histórico, nunca a que
+  ainda é ao vivo: ela aparece quando o turno termina e a conversa é relida. No turno em andamento
+  não aparece. Menos de 1 s não aparece.
 - **Sem hora conhecida** (servidor antigo, linha sem data): nada aparece, e nada quebra.
 
 ## Como saber que ficou pronto

@@ -1405,7 +1405,9 @@ button.usage-page__row--link:hover { filter: none; background: var(--surface-str
   user-select: none; -webkit-user-select: none;
 }
 .msg-col > .msg-time { text-align: right; }
-.msg-time:hover { color: var(--text); filter: none; }
+.msg-time:hover { filter: none; }
+/* No toque o hover fica preso depois de tocar: a cor é só de quem tem mouse. */
+@media (hover: hover) { .msg-time:hover { color: var(--text); } }
 .msg-time:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 /* A troca de dia, dentro da entrada que ela antecede. Respiro só com padding:
    a altura medida da linha da lista é a que ela ocupa. */
@@ -1848,8 +1850,9 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
 /* Pé da resposta: a hora, o contador de marcas (só quando há) e o Encaminhar, que
    ocupa o resto da linha. O mínimo dele guarda o ícone quando a data completa quebra. */
 .msg-foot { display: flex; align-items: flex-start; gap: 6px; }
-.msg-foot > .msg-time { min-height: 28px; margin-left: -4px; }
-@media (pointer: coarse) { .msg-foot > .msg-time { min-height: 40px; } }
+.msg-foot > .msg-time, .msg-foot > .msg-marks { min-height: 28px; }
+.msg-foot > .msg-time { margin-left: -4px; }
+@media (pointer: coarse) { .msg-foot > .msg-time, .msg-foot > .msg-marks { min-height: 40px; } }
 .msg-foot__forward { flex: 1; min-width: 40px; }
 /* Contador de marcas do operador: pill fantasma irmão do Forward, do mesmo tamanho. */
 .msg-marks { font-size: 11px; padding: 3px 8px; color: var(--text-dim); white-space: nowrap; }

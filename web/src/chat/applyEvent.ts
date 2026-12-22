@@ -98,6 +98,18 @@ function semRemindersNoFim(text: string): string {
   return t
 }
 
+const ENTITIES: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", amp: '&' }
+
+/**
+ * O aviso de tarefa em segundo plano, com o MESMO texto venha do transcript (o
+ * `<summary>`, que o CLI escapa) ou do evento ao vivo (o campo `summary`): é
+ * pelo texto que a releitura casa os dois.
+ */
+function taskNote(summary: unknown): ChatItem {
+  const text = typeof summary === 'string' ? summary.replace(/&(lt|gt|quot|apos|#39|amp);/g, (_, e: string) => ENTITIES[e]).trim() : ''
+  return { kind: 'system_note', text: text || 'tarefa em segundo plano atualizada' }
+}
+
 /**
  * Mensagens "do usuário" no transcript nem sempre são texto digitado: slash
  * commands do terminal (<command-name>, <local-command-stdout>, caveat) e
@@ -218,8 +230,7 @@ function classifyUserText(text: string): ChatItem[] {
   let rest = text
   const notes: ChatItem[] = []
   for (const m of rest.matchAll(/<task-notification>[\s\S]*?<\/task-notification>/g)) {
-    const summary = m[0].match(/<summary>([\s\S]*?)<\/summary>/)?.[1].trim()
-    notes.push({ kind: 'system_note', text: summary || 'tarefa em segundo plano atualizada' })
+    notes.push(taskNote(m[0].match(/<summary>([\s\S]*?)<\/summary>/)?.[1]))
   }
   rest = rest
     .replace(/<task-notification>[\s\S]*?<\/task-notification>/g, '')
@@ -360,6 +371,17 @@ export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: On
         list.push(keyed({ kind: 'command_output', text: raw.message, isError: true, ...i18n }))
         return true
       }
+      if (evt.subtype === 'task_notification') {
+        // O CLI abre um turno sozinho com este aviso; sem ele na lista, a espera
+        // pela tarefa entraria na duração do turno anterior.
+        const raw = evt.raw as { summary?: unknown; tool_use_id?: unknown } | undefined
+        // Tarefa em primeiro plano: a chamada que a abriu ainda espera o
+        // resultado, e o transcript não grava aviso nenhum.
+        const call = typeof raw?.tool_use_id === 'string' ? list[findLastCall(list, raw.tool_use_id)] : undefined
+        if (call?.kind === 'tool_call' && call.result === undefined) return false
+        list.push(keyed(taskNote(raw?.summary)))
+        return true
+      }
       if (evt.subtype !== 'compact_boundary') return false
       // Ao vivo o stream-json manda compact_metadata.pre_tokens; o transcript
       // grava compactMetadata.preTokens (CLI 2.1.261). Os dois caminhos passam aqui.
@@ -382,11 +404,14 @@ function findLastCall(list: ChatItem[], id: string): number {
   return -1
 }
 
+/** Os eventos `system` que viram item. */
+const SYSTEM_ITEMS: ReadonlySet<string> = new Set(['message_error', 'compact_boundary', 'task_notification'])
+
 /** Versão imutável, do caminho ao vivo: devolve a MESMA lista quando o evento não muda nada. */
 export function applyEvent(items: ChatItem[], evt: ClaudeEvent): ChatItem[] {
   // Evento que não vira item não paga a cópia.
   if (evt.kind !== 'assistant' && evt.kind !== 'user' && evt.kind !== 'system') return items
-  if (evt.kind === 'system' && evt.subtype !== 'message_error' && evt.subtype !== 'compact_boundary') return items
+  if (evt.kind === 'system' && !SYSTEM_ITEMS.has(evt.subtype)) return items
   const next = items.slice()
   return applyEventInto(next, evt) ? next : items
 }

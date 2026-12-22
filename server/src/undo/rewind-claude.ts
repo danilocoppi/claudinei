@@ -14,15 +14,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // Mesma defesa do relaunch: o id vira nome de arquivo e argv.
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
-/**
- * Partes `text` juntadas com `\n`. A web faz um item por parte (applyEvent.ts),
- * e o occurrenceOf da Task 14 precisa concordar; hoje o Claudinei manda uma
- * parte de texto só por mensagem.
- */
-function joinTextParts(parts: any[]): string {
-  return parts.filter((p: any) => p?.type === 'text' && typeof p.text === 'string').map((p: any) => p.text).join('\n')
-}
-
 /** Sem `<system-reminder>` e aparado, como na web (classifyUserText); vazio → `null`. */
 function cleanText(text: string): string | null {
   if (text.includes('<command-name>')) return null
@@ -31,31 +22,41 @@ function cleanText(text: string): string | null {
 }
 
 /**
- * O texto de uma entrada do transcript que o operador (ou o Claudinei por ele)
- * mandou; `null` quando a entrada não é mensagem dessas: injeção do CLI
- * (`isMeta`), subagente (`isSidechain`), resumo de compactação, resultado de
- * ferramenta e comando de barra.
+ * As mensagens dentro de um conteúdo: uma por parte de texto, como a web mostra
+ * (applyEvent.ts). A CLI pode juntar num registro só duas mensagens mandadas em
+ * seguida (2.1.337 em diante).
  */
-function userText(entry: any): string | null {
-  if (!entry || entry.type !== 'user' || entry.isMeta || entry.isSidechain || entry.isCompactSummary) return null
-  const content = entry.message?.content
-  if (typeof content === 'string') return cleanText(content)
-  if (!Array.isArray(content) || content.some((p: any) => p?.type === 'tool_result')) return null
-  return cleanText(joinTextParts(content))
+function contentTexts(content: unknown): string[] {
+  const parts = typeof content === 'string' ? [content]
+    : Array.isArray(content) ? content.filter((p: any) => p?.type === 'text' && typeof p.text === 'string').map((p: any) => p.text as string)
+      : []
+  return parts.map(cleanText).filter((t) => t !== null)
 }
 
 /**
- * O texto de uma mensagem que entrou no meio do turno: o CLI a grava como
+ * Os textos de uma entrada do transcript que o operador (ou o Claudinei por ele)
+ * mandou; nenhum quando a entrada não é mensagem dessas: injeção do CLI
+ * (`isMeta`), subagente (`isSidechain`), resumo de compactação, resultado de
+ * ferramenta e comando de barra.
+ */
+function userTexts(entry: any): string[] {
+  if (!entry || entry.type !== 'user' || entry.isMeta || entry.isSidechain || entry.isCompactSummary) return []
+  const content = entry.message?.content
+  if (Array.isArray(content) && content.some((p: any) => p?.type === 'tool_result')) return []
+  return contentTexts(content)
+}
+
+/**
+ * Os textos de uma mensagem que entrou no meio do turno: o CLI a grava como
  * `attachment` `queued_command` com `commandMode: 'prompt'` (fato do transcript
  * real, R20), com o prompt em string ou em lista de partes. Outros modos
  * (`bash`…) não são mensagem ao agente.
  */
-function queuedText(entry: any): string | null {
-  if (!entry || entry.type !== 'attachment' || entry.isMeta || entry.isSidechain) return null
+function queuedTexts(entry: any): string[] {
+  if (!entry || entry.type !== 'attachment' || entry.isMeta || entry.isSidechain) return []
   const att = entry.attachment
-  if (att?.type !== 'queued_command' || att.commandMode !== 'prompt') return null
-  if (typeof att.prompt === 'string') return cleanText(att.prompt)
-  return Array.isArray(att.prompt) ? cleanText(joinTextParts(att.prompt)) : null
+  if (att?.type !== 'queued_command' || att.commandMode !== 'prompt') return []
+  return contentTexts(att.prompt)
 }
 
 /**
@@ -67,7 +68,8 @@ function queuedText(entry: any): string | null {
  *
  * A mensagem enfileirada no meio do turno (`queued_command`) conta como
  * ocorrência, para nunca cair numa mensagem anterior de mesmo texto; se for a
- * escolhida, `null`: cortar no meio do turno não foi ensaiado (R20).
+ * escolhida, `null`: cortar no meio do turno não foi ensaiado (R20). O mesmo
+ * para a segunda mensagem de um registro com duas: o corte levaria a primeira.
  *
  * A cópia que a CLI regrava ao compactar (o mesmo `uuid`) não é ocorrência: a
  * tela também não a mostra (transcript-copies.ts).
@@ -77,7 +79,7 @@ function queuedText(entry: any): string | null {
  */
 export async function findClaudeCut(transcriptFile: string, key: string, occurrence: number): Promise<ClaudeCut | null> {
   if (!Number.isInteger(occurrence) || occurrence < 0 || !key) return null
-  const found: Array<{ parentUuid: string | null; queued: boolean }> = []
+  const found: Array<{ parentUuid: string | null; cuttable: boolean }> = []
   const seen = new Set<string>()
   const stream = createReadStream(transcriptFile, { encoding: 'utf8' })
   const lines = createInterface({ input: stream, crlfDelay: Infinity })
@@ -87,12 +89,15 @@ export async function findClaudeCut(transcriptFile: string, key: string, occurre
       if (!line.includes('"user"') && !line.includes('queued_command')) continue
       let entry: any
       try { entry = JSON.parse(line) } catch { continue }
-      const queued = queuedText(entry)
-      const text = queued ?? userText(entry)
-      if (text === null || turnKey(text) !== key) continue
-      if (typeof entry.uuid !== 'string' || seen.has(entry.uuid)) continue
+      if (typeof entry?.uuid !== 'string' || seen.has(entry.uuid)) continue
+      const own = userTexts(entry)
+      const texts = own.length > 0 ? own : queuedTexts(entry)
+      if (!texts.some((t) => turnKey(t) === key)) continue
       seen.add(entry.uuid)
-      found.push({ parentUuid: typeof entry.parentUuid === 'string' ? entry.parentUuid : null, queued: queued !== null })
+      const parentUuid = typeof entry.parentUuid === 'string' ? entry.parentUuid : null
+      texts.forEach((t, i) => {
+        if (turnKey(t) === key) found.push({ parentUuid, cuttable: own.length > 0 && i === 0 })
+      })
     }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -102,7 +107,7 @@ export async function findClaudeCut(transcriptFile: string, key: string, occurre
     stream.destroy()
   }
   const at = found.length - 1 - occurrence
-  if (at < 0 || found[at].queued) return null
+  if (at < 0 || !found[at].cuttable) return null
   return { kind: 'claude', parentUuid: found[at].parentUuid }
 }
 

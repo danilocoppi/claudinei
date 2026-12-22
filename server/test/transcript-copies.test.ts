@@ -98,6 +98,52 @@ describe('copiedRanges', () => {
     expect(await Promise.all([copiedRanges(file), copiedRanges(file)])).toEqual([achados, achados])
   })
 
+  it('o que não traz fronteira nova continua do índice que já existe', async () => {
+    const { file } = gravar(conversa)
+    const primeira = await copiedRanges(file)
+    expect(await copiedRanges(file)).toBe(primeira)
+    appendFileSync(file, texto([ag(20, 'mais')]))
+    expect(await copiedRanges(file)).toBe(primeira)
+  })
+
+  it('arquivo trocado, menor ou maior que antes: começa de novo', async () => {
+    const { file } = gravar(conversa)
+    expect(await copiedRanges(file)).toHaveLength(2)
+    writeFileSync(file, texto(a))
+    expect(await copiedRanges(file)).toEqual([])
+    writeFileSync(file, texto(conversa))
+    expect(await copiedRanges(file)).toHaveLength(2)
+    writeFileSync(file, texto([op(30, 'outra conversa, sem cópia'), ...conversa.slice(0, 7), ...b, ...c, ...Array.from({ length: 20 }, (_, i) => ag(40 + i, 'enche'))]))
+    expect(await copiedRanges(file)).toEqual([])
+  })
+
+  it('uma leitura que falhou não estraga a próxima', async () => {
+    const { file } = gravar([])
+    rmSync(file)
+    mkdirSync(file)
+    await expect(copiedRanges(file)).rejects.toThrow()
+    rmSync(file, { recursive: true })
+    writeFileSync(file, texto(conversa))
+    expect(await copiedRanges(file)).toHaveLength(2)
+  })
+
+  it('o uuid do registro é o de fora: um campo `uuid` no conteúdo não é a identidade da linha', async () => {
+    const X = '99999999-9999-4999-8999-999999999999'
+    const usa = (n: number) => linha(n, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: `t${n}`, name: 'mcp__x__get', input: { uuid: X } }] } })
+    const resultado = (n: number): Linha => {
+      const l = linha(n, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${n - 1}`, content: 'ok' }] } })
+      return { n, json: `${l.json.slice(0, -1)},"toolUseResult":{"uuid":"${X}","itens":[{"uuid":"${U(1)}"},{"uuid":"curto"}]}}` }
+    }
+    const inicio = [op(1, 'busca'), usa(2), resultado(3), usa(4), resultado(5)]
+    const fim = [fronteira(6), op(7, 'segue')]
+    for (const chunkBytes of [1, 45, 64, 97, 1000, 1 << 20]) {
+      expect(await copiedRanges(gravar([...inicio, ...fim]).file, { chunkBytes }), String(chunkBytes)).toEqual([])
+      const start = Buffer.byteLength(texto(inicio))
+      const end = start + Buffer.byteLength(texto(inicio.slice(0, 4)))
+      expect(await copiedRanges(gravar([...inicio, ...inicio.slice(0, 4), ...fim]).file, { chunkBytes }), String(chunkBytes)).toEqual([{ start, end }])
+    }
+  })
+
   it('a fronteira gravada em dois pedaços, com uma leitura no meio, também conta', async () => {
     const inteira = texto([fronteira(21)])
     const meio = inteira.indexOf('compact_boundary') + 7
@@ -117,6 +163,8 @@ describe('a leitura do transcript pula as cópias', () => {
         for (const maxBytes of [1, 700, 1 << 20]) {
           const ns = await paginas(cfg, { minItems, firstChunkBytes, maxBytes })
           expect(ns.flat(), `${minItems} ${firstChunkBytes} ${maxBytes}`).toEqual(originais)
+          // O teto vale também ao saltar um bloco: com 1 byte, uma linha por página.
+          if (maxBytes === 1) expect(Math.max(...ns.map((p) => p.length))).toBe(1)
         }
       }
       expect((await paginas(cfg, { minItems }, minItems)).flat(), `limite ${minItems}`).toEqual(originais)
@@ -156,6 +204,18 @@ describe('os cortes', () => {
     expect(await findClaudeCut(file, key, 1)).toEqual({ kind: 'claude', parentUuid: U(2) })
     expect(await findClaudeCut(file, key, 2)).toEqual({ kind: 'claude', parentUuid: null })
     expect(await findClaudeCut(file, key, 3)).toBeNull()
+  })
+
+  it('duas mensagens que a CLI juntou num registro contam separadas, como na tela', async () => {
+    const juntas = linha(8, { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'continue' }, { type: 'text', text: 'e rode os testes' }] } })
+    const { file } = gravar([...a, juntas, ag(9, 'quatro'), op(10, 'e rode os testes')])
+    // A primeira do registro: o corte é antes dele. O "continue" anterior é a ocorrência seguinte.
+    expect(await findClaudeCut(file, turnKey('continue'), 0)).toEqual({ kind: 'claude', parentUuid: U(7) })
+    expect(await findClaudeCut(file, turnKey('continue'), 1)).toEqual({ kind: 'claude', parentUuid: U(2) })
+    // A segunda não tem corte só dela: cortar antes do registro levaria a primeira junto.
+    expect(await findClaudeCut(file, turnKey('e rode os testes'), 0)).toEqual({ kind: 'claude', parentUuid: U(9) })
+    expect(await findClaudeCut(file, turnKey('e rode os testes'), 1)).toBeNull()
+    expect(await findClaudeCut(file, turnKey('continue\ne rode os testes'), 0)).toBeNull()
   })
 
   it('cópia ou ramo no meio de um turno que compactou: o corte é o fim do turno anterior, não uma cópia', async () => {

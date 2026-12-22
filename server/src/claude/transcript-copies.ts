@@ -21,9 +21,9 @@ export interface CopiedRange { start: number; end: number }
 const NL = 0x0a
 const CHUNK = 8 * 1024 * 1024
 /**
- * Com aspas de JSON nas duas pontas: dentro de um texto elas vêm escapadas, então
- * isto só casa com o campo do registro. Cada linha tem no máximo um (88 mil
- * linhas conferidas).
+ * Dentro de um texto as aspas vêm escapadas, então isto só casa com um campo. Quase
+ * sempre é o do registro (990 mil linhas, nenhuma com mais de um); a entrada ou o
+ * resultado de uma ferramenta pode ter outro, e aí quem decide é o JSON da linha.
  */
 const UUID_FIELD = Buffer.from('"uuid":"')
 const UUID_LENGTH = 36
@@ -33,10 +33,16 @@ const BOUNDARY_BYTES = Buffer.from(BOUNDARY)
 
 type Handle = Awaited<ReturnType<typeof open>>
 
+async function readRange(fh: Handle, from: number, to: number): Promise<Buffer> {
+  const buf = Buffer.allocUnsafe(to - from)
+  const { bytesRead } = await fh.read(buf, 0, buf.length, from)
+  return buf.subarray(0, bytesRead)
+}
+
 /** Percorre `[from, to)` em pedaços; `visit` devolve quantos bytes do fim quer rever junto do pedaço seguinte. */
 async function forEachChunk(
   fh: Handle, from: number, to: number, chunkBytes: number, maxKeep: number,
-  visit: (buf: Buffer, base: number) => number | 'stop',
+  visit: (buf: Buffer, base: number) => number | 'stop' | Promise<number>,
 ): Promise<void> {
   const buf = Buffer.allocUnsafe(maxKeep + Math.min(chunkBytes, Math.max(0, to - from)))
   let kept = 0
@@ -45,7 +51,7 @@ async function forEachChunk(
     const { bytesRead } = await fh.read(buf, kept, Math.min(buf.length - kept, to - pos), pos)
     if (bytesRead === 0) return
     const filled = kept + bytesRead
-    const keep = visit(buf.subarray(0, filled), pos - kept)
+    const keep = await visit(buf.subarray(0, filled), pos - kept)
     if (keep === 'stop') return
     pos += bytesRead
     buf.copyWithin(0, filled - keep, filled)
@@ -63,6 +69,17 @@ async function hasBoundary(fh: Handle, from: number, to: number, chunkBytes: num
   return found
 }
 
+/** O `uuid` do registro, quando a linha tem mais de um campo com esse nome. Linha quebrada não tem identidade. */
+async function recordUuid(fh: Handle, start: number, end: number): Promise<string | null> {
+  try {
+    const uuid = JSON.parse((await readRange(fh, start, end)).toString('utf8'))?.uuid
+    return typeof uuid === 'string' ? uuid : null
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).syscall) throw err
+    return null
+  }
+}
+
 /** Os blocos de linhas cujo `uuid` já apareceu antes. Linha sem `uuid` entre duas cópias faz parte do bloco. */
 async function scanCopies(fh: Handle, size: number, chunkBytes: number): Promise<CopiedRange[]> {
   const seen = new Set<string>()
@@ -70,24 +87,34 @@ async function scanCopies(fh: Handle, size: number, chunkBytes: number): Promise
   let block: CopiedRange | null = null
   let lineStart = 0
   let uuid: string | null = null
+  /** Quantos campos `uuid` a linha já mostrou, e o byte de onde procurar o próximo. */
+  let fields = 0
+  let next = 0
   const maxKeep = UUID_FIELD.length + UUID_LENGTH - 1
 
-  await forEachChunk(fh, 0, size, chunkBytes, maxKeep, (buf, base) => {
-    let i = Math.max(0, lineStart - base)
+  await forEachChunk(fh, 0, size, chunkBytes, maxKeep, async (buf, base) => {
+    let i = next - base
     // O próximo campo do pedaço: procurado uma vez, serve às linhas até chegar nele.
-    let field = -2
+    let field = buf.indexOf(UUID_FIELD, i)
     for (;;) {
       const nl = buf.indexOf(NL, i)
       const lineEnd = nl === -1 ? buf.length : nl
-      if (uuid === null) {
-        if (field !== -1 && field < i) field = buf.indexOf(UUID_FIELD, i)
+      while (field !== -1 && field < lineEnd) {
         const at = field + UUID_FIELD.length
-        if (field !== -1 && at + UUID_LENGTH <= lineEnd) uuid = buf.toString('latin1', at, at + UUID_LENGTH)
+        if (nl === -1 && at + UUID_LENGTH > lineEnd) break // o valor termina no próximo pedaço
+        if (fields++ === 0) uuid = buf.toString('latin1', at, Math.min(at + UUID_LENGTH, lineEnd))
+        i = at
+        field = buf.indexOf(UUID_FIELD, at)
       }
       // Linha sem fim no pedaço: continua no próximo. Uma sem `\n` no fim do
       // arquivo ainda está sendo escrita e fica para a próxima leitura.
-      if (nl === -1) return uuid === null ? Math.min(maxKeep, buf.length - i) : 0
+      if (nl === -1) {
+        const keep = Math.min(maxKeep, buf.length - i)
+        next = base + buf.length - keep
+        return keep
+      }
       const end = base + nl + 1
+      if (fields > 1) uuid = await recordUuid(fh, lineStart, end)
       if (uuid !== null) {
         if (!seen.has(uuid)) {
           seen.add(uuid)
@@ -100,6 +127,7 @@ async function scanCopies(fh: Handle, size: number, chunkBytes: number): Promise
         }
       }
       uuid = null
+      fields = 0
       lineStart = end
       i = nl + 1
     }
@@ -107,7 +135,9 @@ async function scanCopies(fh: Handle, size: number, chunkBytes: number): Promise
   return ranges
 }
 
-interface Scanned { ino: number; size: number; ranges: CopiedRange[] }
+/** `mark`: os últimos bytes lidos. Se mudaram, o arquivo é outro e a varredura recomeça. */
+interface Scanned { size: number; mark: Buffer; ranges: CopiedRange[] }
+const MARK_BYTES = 4096
 
 /** Por arquivo, a última varredura; quem chega durante uma espera por ela. */
 const scans = new Map<string, Promise<Scanned | null>>()
@@ -120,14 +150,15 @@ async function scan(file: string, previous: Scanned | null, chunkBytes: number):
     throw err
   }
   try {
-    const { size, ino } = await fh.stat()
-    const known = previous && previous.ino === ino && previous.size <= size ? previous : { ino, size: 0, ranges: [] }
-    if (known.size === size) return known
+    const { size } = await fh.stat()
+    const markOf = (end: number) => readRange(fh, Math.max(0, end - MARK_BYTES), end)
+    // Arquivo encurtado também cai aqui: não há bytes para comparar.
+    const same = previous !== null && previous.mark.equals(await markOf(previous.size))
     // O transcript só cresce no fim, e só uma fronteira nova traz cópias novas.
     // Recua um pouco: a fronteira podia estar escrita pela metade.
-    const from = Math.max(0, known.size - BOUNDARY_BYTES.length)
-    const ranges = await hasBoundary(fh, from, size, chunkBytes) ? await scanCopies(fh, size, chunkBytes) : known.ranges
-    return { ino, size, ranges }
+    const from = same ? Math.max(0, previous.size - BOUNDARY_BYTES.length) : 0
+    const ranges = await hasBoundary(fh, from, size, chunkBytes) ? await scanCopies(fh, size, chunkBytes) : same ? previous.ranges : []
+    return { size, mark: await markOf(size), ranges }
   } finally {
     await fh.close().catch(() => { /* já fechado/sumiu */ })
   }
@@ -147,14 +178,17 @@ export async function copiedRanges(file: string, opts: { chunkBytes?: number } =
 
 /** `readLinesBefore` do transcript do Claude, sem as cópias. `maxBytes` conta só o que é lido. */
 async function transcriptLinesBefore(file: string, before: number | undefined, maxBytes: number): Promise<LinesBefore> {
+  let ranges: CopiedRange[] | undefined
   if (before === undefined) {
-    // O fim da conversa é o que mais se lê, e quase nunca tem fronteira: não
-    // paga a varredura do arquivo. A CLI grava o bloco e a fronteira em seguida,
-    // no fim da compactação (0 registros entre os dois, nos 48 medidos).
+    // O fim da conversa é o que mais se lê. Sem fronteira nele, não paga a
+    // varredura: a CLI grava o bloco e a fronteira em seguida, no fim da
+    // compactação (nenhum registro entre os dois, nos 48 medidos).
     const tail = await readLinesBefore(file, undefined, maxBytes)
     if (!tail.lines.some((l) => l.text.includes(BOUNDARY))) return tail
+    ranges = await copiedRanges(file)
+    if (!ranges.some((r) => r.end > tail.start)) return tail
   }
-  const ranges = await copiedRanges(file)
+  ranges ??= await copiedRanges(file)
   const parts: PositionedLine[][] = []
   let end = before
   let budget = maxBytes

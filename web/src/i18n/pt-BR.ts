@@ -700,7 +700,7 @@ export const ptBR: typeof en = {
     tasksDispatch: 'despacha a tarefa. NUNCA falha por indisponibilidade: se o alvo está ocupado, a tarefa entra na fila; se está offline, ela fica guardada e um cartão pergunta a você se pode acordar o terminal.',
     tasksQueue: 'Fila FIFO por projeto: assim que o alvo termina o que está fazendo, a próxima tarefa da fila é entregue automaticamente — uma por vez, na ordem.',
     tasksList: 'consulta o status e o resultado de cada tarefa despachada.',
-    tasksTimeout: 'Tempo limite de execução: 10 minutos após a entrega (depois disso, failed).',
+    tasksTimeout: 'Sem tempo limite: a tarefa roda até o outro agente terminar o turno.',
     tasksExample: 'Exemplo: no chat do projeto A você diz "despache para o B: rodar a suíte de testes e resumir as falhas — e continue o refactor aqui enquanto isso". Vira um card no painel; se B estiver ocupado fica "na fila"; quando B termina, recebe a tarefa sozinho e o resultado aparece no card e para o agente A via list_tasks.',
     othersTitle: 'Outras formas de interação',
     askAgent: 'pergunta síncrona a outro agente — quem pergunta ESPERA a resposta na mesma conversa. Se o alvo está no meio de um turno, uma cópia da conversa dele, só de leitura, responde. Se está offline, a pergunta fica guardada, um cartão pergunta a você se pode acordar o terminal, e a resposta chega sozinha depois. Para trabalho, use dispatch_task.',

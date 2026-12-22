@@ -699,7 +699,7 @@ export const es: typeof en = {
     tasksDispatch: 'despacha la tarea. NUNCA falla por indisponibilidad: si el destino está ocupado, la tarea entra en la cola; si está sin conexión, queda guardada y una tarjeta te pregunta si se puede despertar el terminal.',
     tasksQueue: 'Cola FIFO por proyecto: en cuanto el destino termina lo que hace, la siguiente tarea de la cola se entrega automáticamente — una a la vez, en orden.',
     tasksList: 'consulta el estado y el resultado de cada tarea despachada.',
-    tasksTimeout: 'Tiempo límite de ejecución: 10 minutos tras la entrega (después pasa a failed).',
+    tasksTimeout: 'Sin tiempo límite: la tarea se ejecuta hasta que el otro agente termina su turno.',
     tasksExample: 'Ejemplo: en el chat del proyecto A dices "despacha a B: correr la suite de tests y resumir los fallos — y sigue con el refactor aquí mientras tanto". Se convierte en una tarjeta del panel; si B está ocupado queda "en cola"; cuando B termina recibe la tarea sola y el resultado aparece en la tarjeta y para el agente A vía list_tasks.',
     othersTitle: 'Otras formas de interacción',
     askAgent: 'pregunta síncrona a otro agente — quien pregunta ESPERA la respuesta en la misma conversación. Si el destino está en medio de un turno, responde una copia de su conversación, solo de lectura. Si está sin conexión, la pregunta queda guardada, una tarjeta te pregunta si se puede despertar el terminal, y la respuesta llega sola después. Para trabajo, usa dispatch_task.',

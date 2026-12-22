@@ -697,7 +697,7 @@ export const en = {
     tasksDispatch: 'dispatches the task. It NEVER fails due to unavailability: if the target is busy, the task joins the queue; if it is offline, the task is saved and a card asks you whether to wake the terminal.',
     tasksQueue: 'FIFO queue per project: as soon as the target finishes what it\'s doing, the next queued task is delivered automatically — one at a time, in order.',
     tasksList: 'checks the status and result of each dispatched task.',
-    tasksTimeout: 'Execution timeout: 10 minutes after delivery (then it becomes failed).',
+    tasksTimeout: 'No time limit: the task runs until the other agent finishes its turn.',
     tasksExample: 'Example: in project A\'s chat you say "dispatch to B: run the test suite and summarize the failures — and keep refactoring here meanwhile". It becomes a card on the panel; if B is busy it stays "queued"; when B finishes it receives the task by itself and the result shows on the card and to agent A via list_tasks.',
     othersTitle: 'Other ways to interact',
     askAgent: 'synchronous question to another agent — the asker WAITS for the answer in the same conversation. If the target is mid-turn, a read-only copy of its conversation answers. If it is offline, the question is saved, a card asks you whether to wake the terminal, and the answer arrives by itself later. For work, use dispatch_task.',

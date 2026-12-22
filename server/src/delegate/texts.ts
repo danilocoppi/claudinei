@@ -49,6 +49,14 @@ export function wakeErrorText(reason: string): string {
   return (code >= 0xdc00 && code <= 0xdfff ? tail.slice(1) : tail).trim()
 }
 
+/** A nota do dispatch_task a um terminal offline: o operador está vendo o cartão que pede para acordá-lo. */
+export const offlineTaskNote = (name: string): string =>
+  `${name} is offline. Claudinei has already asked the operator for permission to wake it; do not ask again. The task starts once the terminal is on, and the result reaches you in a Claudinei message.`
+
+/** A resposta na hora do ask_agent a um terminal offline: a pergunta ficou guardada como o pedido `id`. */
+export const offlineQuestionText = (name: string, id: number): string =>
+  `${name} is offline, so there is no answer yet. Claudinei has already asked the operator for permission to wake it; do not ask again. Your question was saved as #${id} and the answer will reach you in a Claudinei message. Continue with whatever does not depend on it, or end your turn.`
+
 /** Um bloco por tarefa: a linha do cabeçalho e, abaixo, o resultado (cortado). */
 function block(t: TaskResultItem): string {
   const head = t.kind === 'question'

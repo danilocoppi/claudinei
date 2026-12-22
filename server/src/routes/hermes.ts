@@ -14,9 +14,12 @@ import { COPY_CLOSED_MESSAGE, COPY_EMPTY_MESSAGE, COPY_TIMEOUT_MESSAGE, copySupp
 import type { CopyNotices } from '../delegate/copy-notice.js'
 import { createAnswering, type Answering } from '../delegate/answering.js'
 import { decideAsk } from '../delegate/chain.js'
-import { copyAnswerText } from '../delegate/texts.js'
+import { engineUses, isOffline } from '../delegate/offline.js'
+import { createOrigins } from '../delegate/origin.js'
+import { copyAnswerText, offlineQuestionText } from '../delegate/texts.js'
 import { readTurnPacket } from '../delegate/turn-packet.js'
 import { getEngine, hasEngine } from '../engine/index.js'
+import type { OrchestratorHooks } from './orchestrator.js'
 
 // Teto de tamanho: título/conteúdo/pergunta vão direto ao SQLite e ao
 // broadcast WS — sem limite, um agente em loop incha o banco de todos.
@@ -43,6 +46,11 @@ export function registerHermesRoutes(
      * falha como antes.
      */
     branch?: () => Pick<BranchService, 'answerAsCopy'> | undefined
+    /**
+     * Guarda a pergunta a um terminal offline na fila dos pedidos (o
+     * orchestrator nasce depois destas rotas). Ausente = o offline falha como antes.
+     */
+    enqueue?: () => OrchestratorHooks['enqueue'] | undefined
     /** O aviso ao terminal copiado, no fim do turno dele. */
     copyNotices?: Pick<CopyNotices, 'add'>
     /** Só os testes: o prazo inteiro da cópia (padrão 120 s) e a leitura do pacote do turno. */
@@ -53,6 +61,14 @@ export function registerHermesRoutes(
   const projects = createProjectsService(deps.db)
   const board = createMuralService(deps.db)
   const groups = createGroupsService(deps.db)
+  const { originOf } = createOrigins(deps.db, deps.manager)
+
+  /** O rótulo do último motor de um terminal offline; ausente se ele está aberto ou nunca foi usado. */
+  const lastEngineOf = (projectId: number): string | undefined => {
+    if (!isOffline(deps.db, deps.manager, projectId)) return undefined
+    const { suggested, used } = engineUses(deps.db, projectId)
+    return used && suggested ? getEngine(suggested).capabilities().label : undefined
+  }
 
   // Grupo e setor vão junto: o Hermes os põe nas instructions, para o agente
   // saber a que projeto (e a que área) o terminal pertence. O setor de um
@@ -67,12 +83,14 @@ export function registerHermesRoutes(
         const group = p.groupId != null ? groupById.get(p.groupId) : undefined
         const sectorId = p.sectorId ?? group?.sectorId ?? null
         const sector = sectorId != null ? sectorName.get(sectorId) : undefined
+        const lastEngine = lastEngineOf(p.id)
         return {
           id: p.id,
           name: p.name,
           hasActiveSession: deps.manager.hasActiveSession(p.id),
           ...(group ? { group: group.name } : {}),
           ...(sector ? { sector } : {}),
+          ...(lastEngine ? { lastEngine } : {}),
         }
       })
   })
@@ -217,6 +235,17 @@ export function registerHermesRoutes(
       } catch (err) {
         return reply.code(400).send({ error: copyErrorText(err) })
       }
+    }
+
+    // Offline: a pergunta fica guardada, o cartão pede ao operador para acordar o
+    // alvo e a resposta chega depois, pelo aviso de resultado. Sem o terminal de
+    // quem pergunta não há onde mostrar o cartão nem a quem responder: o erro de sempre.
+    const enqueue = deps.enqueue?.()
+    if (!pick && enqueue && fromProject && isOffline(deps.db, deps.manager, target.id)
+      && originOf({ fromProjectId: fromProject.id, fromEngine: fromEngine ?? null }, true)) {
+      if (!requireProjectAccess(req, reply, fromProject.id)) return
+      const r = enqueue({ fromProjectId: fromProject.id, fromEngine: fromEngine ?? null, target, text: question, kind: 'question', askLevel: decision.level })
+      return r.refused ? r : { answer: offlineQuestionText(target.name, r.id) }
     }
 
     // Livre (ou sem sessão aceita, e o askAgent dá o erro de sempre): como sempre.

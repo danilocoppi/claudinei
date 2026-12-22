@@ -132,6 +132,16 @@ describe('rota de acordar o terminal offline', () => {
     expect(tasks().get(id)).toMatchObject({ status: 'queued', parked: 0 })
   })
 
+  it('a pergunta guardada exige acesso ao projeto de origem, como a tarefa: 403 e nenhuma linha', async () => {
+    auth.users.create({ username: 'caio', password: 'abcd1234', projectIds: [b.id] })
+    const cookies = await login('caio')
+    const payload = { fromProjectId: a.id, fromEngine: 'claude', toProjectName: 'B' }
+    const ask = await app.inject({ method: 'POST', url: '/api/hermes/ask', cookies, payload: { ...payload, question: 'oi?' } })
+    const task = await app.inject({ method: 'POST', url: '/api/orchestrator/dispatch', cookies, payload: { ...payload, description: 'oi' } })
+    for (const res of [ask, task]) expect([res.statusCode, res.json()]).toEqual([403, { error: 'forbidden_project' }])
+    expect(tasks().list()).toEqual([])
+  })
+
   it('a própria rota recusa o serviço, sem depender do prefixo; sem autenticação ligada, aceita', async () => {
     const id = await dispatch()
     for (const [user, status] of [[{ kind: 'service' }, 403], [undefined, 200]] as const) {

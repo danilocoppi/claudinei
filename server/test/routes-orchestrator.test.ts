@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { openDb, type Db } from '../src/db.js'
 import { loadConfig } from '../src/config.js'
@@ -13,7 +13,7 @@ import type { NextSend } from '../src/queue/next-send.js'
 import type { OperatorQueueService } from '../src/queue/operator-queue.js'
 import { createTasksService } from '../src/tasks.js'
 import { createTerminalStateStore } from '../src/restart/terminal-state.js'
-import { TASK_CONTRACT } from '../src/delegate/texts.js'
+import { offlineQuestionText, offlineTaskNote, TASK_CONTRACT } from '../src/delegate/texts.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
@@ -446,11 +446,64 @@ describe('pergunta guardada e a profundidade das perguntas', () => {
     })
     expect((await ask()).json()).toMatchObject({ refused: true, reason: 'depth' })
     await waitUntil(() => tasks.get(id)?.status === 'completed')
-    // Origem está sem sessão: o erro de sempre, e não a recusa por profundidade.
+    // Origem está offline: a pergunta fica guardada no nível 1, e não é recusada por profundidade.
     const depois = await ask()
-    expect(depois.statusCode).toBe(400)
-    expect(depois.json().error).toMatch(/no active session/)
+    expect(depois.statusCode).toBe(200)
+    const guardada = tasks.list()[0]
+    expect(guardada).toMatchObject({ kind: 'question', status: 'queued', askLevel: 1 })
+    expect(depois.json()).toEqual({ answer: offlineQuestionText('Origem', guardada.id) })
     await manager.stop(localId)
+  })
+})
+
+describe('dispatch a um terminal offline', () => {
+  const dispatch = (description: string, fromProjectId: number | undefined = fromId) => app.inject({
+    method: 'POST', url: '/api/orchestrator/dispatch',
+    payload: { fromProjectId, fromEngine: 'claude', toProjectName: 'Destino', description },
+  })
+
+  it('traz a nota; a um B ligado, não', async () => {
+    const offline = (await dispatch('com o B offline')).json()
+    expect(offline).toEqual({ id: expect.any(Number), note: offlineTaskNote('Destino') })
+    expect(offline.note).toBe(
+      'Destino is offline. Claudinei has already asked the operator for permission to wake it; do not ask again. '
+      + 'The task starts once the terminal is on, and the result reaches you in a Claudinei message.',
+    )
+    createTasksService(db).cancelQueued(offline.id)
+
+    const { localId } = (await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })).json()
+    await waitUntil(() => manager.get(localId)?.status === 'idle')
+    // Entregue na hora, e depois na fila de um B ocupado: ninguém precisa acordá-lo.
+    expect((await dispatch('demorada')).json()).toEqual({ id: expect.any(Number) })
+    expect((await dispatch('na fila')).json()).toEqual({ id: expect.any(Number) })
+    await manager.stop(localId)
+  })
+
+  it('sem cartão (projeto de origem desconhecido, ou B in_terminal), sem nota', async () => {
+    expect((await dispatch('sem origem', 9999)).json()).toEqual({ id: expect.any(Number) })
+    db.prepare(`INSERT INTO sessions (local_id, project_id, engine, status) VALUES ('t', ?, 'claude', 'in_terminal')`).run(toId)
+    expect((await dispatch('embutido')).json()).toEqual({ id: expect.any(Number) })
+  })
+
+  it('uma falha ao avisar a tela não vira erro de um pedido que já foi guardado', async () => {
+    const isolated = await buildApp({
+      config: loadConfig({}), db, manager,
+      wsHub: { broadcast: () => { throw new Error('tela quebrada') }, register: () => {} } as any,
+    })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const res = await isolated.inject({
+        method: 'POST', url: '/api/hermes/ask',
+        payload: { fromProjectId: fromId, fromEngine: 'claude', toProjectName: 'Destino', question: 'oi?' },
+      })
+      const [q] = createTasksService(db).list()
+      expect([res.statusCode, res.json()]).toEqual([200, { answer: offlineQuestionText('Destino', q.id) }])
+      await new Promise((r) => setTimeout(r, 5))
+      expect(errors).toHaveBeenCalled()
+    } finally {
+      errors.mockRestore()
+      await isolated.close()
+    }
   })
 })
 

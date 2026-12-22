@@ -25,6 +25,39 @@ describe('hermes: freios da delegação', () => {
     expect(r.result.content[0].text).toBe('task dispatched (id 7)')
   }, 30000)
 
+  it('dispatch_task a um terminal offline imprime a nota na linha de baixo', async () => {
+    const api = await fakeApi(() => [200, { id: 7, note: 'Beta is offline.' }], '/api/orchestrator/dispatch')
+    const [r] = await hermesCall(api.url, {}, [{
+      method: 'tools/call', params: { name: 'dispatch_task', arguments: { project: 'Beta', task: 'faça' } },
+    }])
+    api.close()
+    expect(r.result.content[0].text).toBe('task dispatched (id 7)\nBeta is offline.')
+  }, 30000)
+
+  it('list_projects mostra o último motor só dos offline que já foram usados', async () => {
+    const api = await fakeApi(() => [200, [
+      { name: 'Alfa', hasActiveSession: true },
+      { name: 'Beta', hasActiveSession: false, lastEngine: 'Codex' },
+      { name: 'Gama', hasActiveSession: false },
+    ]], '/api/hermes/projects')
+    const [r] = await hermesCall(api.url, {}, [{ method: 'tools/call', params: { name: 'list_projects', arguments: {} } }])
+    api.close()
+    expect(r.result.content[0].text).toBe('Alfa (active)\nBeta (offline, last engine: Codex)\nGama')
+  }, 30000)
+
+  it('as descrições dizem que o Claudinei consulta o operador, e que o agente não deve pedir', async () => {
+    const api = await fakeApi(() => [200, {}])
+    const [r] = await hermesCall(api.url, {}, [{ method: 'tools/list', params: {} }])
+    api.close()
+    for (const name of ['list_projects', 'ask_agent', 'dispatch_task']) {
+      const { description } = r.result.tools.find((t: { name: string }) => t.name === name)
+      expect(description).toContain('Claudinei itself asks the operator for permission to wake')
+      expect(description).toContain('do not ask the operator yourself')
+      expect(description).not.toMatch(/cannot answer ask_agent|fails when the target project has no active session/)
+      expect(description.length).toBeLessThanOrEqual(2000)
+    }
+  }, 30000)
+
   it('a descrição de dispatch_task fala das recusas', async () => {
     const api = await fakeApi(() => [200, {}])
     const [r] = await hermesCall(api.url, {}, [{ method: 'tools/list', params: {} }])

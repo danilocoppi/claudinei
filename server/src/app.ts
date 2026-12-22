@@ -305,6 +305,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // A lateral nasce depois (com o ramificar): a cópia é lida pela referência.
     branch: () => branchRef,
     copyNotices,
+    // O orchestrator também nasce depois: a pergunta a um terminal offline entra na fila dele.
+    enqueue: () => orchestrator.enqueue,
   })
   const progressStore = createProgressStore({ dir: deps.config.progressDir })
   const marks = createMarksService(deps.db)
@@ -319,6 +321,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     },
     onTaskEnded: (taskId) => taskWake?.onTaskEnded(taskId),
     onQueueChanged: (projectId) => wakeOffline?.refresh(projectId),
+    hasCard: (taskId) => wakeOffline?.hasCard(taskId) ?? false,
     // O aviso nasce depois: a cadeia do terminal acordado é lida pela referência.
     wakeChainOf: (projectId, engine) => taskWake?.wakeChainOf(projectId, engine),
   })

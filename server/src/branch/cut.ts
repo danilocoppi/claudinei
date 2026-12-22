@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { readTranscriptTail } from '../claude/transcript-copies.js'
 import { readPositionedTail, type PositionedLine } from '../tail.js'
 import { claudeEngine } from '../engine/claude-engine.js'
 import { codexEngine } from '../engine/codex/codex-engine.js'
@@ -37,7 +38,11 @@ function parse(text: string): any {
 }
 
 /** Lê pela cauda até achar ao menos uma entrada válida e devolve a última. */
-async function ultimaPelaCauda(file: string, extrair: (l: PositionedLine) => CutPoint | null): Promise<CutPoint | null> {
+async function ultimaPelaCauda(
+  file: string,
+  extrair: (l: PositionedLine) => CutPoint | null,
+  ler: typeof readTranscriptTail = readPositionedTail,
+): Promise<CutPoint | null> {
   const parseLines = (lines: PositionedLine[]): CutPoint[] => {
     const out: CutPoint[] = []
     for (const l of lines) {
@@ -47,7 +52,7 @@ async function ultimaPelaCauda(file: string, extrair: (l: PositionedLine) => Cut
     return out
   }
   // A janela cresce enquanto não houver nenhuma: `minItems: 1`.
-  const { items } = await readPositionedTail(file, parseLines, { minItems: 1 })
+  const { items } = await ler(file, parseLines, { minItems: 1 })
   return items.at(-1) ?? null
 }
 
@@ -78,7 +83,7 @@ export async function claudeCut(file: string, opts: { turnStartedAt?: number }):
       if (!(t < limite)) return null
     }
     return { cut: o.uuid, at, previewBefore: depoisDaLinha(l) }
-  })
+  }, readTranscriptTail)
 }
 
 /**

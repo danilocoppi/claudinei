@@ -24,7 +24,7 @@ export interface TailOptions {
   firstChunkBytes?: number
 }
 
-const MIN_ITEMS = 300
+export const MIN_ITEMS = 300
 const MAX_BYTES = 256 * 1024 * 1024
 const FIRST_CHUNK = 4 * 1024 * 1024
 
@@ -80,14 +80,16 @@ async function lerCauda(file: string, bytes: number, size: number): Promise<stri
  * simplesmente "as linhas antes do byte X".
  */
 export interface PositionedLine { text: string; pos: number }
+export interface LinesBefore { lines: PositionedLine[]; start: number; atStart: boolean }
 
 const NL = 0x0a
 /** Passo da varredura para trás quando a janela não tem uma linha inteira. */
 const PASSO_VARREDURA = 64 * 1024
 
 /**
- * As linhas inteiras da janela `[max(0, before − maxBytes), before)`; `before`
- * ausente = fim do arquivo.
+ * As linhas inteiras da janela `[max(floor, before − maxBytes), before)`; `before`
+ * ausente = fim do arquivo. `floor` é o começo de uma linha: nada antes dele é
+ * lido, e a janela que começa nele começa numa linha inteira.
  *
  * - Janela que não começa no byte 0: a primeira linha está partida e sai fora;
  *   `start` é o byte depois dela, e a próxima página pede `before = start`.
@@ -110,8 +112,9 @@ export async function readLinesBefore(
   file: string,
   before: number | undefined,
   maxBytes: number,
-): Promise<{ lines: PositionedLine[]; start: number; atStart: boolean }> {
-  const vazio = { lines: [], start: 0, atStart: true }
+  floor = 0,
+): Promise<LinesBefore> {
+  const vazio = { lines: [], start: floor, atStart: floor === 0 }
   let fh
   try { fh = await open(file, 'r') } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return vazio
@@ -120,8 +123,8 @@ export async function readLinesBefore(
   try {
     const size = (await fh.stat()).size
     const fim = Math.max(0, Math.min(before ?? size, size))
-    if (fim === 0) return vazio
-    const inicioJanela = Math.max(0, fim - Math.max(1, maxBytes))
+    if (fim <= floor) return vazio
+    const inicioJanela = Math.max(floor, fim - Math.max(1, maxBytes))
     let buf = await lerTrecho(fh, inicioJanela, fim)
     let base = inicioJanela
 
@@ -131,13 +134,13 @@ export async function readLinesBefore(
     let fimLinhas = fim === size ? fim : ultimaQuebra === -1 ? -1 : base + ultimaQuebra + 1
     // Começo da primeira linha inteira (absoluto).
     const primeiraQuebra = buf.indexOf(NL)
-    let comeco = inicioJanela === 0 ? 0 : primeiraQuebra === -1 ? -1 : base + primeiraQuebra + 1
+    let comeco = inicioJanela === floor ? floor : primeiraQuebra === -1 ? -1 : base + primeiraQuebra + 1
 
     if (fimLinhas === -1) {
       // Nenhuma quebra na janela, e ela termina no meio de uma linha: a linha
       // completa mais próxima termina na última quebra antes da janela.
       const q = await ultimaQuebraAntes(fh, inicioJanela)
-      if (q === -1) return vazio // tudo antes de `before` é uma linha só, partida
+      if (q < floor) return vazio // tudo entre `floor` e `before` é uma linha só, partida
       fimLinhas = q + 1
       comeco = -1
     }
@@ -186,6 +189,15 @@ async function ultimaQuebraAntes(fh: Handle, pos: number): Promise<number> {
   return -1
 }
 
+export interface PositionedTailOptions {
+  before?: number
+  minItems: number
+  maxBytes?: number
+  firstChunkBytes?: number
+  /** Quem lê cada janela; o transcript do Claude troca por um que pula as cópias. */
+  readLines?: (file: string, before: number | undefined, maxBytes: number) => Promise<LinesBefore>
+}
+
 /**
  * `parseFromTail` com posição e a partir de um byte: lê as linhas antes de
  * `before` numa janela que cresce 4× (mesmo motivo da cauda: densidade de
@@ -195,13 +207,14 @@ async function ultimaQuebraAntes(fh: Handle, pos: number): Promise<number> {
 export async function readPositionedTail<T>(
   file: string,
   parseLines: (lines: PositionedLine[]) => T[],
-  opts: { before?: number; minItems: number; maxBytes?: number; firstChunkBytes?: number },
+  opts: PositionedTailOptions,
 ): Promise<{ items: T[]; start: number; atStart: boolean }> {
   const maxBytes = opts.maxBytes ?? MAX_BYTES
+  const readLines = opts.readLines ?? readLinesBefore
   // Piso de 1 byte: janela 0 nunca cresceria (0 × 4) e o laço não sairia.
   let janela = Math.max(1, Math.min(opts.firstChunkBytes ?? FIRST_CHUNK, maxBytes))
   for (;;) {
-    const r = await readLinesBefore(file, opts.before, janela)
+    const r = await readLines(file, opts.before, janela)
     const items = parseLines(r.lines)
     if (items.length >= opts.minItems || r.atStart || janela >= maxBytes) {
       return { items, start: r.start, atStart: r.atStart }

@@ -1,0 +1,165 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { claudeCut } from '../src/branch/cut.js'
+import { copiedRanges } from '../src/claude/transcript-copies.js'
+import { searchEvents } from '../src/history-search.js'
+import { lastEventsOf, type HistoryPageOptions } from '../src/history-page.js'
+import { readTranscript, readTranscriptPage, transcriptPath } from '../src/history.js'
+import { findClaudeCut } from '../src/undo/rewind-claude.js'
+import { turnKey } from '../../shared/undo.js'
+
+/**
+ * Antes de gravar a fronteira de uma compactação, a CLI do Claude regrava no
+ * fim do transcript blocos inteiros da conversa antiga, com os mesmos `uuid`.
+ * Medido: 48 blocos em 9 conversas, de 12 a 6.492 registros, um deles repetido
+ * 6 vezes. Não são mensagens novas: a leitura as pula.
+ */
+
+const raizes: string[] = []
+afterEach(() => { for (const r of raizes.splice(0)) rmSync(r, { recursive: true, force: true }) })
+
+const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const T0 = Date.parse('2026-12-22T10:00:00.000Z')
+const hora = (n: number) => new Date(T0 + n * 60_000).toISOString()
+
+type Linha = { n: number; json: string }
+const linha = (n: number, extra: object): Linha =>
+  ({ n, json: JSON.stringify({ parentUuid: n > 1 ? U(n - 1) : null, isSidechain: false, ...extra, uuid: U(n), timestamp: hora(n), gitBranch: 'main' }) })
+const op = (n: number, text: string) => linha(n, { type: 'user', message: { role: 'user', content: text } })
+const ag = (n: number, text: string) => linha(n, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } })
+const fronteira = (n: number) => linha(n, { type: 'system', subtype: 'compact_boundary', compactMetadata: { preTokens: 9 } })
+/** O que a CLI grava em volta, sem `uuid`. */
+const meta = (texto: string): Linha => ({ n: 0, json: JSON.stringify({ type: 'bridge-session', sessionId: texto }) })
+/** A cópia: o mesmo registro, às vezes com o ramo do git de agora. */
+const copia = (l: Linha): Linha => ({ n: l.n, json: l.json.replace('"gitBranch":"main"', '"gitBranch":"outra"') })
+const texto = (ls: Linha[]) => ls.map((l) => `${l.json}\n`).join('')
+
+const PROJ = '/tmp/projeto-das-copias'
+function gravar(ls: Linha[]) {
+  const cfg = mkdtempSync(join(tmpdir(), 'copias-'))
+  raizes.push(cfg)
+  const file = transcriptPath(cfg, PROJ, 'sid')
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, texto(ls))
+  return { cfg, file }
+}
+
+/** Duas compactações: a segunda regrava o bloco da primeira, com a fronteira dentro. */
+const a = [op(1, 'continue'), ag(2, 'um'), op(3, 'continue'), ag(4, 'dois é ação'), op(5, 'outra'), ag(6, 'três')]
+const b = [fronteira(7), op(8, 'continue'), ag(9, 'quatro'), op(10, 'fim'), ag(11, 'cinco')]
+const c = [fronteira(12), op(13, 'depois'), ag(14, 'seis')]
+const conversa = [
+  ...a, meta('m1'), ...a.slice(0, 4).map(copia), ...b,
+  ...a.slice(2, 4).map(copia), meta('m2'), ...a.slice(0, 2).map(copia), ...b.slice(0, 3).map(copia), ...c,
+]
+const originais = [...a, ...b, ...c].map((l) => l.n)
+
+/** A conversa inteira, página a página, como a tela pede. */
+async function paginas(cfg: string, opts: HistoryPageOptions, limit = Infinity) {
+  const ns: number[][] = []
+  let before = opts.before
+  for (let i = 0; i < 500; i++) {
+    const r = lastEventsOf(await readTranscriptPage(cfg, PROJ, 'sid', { ...opts, before }), limit)
+    ns.unshift(r.events.filter((e) => e.kind !== 'raw').map((e) => Number((e as { raw: { uuid: string } }).raw.uuid.slice(-12))))
+    if (r.atStart) return ns
+    if (before !== undefined) expect(r.before).toBeLessThan(before)
+    before = r.before
+  }
+  throw new Error('não chegou ao começo')
+}
+
+describe('copiedRanges', () => {
+  it('acha os blocos copiados, com o que vier sem uuid no meio, e nada mais', async () => {
+    const { file } = gravar(conversa)
+    const byte = (i: number) => Buffer.byteLength(texto(conversa.slice(0, i)))
+    const esperado = [{ start: byte(7), end: byte(11) }, { start: byte(16), end: byte(24) }]
+    expect(await copiedRanges(file)).toEqual(esperado)
+    // O pedaço lido por vez não muda o resultado, nem partindo o uuid ou a linha.
+    for (const chunkBytes of [1, 45, 64, 97, 1000]) expect(await copiedRanges(gravar(conversa).file, { chunkBytes }), String(chunkBytes)).toEqual(esperado)
+  })
+
+  it('conversa sem cópia, vazia ou ausente: nada', async () => {
+    expect(await copiedRanges(gravar([...a, ...b]).file)).toEqual([])
+    expect(await copiedRanges(gravar([]).file)).toEqual([])
+    expect(await copiedRanges('/nao/existe.jsonl')).toEqual([])
+  })
+
+  it('o arquivo que cresce: vê as cópias da compactação nova', async () => {
+    const { file } = gravar(a)
+    expect(await copiedRanges(file)).toEqual([])
+    appendFileSync(file, texto([ag(20, 'mais')]))
+    expect(await copiedRanges(file)).toEqual([])
+    const start = Buffer.byteLength(texto([...a, ag(20, 'mais')]))
+    const bloco = a.map(copia)
+    appendFileSync(file, texto([...bloco, fronteira(21)]))
+    const achados = [{ start, end: start + Buffer.byteLength(texto(bloco)) }]
+    expect(await Promise.all([copiedRanges(file), copiedRanges(file)])).toEqual([achados, achados])
+  })
+
+  it('a fronteira gravada em dois pedaços, com uma leitura no meio, também conta', async () => {
+    const inteira = texto([fronteira(21)])
+    const meio = inteira.indexOf('compact_boundary') + 7
+    const { file } = gravar([...a, ...a.map(copia)])
+    appendFileSync(file, inteira.slice(0, meio))
+    expect(await copiedRanges(file)).toEqual([])
+    appendFileSync(file, inteira.slice(meio))
+    expect(await copiedRanges(file)).toHaveLength(1)
+  })
+})
+
+describe('a leitura do transcript pula as cópias', () => {
+  it('em páginas de qualquer tamanho: cada mensagem uma vez, na ordem, sem faltar nenhuma', async () => {
+    const { cfg } = gravar(conversa)
+    for (const minItems of [1, 2, 3, 5, 100]) {
+      for (const firstChunkBytes of [1, 300, 1 << 20]) {
+        for (const maxBytes of [1, 700, 1 << 20]) {
+          const ns = await paginas(cfg, { minItems, firstChunkBytes, maxBytes })
+          expect(ns.flat(), `${minItems} ${firstChunkBytes} ${maxBytes}`).toEqual(originais)
+        }
+      }
+      expect((await paginas(cfg, { minItems }, minItems)).flat(), `limite ${minItems}`).toEqual(originais)
+    }
+  })
+
+  it('a partir de qualquer byte, inclusive dentro de uma cópia', async () => {
+    const { cfg } = gravar(conversa)
+    const inicio = conversa.map((_, i) => Buffer.byteLength(texto(conversa.slice(0, i))))
+    const ehCopia = (i: number) => conversa.slice(0, i).some((l) => l.n && l.n === conversa[i].n)
+    for (let i = 1; i < conversa.length; i++) {
+      const antes = conversa.slice(0, i).filter((l, j) => l.n && !ehCopia(j)).map((l) => l.n)
+      for (const before of [inicio[i], inicio[i] + 5]) {
+        for (const minItems of [1, 100]) expect((await paginas(cfg, { before, minItems })).flat(), `${i} ${before} ${minItems}`).toEqual(antes)
+      }
+    }
+  })
+
+  it('com o arquivo terminando numa cópia: a fronteira desta compactação ainda não foi gravada', async () => {
+    const { cfg } = gravar(conversa.slice(0, 23))
+    for (const minItems of [1, 100]) expect((await paginas(cfg, { minItems })).flat()).toEqual([...a, ...b].map((l) => l.n))
+  })
+
+  it('o histórico de uma vez e a busca também', async () => {
+    const { cfg } = gravar(conversa)
+    expect((await readTranscript(cfg, PROJ, 'sid')).filter((e) => e.kind === 'user')).toHaveLength(6)
+    const page = await readTranscriptPage(cfg, PROJ, 'sid', { minItems: Infinity })
+    expect(searchEvents(page.events, 'continue', false, 100)).toHaveLength(3)
+  })
+})
+
+describe('os cortes', () => {
+  it('voltar a conversa: a ocorrência conta mensagens, não cópias, e o corte é o do original', async () => {
+    const { file } = gravar(conversa)
+    const key = turnKey('continue')
+    expect(await findClaudeCut(file, key, 0)).toEqual({ kind: 'claude', parentUuid: U(7) })
+    expect(await findClaudeCut(file, key, 1)).toEqual({ kind: 'claude', parentUuid: U(2) })
+    expect(await findClaudeCut(file, key, 2)).toEqual({ kind: 'claude', parentUuid: null })
+    expect(await findClaudeCut(file, key, 3)).toBeNull()
+  })
+
+  it('cópia ou ramo no meio de um turno que compactou: o corte é o fim do turno anterior, não uma cópia', async () => {
+    const { file } = gravar([...a, op(20, 'turno novo'), ag(21, 'andando'), ...a.slice(0, 4).map(copia), fronteira(22), ag(23, 'segue')])
+    expect((await claudeCut(file, { turnStartedAt: T0 + 20 * 60_000 }))?.cut).toBe(U(6))
+  })
+})

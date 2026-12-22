@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { parseFromTail, readPositionedTail, type PositionedLine } from './tail.js'
+import { MIN_ITEMS, type PositionedLine } from './tail.js'
 import type { HistoryPage, HistoryPageOptions, PositionedEvent } from './history-page.js'
 import { classifyLine } from './claude/parser.js'
 import type { ApiMessage, ClaudeEvent } from './claude/events.js'
+import { readTranscriptTail } from './claude/transcript-copies.js'
 import { eventTime, withTime } from './engine/event-time.js'
 
 export function encodeCwd(path: string): string {
@@ -50,8 +51,10 @@ export function latestTranscriptId(claudeConfigDir: string, projectPath: string,
 // carrega o histórico quer os últimos 300 eventos, não o arquivo. Ler tudo
 // também quebrava de vez acima de 2 GiB, devolvendo "conversa vazia" (o Codex
 // chegou lá primeiro — ver src/tail.ts).
-export function readTranscript(claudeConfigDir: string, projectPath: string, engineSessionId: string): Promise<ClaudeEvent[]> {
-  return parseFromTail(transcriptPath(claudeConfigDir, projectPath, engineSessionId), parseTranscriptText)
+export async function readTranscript(claudeConfigDir: string, projectPath: string, engineSessionId: string): Promise<ClaudeEvent[]> {
+  const file = transcriptPath(claudeConfigDir, projectPath, engineSessionId)
+  const parse = (lines: PositionedLine[]) => parseTranscriptText(lines.map((l) => l.text).join('\n'))
+  return (await readTranscriptTail(file, parse, { minItems: MIN_ITEMS })).items
 }
 
 /** Os modos de `queued_command` que são mensagem ao agente; os outros (`bash`…) não são conversa. */
@@ -111,6 +114,6 @@ export function parseTranscriptLines(lines: PositionedLine[]): PositionedEvent[]
 export async function readTranscriptPage(
   claudeConfigDir: string, projectPath: string, engineSessionId: string, opts: HistoryPageOptions,
 ): Promise<HistoryPage> {
-  const r = await readPositionedTail(transcriptPath(claudeConfigDir, projectPath, engineSessionId), parseTranscriptLines, opts)
+  const r = await readTranscriptTail(transcriptPath(claudeConfigDir, projectPath, engineSessionId), parseTranscriptLines, opts)
   return { events: r.items, start: r.start, atStart: r.atStart }
 }

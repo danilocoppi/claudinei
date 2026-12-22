@@ -69,12 +69,16 @@ function queuedText(entry: any): string | null {
  * ocorrência, para nunca cair numa mensagem anterior de mesmo texto; se for a
  * escolhida, `null`: cortar no meio do turno não foi ensaiado (R20).
  *
+ * A cópia que a CLI regrava ao compactar (o mesmo `uuid`) não é ocorrência: a
+ * tela também não a mostra (transcript-copies.ts).
+ *
  * Lê linha a linha: o transcript pode ter centenas de MB. Linha quebrada é
  * pulada. Só guarda os candidatos com a chave certa.
  */
 export async function findClaudeCut(transcriptFile: string, key: string, occurrence: number): Promise<ClaudeCut | null> {
   if (!Number.isInteger(occurrence) || occurrence < 0 || !key) return null
   const found: Array<{ parentUuid: string | null; queued: boolean }> = []
+  const seen = new Set<string>()
   const stream = createReadStream(transcriptFile, { encoding: 'utf8' })
   const lines = createInterface({ input: stream, crlfDelay: Infinity })
   try {
@@ -86,7 +90,8 @@ export async function findClaudeCut(transcriptFile: string, key: string, occurre
       const queued = queuedText(entry)
       const text = queued ?? userText(entry)
       if (text === null || turnKey(text) !== key) continue
-      if (typeof entry.uuid !== 'string') continue
+      if (typeof entry.uuid !== 'string' || seen.has(entry.uuid)) continue
+      seen.add(entry.uuid)
       found.push({ parentUuid: typeof entry.parentUuid === 'string' ? entry.parentUuid : null, queued: queued !== null })
     }
   } catch (err) {

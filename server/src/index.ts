@@ -234,6 +234,8 @@ if (process.argv.includes('--hermes')) {
   // reinício: o fim de turno, a mensagem do operador e o `/goal` chegam por elas.
   let taskWake: import('./delegate/task-wake.js').TaskWake | undefined
   let goal: import('./goal/goal.js').GoalService | undefined
+  // E para o cartão do terminal offline: sessão que sobe ou sai muda quem está offline.
+  let wakeOffline: import('./delegate/wake-offline.js').WakeOffline | undefined
   // E para o de ramificar a conversa (a lateral): o fim da sessão principal a fecha.
   let branch: import('./branch/service.js').BranchService | undefined
   // E para o desfazer turno: o rastreador vê cada mensagem, status e evento do manager.
@@ -291,6 +293,7 @@ if (process.argv.includes('--hermes')) {
     onSessionEnded: (projectId, engine, localId) => both('sessão saiu',
       () => branch?.onSessionEnded(projectId, engine, localId),
       () => taskWake?.onSessionEnded(projectId, engine)),
+    onPresenceChanged: (projectId) => wakeOffline?.refresh(projectId),
     onOperatorMessage: (projectId, engine, info) => both('mensagem do operador',
       () => restart?.onOperatorMessage(projectId, engine),
       () => limit?.onOperatorMessage(projectId, engine),
@@ -359,6 +362,7 @@ if (process.argv.includes('--hermes')) {
     onTriageWakerReady: (w) => { triageWaker = w },
     onLimitReady: (l) => { limit = l },
     onTaskWakeReady: (w) => { taskWake = w },
+    onWakeOfflineReady: (w) => { wakeOffline = w },
     onGoalReady: (g) => { goal = g },
     onBranchReady: (b) => { branch = b },
     onUndoReady: (u) => { undo = u },

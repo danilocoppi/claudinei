@@ -31,7 +31,7 @@ function cutResult(id: number, result: string): string {
 }
 
 /** Os primeiros `max` caracteres, sem partir um par substituto (emoji) ao meio. */
-function cutText(text: string, max: number): string {
+export function cutText(text: string, max: number): string {
   if (text.length <= max) return text
   let end = max
   const code = text.charCodeAt(end - 1)

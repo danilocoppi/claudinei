@@ -39,6 +39,8 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   broadcast?: (msg: object) => void
   /** O terminal vai ser excluído: o que não sai pela cascata (os arquivos das páginas) sai aqui. */
   onRemoving?: (projectId: number) => void
+  /** O terminal foi excluído (e, por cascata, os pedidos que esperavam por ele). */
+  onRemoved?: (projectId: number) => void
 }) {
   registerWorktrees(app, deps.db)
   const svc = createProjectsService(deps.db)
@@ -302,6 +304,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
       console.error(`[projetos] apagar as páginas do terminal ${id}: ${(e as Error).message}`)
     }
     svc.remove(id)
+    deps.onRemoved?.(id)
     return reply.code(204).send()
   })
 }

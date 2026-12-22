@@ -3,8 +3,8 @@ import type { SessionManager } from '../claude/manager.js'
 import type { LimitOrigin, TerminalStateDto, TerminalStateStore } from '../restart/terminal-state.js'
 import type { RestartService } from '../restart/boot.js'
 import type { NextSend, NextSendProvider } from '../queue/next-send.js'
-import { createProjectsService } from '../projects.js'
 import { createTasksService, type Task } from '../tasks.js'
+import { ACTIVE, createOrigins, keyOf, type Terminal } from './origin.js'
 import { taskResultText } from './texts.js'
 
 /**
@@ -41,12 +41,6 @@ import { taskResultText } from './texts.js'
  * reinício: na subida, os pendentes voltam às mesmas regras.
  */
 
-/** Status em que a sessão está de pé (o mesmo ACTIVE do manager). */
-const ACTIVE = new Set(['starting', 'idle', 'working', 'needs_attention'])
-
-type Terminal = { projectId: number; engine: string }
-const keyOf = (t: Terminal) => `${t.projectId}:${t.engine}`
-
 export function createTaskWake(deps: {
   db: Db; manager: SessionManager; store: TerminalStateStore
   restart: Pick<RestartService, 'bringUp' | 'publish'>
@@ -67,7 +61,7 @@ export function createTaskWake(deps: {
   const { db, manager, store } = deps
   const log = deps.log ?? ((msg: string) => console.error(msg))
   const tasks = createTasksService(db)
-  const projects = createProjectsService(db)
+  const { engineForUnknown, originOf } = createOrigins(db, manager)
   const holds = deps.holds
 
   /**
@@ -98,27 +92,6 @@ export function createTaskWake(deps: {
 
   const liveOf = (projectId: number, engine: string) =>
     manager.list().find((s) => s.projectId === projectId && s.engine === engine && ACTIVE.has(s.status))
-
-  /** Sessões do projeto, da mais recente para a mais antiga (só vivas, se pedido). */
-  const latestSessions = (projectId: number, onlyLive: boolean) =>
-    manager.list()
-      .filter((s) => s.projectId === projectId && (!onlyLive || ACTIVE.has(s.status)))
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-
-  /**
-   * O motor de uma tarefa sem motor de origem: o da sessão viva mais recente do
-   * projeto. Com `fallback` (aviso que já está pendente e precisa de um lugar
-   * para aparecer), sem nenhuma viva vale a sessão mais recente de todas.
-   */
-  const engineForUnknown = (projectId: number, fallback: boolean): string | null =>
-    latestSessions(projectId, true)[0]?.engine ?? (fallback ? latestSessions(projectId, false)[0]?.engine ?? null : null)
-
-  /** O terminal a acordar, ou null se não há quem. */
-  const originOf = (t: Task, fallback: boolean): Terminal | null => {
-    if (t.fromProjectId == null || !projects.get(t.fromProjectId)) return null
-    const engine = t.fromEngine ?? engineForUnknown(t.fromProjectId, fallback)
-    return engine ? { projectId: t.fromProjectId, engine } : null
-  }
 
   /**
    * Avisos pendentes do terminal, da tarefa mais antiga para a mais nova. As

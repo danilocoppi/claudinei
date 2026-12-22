@@ -7,6 +7,7 @@ import { errorBody, fail, UserError } from '../user-error.js'
 import type { RestartService } from '../restart/boot.js'
 import type { UsageLimitService } from '../limit/usage-limit.js'
 import type { TaskWake } from '../delegate/task-wake.js'
+import type { WakeOffline } from '../delegate/wake-offline.js'
 import type { GoalService } from '../goal/goal.js'
 
 /** Ações sobre o aviso do limite de uso. */
@@ -15,11 +16,19 @@ type LimitActionBody = typeof LIMIT_ACTIONS[number]
 /** Recusas do serviço do limite que são estado do terminal, não falha: 409. */
 const LIMIT_CONFLICTS = new Set(['no_usage_limit', 'reset_unknown', 'session_busy'])
 
+/** Ações sobre o cartão do terminal offline. */
+const WAKE_ACTIONS = ['wake', 'leave', 'cancel'] as const
+type WakeActionBody = typeof WAKE_ACTIONS[number]
+/** Recusas do acordar que são estado do terminal, não falha: 409. */
+const WAKE_CONFLICTS = new Set(['shutting_down', 'wake_gone', 'wake_engine_blocked'])
+/** Id de projeto ou de tarefa. */
+const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0
+
 /**
  * Reinício sem prejuízo e limite de uso, por terminal (projeto + motor): os
  * interruptores, o Continuar e o fechar do aviso do reinício, as ações sobre o
- * aviso do limite, o Continuar e o × do aviso de resultado de tarefa delegada e
- * a lista que a interface lê ao abrir. As mudanças vão às telas pelos próprios
+ * aviso do limite, o Continuar e o × do aviso de resultado de tarefa delegada, as
+ * ações do cartão do terminal offline e a lista que a interface lê ao abrir. As mudanças vão às telas pelos próprios
  * serviços, como `{ type: 'terminal_state', state }`.
  */
 export function registerTerminalStateRoutes(
@@ -28,6 +37,7 @@ export function registerTerminalStateRoutes(
     db: Db; restart: RestartService; limit: UsageLimitService
     taskWake: Pick<TaskWake, 'continueNow' | 'dismiss'>
     goal: Pick<GoalService, 'onTaskResultsDismissed'>
+    wakeOffline: Pick<WakeOffline, 'wake' | 'leave' | 'cancel'>
   },
 ) {
   const projects = createProjectsService(deps.db)
@@ -170,6 +180,46 @@ export function registerTerminalStateRoutes(
     if (!t) return
     if (refuseWhileShuttingDown(reply)) return
     if (deps.taskWake.dismiss(t.projectId, t.engine) > 0) deps.goal.onTaskResultsDismissed(t.projectId, t.engine)
+    return { ok: true }
+  })
+
+  /**
+   * O cartão "B está offline, posso acordar?": `:id/:engine` é o terminal que
+   * pediu (A), e o corpo traz o destino (B) e os pedidos listados. Só um usuário
+   * decide, com acesso aos dois: o token de serviço é o do agente, que não pode
+   * se autorizar. O plugin já o recusa fora dos prefixos dele; a conferência
+   * daqui não depende da URL. Sem autenticação ligada, vale a regra dos guards.
+   */
+  app.post('/api/projects/:id/terminals/:engine/wake-request', async (req, reply) => {
+    if (req.authUser && req.authUser.kind !== 'user') return reply.code(403).send({ error: 'user_only' })
+    const t = target(req, reply)
+    if (!t) return
+    const body = (req.body ?? {}) as { projectId?: unknown; action?: unknown; ids?: unknown; engine?: unknown }
+    const { projectId, ids, engine } = body
+    if (!isId(projectId)) return reply.code(400).send({ error: 'projectId inválido' })
+    if (typeof body.action !== 'string' || !(WAKE_ACTIONS as readonly string[]).includes(body.action)) {
+      return reply.code(400).send({ error: `action deve ser ${WAKE_ACTIONS.join(', ')}` })
+    }
+    if (!Array.isArray(ids) || ids.length === 0 || !ids.every(isId)) {
+      return reply.code(400).send({ error: 'ids deve ser uma lista de ids de tarefa' })
+    }
+    if (engine !== undefined && typeof engine !== 'string') return reply.code(400).send({ error: 'engine deve ser texto' })
+    if (!requireProjectAccess(req, reply, projectId)) return
+    try {
+      switch (body.action as WakeActionBody) {
+        case 'wake': deps.wakeOffline.wake(t, projectId, ids, engine); break
+        case 'leave': deps.wakeOffline.leave(t, projectId, ids); break
+        case 'cancel': {
+          const result = deps.wakeOffline.cancel(t, projectId, ids)
+          if (result.cancelled.length === 0) return reply.code(409).send(fail('already_delivered', 'estes pedidos já foram entregues'))
+          return result
+        }
+      }
+    } catch (err) {
+      if (err instanceof UserError && WAKE_CONFLICTS.has(err.code)) return reply.code(409).send(errorBody(err))
+      // Motor indisponível, ou a subida falhou: o cartão fica, com o motivo.
+      return reply.code(400).send(errorBody(err))
+    }
     return { ok: true }
   })
 }

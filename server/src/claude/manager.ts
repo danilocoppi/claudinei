@@ -154,6 +154,12 @@ interface Deps {
    */
   onSessionEnded?: (projectId: number, engine: EngineId, localId: string) => void
   /**
+   * Uma sessão do projeto subiu ou saiu do ar, ou o terminal embutido abriu ou
+   * fechou: quem pergunta se o terminal está offline confere de novo. Pode vir
+   * antes de os ouvintes do turno (a tarefa entregue) tratarem a mesma morte.
+   */
+  onPresenceChanged?: (projectId: number) => void
+  /**
    * O turno bateu no limite de uso do Claude. Chamado no result, ANTES do
    * onTurnResult. `resetsAt` em epoch SEGUNDOS (null = desconhecido); `origin` é
    * quem mandou a última mensagem da sessão.
@@ -477,11 +483,15 @@ export function createSessionManager(deps: Deps) {
    * marca no fim, dê certo ou não; se falhar depois de engolir o fim, anuncia.
    */
   const relaunchStopping = new Map<EngineSession, boolean>()
+  const presenceChanged = (projectId: number): void => {
+    try { deps.onPresenceChanged?.(projectId) } catch (err) { console.error('[manager] onPresenceChanged falhou', err) }
+  }
   const announceEnd = (projectId: number, engine: EngineId, localId: string): void => {
     try { deps.onSessionEnded?.(projectId, engine, localId) } catch (err) { console.error('[manager] onSessionEnded falhou', err) }
     // A folha do terminal sai com ele. Com um servidor que o agente subiu ainda
     // vivo lá dentro, o rmdir falha e ela fica (o arranque seguinte limpa).
     removeLeafIfEmpty(leafForMarker(terminalMarker(projectId, engine)))
+    presenceChanged(projectId)
   }
 
   /**
@@ -1051,6 +1061,7 @@ export function createSessionManager(deps: Deps) {
     // "stopped" com o processo de pé — e excluir o terminal não achava o que parar.
     persist(localId, session.status, session.sessionId ?? null)
     deps.broadcast(statusMsg())
+    presenceChanged(projectId)
   }
 
   /**
@@ -1605,6 +1616,7 @@ export function createSessionManager(deps: Deps) {
       // Persiste o id recuperado (COALESCE não sobrescreve com null): uma sessão que
       // retomou via fallback passa a conhecer o próprio thread nas próximas aberturas.
       persist(localId, 'in_terminal', resumeId)
+      presenceChanged(row.project_id)
       try { deps.turnObserver?.onInteractive({ localId, projectId: row.project_id, engine: engineId }, 'open') } catch (err) { console.error('[manager] onInteractive do desfazer falhou', err) }
       // Sem pendingQuestion aqui de propósito: `stop()` acima só resolve depois do
       // 'close' do processo, e o handler desse 'close' já zera `this.pending` ANTES
@@ -1665,6 +1677,7 @@ export function createSessionManager(deps: Deps) {
               // permanente — os outros pontos só mostravam conversa alheia.
               const nextId = latest ?? resumeId
               persist(localId, 'stopped', nextId)
+              presenceChanged(row.project_id)
               try { deps.turnObserver?.onInteractive({ localId, projectId: row.project_id, engine: engineId }, 'close') } catch (err) { console.error('[manager] onInteractive do desfazer falhou', err) }
               // Sem pendingQuestion aqui: a entrada já saiu de `live` antes do
               // terminal sequer abrir (acima) — não existe sessão viva, única

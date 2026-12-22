@@ -4,7 +4,7 @@ import { triageMessage } from '../routes/triage.js'
 /**
  * O despertador: o terminal precisa do operador (pergunta aberta, pedido de
  * permissão, turno que falhou, sessão morta, aviso retido do reinício, limite de
- * uso), então sai de Assentados e de Adiados para TODOS os usuários, mantendo o
+ * uso, pedido a um terminal offline), então sai de Assentados e de Adiados para TODOS os usuários, mantendo o
  * pin. Cada usuário afetado recebe o próprio estado novo pelo WS; quem não
  * tinha nada a acordar não recebe nada.
  *

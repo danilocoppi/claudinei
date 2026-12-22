@@ -303,8 +303,30 @@ describe('setHistoryTail / prependHistory', () => {
       expect(kinds).toEqual(['task_message', 'assistant_text'])
     })
 
-    it('comando de verdade enviado no meio do turno (o transcript não o grava) fica como texto do operador', () => {
-      // Sessão do Claude via SDK: o prompt do meio do turno vira `queued_command`, que o parser ignora.
+    /** Como o servidor entrega o `queued_command`: mensagem do usuário com a marca do meio do turno. */
+    const noMeio = (text: string, pos: number) => ({ ...pedido(text, pos), midTurn: true }) as ClaudeEvent
+
+    it('mensagem do meio do turno: a releitura a confirma no lugar em que o agente a leu, sem repetir', () => {
+      st().setHistoryTail('s', tail1, 'c')
+      st().addLocalUserText('s', 'p-140')
+      ao(texto('a-150'))
+      st().addLocalUserText('s', 'e o log?')
+      st().addLocalUserText('s', '/effort high')
+      ao(chamada('t9'))
+      ao(texto('a-170'))
+      const relido = page([texto('a-130', 130), pedido('p-140', 140), texto('a-150', 150), chamada('t9', 155),
+        noMeio('e o log?', 160), noMeio('/effort high', 165), texto('a-170', 170)], 130)
+      const visto = () => st().chat.s.slice(3).map((it) => [it.key, it.kind === 'tool_call' ? it.id : (it as { text?: string }).text])
+      const esperado = [['p140', 'p-140'], ['p150', 'a-150'], ['p155', 't9'], ['p160', 'e o log?'], ['p165', '/effort high'], ['p170', 'a-170']]
+      st().setHistoryTail('s', relido, 'c')
+      expect(visto()).toEqual(esperado)
+      // A página recarregada parte do zero: a mensagem continua lá.
+      useStore.setState({ chat: {}, historyCursor: {} })
+      st().setHistoryTail('s', relido, 'c')
+      expect(st().chat.s.slice(1).map((it) => it.key)).toEqual(esperado.map(([k]) => k))
+    })
+
+    it('mensagem do meio do turno que o transcript ainda não gravou fica na tela', () => {
       st().setHistoryTail('s', tail1, 'c')
       st().addLocalUserText('s', 'p-140')
       ao(texto('a-150'))

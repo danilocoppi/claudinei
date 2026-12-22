@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { encodeCwd, transcriptPath, readTranscript, latestTranscriptId } from '../src/history.js'
+import { encodeCwd, transcriptPath, readTranscript, latestTranscriptId, parseTranscriptLines, parseTranscriptText } from '../src/history.js'
+import { classifyLine } from '../src/claude/parser.js'
+import { textoDoOperador } from '../src/branch/handoff.js'
+import { searchableTexts } from '../src/history-search.js'
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +32,60 @@ describe('readTranscript', () => {
 
   it('arquivo inexistente retorna []', async () => {
     await expect(readTranscript('/nao/existe', '/x', 'sid')).resolves.toEqual([])
+  })
+})
+
+describe('mensagem que entrou no meio do turno (attachment queued_command)', () => {
+  const AT = '2026-12-22T14:32:05.120Z'
+  const anexo = (attachment: Record<string, unknown>, extra: Record<string, unknown> = {}) => JSON.stringify({
+    type: 'attachment', uuid: 'u1', parentUuid: 'u0', isSidechain: false, timestamp: AT,
+    attachment: { type: 'queued_command', commandMode: 'prompt', timestamp: AT, ...attachment }, ...extra,
+  })
+  const ler = (...linhas: string[]) => parseTranscriptText(linhas.join('\n'))
+
+  it('vira mensagem do usuário, com a hora e a marca do meio do turno (prompt em partes ou em texto)', () => {
+    const [partes, texto] = ler(anexo({ prompt: [{ type: 'text', text: 'e o log?' }] }), anexo({ prompt: 'e o log?' }))
+    expect(partes).toMatchObject({ kind: 'user', midTurn: true, at: Date.parse(AT), message: { role: 'user', content: [{ type: 'text', text: 'e o log?' }] } })
+    expect(texto).toMatchObject({ kind: 'user', midTurn: true, at: Date.parse(AT), message: { role: 'user', content: 'e o log?' } })
+    expect([partes, texto].map(textoDoOperador)).toEqual(['e o log?', 'e o log?'])
+  })
+
+  it('o aviso de tarefa em segundo plano também entra, e não é texto do operador', () => {
+    const [evt] = ler(anexo({ commandMode: 'task-notification', prompt: '<task-notification>\n<summary>acabou</summary>\n</task-notification>' }))
+    expect(evt).toMatchObject({ kind: 'user', midTurn: true })
+    expect(textoDoOperador(evt)).toBe('')
+  })
+
+  it('o que o CLI injetou (isMeta no anexo: recado de outra sessão) fica marcado como da engine', () => {
+    const [evt] = ler(anexo({ isMeta: true, origin: { kind: 'peer' }, prompt: 'recado' }))
+    expect(evt).toMatchObject({ kind: 'user', midTurn: true, raw: { isMeta: true } })
+    expect(textoDoOperador(evt)).toBe('')
+    expect(searchableTexts(evt, true)).toEqual([])
+  })
+
+  it('a busca acha a mensagem do meio do turno', () => {
+    const [evt] = ler(anexo({ prompt: [{ type: 'text', text: 'e o log?' }] }))
+    expect(searchableTexts(evt, false)).toEqual([{ field: 'text', text: 'e o log?' }])
+  })
+
+  it('outro modo, subagente, sem texto ou outro anexo: continua fora da conversa', () => {
+    const eventos = ler(
+      anexo({ commandMode: 'bash', prompt: 'ls' }),
+      anexo({ prompt: 'oi' }, { isSidechain: true }),
+      anexo({ prompt: '' }), anexo({ prompt: [] }), anexo({ prompt: { texto: 'oi' } }), anexo({}),
+      JSON.stringify({ type: 'attachment', attachment: { type: 'todo_reminder', prompt: 'oi', commandMode: 'prompt' } }),
+      JSON.stringify({ type: 'attachment', attachment: null }),
+    )
+    expect(eventos.map((e) => e.kind)).toEqual(Array(8).fill('raw'))
+  })
+
+  it('na página, leva o byte da linha', () => {
+    const linha = anexo({ prompt: 'e o log?' })
+    expect(parseTranscriptLines([{ text: linha, pos: 4096 }])).toMatchObject([{ kind: 'user', midTurn: true, pos: 4096 }])
+  })
+
+  it('no stream ao vivo nada muda: ali quem mostra a mensagem é quem a enviou', () => {
+    expect(classifyLine(anexo({ prompt: 'e o log?' }))?.kind).toBe('raw')
   })
 })
 

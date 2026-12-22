@@ -128,6 +128,13 @@ describe('readTurnPacket', () => {
     expect(packet).toBe([HEAD, 'Started with: a de agora', 'Last text from the assistant: trabalhando'].join('\n'))
   })
 
+  it('sem hora nos eventos, a mensagem que entrou no meio do turno não é a que o abriu', async () => {
+    const meio = { ...userText('e o log?'), midTurn: true } as AgentEvent
+    const fake = { readHistory: async () => [userText('antiga'), say('velha'), userText('a de agora'), say('trabalhando'), meio, say('vendo o log')] } as unknown as Engine
+    expect(await readTurnPacket(fake, '/x', 'id', Date.now()))
+      .toBe([HEAD, 'Started with: a de agora', 'Last text from the assistant: vendo o log'].join('\n'))
+  })
+
   it('hora em milissegundos no raw (o OpenCode): também filtra', async () => {
     const t0 = Date.parse('2026-11-20T10:00:00.000Z')
     const fake = {

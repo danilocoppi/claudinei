@@ -88,10 +88,11 @@ const SLASH_COMMAND = /^\/[^/]+$/
  * O item abre um trecho da conversa: alguém (ou algo) pôs o agente para
  * trabalhar. O aviso de tarefa em segundo plano conta, senão a espera ociosa
  * por ela entraria na duração do turno anterior. O `!comando` não: quem o roda
- * é o Claudinei.
+ * é o Claudinei. O que entrou com o turno já andando (`midTurn`, do histórico)
+ * também não: o turno é um só, e a duração dele também.
  */
 function opensStretch(it: ChatItem): boolean {
-  if (it.fromSubagent) return false
+  if (it.fromSubagent || it.midTurn) return false
   switch (it.kind) {
     case 'user_text': return isEditableUserText(it)
     case 'claudinei_message': return it.reason !== 'files_reverted' && it.reason !== 'conversation_rewound'

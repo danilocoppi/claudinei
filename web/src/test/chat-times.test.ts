@@ -127,6 +127,15 @@ describe('a duração do turno', () => {
     }
   })
 
+  it('o que o histórico diz que entrou no meio do turno não o divide: uma duração só, do pedido à última resposta', () => {
+    const meio = { midTurn: true as const }
+    for (const it of [pedido(em(22, 9, 5), meio), { ...nota(em(22, 9, 5)), ...meio } as ChatItem]) {
+      const items = [pedido(em(22, 9)), fala(em(22, 9, 1)), it, fala(em(22, 9, 6)), pedido(em(22, 10)), fala(em(22, 10, 2))]
+      expect(duracoes(items), it.kind).toEqual([[3, 6 * 60_000], [5, 2 * 60_000]])
+      expect(duracoes(items.slice(0, 4), em(22, 8)), it.kind).toEqual([])
+    }
+  })
+
   it('turno em andamento não tem duração; o encerrado que ainda é o último trecho tem', () => {
     const items = [pedido(em(22, 9)), fala(em(22, 9, 1))]
     expect(duracoes(items, em(22, 8, 5))).toEqual([])

@@ -2,7 +2,7 @@ import type { AgentEvent, Engine } from '../engine/types.js'
 import type { ContentBlock } from '../claude/events.js'
 import { readPage } from '../history-page.js'
 import { eventTime } from '../engine/event-time.js'
-import { cortar, deSubagente, saidaDaFerramenta, textoDoOperador, umaLinha } from '../branch/handoff.js'
+import { abriuTurno, cortar, deSubagente, saidaDaFerramenta, textoDoOperador, umaLinha } from '../branch/handoff.js'
 
 /**
  * O pacote do turno em andamento: o que a cópia escondida precisa saber do
@@ -124,8 +124,8 @@ function horaDe(evt: AgentEvent): number | undefined {
  * do último evento com hora anterior a `turnStartedAt` (o mesmo critério do
  * corte, branch/cut.ts). Os sem hora entre os dois turnos entram no novo: a
  * mensagem que o abriu pode não ter data enquanto as do assistente e das
- * ferramentas têm. Sem hora em nenhum evento, do último texto do operador em
- * diante (o inverso do `dropOpenTurn`).
+ * ferramentas têm. Sem hora em nenhum evento, da última mensagem que abriu um
+ * turno em diante (o inverso do `dropOpenTurn`).
  */
 function doTurno(events: AgentEvent[], turnStartedAt: number): AgentEvent[] {
   let temHora = false
@@ -136,7 +136,7 @@ function doTurno(events: AgentEvent[], turnStartedAt: number): AgentEvent[] {
     if (h < turnStartedAt) return events.slice(i + 1)
   }
   if (temHora) return events
-  for (let i = events.length - 1; i >= 0; i--) if (textoDoOperador(events[i])) return events.slice(i)
+  for (let i = events.length - 1; i >= 0; i--) if (abriuTurno(events[i])) return events.slice(i)
   return events
 }
 
@@ -149,7 +149,7 @@ function alcancou(events: AgentEvent[], turnStartedAt: number): boolean {
     temHora = true
     if (h < turnStartedAt) return true
   }
-  return !temHora && events.some((e) => textoDoOperador(e) !== '')
+  return !temHora && events.some(abriuTurno)
 }
 
 /**

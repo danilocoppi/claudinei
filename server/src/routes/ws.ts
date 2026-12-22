@@ -51,6 +51,7 @@ export function createWsHub() {
       if (id === null || id !== msg.userId) return false
       return !user || canAccessProject(user, msg.item?.projectId)
     }
+    if (msg.type === 'file_overlap') return canAccessProject(user,msg.projectId) && canAccessProject(user,msg.peerProjectId)
     if (!user || user.kind === 'service' || user.isAdmin) return true
     const projectId: number | undefined =
       typeof msg.projectId === 'number'

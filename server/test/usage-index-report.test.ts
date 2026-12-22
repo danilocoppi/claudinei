@@ -161,7 +161,7 @@ describe('buildUsageReport', () => {
     expect(r.series).toHaveLength(25)
     expect(r.series[0].bucket).toBe('2026-11-19T12')
     expect(r.series.at(-1)!.bucket).toBe('2026-11-20T12')
-    expect(r.series.find(s => s.bucket === '2026-11-20T07')).toEqual({ bucket: '2026-11-20T07', spent: 5, cacheRead: 2, cost: 0 })
+    expect(r.series.find(s => s.bucket === '2026-11-20T07')).toEqual({ bucket: '2026-11-20T07', input: 5, output: 0, cacheWrite: 0, spent: 5, cacheRead: 2, cost: 0 })
     expect(r.series.reduce((n, s) => n + s.spent, 0)).toBe(5)
   })
 
@@ -173,8 +173,8 @@ describe('buildUsageReport', () => {
       '2026-11-13', '2026-11-14', '2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20',
     ])
     // 02 h UTC são 23 h do dia anterior no fuso de -3 h.
-    expect(r.series[6]).toEqual({ bucket: '2026-11-19', spent: 9, cacheRead: 1, cost: 0 })
-    expect(r.series[7]).toEqual({ bucket: '2026-11-20', spent: 4, cacheRead: 0, cost: 0 })
+    expect(r.series[6]).toEqual({ bucket: '2026-11-19', input: 9, output: 0, cacheWrite: 0, spent: 9, cacheRead: 1, cost: 0 })
+    expect(r.series[7]).toEqual({ bucket: '2026-11-20', input: 4, output: 0, cacheWrite: 0, spent: 4, cacheRead: 0, cost: 0 })
   })
 
   it('série de 90 dias cobre o período inteiro', () => {
@@ -255,4 +255,11 @@ describe('buildUsageReport: custo', () => {
     const r = relatorio('24h', [proj(1, 'A', '/a')])
     expect(r.totals.output).toBe(0)
   })
+})
+
+it('diagnoses adjacent high-volume reuse drops without comparing different models, folders or gaps', () => {
+  const hour = '2026-11-20T11'
+  insere({cacheRead:4000,input:1000}, {hour,input:2800, cacheRead:1200,cacheWrite:1000,output:321},
+    {hour,input:9000,model:'other'}, {hour,input:9000,cwd:'/unrelated'}, {hour:'2026-11-20T14',input:9000})
+  expect(relatorio('24h').cacheDrops).toEqual([expect.objectContaining({hour,before:80,after:24,input:2800,output:321})])
 })

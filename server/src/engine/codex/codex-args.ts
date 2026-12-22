@@ -24,7 +24,8 @@ function optionArgs(opts: TurnArgs): string[] {
     // Forma confirmada no de-risk (Task 1): declara o hermes como MCP server via -c.
     // TOML no valor: strings entre aspas, args como array TOML.
     args.push('-c', `mcp_servers.hermes.command=${tomlStr(opts.hermes.command)}`)
-    args.push('-c', `mcp_servers.hermes.args=[${opts.hermes.args.map((a) => tomlStr(a)).join(',')}]`)
+    const argv = opts.hermes.bridgePath ? [...opts.hermes.args, '--bridge', opts.hermes.bridgePath] : opts.hermes.args
+    args.push('-c', `mcp_servers.hermes.args=[${argv.map((a) => tomlStr(a)).join(',')}]`)
     args.push('-c', `mcp_servers.hermes.env.CLAUDINEI_API=${tomlStr(opts.hermes.apiUrl)}`)
     // projectId é number, mas passa pelo mesmo escaper (coagido a string) — não
     // confiar no tipo TS em runtime; remove a assimetria validador/sanitizador.
@@ -57,8 +58,9 @@ export function buildResumeArgs(threadId: string, opts: TurnArgs): string[] {
  * `inherit = "none"` no config do operador, e o filtro padrão (KEY, SECRET,
  * TOKEN) não pega o nome.
  */
-export function buildAppServerArgs(opts: Pick<TurnArgs, 'hermes'> & { terminalMarker?: string }): string[] {
+export function buildAppServerArgs(opts: Pick<TurnArgs, 'hermes'> & { terminalMarker?: string; compactCatalog?: boolean }): string[] {
   const args = ['app-server', ...optionArgs(opts)]
+  if (opts.hermes && opts.compactCatalog) args.push('-c', 'mcp_servers.hermes.env.CLAUDINEI_CODEX_CATALOG="compact"')
   if (opts.terminalMarker !== undefined) {
     args.push('-c', `shell_environment_policy.set.${TERMINAL_MARKER_VAR}=${tomlStr(opts.terminalMarker)}`)
   }

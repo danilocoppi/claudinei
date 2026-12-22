@@ -130,7 +130,7 @@ export const fetchPermissionTimeout = () => req<{ minutes: number }>('/api/permi
 export const putPermissionTimeout = (minutes: number) =>
   req<{ minutes: number }>('/api/permission-timeout', { method: 'PUT', body: JSON.stringify({ minutes }) })
 
-export const setSessionOptions = (localId: string, opts: { model?: string; permissionMode?: PermissionMode; effort?: string }) =>
+export const setSessionOptions = (localId: string, opts: { contextCap?:number; model?: string; permissionMode?: PermissionMode; effort?: string }) =>
   req<SessionInfo>(`/api/sessions/${localId}/options`, { method: 'PATCH', body: JSON.stringify(opts) })
 /** Sessão que impede excluir um terminal — o servidor manda a lista ao recusar (409). */
 export interface OpenSession { localId: string; engine: string; status: SessionInfo['status'] }
@@ -371,6 +371,7 @@ export interface UsageReport {
   cost?: UsageCost & { byType: { read: number; write: number; output: number; input: number } }
   unpriced?: { tokens: number; models: string[] }
   /** 0..100, uma casa decimal; 0 sem entrada. */
+  cacheDrops?: import('../../shared/cache-health').CacheDrop[]
   cachePct: number
   terminals: Array<{
     /** Vazio = "Fora do Claudinei"; vários = pasta compartilhada. */
@@ -383,7 +384,7 @@ export interface UsageReport {
   }>
   models: Array<{ model: string; engine: string; totals: UsageTotals; cost?: number | null }>
   /** Crescente e preenchida com zero; rótulo LOCAL ('YYYY-MM-DDTHH' em 24h, 'YYYY-MM-DD' nos outros). */
-  series: Array<{ bucket: string; spent: number; cacheRead: number; cost?: number }>
+  series: Array<{ bucket: string; input?: number; output?: number; cacheWrite?: number; spent: number; cacheRead: number; cost?: number }>
   /** Hora UTC mais antiga indexada ('YYYY-MM-DDTHH'). */
   oldestHour: string | null
 }

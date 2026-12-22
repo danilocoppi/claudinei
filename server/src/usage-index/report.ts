@@ -1,3 +1,4 @@
+import { cacheDrops } from './cache-health.js'
 import type { Db } from '../db.js'
 import type { AgentUsage } from '../../../shared/agent-usage.js'
 import type { Project } from '../projects.js'
@@ -11,6 +12,7 @@ export interface UsageTotals { input: number; output: number; cacheRead: number;
 export interface UsageCost { total: number; main: number; sub: number; cold: number }
 
 export interface UsageReport {
+  cacheDrops: ReturnType<typeof cacheDrops>
   agents: AgentUsage[]
   topAgents: Array<{ file: number; spent: number; cacheWrite: number; models: string; cwd: string }>
   period: UsagePeriod
@@ -28,7 +30,7 @@ export interface UsageReport {
     cost: UsageCost
   }> // ordenado por cost.total desc (empate: tokens)
   models: Array<{ model: string; engine: string; totals: UsageTotals; cost: number | null }> // idem
-  series: Array<{ bucket: string; spent: number; cacheRead: number; cost: number }> // horas (24h) ou dias locais
+  series: Array<{ bucket: string; input: number; output: number; cacheWrite: number; spent: number; cacheRead: number; cost: number }> // horas (24h) ou dias locais
   oldestHour: string | null // hora mais antiga indexada
 }
 
@@ -167,7 +169,7 @@ export function buildUsageReport(
   const seriesAt = new Map<string, UsageReport['series'][number]>()
   const lastBucket = bucketStart(now.getTime() - tzMs, hourly)
   for (let b = bucketStart(startMs - tzMs, hourly); b <= lastBucket; b += step) {
-    const point = { bucket: label(b, hourly), spent: 0, cacheRead: 0, cost: 0 }
+    const point = { bucket: label(b, hourly), input: 0, output: 0, cacheWrite: 0, spent: 0, cacheRead: 0, cost: 0 }
     series.push(point)
     seriesAt.set(point.bucket, point)
   }
@@ -226,6 +228,9 @@ export function buildUsageReport(
     const point = seriesAt.get(label(hourMs(r.hour) - tzMs, hourly))
     if (point) {
       point.spent += r.input + r.output + r.cacheWrite
+      point.input += r.input
+      point.output += r.output
+      point.cacheWrite += r.cacheWrite
       point.cacheRead += r.cacheRead
       if (part) point.cost += part.total
     }
@@ -238,6 +243,7 @@ export function buildUsageReport(
     totals,
     cost,
     unpriced: { tokens: unpricedTokens, models: [...unpricedModels].sort() },
+    cacheDrops: cacheDrops(rows, now.getTime()),
     cachePct: cacheBase ? Math.round((totals.cacheRead / cacheBase) * 1000) / 10 : 0,
     terminals: [...terminals.values()].filter(t => t.totals.spent > 0 || t.totals.cacheRead > 0).sort(byCost),
     models: [...models.values()].sort(byCost),

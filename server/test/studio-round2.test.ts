@@ -50,6 +50,30 @@ describe('revisão de entrega', () => {
     await app.close()
     db.close()
   })
+  it('memória por usuário e projeto, com origem, validade e remoção por versão', async () => {
+    const search = '/api/projects/1/decisions?q=teste%20a.ts'
+    db.exec(`UPDATE undo_turns SET declared='["a.ts"]' WHERE id=2`)
+    await app.inject({ method: 'PUT', url, payload })
+    const result = (await app.inject(search)).json()
+    expect(result).toHaveLength(1)
+    expect(result[0]).toMatchObject({ id: 2, files: ['a.ts'], criterion: 'funciona' })
+    expect(result[0]).not.toHaveProperty('capture')
+    actor = 2
+    expect((await app.inject(search)).json()).toEqual([])
+    actor = 1
+    projects = []
+    expect((await app.inject(search)).statusCode).toBe(404)
+    projects = [1]
+    db.exec(`UPDATE undo_turns SET ended_at=datetime('now','-100 days') WHERE id=2`)
+    expect((await app.inject(search)).json()).toEqual([])
+    expect((await app.inject(search + '&days=all')).json()).toHaveLength(1)
+    expect(
+      (await app.inject({ method: 'DELETE', url: '/api/deliveries/2/decision', payload: { version: 1 } })).statusCode,
+    ).toBe(204)
+    expect((await app.inject(search + '&days=all')).json()).toEqual([])
+    await app.inject({ method: 'PUT', url, payload: { ...payload, version: 1, criterion: 'corrigido' } })
+    expect((await app.inject(search + '&days=all')).json()[0].criterion).toBe('corrigido')
+  })
   it('soma tentativas únicas e delegações autorizadas com cobertura de medições', async () => {
     const r = await app.inject({ method: 'PUT', url, payload })
     expect(r.statusCode).toBe(200)
@@ -109,6 +133,9 @@ it('sugere símbolos sem incluir corpos, arquivos ignorados ou atalhos', async (
     const matches = await contextMap(dir, 'readDraft')
     expect(matches).toMatchObject([{ path: 'src.ts', symbols: ['readDraft'], changed: true }])
     expect(JSON.stringify(matches)).not.toContain('privado')
+    expect(matches[0]).toMatchObject({ lines: [1], covered: false })
+    const read = await contextMap(dir, 'readDraft', () => ({ start: 1, end: 4 }))
+    expect(read[0]).toMatchObject({ lines: [1], covered: true })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

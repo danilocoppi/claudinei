@@ -84,6 +84,8 @@ export interface SessionInfo {
   /** Aviso do plugin "You should know" desenhado agora (só Claude vivo). Ausente = nenhum. */
   headsUp?: HeadsUpNode
   /** Compactação de contexto em curso: epoch ms do início. Vem no session_status/snapshot só enquanto dura; ausente = não está compactando. */
+  contextCap?: number
+  resting?: boolean
   compactingSince?: number
   /**
    * Fim do último turno, do servidor (SQLite UTC, "AAAA-MM-DD HH:MM:SS"): só anda
@@ -315,7 +317,7 @@ export type HeadsUpNode = string | {
  * - `limit`: retomado 3 vezes seguidas sem concluir;
  * - `failed`: a retomada automática falhou.
  */
-export type InterruptionReason = 'off' | 'question' | 'limit' | 'failed' | 'queued'
+export type InterruptionReason = 'off' | 'question' | 'limit' | 'failed' | 'uncertain' | 'queued'
 /**
  * Limite de uso que o terminal bateu. `resetsAt` em epoch SEGUNDOS (`null`:
  * reabertura desconhecida). `action`: `none` (só o aviso), `armed` (retoma

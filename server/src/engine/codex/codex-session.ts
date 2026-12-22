@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import type { EngineSession, EngineSessionOptions, AgentEvent } from '../types.js'
@@ -22,6 +23,15 @@ function hermesToken(h: HermesOptions): string | undefined {
   return h.serviceToken
 }
 
+// O catálogo é fixo enquanto o processo estiver aberto. Falha na detecção,
+// versão desconhecida ou antiga conservam as descrições autossuficientes.
+function supportsCompactCatalog(bin: string): Promise<boolean> {
+  return new Promise(resolve => {
+    execFile(bin, ['--version'], {timeout: 2000, maxBuffer: 4096, env: {...process.env, PKG_EXECPATH: ''}},
+      (err, out) => resolve(!err && out.trim() === 'codex-cli 0.179.0'))
+  })
+}
+
 /** Uma conexão App Server por sessão, com o mesmo id/storage das conversas do TUI. */
 export class CodexSession extends EventEmitter implements EngineSession {
   status: SessionStatus = 'starting'
@@ -30,6 +40,25 @@ export class CodexSession extends EventEmitter implements EngineSession {
   private rpc?: CodexRpc
   private ready?: Promise<void>
   private stopping = false
+  private parking?: Promise<void>
+  private asleep = false
+  private openItems = new Set<string>()
+  private children = new Set<string>()
+  get runningTool(): boolean { return this.openItems.size > 0 || this.children.size > 0 }
+  get resting(): boolean { return this.asleep }
+  async rest(): Promise<void> {
+    if (!this.rpc || !this.sessionId || this.opts.ephemeral || this.opts.readOnly || this.stopping ||
+        this.parking || this.status !== 'idle' || this.operation || this.compactingSince ||
+        this.pendingInputs.length || this.steering || this.rpc.busy || this.runningTool)
+      throw new Error('O Codex precisa estar ocioso e ter uma conversa salva.')
+    // Desanexar antes de ceder o controle. Um envio concorrente aguarda o fechamento.
+    const rpc = this.rpc
+    this.rpc = undefined
+    this.ready = undefined
+    this.asleep = true
+    this.parking = rpc.stop()
+    try { await this.parking } finally { this.parking = undefined }
+  }
   private interrupting = false
   private turnId?: string
   private operation?: 'message' | 'compact'
@@ -72,8 +101,14 @@ export class CodexSession extends EventEmitter implements EngineSession {
     if (this.ready) return this.ready
     this.ready = (async () => {
       const bin = this.opts.binOverride ?? this.opts.bin ?? process.env.CLAUDINEI_CODEX_BIN ?? 'codex'
+      if (this.parking) await this.parking
+      const compactCatalog = !!this.opts.hermes && !this.opts.extraArgsOverride && await supportsCompactCatalog(bin)
+      if (this.stopping) throw new Error('Codex encerrado')
+      const waking = this.asleep
+      this.asleep = false
+      if (waking) { this.completedTurns.clear(); this.deferSteeringFor = undefined; this.total = undefined }
       this.rpc = new CodexRpc({
-        bin, args: this.opts.extraArgsOverride ?? buildAppServerArgs({ hermes: this.opts.hermes, terminalMarker: this.opts.terminalMarker }),
+        bin, args: this.opts.extraArgsOverride ?? buildAppServerArgs({ compactCatalog, hermes: this.opts.hermes, terminalMarker: this.opts.terminalMarker }),
         cwd: this.opts.projectPath,
         // O marcador vai no env do app-server e, por garantia, no -c acima.
         env: withMarker({ ...process.env, PKG_EXECPATH: '' }, this.opts.terminalMarker),
@@ -81,7 +116,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
         failure: (err) => this.fail(err),
         stderr: (text) => { this.stderrTail = (this.stderrTail + text).slice(-16_384) },
       })
-      // Ainda síncrono com o spawn (antes do primeiro await): o app-server e os
+      // Ainda síncrono com o spawn: o app-server e os
       // MCPs dele nascem na folha do terminal.
       placeTerminal(this.rpc.pid, this.opts.terminalMarker)
       await this.rpc.initialize()
@@ -104,10 +139,11 @@ export class CodexSession extends EventEmitter implements EngineSession {
         config: this.effort ? { model_reasoning_effort: this.effort } : {},
         ...(resumed ? { threadId: this.sessionId, excludeTurns: true } : {}),
       }
-      const forkFrom = this.opts.forkFrom
+      const forkFrom = waking ? undefined : this.opts.forkFrom
       const response = forkFrom ? await this.rpc.request('thread/fork', codexForkParams(params, { ...this.opts, forkFrom }))
         : resumed ? await this.resumeWhenFree(params) : await this.rpc.request('thread/start', params)
       if (!response?.thread?.id) throw new Error('codex: thread sem identificador')
+      if (waking && response.thread.id !== this.sessionId) throw new Error('O Codex retomou uma conversa diferente.')
       this.sessionId = response.thread.id
       this.configuredModel ??= response.model
       this.event({ kind: 'init', sessionId: this.sessionId!, model: response.model ?? this.model ?? '', slashCommands: [], raw: {} })
@@ -166,7 +202,11 @@ export class CodexSession extends EventEmitter implements EngineSession {
     this.setStatus('working')
   }
   private async begin(text?: string): Promise<void> {
-    await this.ensureReady()
+    const waking = this.asleep
+    try { await this.ensureReady() } catch (err) {
+      if (waking && text) this.deliveryError(text, 'A retomada falhou antes do envio. Copie a mensagem para tentar novamente.')
+      throw err
+    }
     if (this.stopping || this.status === 'dead') return
     if (this.interrupting) { this.finish(true); return }
     // O resume pode publicar uso antigo antes desta operação começar.
@@ -234,7 +274,28 @@ export class CodexSession extends EventEmitter implements EngineSession {
   private notification(method: string, p: any): void {
     if (!p || this.stopping || this.status === 'dead') return
     // Subagentes não podem mudar a medição nem encerrar o turno principal.
-    if (p.threadId && p.threadId !== this.sessionId) return
+    if (p.threadId && p.threadId !== this.sessionId) {
+      if (method === 'turn/started' || (method === 'thread/status/changed' && p.status?.type === 'active'))
+        this.children.add(p.threadId)
+      if (method === 'turn/completed' || method === 'thread/closed' ||
+          (method === 'thread/status/changed' && ['idle','notLoaded','systemError'].includes(p.status?.type)))
+        this.children.delete(p.threadId)
+      return
+    }
+    if (method === 'item/completed' && p.item?.type === 'collabAgentToolCall') {
+      const { tool, receiverThreadIds, agentsStates } = p.item
+      if (Array.isArray(receiverThreadIds)) for (const id of receiverThreadIds) {
+        if (typeof id !== 'string' || id === this.sessionId) continue
+        const state = agentsStates?.[id]?.status
+        if (['completed','errored','shutdown','notFound'].includes(state) ||
+            (tool === 'closeAgent' && p.item.status === 'completed')) this.children.delete(id)
+        else if (state === 'running' || state === 'pendingInit' ||
+            (['spawnAgent','sendInput','resumeAgent'].includes(tool) && p.item.status !== 'failed')) this.children.add(id)
+      }
+    }
+    if (method.startsWith('item/') || method.startsWith('turn/')) this.emit('activity')
+    if (method === 'item/started' && p.item?.id && !['agentMessage','reasoning','userMessage','plan'].includes(p.item.type)) this.openItems.add(p.item.id)
+    if (method === 'item/completed' && p.item?.id) this.openItems.delete(p.item.id)
     if (method === 'thread/tokenUsage/updated') {
       const usage = p.tokenUsage
       const total = usageTotals(usage?.total)
@@ -383,6 +444,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
   async stop(): Promise<void> {
     this.stopping = true; this.operation = undefined; this.compactingSince = undefined
     this.cancelInputs('A sessão foi encerrada antes da confirmação de entrega. Reenvie ao retomá-la.')
+    await this.parking
     await this.rpc?.stop()
     this.setStatus('stopped')
   }

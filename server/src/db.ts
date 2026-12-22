@@ -443,7 +443,9 @@ export function openDb(path: string): Db {
     snapshot TEXT NOT NULL, snapshot_error TEXT, limited INTEGER NOT NULL DEFAULT 0,
     declared TEXT NOT NULL DEFAULT '[]', summary TEXT, rewound_at TEXT,
     started_at TEXT DEFAULT (datetime('now')), ended_at TEXT)`)
-  for (const [table, column, type] of [['projects', 'worktree_base', 'TEXT'], ['projects', 'worktree_target', 'TEXT'], ['undo_turns', 'usage_json', 'TEXT'], ['tasks', 'usage_json', 'TEXT'],
+  for (const [table, column, type] of [['terminal_state', 'resume_pending', 'TEXT'],
+    ['terminal_state', 'resume_id', 'TEXT'], ['terminal_state', 'resume_stage', 'TEXT'],
+    ['sessions', 'context_cap', 'INTEGER'], ['projects', 'worktree_base', 'TEXT'], ['projects', 'worktree_target', 'TEXT'], ['undo_turns', 'usage_json', 'TEXT'], ['tasks', 'usage_json', 'TEXT'],
     ['tasks', 'origin_turn', 'INTEGER'], ['tasks', 'budget', 'INTEGER'], ['tasks', 'started_at', 'TEXT']]) {
     if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column)) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
@@ -454,6 +456,9 @@ export function openDb(path: string): Db {
     turn INTEGER REFERENCES undo_turns(id) ON DELETE CASCADE, actor INTEGER NOT NULL,
     state TEXT NOT NULL, criterion TEXT NOT NULL, evidence TEXT NOT NULL, capture TEXT NOT NULL,
     attempts TEXT NOT NULL, version INTEGER NOT NULL, reopened INTEGER NOT NULL, PRIMARY KEY(turn,actor))`)
+  db.exec(`CREATE TABLE IF NOT EXISTS hidden_decisions (
+    turn INTEGER NOT NULL, actor INTEGER NOT NULL, version INTEGER NOT NULL,
+    PRIMARY KEY(turn, actor), FOREIGN KEY(turn, actor) REFERENCES delivery_reviews(turn, actor) ON DELETE CASCADE)`)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_undo_turns_terminal ON undo_turns(project_id, engine, id)`)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_undo_turns_local ON undo_turns(local_id, id)`)
   db.exec(`CREATE TABLE IF NOT EXISTS undo_runs (

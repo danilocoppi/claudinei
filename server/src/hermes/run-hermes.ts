@@ -41,7 +41,7 @@ interface OrchestratorTask {
 }
 
 /** Sobe o servidor MCP hermes (stdio) com as tools de colaboração entre agentes e o acompanhamento de tarefas. Resolve quando o transporte fecha. */
-export async function runHermes(opts: { api: string; projectId: number; serviceToken?: string; serviceTokenFile?: string; engine?: string }): Promise<void> {
+export async function runHermes(opts: { input?: import('node:stream').Readable; output?: import('node:stream').Writable; compactCatalog?:boolean; api: string; projectId: number; serviceToken?: string; serviceTokenFile?: string; engine?: string }): Promise<void> {
   const { api: API, projectId: PROJECT_ID, engine: ENGINE } = opts
 
   // Lido do ARQUIVO a cada chamada (não cacheado): o servidor reescreve o
@@ -76,7 +76,19 @@ export async function runHermes(opts: { api: string; projectId: number; serviceT
 
   // Quem é este terminal e quem são os outros, para as instructions. Nunca
   // segura a subida: sem resposta em 3 s, sobe com a regra genérica.
-  const instructions = await loadInstructions({ api: API, projectId: PROJECT_ID, token: currentToken() })
+  const LIVE = "The operator sees this same page live in Claudinei's side column (Browser view) and can take control at any time."
+  const SCHEMES = 'Only http:, https: and about:blank URLs are allowed; file:, chrome:, data: and javascript: are refused.'
+  const NO_EVAL = 'There is no evaluate (you cannot run your own JavaScript in the page) and no file upload. Downloads are blocked: fetch files with curl in the shell.'
+  const READS = 'Reading (browser_snapshot, browser_screenshot, browser_console) works even while the operator is in control.'
+  const STATUS = 'The result ends with a status line: URL, title, who is in control, and new notices (a pending dialog, a blocked download, control handed back).'
+
+  const browserRules = [LIVE, SCHEMES, NO_EVAL, READS, STATUS]
+  // Só o App Server testado recebe as instruções completas na mensagem de
+  // desenvolvedor e publica a descrição do grupo junto das ferramentas.
+  const slim = ENGINE === 'codex' && (opts.compactCatalog ?? (process.env.CLAUDINEI_CODEX_CATALOG === 'compact'))
+  const instructions = slim
+    ? 'Project coordination, progress, pages and browser. ' + browserRules.join(' ')
+    : await loadInstructions({ api: API, projectId: PROJECT_ID, token: currentToken() })
 
   const server = new McpServer({ name: 'hermes', version: '1.0.0' }, { instructions })
 
@@ -298,11 +310,7 @@ export async function runHermes(opts: { api: string; projectId: number; serviceT
   // As regras vão nas descrições: as instructions não ganham linha (orçamento).
   {
     type BrowserResult = { text: string; status: string; png?: string; path?: string }
-    const LIVE = "The operator sees this same page live in Claudinei's side column (Browser view) and can take control at any time."
-    const SCHEMES = 'Only http:, https: and about:blank URLs are allowed; file:, chrome:, data: and javascript: are refused.'
-    const NO_EVAL = 'There is no evaluate (you cannot run your own JavaScript in the page) and no file upload. Downloads are blocked: fetch files with curl in the shell.'
-    const READS = 'Reading (browser_snapshot, browser_screenshot, browser_console) works even while the operator is in control.'
-    const STATUS = 'The result ends with a status line: URL, title, who is in control, and new notices (a pending dialog, a blocked download, control handed back).'
+    const [LIVE, SCHEMES, NO_EVAL, READS, STATUS] = slim ? ['', '', '', '', ''] : browserRules
 
     const browser = async (op: string, args: Record<string, unknown>): Promise<BrowserResult> =>
       (await call(`/api/hermes/browser/${op}`, {
@@ -582,6 +590,11 @@ export async function runHermes(opts: { api: string; projectId: number; serviceT
     },
   )
 
-  const transport = new StdioServerTransport()
+  const transport = new StdioServerTransport(opts.input, opts.output)
   await server.connect(transport)
+  if (opts.output) {
+    const close = () => { void server.close().catch(() => {}) }
+    if (opts.output.destroyed) close()
+    else opts.output.once('close', close)
+  }
 }

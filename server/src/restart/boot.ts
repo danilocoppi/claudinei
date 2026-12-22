@@ -241,7 +241,7 @@ export function createRestartService(deps: {
       }
     }
     const localId = bringUp(projectId, engine, current.interruptedLocalId)
-    const taken = store.takeInterruption(projectId, engine)
+    const taken = store.takeInterruption(projectId, engine, localId)
     if (!taken) return false
     // Só a retomada automática conta para o teto; o Continuar é o operador agindo.
     if (opts?.auto) store.bumpResume(projectId, engine)
@@ -250,12 +250,12 @@ export function createRestartService(deps: {
       manager.sendAsClaudinei(localId, RESUME_TEXT)
     } catch (err) {
       // A mensagem não saiu: a marca volta, como falha, para o operador decidir.
-      store.markInterrupted(projectId, engine, taken.interruptedLocalId ?? localId, taken.lostQuestion)
-      store.setHold(projectId, engine, 'failed')
+      store.failDelivery(projectId, engine, taken.interruptedLocalId ?? localId, taken.lostQuestion)
       publish(projectId, engine)
       held(projectId)
       throw err
     }
+    if (taken.deliveryId) store.acceptDelivery(taken.deliveryId)
     // Só as tarefas do turno interrompido (anotadas na subida). As de um terminal
     // segurado já fecharam na subida; as entregues depois dela têm o próprio ouvinte.
     const ids = interruptedTasks.get(keyOf(projectId, engine)) ?? []
@@ -382,11 +382,13 @@ export function createRestartService(deps: {
 
     onOperatorMessage(projectId: number, engine: string): void {
       if (manager.isShuttingDown()) return
+      store.settleDelivery(projectId, engine, 'operator')
       store.resetResume(projectId, engine)
       if (dropInterruption(projectId, engine)) publish(projectId, engine)
     },
 
     onTurnResult(projectId: number, engine: string): void {
+      store.settleDelivery(projectId, engine)
       store.resetResume(projectId, engine)
       // Turno que terminou durante o encerramento não foi interrompido: a marca
       // que o captureShutdown gravou retomaria um trabalho já concluído.

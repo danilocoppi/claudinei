@@ -56,6 +56,7 @@ interface PermissionState { info: PendingPermission; addRules: Record<string, un
 
 /** Config do MCP hermes a injetar na sessão via `--mcp-config` (agente↔agente + mural). */
 export interface HermesOptions {
+  bridgePath?: string
   /** Executável que roda o MCP hermes (dev: node/process.execPath; empacotado: o binário). */
   command: string
   /** Args fixos para `command` (dev: [caminho do hermes-mcp.mjs]; empacotado: ['--hermes']). */

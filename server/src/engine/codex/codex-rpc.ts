@@ -10,6 +10,7 @@ export class CodexRpc {
   private proc: ChildProcessWithoutNullStreams
   private nextId = 0
   private pending = new Map<number, { resolve: (value: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+  get busy(): boolean { return this.closed || this.pending.size > 0 }
   private closed = false
   private exited: Promise<void>
   /** O pid do app-server; `undefined` quando o spawn falhou. */

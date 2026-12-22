@@ -1,4 +1,5 @@
 import { ConfirmDialog } from './ConfirmDialog'
+import { Overlap } from './WorkSignals'
 import { ContextTools } from './ContextMap'
 import { listenReview } from '../reviewDraft'
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -756,6 +757,7 @@ export function ChatInput({
 
   return (
     <div ref={footRef} className="chat-foot">
+      <Overlap localId={localId} />
       {coldAsk && coldIdle !== null && session && (
         <ColdCacheBanner
           session={session}

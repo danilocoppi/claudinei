@@ -4,7 +4,11 @@ import { relative, sep, isAbsolute, resolve } from 'node:path'
 import { git } from '../checkpoint/git.js'
 
 // Bounded, on-demand scan. Only send paths and declaration names, never file bodies.
-export async function contextMap(root: string, query: string) {
+export async function contextMap(
+  root: string,
+  query: string,
+  seen?: (file: string, mtime: number) => { start: number; end: number } | undefined,
+) {
   const base = await realpath(root)
   const run = async (...args: string[]) =>
     (
@@ -45,8 +49,7 @@ export async function contextMap(root: string, query: string) {
     try {
       const real = await realpath(resolve(base, item.path))
       const rel = relative(base, real)
-      if (isAbsolute(rel) || rel.startsWith('..' + sep) || rel === '..' || real !== resolve(base, item.path))
-        continue
+      if (isAbsolute(rel) || rel.startsWith('..' + sep) || rel === '..' || real !== resolve(base, item.path)) continue
       if (!(await lstat(real)).isFile()) continue
       file = await open(real, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
       const stat = await file.stat()
@@ -54,21 +57,24 @@ export async function contextMap(root: string, query: string) {
       const buf = Buffer.alloc(Math.min(stat.size, 24000))
       const read = await file.read(buf)
       const code = buf.toString('utf8', 0, read.bytesRead)
-      const symbols = [
+      const declarations = [
         ...code.matchAll(
           /^\s*(?:export\s+)?(?:default\s+)?(?:pub\s+)?(?:async\s+)?(?:function|class|interface|type|const|def|fn|func|struct|enum)\s+([\w$]{3,90})/gm,
         ),
       ]
-        .map((m) => m[1])
-        .filter((name) => hits(name))
+        .filter((m) => hits(m[1]))
         .slice(0, 3)
+      const symbols = declarations.map((m) => m[1])
+      const lines = declarations.map((m) => code.slice(0, m.index! + m[0].lastIndexOf(m[1])).split('\n').length)
+      const previous = seen?.(real, Math.max(stat.mtimeMs, stat.ctimeMs))
+      const covered = !!previous && lines.length > 0 && lines.every((n) => n >= previous.start && n <= previous.end)
       const score = item.score + symbols.length * 6
-      if (score) candidates.push({ ...item, score, symbols })
+      if (score) candidates.push({ ...item, score, symbols, lines, covered })
     } catch {
       /* file removed during scan */
     } finally {
       await file?.close()
     }
   }
-  return candidates.sort((a, b) => b.score - a.score).slice(0, 5)
+  return candidates.sort((a, b) => Number(a.covered) - Number(b.covered) || b.score - a.score).slice(0, 5)
 }

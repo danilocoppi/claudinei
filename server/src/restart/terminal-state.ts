@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Db } from '../db.js'
 import type { Question } from '../claude/session.js'
 import { GOAL_MAX_TURNS } from '../goal/texts.js'
@@ -19,8 +20,9 @@ import { SCHEDULE_RUN_TEXTS } from '../../../shared/schedule-run.js'
  * - `question`: havia pergunta aberta, e o agente seguiria sem a decisão;
  * - `limit`: já foi retomada 3 vezes seguidas sem concluir;
  * - `failed`: a retomada automática falhou.
+ * - `uncertain`: o serviço caiu antes do resultado da retomada.
  */
-export type HoldReason = 'off' | 'question' | 'limit' | 'failed'
+export type HoldReason = 'off' | 'question' | 'limit' | 'failed' | 'uncertain'
 
 /**
  * O que fazer quando o limite de uso reabrir:
@@ -168,7 +170,8 @@ function markInterruptedSql(db: Db, projectId: number, engine: string, localId: 
        interrupted_at = datetime('now'),
        interrupted_local_id = excluded.interrupted_local_id,
        lost_question = excluded.lost_question,
-       hold_reason = NULL`,
+       hold_reason = NULL, resume_pending = NULL,
+       resume_stage = CASE WHEN resume_pending IS NOT NULL THEN 'interrupted' ELSE resume_stage END`,
   ).run(projectId, engine, localId, question ? JSON.stringify(question) : null)
 }
 
@@ -240,12 +243,35 @@ export function createTerminalStateStore(db: Db) {
      * dois pedidos simultâneos (Continuar e a subida, por exemplo) não levam a
      * mesma interrupção duas vezes.
      */
-    takeInterruption: db.transaction((projectId: number, engine: string): TerminalStateRow | null => {
+    takeInterruption: db.transaction((projectId: number, engine: string, deliveryLocalId?: string): (TerminalStateRow & { deliveryId?: string }) | null => {
       const row = get(projectId, engine)
       if (row.interruptedAt == null) return null
       clearSql.run(projectId, engine)
+      // Só o resultado confirma a retomada. O envio ao processo é assíncrono.
+      if (deliveryLocalId) {
+        const deliveryId = randomUUID()
+        db.prepare(`UPDATE terminal_state SET resume_pending=?, resume_id=?, resume_stage='sending'
+          WHERE project_id=? AND engine=?`).run(deliveryLocalId, deliveryId, projectId, engine)
+        return { ...row, deliveryId }
+      }
       return row
     }),
+
+    // Um registro por terminal. A aceitação local não comprova o efeito externo.
+    acceptDelivery(id: string): void {
+      db.prepare("UPDATE terminal_state SET resume_stage='accepted' WHERE resume_id=? AND resume_stage='sending'").run(id)
+    },
+
+    failDelivery: db.transaction((projectId: number, engine: string, localId: string, question: Question[] | null) => {
+      markInterruptedSql(db, projectId, engine, localId, question)
+      db.prepare("UPDATE terminal_state SET resume_stage='failed', hold_reason='failed' WHERE project_id=? AND engine=?")
+        .run(projectId, engine)
+    }),
+
+    settleDelivery(projectId: number, engine: string, stage: 'result' | 'operator' = 'result'): void {
+      db.prepare('UPDATE terminal_state SET resume_pending=NULL, resume_stage=? WHERE project_id=? AND engine=? AND resume_pending IS NOT NULL')
+        .run(stage, projectId, engine)
+    },
 
     clearInterruption(projectId: number, engine: string): void {
       clearSql.run(projectId, engine)
@@ -438,8 +464,23 @@ export function captureCrashed(db: Db): number {
     `SELECT local_id, project_id, engine, pending_question FROM sessions
       WHERE status = 'working' ORDER BY updated_at, rowid`,
   ).all() as { local_id: string; project_id: number; engine: string; pending_question: string | null }[]
-  db.transaction(() => {
-    for (const r of rows) markInterruptedSql(db, r.project_id, r.engine, r.local_id, parseQuestions(r.pending_question))
+  return db.transaction(() => {
+    // Se uma queda aconteceu no meio da retomada, a CLI pode ter executado
+    // efeitos externos. Preservar a pergunta pendente e exigir conferência.
+    const uncertain = db.prepare(`UPDATE terminal_state
+      SET interrupted_at = datetime('now'), interrupted_local_id = resume_pending,
+          hold_reason = 'uncertain', resume_stage = 'uncertain', resume_pending = NULL
+      WHERE resume_pending IS NOT NULL AND interrupted_at IS NULL
+      RETURNING project_id, engine, interrupted_local_id`).all() as
+      { project_id: number; engine: string; interrupted_local_id: string }[]
+    const pending = new Set(uncertain.map(r => r.interrupted_local_id))
+    for (const r of rows) {
+      if (pending.has(r.local_id)) {
+        if (parseQuestions(r.pending_question)?.length) db.prepare(
+          "UPDATE terminal_state SET lost_question=?, hold_reason='question' WHERE project_id=? AND engine=?",
+        ).run(r.pending_question, r.project_id, r.engine)
+      } else markInterruptedSql(db, r.project_id, r.engine, r.local_id, parseQuestions(r.pending_question))
+    }
+    return new Set([...pending, ...rows.map(r => r.local_id)]).size
   })()
-  return rows.length
 }

@@ -60,6 +60,20 @@ await build({
   logLevel: 'info',
 })
 
+// Não carregar nem analisar o bundle inteiro em cada ponte de uma sessão.
+// Em caso de falha antes de consumir stdin, o mesmo processo inicia o MCP local.
+const launcher = join(root, 'dist-pkg', 'launcher.cjs')
+await build({
+  entryPoints: [join(root, 'server', 'src', 'hermes', 'relay.ts')],
+  outfile: join(root, 'dist-pkg', 'relay.cjs'), bundle: true,
+  platform: 'node', format: 'cjs', target: 'node24',
+})
+writeFileSync(launcher, `
+if (process.argv.includes('--hermes') && process.argv.includes('--bridge')) {
+  require('./relay.cjs').relay().then(connected => { if (!connected) require('./server.cjs') })
+} else require('./server.cjs')
+`)
+
 console.log('▶ 3/4 montando assets (native + web)')
 const assets = join(root, 'dist-pkg', 'assets')
 const nativeDir = join(assets, 'native')
@@ -225,7 +239,7 @@ writeFileSync(pkgConfigPath, JSON.stringify({
   },
 }, null, 2))
 const output = join(root, 'release', 'claudinei-linux-x64')
-run('npx', ['pkg', outCjs, '--config', pkgConfigPath, '--output', output])
+run('npx', ['pkg', launcher, '--config', pkgConfigPath, '--output', output])
 
 const { size } = statSync(output)
 console.log(`✔ binário em ${output} (${(size / 1024 / 1024).toFixed(1)} MB)`)

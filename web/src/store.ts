@@ -177,6 +177,7 @@ interface State {
   setAuth(status: 'loading' | 'setup' | 'login' | 'ready' | 'locked', me?: import('./api').Me | null): void
   projects: Project[]
   sessions: Record<string, SessionInfo>
+  overlap: Record<string, {peerId:string;path:string;at:number}>
   chat: Record<string, ChatItem[]>
   unread: Record<string, number>
   /** Preview efêmero de streaming token-a-token, por localId. Nunca entra em chat[]; some quando o evento assistant/result real chega. */
@@ -459,12 +460,13 @@ export const useStore = create<State>((set, get) => ({
     // saved windows also prevents an old ActionRun from launching again later.
     saveRuns([])
     return { authStatus, me: identity, keybindings, view: 'dashboard', activeLocalId: undefined,
-      projects: [], sessions: {}, decisions: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
+      projects: [], sessions: {}, decisions: {}, overlap: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
       actionRuns: [], fileViewer: null, fileEditDirty: false, fileMenu: null, inlineFile: null, externalLink: null, headsUps: {}, dismissedHeadsUps: {}, progress: {}, terminalStates: {}, queues: {}, marks: {}, triage: {}, undo: null, triageError: null,
       board: [], tasks: [], schedules: [], editRequest: undefined, fieldRequests: {} }
   }),
   projects: [],
   sessions: {},
+  overlap: {},
   chat: {},
   unread: {},
   streaming: {},
@@ -805,6 +807,10 @@ export const useStore = create<State>((set, get) => ({
       get().setTriageItem(msg.item as TriageItem)
     } else if (msg.type === 'heads_up' && typeof msg.localId === 'string') {
       applyHeadsUp(msg.localId, (msg.tree ?? null) as HeadsUpNode | null)
+    } else if (msg.type === 'file_overlap') {
+      const {localId,peerId,path,at}=msg
+      if(get().sessions[localId] && get().sessions[peerId])
+        set(s=>({overlap:{...s.overlap,[localId]:{peerId,path,at},[peerId]:{peerId:localId,path,at}}}))
     } else if (msg.type === 'sessions_snapshot') {
       const sessions: Record<string, SessionInfo> = {}
       const decisions: State['decisions'] = {}
@@ -823,6 +829,7 @@ export const useStore = create<State>((set, get) => ({
       set((s) => ({
         sessions,
         decisions,
+        overlap: {},
         chat: pruneOrphans(s.chat, sessions),
         unread: pruneOrphans(s.unread, sessions),
         historyLoadedFor: pruneOrphans(s.historyLoadedFor, sessions),
@@ -895,6 +902,8 @@ export const useStore = create<State>((set, get) => ({
             // Licenças pendentes: mesma regra, SEM fallback — ausente = nenhuma.
             pendingPermissions: msg.pendingPermissions,
             // Compactação em curso: mesma regra — o servidor manda enquanto dura.
+            contextCap: msg.contextCap,
+            resting: msg.resting,
             compactingSince: msg.compactingSince,
             // Aviso de cache frio: o relógio (fim do último turno) e o último
             // contexto gravado vêm do servidor; os broadcasts que não os trazem

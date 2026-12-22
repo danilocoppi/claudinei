@@ -1,4 +1,7 @@
 import type { BackgroundTask } from '../../../shared/background-tasks.js'
+import { Activity } from './activity.js'
+import { resolve } from 'node:path'
+import { realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { Db } from '../db.js'
 import type { Project } from '../projects.js'
@@ -52,6 +55,8 @@ export interface SessionInfo {
   /** Pedidos de permissão (cartões) esperando o operador, na ordem de chegada — só sessão VIVA, só memória. Ausente = nenhum (nunca vazio). */
   pendingPermissions?: PendingPermission[]
   /** Compactação de contexto em curso: epoch ms do início — só sessão VIVA, só memória. Ausente = não está compactando. */
+  contextCap?: number
+  resting?: boolean
   compactingSince?: number
   /**
    * Fim do último turno (SQLite UTC, "AAAA-MM-DD HH:MM:SS"): só anda quando o
@@ -89,7 +94,7 @@ interface Deps {
   /** Injetável: lança o Claude interativo num PTY e retorna o token do canal. Obrigatório para openInTerminal. */
   terminalLauncher?: (opts: TerminalLauncherOpts) => string
   /** Se presente, toda sessão criada recebe o MCP hermes (agente↔agente + mural) via --mcp-config. */
-  hermes?: { command: string; args: string[]; apiUrl: string; serviceToken?: string; serviceTokenFile?: string }
+  hermes?: { bridgePath?: string; command: string; args: string[]; apiUrl: string; serviceToken?: string; serviceTokenFile?: string }
   /** Chamado quando um evento init traz a lista de slash commands (para persistir). */
   onSlashCommands?: (cmds: string[]) => void
   /** Quantas sessões terminais (dead/stopped) manter por projeto no prune de arranque (default 5). */
@@ -352,6 +357,7 @@ function watchTask(
 }
 
 export function createSessionManager(deps: Deps) {
+  const activity = new Activity(msg => deps.broadcast(msg))
   const live = new Map<string, {
     session: EngineSession; projectId: number; engine: EngineId; contextTokens?: number; contextWindow?: number; autoCompacting?: boolean; initModel?: string
     /** O último contexto gravado em `sessions.context_tokens` (evita reescrever o mesmo número a cada mensagem). */
@@ -666,6 +672,13 @@ export function createSessionManager(deps: Deps) {
   }
 
   const wire = (localId: string, projectId: number, engine: EngineId, session: EngineSession, opts?: { holdEngineId?: boolean; awaitInit?: boolean }) => {
+    activity.clear(localId)
+    const location = deps.db.prepare('SELECT path FROM projects WHERE id=?').get(projectId) as {path:string}|undefined
+    let root = location?.path && resolve(location.path)
+    if (root) {
+      try { root = realpathSync(root) } catch { /* a pasta pode ter sido removida */ }
+    }
+    session.on('activity', () => { if(live.get(localId)?.session===session) activity.touch(localId) })
     live.set(localId, { session, projectId, engine, origin: 'operator' })
     if (opts?.holdEngineId) heldEngineId.set(localId, session); else heldEngineId.delete(localId)
     if (opts?.awaitInit) awaitingInit.set(localId, session); else awaitingInit.delete(localId)
@@ -726,6 +739,8 @@ export function createSessionManager(deps: Deps) {
         contextWindow: info?.contextWindow,
         pendingQuestion: info?.pendingQuestion,
         pendingPermissions: info?.pendingPermissions,
+        contextCap: info?.contextCap,
+        resting: info?.resting,
         compactingSince: info?.compactingSince,
         turnEndedAt: info?.turnEndedAt ?? null,
         lastContextTokens: info?.lastContextTokens ?? null,
@@ -736,6 +751,9 @@ export function createSessionManager(deps: Deps) {
     session.on('status', (status: SessionStatus) => {
       const entryT = live.get(localId)
       if (entryT?.session === session) {
+        if (status === 'working' && root) activity.start({localId,projectId,engine,root})
+        else if (status === 'dead' || status === 'stopped') activity.clear(localId)
+        else activity.end(localId)
         if (status === 'working') entryT.turnStartedAt ??= sendingSince ?? Date.now()
         else entryT.turnStartedAt = undefined
       }
@@ -819,6 +837,7 @@ export function createSessionManager(deps: Deps) {
       deps.broadcast(statusMsg())
     })
     session.on('event', (event) => {
+      if(live.get(localId)?.session===session) activity.observe(localId,event)
       try { deps.turnObserver?.onEvent({ localId, projectId, engine }, event) } catch (err) { console.error('[manager] onEvent do desfazer falhou', err) }
       // O primeiro result do processo relançado: a conversa nova existe, o id vai ao banco e à web.
       if (event.kind === 'result' && heldEngineId.get(localId) === session) { heldEngineId.delete(localId); persist(localId, session.status, session.sessionId ?? null); deps.broadcast(statusMsg()) }
@@ -935,7 +954,9 @@ export function createSessionManager(deps: Deps) {
           // entra em loop de /compact atrás de /compact.
           const pct = deps.autoCompactPct?.() ?? 0
           const janela = entry.contextWindow ?? (engine === 'claude' ? DEFAULT_CONTEXT_WINDOW : undefined)
-          const limiar = pct > 0 && janela ? (janela * pct) / 100 : Infinity
+          const cap = (deps.db.prepare('SELECT context_cap FROM sessions WHERE local_id=?').get(localId) as {context_cap?:number}|undefined)?.context_cap
+          const limit = pct > 0 && janela ? (janela * pct) / 100 : Infinity
+          const limiar = cap ? Math.min(limit, cap, janela ? janela * 0.95 : Infinity) : limit
           const used = entry.contextTokens
           if (used !== undefined && used >= limiar && !entry.autoCompacting && session.compact && !event.isError && event.subtype !== 'compact' && event.subtype !== 'interrupted') {
             entry.autoCompacting = true
@@ -1014,6 +1035,8 @@ export function createSessionManager(deps: Deps) {
       contextWindow: liveEntry?.contextWindow,
       pendingQuestion: liveEntry?.session.pendingQuestion,
       pendingPermissions: nonEmpty(liveEntry?.session.pendingPermissions),
+      contextCap: row.context_cap ?? undefined,
+      resting: liveEntry?.session.resting,
       compactingSince: liveEntry?.session.compactingSince,
       headsUp: liveEntry?.headsUp ?? undefined,
       turnEndedAt: row.turn_ended_at ?? null,
@@ -1224,6 +1247,17 @@ export function createSessionManager(deps: Deps) {
       }
     },
 
+    async rest(localId: string): Promise<void> {
+      notSwapping(localId)
+      const entry = live.get(localId)
+      if (shuttingDown || !entry?.session.rest || entry.engine !== 'codex' || entry.compactPending ||
+          heldEngineId.has(localId) || entry.session.pendingQuestion || entry.session.pendingPermissions?.length ||
+          entry.session.backgroundTasks?.length || entry.session.status !== 'idle')
+        throw new UserError('session_busy', 'Aguarde a conclusão das operações do terminal.')
+      await entry.session.rest()
+      if (live.get(localId) === entry) entry.publishStatus?.()
+    },
+
     async stop(localId: string): Promise<void> {
       await live.get(localId)?.session.stop()
     },
@@ -1352,7 +1386,7 @@ export function createSessionManager(deps: Deps) {
       return infoOf(localId)!
     },
 
-    async setSessionOptions(localId: string, opts: { model?: string; permissionMode?: PermissionMode; effort?: string }): Promise<SessionInfo> {
+    async setSessionOptions(localId: string, opts: { model?: string; permissionMode?: PermissionMode; effort?: string; contextCap?: number }): Promise<SessionInfo> {
       const row = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
       if (!row) throw new UserError('session_not_found', `sessão ${localId} não existe`)
       // Antes de qualquer escrita: uma troca no meio da reabertura iria a um
@@ -1412,6 +1446,8 @@ export function createSessionManager(deps: Deps) {
           if (opts.effort !== undefined) await entry.session.setEffort(opts.effort === 'auto' ? '' : opts.effort)
         }
       }
+      if (opts.contextCap !== undefined)
+        deps.db.prepare('UPDATE sessions SET context_cap=NULLIF(?,0) WHERE local_id=?').run(opts.contextCap,localId)
       // '' = limpar (Padrão): COALESCE não distingue "limpar" de "não tocar",
       // então o model tem update próprio com NULLIF.
       if (opts.model !== undefined) {
@@ -1447,7 +1483,7 @@ export function createSessionManager(deps: Deps) {
         type: 'session_status', localId, projectId: row.project_id, engine: info.engine, status: info.status,
         engineSessionId: info.engineSessionId, model: info.model, permissionMode: info.permissionMode, effort: info.effort,
         backgroundTasks: info.backgroundTasks, authExpired: info.authExpired, contextTokens: info.contextTokens, contextWindow: info.contextWindow,
-        pendingQuestion: info.pendingQuestion, pendingPermissions: info.pendingPermissions, compactingSince: info.compactingSince,
+        pendingQuestion: info.pendingQuestion, pendingPermissions: info.pendingPermissions, contextCap: info.contextCap, resting: info.resting, compactingSince: info.compactingSince,
         turnEndedAt: info.turnEndedAt, lastContextTokens: info.lastContextTokens,
       })
       return info
@@ -1625,6 +1661,15 @@ export function createSessionManager(deps: Deps) {
     },
 
     get: infoOf,
+    readRange(localId:string,path:string,mtime:number){ return activity.seen(localId,path,mtime) },
+    silentSessions(){
+      return [...live].flatMap(([localId,entry])=>{
+        const s=entry.session
+        if(s.status!=='working'||s.pendingQuestion||s.pendingPermissions?.length||s.compactingSince||s.backgroundTasks?.length||s.runningTool)return []
+        const minutes=activity.silent(localId)
+        return minutes ? [{localId,projectId:entry.projectId,engine:entry.engine,minutes}] : []
+      })
+    },
 
     hasActiveSession(projectId: number): boolean {
       for (const [, entry] of live) {

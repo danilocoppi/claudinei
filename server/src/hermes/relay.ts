@@ -1,0 +1,47 @@
+import { createConnection } from 'node:net'
+import { line, proof, matches } from './bridge-auth.js'
+// O cliente só abre stdin após autenticação mútua. Até esse ponto o Hermes
+// tradicional pode ser iniciado sem perder nem repetir uma chamada.
+export async function connectBridge(
+  path: string,
+  opts: { projectId: number; serviceTokenFile: string; compactCatalog: boolean },
+) {
+  const s = createConnection(path)
+  s.on('error', () => s.destroy())
+  s.setTimeout(6500, () => s.destroy())
+  try {
+    const nonce = await line(s)
+    if (!/^[a-f0-9]{64}$/.test(nonce)) throw Error()
+    const identity = opts.projectId + ' ' + Number(opts.compactCatalog)
+    const challenge = nonce + ' ' + identity
+    s.write(identity + ' ' + proof(opts.serviceTokenFile, challenge) + '\n')
+    if (!matches(proof(opts.serviceTokenFile, 'ok ' + challenge), await line(s))) throw Error()
+    s.setTimeout(0)
+    return s
+  } catch (err) {
+    s.destroy()
+    throw err
+  }
+}
+
+export async function relay(): Promise<boolean> {
+  const bridgeArg = process.argv.indexOf('--bridge')
+  if (bridgeArg > 0 && process.env.CLAUDINEI_ENGINE === 'codex' && process.env.CLAUDINEI_SERVICE_TOKEN_FILE) {
+    const socket = await connectBridge(process.argv[bridgeArg + 1], {
+      projectId: Number(process.env.CLAUDINEI_PROJECT_ID),
+      serviceTokenFile: process.env.CLAUDINEI_SERVICE_TOKEN_FILE,
+      compactCatalog: process.env.CLAUDINEI_CODEX_CATALOG === 'compact',
+    }).catch(() => undefined)
+    if (socket) {
+      socket.once('close', () => {
+        process.stdin.unpipe(socket)
+        process.stdin.pause()
+      })
+      process.stdout.on('error', () => socket.destroy())
+      process.stdin.on('error', () => socket.destroy())
+      process.stdin.pipe(socket).pipe(process.stdout)
+      return true
+    }
+  }
+  return false
+}

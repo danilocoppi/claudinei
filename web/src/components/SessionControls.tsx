@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { SessionInfo } from '../types'
 import { formatSteps, parseSteps } from '../contextAlert'
-import { fetchAutoCompact, putAutoCompact, putContextAlert, putPermissionTimeout, setProjectHeadsUp, setSessionOptions, setTerminalRestart, type PermissionMode } from '../api'
+import { req, fetchAutoCompact, putAutoCompact, putContextAlert, putPermissionTimeout, setProjectHeadsUp, setSessionOptions, setTerminalRestart, type PermissionMode } from '../api'
 import { usePermissionTimeout } from '../usePermissionTimeout'
 import { WsContext } from '../wsContext'
 import { useCompactNow } from './useCompactNow'
@@ -38,6 +38,7 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
   // pill inteiro ficava `disabled`: clique não abria nada E o browser não mostra
   // title de botão desabilitado, então parecia quebrado. Agora abre e cada item
   // diz por que está indisponível.
+  const [parking, park] = useState(false)
   const busy = session.status === 'working'
   const mode = (session.permissionMode ?? 'bypassPermissions') as PermissionMode
   const model = session.model ?? ''
@@ -155,6 +156,7 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
     <>
       <button ref={ref} data-testid="session-controls-pill" className="input-action sess-pill"
               title={busy ? `${t('controls.title')} — ${t('controls.workingHint')}` : t('controls.title')} onClick={toggle}>
+        {session.resting && <span aria-label={t('studio.resting')} title={t('studio.resting')}>☾</span>}
         <span className="sess-pill__gear" style={{ color: MODE_COLOR[mode] }}>⚙</span>
         {flash && <span className="sess-pill__flash">✓</span>}
       </button>
@@ -164,8 +166,19 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
             bottom: pos.bottom, right: Math.min(pos.right, Math.max(8, window.innerWidth - 328)), maxWidth: 'calc(100vw - 16px)',
             maxHeight: `calc(100dvh - ${pos.bottom + 8}px)`, overflowY: 'auto',
           }} onClick={(e) => e.stopPropagation()}>
+            {session.engine === 'codex' && session.engineSessionId && (
+              session.resting ? <p className="sess-pop__hint">{t('studio.resting')}</p> :
+              <button className="sess-pop__item ghost" type="button" disabled={parking || session.status !== 'idle' || !!session.compactingSince}
+                title={t('studio.resting')} onClick={async () => {
+                  park(true)
+                  setError(null)
+                  try {
+                    await req('/api/sessions/' + encodeURIComponent(session.localId) + '/rest', {method:'POST'})
+                    setOpen(false)
+                  } catch { setError(t('studio.restBusy')) } finally { park(false) }
+                }}>☾ {t('studio.rest')}</button>)}
             {engine && <ExecutionProfiles key={session.localId} prompt={draft.trim() || phase} model={model} engine={engine} busy={busy || !!session.authExpired || engine.available===false} apply={async choice => {
-              await setSessionOptions(session.localId, choice)
+              await setSessionOptions(session.localId, session.contextCap && choice.contextCap === undefined ? {...choice, contextCap:0} : choice)
               if (slashCommands.includes('effort') && ws) {
                 const text = '/effort ' + choice.effort
                 ws.send({type:'send_message', localId:session.localId, text})
@@ -213,7 +226,7 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
             {effort === 'ultracode' && <div className="sess-pop__warn">{t('session.effortUltracodeHint')}</div>}
             {supportsContext && (
               <>
-                <div className="sess-pop__eyebrow">{t('controls.context')}</div>
+                <div className="sess-pop__eyebrow">{t('controls.context')}{session.contextCap ? ' · '+session.contextCap.toLocaleString()+' tokens' : ''}</div>
                 <div className={`sess-pop__item${!canCompact ? ' sess-pop__item--off' : ''}`}
                      data-testid="compact-now"
                      title={busy ? t('controls.workingHint') : t('controls.compactHint')}

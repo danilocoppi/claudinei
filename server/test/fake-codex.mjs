@@ -77,6 +77,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     turns.at(-1).items.push(userItem(text))
     reply(id, { turn: { id: tid } })
     if (text === '__hang__' || text === '__wait_for_steer__') return
+    if (text === '__child__') notify('turn/started', { threadId: 'CHILD', turn: { id: 'sub' } })
+    if (text === '__child_done__') notify('turn/completed', { threadId: 'CHILD', turn: { id: 'sub' } })
     if (text === '__fail__') { completed('failed', { message: 'test turn failed' }); return }
     if (text === '__catalog__') { completed('failed', { message: 'HTTP 400', additionalDetails: '{"subreason":"model_not_in_accessible_catalog"}' }); return }
     // Dados de subagente nunca pertencem à thread principal.

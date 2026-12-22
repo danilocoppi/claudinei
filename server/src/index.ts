@@ -252,10 +252,18 @@ if (process.argv.includes('--hermes')) {
   // status para `dead` ao subir.
   const caidas = captureCrashed(db)
   if (caidas > 0) console.log(`[reinício] ${caidas} terminal(is) caíram no meio de um turno`)
+  let bridge: { path: string; dispose(): void } | undefined
+  if (isPackaged() && process.platform === 'linux' && config.hermesCommand === process.execPath &&
+      config.hermesArgs.length === 1 && config.hermesArgs[0] === '--hermes' && process.env.CLAUDINEI_HERMES_BRIDGE !== '0') {
+    const { startBridge } = await import('./hermes/bridge.js')
+    const project = db.prepare('SELECT 1 FROM projects WHERE id=?')
+    bridge = await startBridge({ api: config.selfUrl, serviceTokenFile, hasProject: id => !!project.get(id) })
+      .catch(() => { console.warn('[hermes] ponte indisponível, usando processo independente'); return undefined })
+  }
   const manager = createSessionManager({
     db,
     broadcast: (m) => wsHub.broadcast(m),
-    hermes: { command: config.hermesCommand, args: config.hermesArgs, apiUrl: config.selfUrl, serviceTokenFile },
+    hermes: { bridgePath: bridge?.path, command: config.hermesCommand, args: config.hermesArgs, apiUrl: config.selfUrl, serviceTokenFile },
     keepSessionsPerProject: config.keepSessionsPerProject,
     onSlashCommands: (cmds) => settings.setSlashCommands(cmds),
     autoCompactPct: () => Number(settings.get('autoCompactPct') || 0),
@@ -418,6 +426,7 @@ if (process.argv.includes('--hermes')) {
       // Só os processos das laterais: a limpeza fica para a próxima subida.
       await branch?.dispose()
       await manager.stopAll()
+      bridge?.dispose()
       await speech.stop()
       // Interrompe a passada na próxima fatia; o que já foi gravado fica coerente.
       await usageIndexer.stop()

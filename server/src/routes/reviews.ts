@@ -100,6 +100,61 @@ export function registerReviews(app: FastifyInstance, db: Db) {
     }
     return { id, actor, review, measure }
   }
+  // Critérios aceitos são privados. O histórico da revisão não vai para
+  // project_memory nem para prompts sem uma escolha explícita do operador.
+  app.get('/api/projects/:id/decisions', async (req, reply) => {
+    const project = Number((req.params as { id: string }).id)
+    const user = req.authUser
+    if (!Number.isSafeInteger(project) || user?.kind === 'service' || !canAccessProject(user, project))
+      return reply.code(404).send({ error: 'not_found' })
+    const query = z
+      .object({ q: z.string().max(120).default(''), days: z.enum(['30', '90', '365', 'all']).default('90') })
+      .safeParse(req.query)
+    if (!query.success) return reply.code(400).send({ error: 'invalid_query' })
+    reply.header('Cache-Control', 'no-store')
+    const { q, days } = query.data
+    const rows = db
+      .prepare(
+        `SELECT t.id, t.engine, t.ended_at AS date, t.declared, r.criterion, r.evidence, r.version
+      FROM undo_turns t JOIN delivery_reviews r ON t.id=r.turn
+      LEFT JOIN hidden_decisions h ON h.turn=r.turn AND h.actor=r.actor AND h.version=r.version
+      WHERE t.project_id=? AND r.actor=? AND r.state='accepted' AND h.turn IS NULL
+      AND t.rewound_at IS NULL AND t.ended_at IS NOT NULL AND (?='all' OR t.ended_at>=datetime('now',?))
+      AND (trim(r.criterion)<>'' OR trim(r.evidence)<>'')
+      ORDER BY t.id DESC LIMIT 200`,
+      )
+      .iterate(project, user?.id ?? 0, days, '-' + days + ' days') as Iterable<{
+      id: number
+      engine: string
+      date: string
+      declared: string
+      criterion: string
+      evidence: string
+      version: number
+    }>
+    const words = q.trim().toLowerCase().split(/\s+/)
+    const items = []
+    for (const { declared, ...row } of rows) {
+      const files = JSON.parse(declared) as string[]
+      const text = [row.id, row.engine, row.date, row.criterion, row.evidence, ...files].join(' ').toLowerCase()
+      if (!words.every((w) => text.includes(w))) continue
+      items.push({ ...row, files: files.slice(0, 8) })
+      if (items.length === 5) break
+    }
+    return items
+  })
+  app.delete('/api/deliveries/:id/decision', async (req, reply) => {
+    const c = context(req)
+    if (!c) return reply.code(404).send({ error: 'not_found' })
+    if (c.review.state !== 'accepted' || c.review.version !== (req.body as { version?: number })?.version)
+      return reply.code(409).send({ error: 'review_changed' })
+    db.prepare('INSERT OR REPLACE INTO hidden_decisions(turn, actor, version) VALUES (?,?,?)').run(
+      c.id,
+      c.actor,
+      c.review.version,
+    )
+    return reply.code(204).send()
+  })
   app.get(route, async (req, reply) => {
     const c = context(req)
     if (!c) return reply.code(404).send({ error: 'not_found' })

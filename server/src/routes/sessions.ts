@@ -130,6 +130,9 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     return info
   }
 
+  app.get('/api/sessions/silent', async (req) =>
+    deps.manager.silentSessions().filter(s => canAccessProject(req.authUser,s.projectId)))
+
   app.get('/api/sessions', async (req) => deps.manager.list().filter((s) => canAccessProject(req.authUser, s.projectId)))
 
   // Lista de slash commands instalados (capturada de eventos init e persistida),
@@ -234,7 +237,10 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     const { localId } = req.params as { localId: string }
     const info = guardSession(req, reply, localId)
     if (!info) return
-    const body = (req.body ?? {}) as { model?: string; permissionMode?: string; effort?: string }
+    const body = (req.body ?? {}) as { model?: string; permissionMode?: string; effort?: string; contextCap?:number }
+    if (body.contextCap !== undefined && (!getEngine(info.engine).capabilities().contextManagement ||
+        ![0, 32000, 64000, 128000, 256000].includes(body.contextCap)))
+      return reply.code(400).send({error:'invalid_context_cap'})
     // '' explícito = voltar ao Padrão (limpa o model); inválido = não toca.
     const model = sanitizeModel(info.engine as string, body.model)
     if (info.engine === 'codex' && body.model && !model) return reply.code(400).send(fail('model_unavailable', 'Modelo indisponível no catálogo do Codex. Atualize a página e escolha outro modelo.'))
@@ -245,10 +251,27 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
       return reply.code(400).send({ error: 'nível de effort inválido' })
     }
     try {
-      return await deps.manager.setSessionOptions(localId, { model, permissionMode: body.permissionMode as PermissionMode | undefined, effort: body.effort })
+      return await deps.manager.setSessionOptions(localId, { model, permissionMode: body.permissionMode as PermissionMode | undefined, effort: body.effort, contextCap:body.contextCap })
     } catch (err) {
       return reply.code(400).send(errorBody(err))
     }
+  })
+
+  app.post('/api/sessions/:localId/rest', async (req, reply) => {
+    const { localId } = req.params as { localId: string }
+    const info = guardSession(req, reply, localId)
+    if (!info) return
+    const p = info.projectId
+    const blocked = () => reply.code(409).send({error:'O terminal tem trabalho pendente ou ainda não pode entrar em repouso.'})
+    if (info.engine !== 'codex' || !info.engineSessionId || info.status !== 'idle' ||
+        deps.db.prepare(`SELECT 1 FROM operator_queue WHERE project_id=? AND engine='codex'
+          UNION ALL SELECT 1 FROM tasks WHERE (to_project_id=? OR from_project_id=?) AND (status IN ('queued','in_progress') OR notify='pending')
+          UNION ALL SELECT 1 FROM terminal_state WHERE project_id=? AND engine='codex' AND
+            (interrupted_at IS NOT NULL OR limit_action='armed' OR goal_status IN ('active','waiting'))
+          UNION ALL SELECT 1 FROM schedules WHERE project_id=? AND enabled=1 AND (engine IS NULL OR engine='codex')
+            AND (next_run_at IS NULL OR datetime(next_run_at) <= datetime('now','+5 minutes')) LIMIT 1`).get(p,p,p,p,p)) return blocked()
+    try { await deps.manager.rest(localId) } catch { return blocked() }
+    return deps.manager.get(localId)
   })
 
   app.post('/api/sessions/:localId/stop', async (req, reply) => {

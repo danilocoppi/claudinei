@@ -278,3 +278,18 @@ describe('a janela vem da CLI quando ela a informa', () => {
     await mgr.stopAll()
   })
 })
+
+it('aplica o limite de contexto do perfil sem depender da preferência global', async () => {
+  process.env.CLAUDE_FAKE_CTX = '50000'
+  const mgr = createSessionManager({ db, sessionFactory: fakeFactory, broadcast: (m) => broadcasts.push(m) })
+  try {
+    const { localId } = mgr.start(project, {})
+    await waitUntil(() => mgr.get(localId)?.status === 'idle')
+    await mgr.setSessionOptions(localId, { contextCap: 32000 })
+    expect(mgr.get(localId)?.contextCap).toBe(32000)
+    mgr.send(localId, 'oi')
+    await waitUntil(() => ecos().some((b) => b.event.resultText === 'eco: /compact'))
+    await mgr.setSessionOptions(localId, { contextCap: 0 })
+    expect(mgr.get(localId)?.contextCap).toBeUndefined()
+  } finally { await mgr.stopAll() }
+})

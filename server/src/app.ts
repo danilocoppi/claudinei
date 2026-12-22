@@ -483,7 +483,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   branchRef = branch
   registerBranchRoutes(app, { db: deps.db, branch })
   deps.onBranchReady?.(branch)
-  registerFileRoutes(app, { projects: createProjectsService(deps.db) })
+  registerFileRoutes(app, { manager:deps.manager, projects: createProjectsService(deps.db) })
   await registerUploadRoutes(app, { uploadsDir: deps.config.uploadsDir })
   if (deps.speech) await registerTranscribeRoutes(app, { speech: deps.speech, uploadsDir: deps.config.uploadsDir })
   if (deps.usage) await registerUsageRoutes(app, { usage: deps.usage, extraUsage: deps.extraUsage, engineUsage: deps.engineUsage })

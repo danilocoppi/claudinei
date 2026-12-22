@@ -270,6 +270,17 @@ export function UsagePage() {
             )}
           </section>
 
+          {report.cacheDrops && report.cacheDrops.length > 0 && (
+            <details className="usage-page__block">
+              <summary>{t('studio.cacheDrops')} · {report.cacheDrops.length}</summary>
+              <p className="usage-page__dim">{t('studio.cacheHint')}</p>
+              {report.cacheDrops.map(d => <p key={JSON.stringify([d.folder,d.hour,d.model,d.engine])} style={{overflowWrap:'anywhere'}}>
+                <strong>{d.before}% → {d.after}%</strong> · {new Date(d.hour+':00:00Z').toLocaleString()} · {d.engine} · {d.model}
+                <br />{d.folder}<br />
+                <small>{t('usagePage.input')} {num.format(d.input)} · {t('usagePage.cacheRead')} {num.format(d.cacheRead)} · {t('usagePage.cacheWrite')} {num.format(d.cacheWrite)} · {t('usagePage.output')} {num.format(d.output)}</small>
+              </p>)}
+            </details>
+          )}
           <AgentBreakdown key={report.period} report={report} />
           <div className="usage-page__grid">
             <section className="usage-page__block usage-page__terminals">
@@ -354,6 +365,21 @@ export function UsagePage() {
                 <span>{bucketLabel(series[0].bucket, false)}</span>
                 <span>{bucketLabel(series[series.length - 1].bucket, false)}</span>
               </div>
+              {series[0].input !== undefined && <details>
+                <summary>{t('studio.breakdown')}</summary>
+                <div style={{overflow:'auto',maxHeight:280}}>
+                  <table className="usage-page__detail">
+                    <thead><tr><th>{t(hourly ? 'usagePage.seriesHourly' : 'usagePage.seriesDaily')}</th>
+                      <th>{t('usagePage.input')}</th><th>{t('usagePage.cacheRead')}</th>
+                      <th>{t('usagePage.cacheWrite')}</th><th>{t('usagePage.output')}</th>
+                    </tr></thead>
+                    <tbody>{series.map(p => <tr key={p.bucket}>
+                      <th scope="row">{bucketLabel(p.bucket, true)}</th>
+                      {[p.input,p.cacheRead,p.cacheWrite,p.output].map((n,i) => <td key={i}>{num.format(n ?? 0)}</td>)}
+                    </tr>)}</tbody>
+                  </table>
+                </div>
+              </details>}
             </section>
           )}
         </>

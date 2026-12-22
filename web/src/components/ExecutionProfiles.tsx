@@ -15,7 +15,7 @@ export function suggestedStage(prompt:string): Mode {
   if (/\b(resum\w*|traduz\w*|translate|summar\w*|explique|explain)\b/.test(text)) return 'quick'
   return 'development'
 }
-type Choice = { model: string; effort: string }
+type Choice = { model: string; effort: string; contextCap?:number }
 type Profiles = Partial<Record<Mode,Choice>>
 function read(key: string): Profiles {
   try {
@@ -58,7 +58,7 @@ export function ExecutionProfiles({ engine, model, busy, apply, prompt='' }: {
         {(Object.keys(modes) as Mode[]).map(m => <option key={m} value={m}>{t(`studio.${m}`)}{saved[m] && ' ✓'}</option>)}
       </select>
       <select aria-label={t('controls.model')} value={choice.model} disabled={pending}
-        onChange={e => change({model:e.target.value,effort:suggest(e.target.value)})}>
+        onChange={e => change({...choice,model:e.target.value,effort:suggest(e.target.value)})}>
         {!engine.models.includes(choice.model) && <option disabled value={choice.model}>{t('studio.missingModel')}</option>}
         {engine.models.map(m => <option key={m} value={m}>{m ? modelDisplayName(engine, m) : t('studio.default')}</option>)}
       </select>
@@ -66,6 +66,13 @@ export function ExecutionProfiles({ engine, model, busy, apply, prompt='' }: {
         onChange={e => change({...choice, effort:e.target.value})}>
         {options(choice.model).map(v => <option key={v}>{v}</option>)}
       </select>
+      {engine.contextManagement && <label>{t('studio.cap')}
+        <select disabled={pending} value={choice.contextCap??0} onChange={e=>change({...choice,contextCap:Number(e.target.value)})}>
+          <option value={0}>{t('studio.inheritCap')}</option>
+          {[32000,64000,128000,256000].map(n=><option key={n} value={n}>{n.toLocaleString()} tokens</option>)}
+        </select>
+        <small>{t('studio.capHint')}</small>
+      </label>}
       <small>{model || t('studio.default')} → {choice.model || t('studio.default')} · {choice.effort}</small>
       {!valid && <small>{t('studio.mismatch')}</small>}
       <div className="studio-row">

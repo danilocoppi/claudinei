@@ -1,3 +1,4 @@
+import { AcceptedDecisions } from './AcceptedDecisions'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { req } from '../api'
@@ -35,7 +36,8 @@ export function ContextTools({
       </summary>
       {expanded && (
         <div className="studio studio-box">
-          <ContextMap projectId={projectId} query={pin + ' ' + text} append={append} />
+          <ContextMap localId={localId} projectId={projectId} query={pin + ' ' + text} append={append} />
+          <AcceptedDecisions key={projectId} projectId={projectId} append={append} />
           <label>
             {t('studio.pin')}
             <textarea
@@ -68,14 +70,16 @@ export function ContextTools({
   )
 }
 
-type Match = { path: string; symbols: string[]; changed: boolean }
+type Match = { lines?: number[]; covered?: boolean; path: string; symbols: string[]; changed: boolean }
 export function ContextMap({
+  localId,
   projectId,
   query,
   append,
 }: {
   projectId: number
   query: string
+  localId?: string
   append: (text: string) => void
 }) {
   const { t } = useTranslation()
@@ -93,7 +97,7 @@ export function ContextMap({
       set(
         await req<Match[]>('/api/projects/' + projectId + '/context-map', {
           method: 'POST',
-          body: JSON.stringify({ query: query.slice(0, 4000) }),
+          body: JSON.stringify({ localId, query: query.slice(0, 4000) }),
         }),
       )
     } catch {
@@ -112,7 +116,11 @@ export function ContextMap({
         <>
           <small>{results.length ? t('studio.mapHint') : t('studio.noMatch')}</small>
           {results.map((r) => {
-            const value = JSON.stringify('./' + r.path) + (r.symbols.length ? ' · ' + r.symbols.join(', ') : '')
+            const value =
+              JSON.stringify('./' + r.path) +
+              (r.symbols.length
+                ? ' · ' + r.symbols.map((name, i) => name + (r.lines?.[i] ? ' L' + r.lines[i] : '')).join(', ')
+                : '')
             return (
               <button
                 type="button"
@@ -125,6 +133,7 @@ export function ContextMap({
               >
                 + {value}{' '}
                 <small>
+                  {r.covered && t('studio.readEarlier') + ' · '}
                   {r.changed && t('studio.changedFile') + ' · '}≈ {Math.ceil(value.length / 4)} tokens
                 </small>
               </button>

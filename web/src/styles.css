@@ -1236,6 +1236,10 @@ button.usage-page__row--link:hover { filter: none; background: var(--surface-str
 .usage-page__swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
 .usage-page__series { display: flex; align-items: flex-end; gap: 2px; height: 120px; border-bottom: 1px solid var(--border); }
 .usage-page__col { display: block; flex: 1 1 0; min-width: 0; background: var(--accent); border-radius: 2px 2px 0 0; }
+.usage-page__detail { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.usage-page__detail :is(td,th) { text-align: right; padding: 6px 8px; }
+.usage-page__detail th:first-child { text-align: left; white-space: nowrap; }
+.usage-page__detail tbody tr:nth-child(odd) { background: color-mix(in srgb, currentColor 5%, transparent); }
 .usage-page__axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-dim); }
 
 /* Seletor de idioma */

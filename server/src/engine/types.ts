@@ -61,6 +61,9 @@ export interface EngineSessionOptions {
 export interface EngineSession extends EventEmitter {
   status: SessionStatus
   sessionId?: string
+  readonly runningTool?: boolean
+  readonly resting?: boolean
+  rest?(): Promise<void>
   readonly lastStderr: string
   /**
    * Tarefas em background ainda rodando (agentes e processos de shell). Só o Claude Code tem esse conceito

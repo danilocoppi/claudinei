@@ -21,6 +21,25 @@ describe('terminal_state', () => {
     store = createTerminalStateStore(db)
   })
 
+  it('não reenvia automaticamente se o processo cai durante a entrega da retomada', () => {
+    store.markInterrupted(p, 'codex', 'test', null)
+    expect(store.takeInterruption(p, 'codex', 'test')).toBeTruthy()
+    expect(store.takeInterruption(p, 'codex', 'test')).toBeNull()
+    expect(captureCrashed(db)).toBe(1)
+    expect(store.get(p, 'codex')).toMatchObject({ holdReason: 'uncertain', interruptedLocalId: 'test' })
+    const delivery = store.takeInterruption(p, 'codex', 'test')!
+    store.acceptDelivery(delivery.deliveryId!)
+    expect(captureCrashed(db)).toBe(1)
+    expect(store.get(p, 'codex').holdReason).toBe('uncertain')
+    const latest = store.takeInterruption(p, 'codex', 'test')!
+    expect(latest.deliveryId).not.toBe(delivery.deliveryId)
+    store.settleDelivery(p, 'codex')
+    store.acceptDelivery(latest.deliveryId!)
+    expect(db.prepare('SELECT resume_stage FROM terminal_state').get()).toEqual({ resume_stage: 'result' })
+    expect(captureCrashed(db)).toBe(0)
+    expect(store.get(p, 'codex').interruptedAt).toBeNull()
+  })
+
   it('get de terminal sem linha devolve tudo desligado', () => {
     const row = store.get(p, 'claude')
     expect(row.autostart).toBe(false)

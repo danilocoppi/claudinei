@@ -52,6 +52,30 @@ describe('SessionControls', () => {
       expect.objectContaining({body: JSON.stringify({model:'gpt-5.6-sol', effort:'low'})})))
     expect(send).not.toHaveBeenCalled()
   })
+  it('envia o limite escolhido com o perfil e permite voltar à preferência geral', async () => {
+    localStorage.clear()
+    vi.mocked(globalThis.fetch).mockImplementation(async () => Response.json(sess({engine:'codex'})))
+    renderWithWs(sess({engine:'codex', model:'gpt-5.6-sol', contextCap:64000}))
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    fireEvent.click(screen.getByText('Perfis de execução'))
+    const cap = await screen.findByRole('combobox', {name:/Compactar ao atingir/})
+    fireEvent.change(cap, {target:{value:'32000'}})
+    fireEvent.click(screen.getByText('Aplicar perfil'))
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith('/api/sessions/s1/options',
+      expect.objectContaining({body:expect.stringContaining('"contextCap":32000')})))
+    await vi.waitFor(() => expect(screen.queryByText('Aplicar perfil')).toBeNull())
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    fireEvent.click(screen.getByText('Perfis de execução'))
+    fireEvent.click(await screen.findByText('Aplicar perfil'))
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith('/api/sessions/s1/options',
+      expect.objectContaining({body:expect.stringContaining('"contextCap":0')})))
+  })
+  it('repouso é manual e exclusivo de uma conversa ociosa do Codex', async () => {
+    renderWithWs(sess({engine:'codex'}))
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    fireEvent.click(screen.getByText(/Colocar Codex em repouso/))
+    expect(globalThis.fetch).toHaveBeenCalledWith('/api/sessions/s1/rest',expect.objectContaining({method:'POST'}))
+  })
   describe('catálogo atual do Codex', () => {
     beforeEach(() => useStore.setState({ engines: [{ ...CODEX, ...CODEX_FALLBACK_CATALOG }], sessionEffort: {} }))
     it('Astra oferece max/ultra e envia ultra pelo PATCH, sem mensagem ao agente', async () => {

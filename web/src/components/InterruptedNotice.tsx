@@ -68,6 +68,7 @@ export function InterruptedNotice({ projectId, engine }: { projectId: number; en
   }
 
   const message = interruption.reason === 'limit' ? t('restart.limit')
+    : interruption.reason === 'uncertain' ? t('studio.uncertain')
     : interruption.reason === 'failed' ? t('restart.failed')
     : t('restart.interrupted')
   const lost = interruption.reason === 'question' ? interruption.question ?? [] : []

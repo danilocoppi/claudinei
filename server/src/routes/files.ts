@@ -177,7 +177,7 @@ function projectFor(req: FastifyRequest, projects: ProjectsService, projectId?: 
 
 export function registerFileRoutes(
   app: FastifyInstance,
-  deps: { projects: ProjectsService; revealInFolder?: (dir: string) => void; previews?: PreviewStore },
+  deps: { projects: ProjectsService; manager?: Pick<import('../claude/manager.js').SessionManager,'get'|'readRange'>; revealInFolder?: (dir: string) => void; previews?: PreviewStore },
 ): void {
   const previews = deps.previews ?? createPreviewStore()
 
@@ -185,9 +185,13 @@ export function registerFileRoutes(
     const id = Number((req.params as {id:string}).id)
     const project = Number.isSafeInteger(id) && projectFor(req, deps.projects, id)
     if (!project) return reply.code(403).send({error:'forbidden_project'})
-    const parsed = z.object({query:z.string().max(4000)}).safeParse(req.body)
+    const parsed = z.object({query:z.string().max(4000),localId:z.string().max(160).optional()}).safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({error:'invalid_query'})
-    try {return await contextMap(project.path, parsed.data.query)}
+    const localId=parsed.data.localId
+    const mgr=deps.manager
+    const lookup=localId && mgr?.get(localId)?.projectId===id
+      ? (file:string,mtime:number)=>mgr.readRange(localId,file,mtime) : undefined
+    try {return await contextMap(project.path, parsed.data.query,lookup)}
     catch {return reply.code(422).send({error:'context_unavailable'})}
   })
 

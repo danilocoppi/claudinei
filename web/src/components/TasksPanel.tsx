@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useStore } from '../store'
 import { fetchTasks } from '../api'
+import { SilentTasks } from './WorkSignals'
 import { TaskCost } from './TaskCost'
 import { EngineIcon } from './EngineIcon'
 
@@ -60,6 +61,7 @@ export function TasksPanel() {
   return (
     <div className="project-home task-home">
       <h2 style={{ marginTop: 0 }}>{t('tasks.title')}</h2>
+      <SilentTasks tasks={tasks} />
       <div className="studio studio-box">
         <div className="studio-row">
           <button type="button" className="ghost" aria-pressed={board} onClick={()=>showBoard(!board)}>Kanban</button>

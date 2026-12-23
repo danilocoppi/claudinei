@@ -311,6 +311,40 @@ describe('contexto: compactar agora + auto-compact', () => {
     expect(screen.queryByTestId('compact-now')).toBeNull()
   })
 
+  it('distingue nativo de Off e só mostra Off após confirmação, mesmo durante uma compactação', async () => {
+    let confirm!: (r: Response) => void
+    const pending = new Promise<Response>(resolve => { confirm = resolve })
+    vi.mocked(globalThis.fetch).mockImplementation(async (u, init) => {
+      if (!String(u).includes('/api/auto-compact')) return Response.json({})
+      return init?.method === 'PUT' ? pending : Response.json({ pct: 0, native: true })
+    })
+    render(<SessionControls session={sess({ status: 'working', compactingSince: 123 })} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    const select = await screen.findByTestId('auto-compact-select') as HTMLSelectElement
+    expect(select.value).toBe('native')
+    expect(screen.getByText(/use Parar/)).toBeTruthy()
+    fireEvent.change(select, { target: { value: '0' } })
+    expect(select.disabled).toBe(true)
+    expect(select.value).toBe('native')
+    expect(globalThis.fetch).toHaveBeenCalledWith('/api/auto-compact', expect.objectContaining({ body: '{"pct":0}' }))
+    confirm(Response.json({ pct: 0, failed: 1 }))
+    await vi.waitFor(() => expect(select.value).toBe('0'))
+    expect(select.disabled).toBe(false)
+    expect(screen.getByRole('alert').textContent).toContain('sem confirmação')
+  })
+
+  it('conserva o percentual confirmado quando o PUT falha', async () => {
+    vi.mocked(globalThis.fetch).mockImplementation(async (u, init) =>
+      init?.method === 'PUT' ? Response.json({ error: 'falha de gravação' }, { status: 500 }) : jsonFor(String(u)))
+    render(<SessionControls session={sess()} />)
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    const select = await screen.findByTestId('auto-compact-select') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: '0' } })
+    await screen.findByRole('alert')
+    expect(select.value).toBe('70')
+    expect(select.disabled).toBe(false)
+  })
+
   it('select do auto-compact carrega o limiar e faz PUT ao trocar', async () => {
     const calls: Array<[string, RequestInit | undefined]> = []
     vi.mocked(globalThis.fetch).mockImplementation((async (u: string, init?: RequestInit) => {

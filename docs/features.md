@@ -123,9 +123,15 @@ To install it, see [Installation](install.md).
 
 - **Model, effort and permission mode.** Change them per session from ⚙, with the
   efforts each model supports; the permission mode exists only in Claude Code.
-  **Compact now** frees context on demand, and admins can set a global auto-compact
-  threshold for Claude and Codex. Codex specifics:
-  [Codex context and compaction](codex-context.md).
+  **Compact now** frees context on demand. Admins can change **Auto-compact** for
+  all chats, including open sessions. **Native** leaves the decision to the
+  agent and respects any profile limit. A **percentage** lets Claudinei check
+  usage after each turn, with an earlier profile limit taking precedence.
+  **Off** suspends both checks and preserves the saved profile limit.
+  In Claude chats, both a percentage and Off disable Claude Code's own
+  automatic compaction. Use **Stop** to interrupt an operation already in
+  progress. If a long turn fills the model's window, you may need to run
+  `/compact` manually. [Codex keeps its native compaction](codex-context.md).
 - **The real TUI.** Open the session in an embedded terminal (node-pty and xterm.js) to
   use the engine's own interface for anything the chat does not cover, then go back to
   the chat with the conversation intact.

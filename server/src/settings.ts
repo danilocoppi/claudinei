@@ -13,6 +13,12 @@ export function createSettingsService(db: Db) {
     set(key: string, value: string): void {
       db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value)
     },
+    /** Sem preferência mantém o agente nativo. "0" e o antigo valor vazio são Off explícito. */
+    getAutoCompactPct(): number | null {
+      const raw = this.get('autoCompactPct')
+      const pct = Number(raw)
+      return Number.isInteger(pct) && pct >= 0 && pct <= 95 ? pct : null
+    },
     /** Última lista de slash commands vista num evento init (para o autocomplete do chat). */
     getSlashCommands(): string[] {
       const raw = this.get('slash_commands')

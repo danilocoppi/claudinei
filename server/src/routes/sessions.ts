@@ -141,18 +141,24 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
   // para o autocomplete do chat estar disponível já no carregamento da página.
   app.get('/api/slash-commands', async () => settings.getSlashCommands())
 
-  // Auto-compact: limiar em % da janela de contexto (0 = desligado), global da
-  // instalação (kv settings) — o manager o lê a cada result. PUT é admin-only:
-  // muda o comportamento das sessões de TODOS.
-  app.get('/api/auto-compact', async () => ({ pct: Number(settings.get('autoCompactPct') || 0) }))
+  // A preferência vale para todos. Só o admin recebe o total de falhas.
+  const compactState = (admin: boolean) => {
+    const pct = settings.getAutoCompactPct()
+    const failed = admin && deps.manager.compactFailures
+    return { pct: pct ?? 0, ...(pct === null && { native: true }), ...(failed && { failed }) }
+  }
+  app.get('/api/auto-compact', async (req) => compactState(!req.authUser || (req.authUser.kind === 'user' && req.authUser.isAdmin)))
   app.put('/api/auto-compact', async (req, reply) => {
     if (!requireAdmin(req, reply)) return
-    const pct = Number((req.body as { pct?: unknown })?.pct)
-    if (!Number.isInteger(pct) || pct < 0 || pct > 95) {
-      return reply.code(400).send({ error: 'pct deve ser 0 (desligado) ou um inteiro de 1 a 95' })
+    const { pct, native } = (req.body ?? {}) as { pct?: unknown; native?: unknown }
+    if (typeof pct !== 'number' || !Number.isInteger(pct) || pct < 0 || pct > 95 ||
+        (native !== undefined && (typeof native !== 'boolean' || (native && pct !== 0)))) {
+      return reply.code(400).send({ error: 'pct deve ser 0 (desligado ou nativo) ou um inteiro de 1 a 95' })
     }
-    settings.set('autoCompactPct', pct > 0 ? String(pct) : '')
-    return { pct }
+    if (native) deps.db.prepare("DELETE FROM settings WHERE key='autoCompactPct'").run()
+    else settings.set('autoCompactPct', String(pct))
+    await deps.manager.syncAutoCompact()
+    return compactState(true)
   })
 
   // Alerta de contexto: faixas em tokens absolutos, globais da instalação. Cada

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { SessionInfo } from '../types'
 import { formatSteps, parseSteps } from '../contextAlert'
-import { req, fetchAutoCompact, putAutoCompact, putContextAlert, putPermissionTimeout, setProjectHeadsUp, setSessionOptions, setTerminalRestart, type PermissionMode } from '../api'
+import { req, fetchAutoCompact, putAutoCompact, type AutoCompact, putContextAlert, putPermissionTimeout, setProjectHeadsUp, setSessionOptions, setTerminalRestart, type PermissionMode } from '../api'
 import { usePermissionTimeout } from '../usePermissionTimeout'
 import { WsContext } from '../wsContext'
 import { useCompactNow } from './useCompactNow'
@@ -67,7 +67,10 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
   const { canCompact, compactNow: sendCompact } = useCompactNow(session)
   const me = useStore((st) => st.me)
   const isAdmin = !me || me.isAdmin !== false
-  const [autoCompact, setAutoCompact] = useState<number | null>(null)
+  const [autoCompact, setAutoCompact] = useState<AutoCompact | null>(null)
+  const [savingCompact, setSavingCompact] = useState(false)
+  const [compactError, setCompactError] = useState<string | null>(null)
+  const compactRevision = useRef(0)
   // Avisos do plugin "You should know": só o Claude tem, e o interruptor é do terminal.
   const project = useStore((st) => st.projects.find((p) => p.id === session.projectId))
   const headsUpOn = project?.headsUp !== false
@@ -93,7 +96,12 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
   }
   useEffect(() => {
     if (!open || !supportsContext) return
-    fetchAutoCompact().then((r) => setAutoCompact(typeof r.pct === 'number' ? r.pct : null)).catch(() => setAutoCompact(null))
+    let active = true
+    const revision = compactRevision.current
+    fetchAutoCompact().then((r) => {
+      if (active && revision === compactRevision.current) setAutoCompact(typeof r.pct === 'number' ? r : null)
+    }).catch(() => { if (active && revision === compactRevision.current) setAutoCompact(null) })
+    return () => { active = false }
   }, [open, supportsContext])
   // Prazo global das licenças (aviso para todos; campo só para o admin).
   const [permTimeout, setPermTimeout] = usePermissionTimeout(open)
@@ -126,9 +134,19 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
       .then((saved) => { useStore.getState().setContextAlert(saved); setStepsDraft(null) })
       .catch((err: Error) => setError(err.message))
   }
-  const changeAutoCompact = (pct: number) => {
-    setAutoCompact(pct) // otimista; o PUT devolve o saneado
-    void putAutoCompact(pct).then((r) => setAutoCompact(r.pct)).catch((err) => setError((err as Error).message))
+  const changeAutoCompact = async (value: string) => {
+    if (savingCompact) return
+    compactRevision.current++
+    setSavingCompact(true)
+    setCompactError(null)
+    try {
+      setAutoCompact(await putAutoCompact(value === 'native' ? 'native' : Number(value)))
+    } catch (err) {
+      setCompactError((err as Error).message)
+    } finally {
+      compactRevision.current++
+      setSavingCompact(false)
+    }
   }
 
   const applyEffort = (level: string) => {
@@ -234,14 +252,32 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
                   <span>{t('controls.compactNow')}</span>
                 </div>
                 {isAdmin && autoCompact !== null && (
-                  <div className="sess-pop__item sess-pop__item--row" title={t('controls.autoCompactHint')}>
-                    <span style={{ flex: 1 }}>{t('controls.autoCompact')}</span>
-                    <select className="sess-pop__select" data-testid="auto-compact-select" value={autoCompact}
-                            onChange={(e) => changeAutoCompact(Number(e.target.value))}>
-                      <option value={0}>{t('controls.autoCompactOff')}</option>
-                      {[60, 70, 80, 90].map((p) => <option key={p} value={p}>{p}%</option>)}
-                    </select>
-                  </div>
+                  <>
+                    <label className="sess-pop__item sess-pop__item--row" title={t('controls.autoCompactHint')}>
+                      <span style={{ flex: 1 }}>{t('controls.autoCompact')}</span>
+                      <select className="sess-pop__select" data-testid="auto-compact-select"
+                              disabled={savingCompact} aria-busy={savingCompact}
+                              value={autoCompact.native ? 'native' : autoCompact.pct}
+                              onChange={(e) => void changeAutoCompact(e.target.value)}>
+                        <option value="native">{t('controls.autoCompactNative')}</option>
+                        <option value={0}>{t('controls.autoCompactOff')}</option>
+                        {[...new Set([60, 70, 80, 90, autoCompact.pct])].filter(Boolean).sort((a, b) => a - b)
+                          .map((p) => <option key={p} value={p}>{p}%</option>)}
+                      </select>
+                    </label>
+                    <div className="sess-pop__hint" role="status">
+                      {savingCompact ? t('controls.autoCompactSaving') : t('controls.autoCompactHint')}
+                      {session.compactingSince != null && <> {t('controls.autoCompactRunning')}</>}
+                    </div>
+                    {compactError && <div className="sess-pop__error" role="alert">{compactError}</div>}
+                    {!!autoCompact.failed && <div className="sess-pop__warn" role="alert">
+                      {t('controls.autoCompactFailed', { count: autoCompact.failed })}
+                      <button type="button" className="ghost" disabled={savingCompact}
+                              onClick={() => void changeAutoCompact(autoCompact.native ? 'native' : String(autoCompact.pct))}>
+                        {t('controls.autoCompactRetry')}
+                      </button>
+                    </div>}
+                  </>
                 )}
                 {isAdmin && (
                   <>

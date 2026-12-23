@@ -268,7 +268,6 @@ if (process.argv.includes('--hermes')) {
     hermes: { bridgePath: bridge?.path, command: config.hermesCommand, args: config.hermesArgs, apiUrl: config.selfUrl, serviceTokenFile },
     keepSessionsPerProject: config.keepSessionsPerProject,
     onSlashCommands: (cmds) => settings.setSlashCommands(cmds),
-    autoCompactPct: () => Number(settings.get('autoCompactPct') || 0),
     permissionTimeoutMin: () => settings.getPermissionTimeoutMin(),
     // Sem a sessão (ou antes de o árbitro existir), direto às tarefas, como sempre.
     onSessionAvailable: (projectId, ctx) => both('sessão livre', () => {

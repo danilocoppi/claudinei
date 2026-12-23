@@ -491,13 +491,20 @@ describe('context-alert (faixas globais)', () => {
 })
 
 describe('auto-compact (limiar global)', () => {
-  it('GET default 0; PUT persiste e devolve o valor; fora da faixa → 400', async () => {
-    expect((await app.inject({ method: 'GET', url: '/api/auto-compact' })).json()).toEqual({ pct: 0 })
+  it('distingue o padrão nativo de Off, inclusive em instalações antigas', async () => {
+    const get = async () => (await app.inject({ method: 'GET', url: '/api/auto-compact' })).json()
+    expect(await get()).toEqual({ pct: 0, native: true })
+    db.prepare("INSERT INTO settings(key,value) VALUES ('autoCompactPct','')").run()
+    expect(await get()).toEqual({ pct: 0 })
     expect((await app.inject({ method: 'PUT', url: '/api/auto-compact', payload: { pct: 70 } })).json()).toEqual({ pct: 70 })
     expect((await app.inject({ method: 'GET', url: '/api/auto-compact' })).json()).toEqual({ pct: 70 })
     // 0 desliga
     expect((await app.inject({ method: 'PUT', url: '/api/auto-compact', payload: { pct: 0 } })).json()).toEqual({ pct: 0 })
-    for (const pct of [96, -1, 3.5, 'alto']) {
+    expect(await get()).toEqual({ pct: 0 })
+    const native = { pct: 0, native: true }
+    expect((await app.inject({ method: 'PUT', url: '/api/auto-compact', payload: native })).json()).toEqual(native)
+    expect(await get()).toEqual(native)
+    for (const pct of [96, -1, 3.5, 'alto', false, null]) {
       expect((await app.inject({ method: 'PUT', url: '/api/auto-compact', payload: { pct } })).statusCode).toBe(400)
     }
   })

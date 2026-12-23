@@ -97,6 +97,8 @@ export interface EngineSession extends EventEmitter {
   readonly compactingSince?: number
   /** Compactação nativa; reserva a sessão sincronamente, como send(). */
   compact?(): void
+  /** Claude em stream-json: retirar ou restaurar a decisão automática da CLI. */
+  setManagedCompaction?(managed: boolean): Promise<void>
   /** Responde a pergunta pendente (`answers` chaveado pelo texto da pergunta) / nega para responder em prosa. */
   answerQuestion?(answers: Record<string, string>): void
   dismissQuestion?(): void

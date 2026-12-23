@@ -451,6 +451,15 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
 
   compact(): void { this.send('/compact') }
 
+  // A CLI processa as linhas do stdin em ordem, inclusive antes do primeiro
+  // prompt. null remove só este override e volta à configuração do usuário.
+  // Não usar --settings no argv: o null restauraria o valor de lançamento.
+  async setManagedCompaction(managed: boolean): Promise<void> {
+    await this.sendControl('apply_flag_settings', {
+      settings: { autoCompactEnabled: managed ? false : null },
+    }, { allowWorking: true })
+  }
+
   send(text: string, opts?: { echoToClients?: boolean }): void {
     // Enviar DURANTE 'working' é válido: o CLI incorpora a mensagem no turno
     // em andamento (steering, igual à TUI) — provado empiricamente: o adendo
@@ -750,6 +759,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // sem aviso; com task pendente ainda há o que parar mesmo fora de working.
     if (this.status === 'working') {
       await this.sendControl('interrupt', {}, { allowWorking: true })
+      if (this.turnSeq === turno) this.endCompacting()
     }
     // Uma falha ao parar uma task não pode impedir as outras: são independentes.
     const stopped = await Promise.allSettled(pending.map((id) => this.stopTask(id)))

@@ -39,9 +39,10 @@ completion event; both orders are accepted.
 Claudinei's percentage threshold is global for the engines with this capability
 (currently Claude and Codex). It is checked at the end of each normal turn, and
 only re-arms once the measurement drops back below the threshold, which avoids
-compaction loops. Turning this threshold off does not disable the agent's native
-automatic compaction, which can also happen during a long turn. Codex's native
-`model_auto_compact_token_limit` option is still respected.
+compaction loops. In Codex, **Off** suspends Claudinei's threshold and profile
+limit. Codex can still compact during a long turn according to its own
+`model_auto_compact_token_limit`. [Claude chat settings](features.md#per-session)
+also control Claude Code's native compaction.
 
 Capabilities are announced by `/api/engines`; new engines can implement
 `EngineSession.compact()` and publish `context` events. The manager does not send

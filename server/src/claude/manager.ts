@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { Db } from '../db.js'
+import { createSettingsService } from '../settings.js'
 import type { Project } from '../projects.js'
 import { asksPermission, isPermissionMode, type SessionStatus, type PermissionMode, type PendingQuestion, type PendingPermission, type PermissionDecision } from './session.js'
 import type { ClaudeEvent } from './events.js'
@@ -122,13 +123,8 @@ interface Deps {
   onEngineUsage?: (engine: EngineId, tokens: { input: number; cachedInput: number; output: number; reasoning: number; total: number }) => void
   /** `rate_limit_info` dos `rate_limit_event` dos terminais do Claude: o uso do plano sem consultar o endpoint. */
   onRateLimit?: (info: unknown) => void
-  /**
-   * Limiar do auto-compact em % da janela de contexto (0/ausente = desligado),
-   * lido A CADA result — mudar a configuração vale na hora, sem recriar sessão.
-   * Quando o contexto reportado cruza o limiar, chama a compactação nativa
-   * da engine. A compactação interna do agente continua independente deste limiar.
-   */
-  autoCompactPct?: () => number
+  /** Override para testes. null delega à CLI, 0 desliga, 1..95 mede ao fim do turno. */
+  autoCompactPct?: () => number | null
   /**
    * Prazo global (minutos) de um cartão de permissão antes de ser negado sozinho.
    * Repassado a cada sessão como função: a sessão o lê a cada pedido novo, então
@@ -427,6 +423,8 @@ function watchTask(
 }
 
 export function createSessionManager(deps: Deps) {
+  const settings = createSettingsService(deps.db)
+  const compactPct = deps.autoCompactPct ?? (() => settings.getAutoCompactPct())
   const activity = new Activity(msg => deps.broadcast(msg))
   const live = new Map<string, {
     session: EngineSession; projectId: number; engine: EngineId; contextTokens?: number; contextWindow?: number; autoCompacting?: boolean; initModel?: string
@@ -455,6 +453,27 @@ export function createSessionManager(deps: Deps) {
     /** Publica o session_status de agora, sem passar pelo handler de 'status' (nada vai ao banco nem à triagem). */
     publishStatus?: () => void
   }>()
+  // Uma única fonte de decisão no Claude. O controle vai pelo mesmo stdin das
+  // mensagens. Versões que recusam o controle precisam ficar visíveis na UI.
+  const compactFailures = new Set<EngineSession>()
+  const syncCompaction = async (localId: string, session: EngineSession, managed: boolean) => {
+    if (!session.setManagedCompaction) return
+    try {
+      await session.setManagedCompaction(managed)
+      compactFailures.delete(session)
+    } catch (err) {
+      if (live.get(localId)?.session !== session) return
+      compactFailures.add(session)
+      console.warn('[manager] Claude não confirmou a configuração de compactação', localId, err)
+    }
+  }
+  const threshold = (localId: string, window: number | undefined) => {
+    const pct = compactPct()
+    if (pct === 0) return Infinity // Off suspende também o perfil, sem apagá-lo.
+    const cap = (deps.db.prepare('SELECT context_cap FROM sessions WHERE local_id=?').get(localId) as {context_cap?:number}|undefined)?.context_cap
+    const limit = pct && window ? window * pct / 100 : Infinity
+    return cap ? Math.min(limit, cap, window ? window * 0.95 : Infinity) : limit
+  }
   // Resolve a sessão pela engine (registry) — ou, em teste, pelo override sessionFactory.
   // O prazo dos cartões entra aqui, uma vez para as três subidas (start, revive e
   // relaunch), como função: a sessão o lê a cada pedido.
@@ -906,6 +925,7 @@ export function createSessionManager(deps: Deps) {
         if (live.get(localId)?.headsUp) deps.broadcast({ type: 'heads_up', localId, projectId, tree: null })
         // Só a própria entrada: um processo que já foi trocado não tira o novo do mapa.
         if (live.get(localId)?.session === session) live.delete(localId)
+        compactFailures.delete(session)
         hadQuestion.delete(localId)
         hadPermission.delete(localId)
         lastResultInterrupted.set(session, interruptedTurn.delete(localId))
@@ -1068,13 +1088,11 @@ export function createSessionManager(deps: Deps) {
           // O flag só re-arma quando um result volta abaixo do limiar (o da própria
           // compactação, tipicamente) — se compactar não reduzir o bastante, não
           // entra em loop de /compact atrás de /compact.
-          const pct = deps.autoCompactPct?.() ?? 0
           const janela = entry.contextWindow ?? (engine === 'claude' ? DEFAULT_CONTEXT_WINDOW : undefined)
-          const cap = (deps.db.prepare('SELECT context_cap FROM sessions WHERE local_id=?').get(localId) as {context_cap?:number}|undefined)?.context_cap
-          const limit = pct > 0 && janela ? (janela * pct) / 100 : Infinity
-          const limiar = cap ? Math.min(limit, cap, janela ? janela * 0.95 : Infinity) : limit
+          const limiar = threshold(localId, janela)
           const used = entry.contextTokens
-          if (used !== undefined && used >= limiar && !entry.autoCompacting && session.compact && !event.isError && event.subtype !== 'compact' && event.subtype !== 'interrupted') {
+          if (used !== undefined && used >= limiar && !entry.autoCompacting && session.compact &&
+              !event.isError && event.subtype !== 'compact' && !lastResultInterrupted.get(session)) {
             entry.autoCompacting = true
             entry.compactPending = true
             // Microtask: deixa o status do result assentar antes de abrir o turno
@@ -1084,7 +1102,12 @@ export function createSessionManager(deps: Deps) {
               if (live.get(localId) !== entry) return // sessão saiu entre o result e o envio
               let compacted = false
               try {
-                if (!['idle', 'needs_attention'].includes(entry.session.status)) { entry.autoCompacting = false; return }
+                // A decisão pode mudar entre o result e a entrega do /compact.
+                if (!['idle', 'needs_attention'].includes(entry.session.status) ||
+                    interrupting.has(localId) || used < threshold(localId, janela)) {
+                  entry.autoCompacting = false
+                  return
+                }
                 entry.session.compact!()
                 entry.compactTurn = true
                 compacted = true
@@ -1104,6 +1127,7 @@ export function createSessionManager(deps: Deps) {
       deps.broadcast({ type: 'session_event', localId, event: withTime(event, Date.now()) })
     })
     session.start()
+    if (engine === 'claude' && compactPct() !== null) void syncCompaction(localId, session, true)
     // O status inicial não vem como evento, e a CLI retomando uma conversa só
     // emite o init junto da 1ª mensagem: sem gravar aqui, o revive deixava a linha
     // "stopped" com o processo de pé — e excluir o terminal não achava o que parar.
@@ -1198,6 +1222,16 @@ export function createSessionManager(deps: Deps) {
   ).run(keep)
 
   return {
+    get compactFailures() { return compactFailures.size },
+    async syncAutoCompact(): Promise<void> {
+      const managed = compactPct() !== null
+      const updates: Promise<void>[] = []
+      for (const [localId, entry] of live) {
+        if (entry.engine === 'claude') updates.push(syncCompaction(localId, entry.session, managed))
+      }
+      await Promise.all(updates)
+    },
+
     start(project: Project, opts?: { continueLatest?: boolean; permissionMode?: PermissionMode; model?: string; engine?: string; effort?: string; forkSource?: ForkSource }): SessionInfo {
       const engine = (opts?.engine ?? DEFAULT_ENGINE_ID) as EngineId
       for (const [id, entry] of live) {

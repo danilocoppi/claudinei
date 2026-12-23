@@ -149,6 +149,7 @@ const fechaCartao = (c, r) => {
 }
 // demorada-junto: o próximo interrupt responde e fecha o turno num write só.
 let interruptJunto = false
+let autoCompactEnabled = true
 
 // Cartão do plugin You should know, como o ui_render o devolve a uma superfície desktop.
 let aviso = null
@@ -310,6 +311,11 @@ rl.on('line', (line) => {
   }
   if (msg?.type === 'control_request') {
     const r = msg.request ?? {}
+    if (r.subtype === 'apply_flag_settings') {
+      autoCompactEnabled = r.settings.autoCompactEnabled !== false
+      out({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } })
+      return
+    }
     if (r.subtype === 'interrupt') {
       if (paradosNoTurno.length || cartoes.size) {
         // O cancel de cada cartão vem DEPOIS do deny que o host já mandou; os
@@ -496,6 +502,11 @@ rl.on('line', (line) => {
     pendingQuestion = { request_id: 'q-req-3', tool_use_id: 'toolu_q_3' }
     out({ type: 'control_request', request_id: 'q-req-3', request: {
       subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'echo oi' }, tool_use_id: 'toolu_q_3' } })
+    return
+  }
+  if (text === 'compact-auto' && autoCompactEnabled) {
+    // A CLI tentaria compactar outra vez antes de responder à nova mensagem.
+    out({ type: 'system', subtype: 'status', status: 'compacting', session_id: sid })
     return
   }
   if (text.includes('compact-real')) {

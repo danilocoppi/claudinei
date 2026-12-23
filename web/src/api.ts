@@ -120,10 +120,13 @@ export const applyPluginAnalysis = (projectId: number, disabled: string[], enabl
 export const fetchContextAlert = () => req<ContextAlertLimits>('/api/context-alert')
 export const putContextAlert = (l: ContextAlertLimits) =>
   req<ContextAlertLimits>('/api/context-alert', { method: 'PUT', body: JSON.stringify(l) })
-/** Limiar global do auto-compact (% da janela; 0 = desligado). PUT é admin-only. */
-export const fetchAutoCompact = () => req<{ pct: number }>('/api/auto-compact')
-export const putAutoCompact = (pct: number) =>
-  req<{ pct: number }>('/api/auto-compact', { method: 'PUT', body: JSON.stringify({ pct }) })
+/** Preferência global. O valor nativo usa pct 0 para clientes antigos. */
+export type AutoCompact = { pct: number; native?: boolean; failed?: number }
+export const fetchAutoCompact = () => req<AutoCompact>('/api/auto-compact')
+export const putAutoCompact = (value: number | 'native') =>
+  req<AutoCompact>('/api/auto-compact', {
+    method: 'PUT', body: JSON.stringify(value === 'native' ? { pct: 0, native: true } : { pct: value }),
+  })
 
 /** Prazo global (min) para responder a um pedido de licença; sem resposta, o agente é negado. PUT é admin-only. */
 export const fetchPermissionTimeout = () => req<{ minutes: number }>('/api/permission-timeout')

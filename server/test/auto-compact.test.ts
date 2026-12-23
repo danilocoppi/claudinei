@@ -77,6 +77,89 @@ describe('medidor de contexto', () => {
   })
 })
 
+describe('controle da compactação do Claude no processo vivo', () => {
+  it('Parar → aumentar limite → Off evita a repetição nativa e suspende o perfil sem perder /compact', async () => {
+    process.env.CLAUDE_FAKE_CTX = '150000'
+    let pct: number | null = null
+    const mgr = createSessionManager({ db, sessionFactory: fakeFactory, autoCompactPct: () => pct, broadcast: m => broadcasts.push(m) })
+    try {
+      const { localId } = mgr.start(project, {})
+      await waitUntil(() => mgr.get(localId)?.status === 'idle')
+      mgr.send(localId, 'compact-auto')
+      await waitUntil(() => !!mgr.get(localId)?.compactingSince)
+      await mgr.interrupt(localId)
+      expect(mgr.get(localId)?.compactingSince).toBeUndefined()
+
+      for (const limit of [80, 90, 0]) {
+        pct = limit
+        await mgr.syncAutoCompact()
+        if (!pct) await mgr.setSessionOptions(localId, { contextCap: 32000 })
+        const before = ecos().length
+        mgr.send(localId, 'compact-auto')
+        await waitUntil(() => ecos().length > before)
+        expect(mgr.get(localId)?.status).toBe('needs_attention')
+        expect(mgr.get(localId)?.compactingSince).toBeUndefined()
+      }
+      expect(ecos().map(m => m.event.resultText)).toEqual(Array(3).fill('eco: compact-auto'))
+      mgr.send(localId, '/compact')
+      await waitUntil(() => ecos().length === 4)
+      expect(ecos()[3].event.resultText).toBe('eco: /compact')
+      expect(mgr.get(localId)?.contextCap).toBe(32000)
+      pct = null
+      await mgr.syncAutoCompact()
+      mgr.send(localId, 'compact-auto')
+      await waitUntil(() => !!mgr.get(localId)?.compactingSince)
+      await mgr.interrupt(localId)
+    } finally { await mgr.stopAll() }
+  })
+
+  it('Off salvo chega antes da primeira mensagem, sem aguardar init', async () => {
+    db.prepare("INSERT INTO settings(key,value) VALUES ('autoCompactPct','0')").run()
+    const mgr = createSessionManager({ db, sessionFactory: fakeFactory, broadcast: m => broadcasts.push(m) })
+    try {
+      const { localId } = mgr.start(project, {})
+      mgr.send(localId, 'compact-auto')
+      await waitUntil(() => ecos().length === 1)
+      expect(mgr.compactFailures).toBe(0)
+      expect(mgr.get(localId)?.compactingSince).toBeUndefined()
+    } finally { await mgr.stopAll() }
+  })
+
+  it('relata falha de aplicação e limpa o aviso ao confirmar a nova tentativa', async () => {
+    const session = fakeFactory({ projectPath: project.path })
+    const apply = session.setManagedCompaction.bind(session)
+    session.setManagedCompaction = async () => { throw new Error('controle não suportado') }
+    const mgr = createSessionManager({ db, sessionFactory: () => session, broadcast: () => {} })
+    try {
+      mgr.start(project, {})
+      await mgr.syncAutoCompact()
+      expect(mgr.compactFailures).toBe(1)
+      session.setManagedCompaction = apply
+      await mgr.syncAutoCompact()
+      expect(mgr.compactFailures).toBe(0)
+    } finally { await mgr.stopAll() }
+  })
+
+  it('revê o limite se Off chegar entre o result e o envio do /compact', async () => {
+    process.env.CLAUDE_FAKE_CTX = '150000'
+    let pct = 60
+    const mgr = createSessionManager({ db, sessionFactory: fakeFactory, autoCompactPct: () => pct,
+      broadcast: (m: any) => {
+        broadcasts.push(m)
+        if (m.event?.kind === 'result') pct = 0
+      },
+    })
+    try {
+      const { localId } = mgr.start(project, {})
+      await waitUntil(() => mgr.get(localId)?.status === 'idle')
+      mgr.send(localId, 'oi')
+      await waitUntil(() => ecos().length > 0)
+      expect(mgr.compactionPending(localId)).toBe(false)
+      expect(broadcasts.some(m => m.event?.kind === 'user' && JSON.stringify(m).includes('/compact'))).toBe(false)
+    } finally { await mgr.stopAll() }
+  })
+})
+
 describe('auto-compact por limiar', () => {
   it('contexto acima do limiar → envia /compact UMA vez (com eco na UI), sem loop', async () => {
     process.env.CLAUDE_FAKE_CTX = '150000' // 75% da janela de 200k

@@ -440,6 +440,7 @@ export const ptBR: typeof en = {
   },
   status: {
     starting: 'pronta', idle: 'ociosa', working: 'trabalhando',
+    background: 'em segundo plano',
     needs_attention: 'aguardando você', stopped: 'finalizada', dead: 'morta',
     in_terminal: 'no terminal',
     in_terminal_working: 'no terminal — processando…', in_terminal_waiting: 'no terminal — esperando você',
@@ -583,7 +584,7 @@ export const ptBR: typeof en = {
     subagentsRunning: '{{count}} subagente trabalhando', subagentsRunning_other: '{{count}} subagentes trabalhando',
     subagentNoDetail: 'Sem detalhes disponíveis para este subagente.',
     stopSubagent: 'Parar {{name}}',
-    backgroundProcesses: '{{count}} tarefa em background', backgroundProcesses_other: '{{count}} tarefas em background',
+    backgroundProcesses: '{{count}} tarefa em segundo plano', backgroundProcesses_other: '{{count}} tarefas em segundo plano',
     stopBackgroundProcess: 'Parar',
     editWorkingMsg: 'Editar interrompe o turno em andamento.',
     apiErrorTitle: 'Erro da API da engine',

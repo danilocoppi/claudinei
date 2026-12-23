@@ -268,8 +268,7 @@ export function Sidebar() {
     return created
   }
 
-  // A sessão "cara do projeto" no card: prioridade de status (needs_attention >
-  // working > starting > in_terminal > idle > paradas); empate → mais recente.
+  // A sessão principal e as bolinhas compartilham a prioridade de engineSession.
   // Sem sessão viva, vale a parada mais recente de um motor da lista do terminal.
   const sessionOf = (p: Project): SessionInfo | undefined => primarySessionOf(p.id, sessions, listedOf(p))
 
@@ -447,6 +446,11 @@ export function Sidebar() {
     // perderia o caso, porque in_terminal+waiting perde de working na prioridade.
     const waiting = live.some(isWaitingForYou)
     const isCollapsed = collapsedCards.includes(p.id)
+    const backgroundCount = isCollapsed ? live.reduce((total, session) => {
+      if (displayStatusKey(session) !== 'background') return total
+      for (const task of session.backgroundTasks ?? []) if (!task.ambient) total++
+      return total
+    }, 0) : 0
     const key = `p-${p.id}`
     const pinned = !!triage[p.id]?.pinned
     const snoozedUntil = triageStateOf(triage[p.id], now) === 'snoozed' ? triage[p.id]!.snoozedUntil : null
@@ -514,6 +518,16 @@ export function Sidebar() {
                 <span key={ls.localId} className={dotClassOf(ls)}
                       title={`${engineOf(ls)?.label ?? ls.engine} · ${t(`status.${displayStatusKey(ls)}` as 'status.in_terminal')}`} />
               ))}
+            </span>
+          )}
+          {backgroundCount > 0 && (
+            <span className="term-card__background" role="img"
+                  aria-label={t('chat.backgroundProcesses', { count: backgroundCount })}
+                  title={t('chat.backgroundProcesses', { count: backgroundCount })}>
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.25" /><path d="M8 4.5V8l2.5 1.5" />
+              </svg>
+              {backgroundCount}
             </span>
           )}
           {isCollapsed && playButton}
@@ -828,7 +842,8 @@ export function Sidebar() {
                 o estado continua sendo o que se lê primeiro, e a identidade do
                 terminal vem grudada nele. */}
             <span className="rail-mark">
-              <AgentFace mascot={mascotFor(mascot, p.id)} state={faceStateOf(principal)} size={22} />
+              <AgentFace mascot={mascotFor(mascot, p.id)} state={faceStateOf(principal)} size={22}
+                         title={principal ? t(`status.${displayStatusKey(principal)}` as 'status.in_terminal') : undefined} />
               <Icon className="rail-ico" value={p.icon} size={12} />
             </span>
             {badge > 0 && <span className="rail-badge">{badge > 99 ? '99+' : badge}</span>}

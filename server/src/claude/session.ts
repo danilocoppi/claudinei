@@ -258,6 +258,13 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     return [...this.bgTasks.values()]
   }
 
+  /** Estado visual. Um shell pode continuar ativo sem bloquear o próximo envio. */
+  get backgroundOnly(): boolean {
+    if (this.foregroundTurnActive || (this.status !== 'working' && this.status !== 'idle' && this.status !== 'needs_attention')) return false
+    for (const task of this.bgTasks.values()) if (!task.ambient) return true
+    return false
+  }
+
   constructor(private opts: SessionOptions) {
     super()
   }
@@ -316,6 +323,8 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     })
     this.proc.stdin.on('error', (err) => this.emit('stderr', String(err)))
     this.proc.on('close', (code) => {
+      this.bgTasks.clear()
+      this.bgMeta.clear()
       this.pending = undefined // a CLI morreu com a pergunta: ninguém mais espera resposta
       // Idem para os cartões; sem os temporizadores, nenhum deny tardio vai para um stdin fechado.
       const hadPermissions = this.permissions.size > 0
@@ -399,7 +408,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     const parentId = ('raw' in evt ? evt.raw as { parent_tool_use_id?: string } | undefined : undefined)?.parent_tool_use_id
     if (!parentId && (evt.kind === 'assistant' || evt.kind === 'stream' ||
         (evt.kind === 'system' && evt.subtype === 'turn_starting'))) {
-      this.foregroundTurnActive = true
+      if (!this.foregroundTurnActive) this.setForeground(true)
       if (this.status === 'idle' || this.status === 'needs_attention') {
         this.turnSeq++
         // Turno novo que a engine abriu sozinha: o limite do turno anterior não
@@ -435,8 +444,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // Depois do descarte do result póstumo: o turno morto não liga o limite.
     this.detectUsageLimit(evt)
     if (evt.kind === 'result') {
-      this.foregroundTurnActive = false
-      this.finishIfNoWork()
+      this.setForeground(false)
     }
     this.emit('event', evt)
   }
@@ -457,7 +465,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     this.pendingRejectedResetsAt = undefined
     if (opts?.echoToClients) this.emit('event', userEchoEvent(text))
     this.turnSeq++
-    this.foregroundTurnActive = true
+    this.setForeground(true)
     this.setStatus('working')
   }
 
@@ -759,8 +767,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // atrasado contaminava a task que a fila entrega em seguida.
     if (this.status === 'working' && this.turnSeq === turno) {
       this.swallowInterruptedResult = this.foregroundTurnActive
-      this.foregroundTurnActive = false
-      this.finishIfNoWork()
+      this.setForeground(false)
     }
     const failed = stopped.find((result) => result.status === 'rejected')
     if (failed?.status === 'rejected') throw failed.reason
@@ -958,11 +965,21 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     this.emit('status', this.status)
   }
 
+  // Um subagente segura o status em working mesmo depois do result. Publicar
+  // também as bordas do turno principal, sem repetir o status a cada fragmento.
+  private setForeground(active: boolean): void {
+    const changed = this.foregroundTurnActive !== active
+    this.foregroundTurnActive = active
+    if (!active) this.finishIfNoWork()
+    if (changed && this.status === 'working' && this.bgTasks.size) this.emit('status', this.status)
+  }
+
   private finishIfNoWork(): void {
     // Servidores de desenvolvimento e outros comandos Bash em background podem
     // durar indefinidamente. A presença deles não representa um turno pendente.
-    const blocking = this.backgroundTasks.some((task) => task.taskType !== 'local_bash' && !task.ambient)
-    if (this.status === 'working' && !this.foregroundTurnActive && !blocking) this.setStatus('needs_attention')
+    if (this.status !== 'working' || this.foregroundTurnActive) return
+    for (const task of this.bgTasks.values()) if (task.taskType !== 'local_bash' && !task.ambient) return
+    this.setStatus('needs_attention')
   }
 
   /**

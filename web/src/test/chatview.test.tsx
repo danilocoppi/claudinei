@@ -49,6 +49,28 @@ beforeEach(() => {
 
 afterEach(() => cleanup())
 
+it('só marca a conclusão como lida quando a tarefa acabou e o chat está visível', () => {
+  const send = vi.fn()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => Promise.resolve(vazio(url)))
+  try {
+    useStore.setState({ sessions: { a: sess('a', { backgroundOnly: true, backgroundTasks: [
+      { id: 'deploy', taskType: 'local_bash', description: 'Deploy', type: '', prompt: '' },
+    ] }) } })
+    render(<WsContext.Provider value={{ send }}><ChatView /></WsContext.Provider>)
+    expect(send).not.toHaveBeenCalled()
+    hidden.mockReturnValue(true)
+    act(() => useStore.setState({ sessions: { a: sess('a') } }))
+    expect(send).not.toHaveBeenCalled()
+    hidden.mockReturnValue(false)
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'mark_read', localId: 'a' })
+  } finally {
+    hidden.mockRestore()
+    spy.mockRestore()
+  }
+})
+
 it('troca entre duas sessões needs_attention envia mark_read para a segunda', async () => {
   const send = vi.fn()
   const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => Promise.resolve(vazio(url)))

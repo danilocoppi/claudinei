@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { isBackgroundOnly } from '../../../shared/background-tasks'
 import type { SessionInfo } from '../types'
 import { isTerminalProcessing, isWaitingForYou } from '../engineSession'
 
@@ -27,7 +28,7 @@ export function faceStateOf(session: SessionInfo | undefined): FaceState {
   if (isWaitingForYou(session)) return session.status === 'needs_attention' || session.pendingQuestion || session.pendingPermissions?.length ? 'attention' : 'waiting'
   // Compactar é trabalho, mas de outro gesto: o rosto se espreme em vez de balançar.
   if (session.compactingSince) return 'compacting'
-  if (session.status === 'working') return 'working'
+  if (session.status === 'working' || isBackgroundOnly(session)) return 'working'
   if (session.status === 'in_terminal') return isTerminalProcessing(session) ? 'working' : 'terminal'
   if (session.status === 'starting') return 'uploading'
   if (session.status === 'stopped' || session.status === 'dead') return 'sleeping'

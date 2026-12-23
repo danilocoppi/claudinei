@@ -51,6 +51,32 @@ describe('tasks em background seguram o fim do turno', () => {
     expect(session.status).toBe('working')
   })
 
+  it('separa o fim da resposta da espera por um deploy, inclusive depois de ler o chat', () => {
+    session = ready()
+    feed(session, tasksChanged([{ task_id: 'deploy', task_type: 'local_bash' }]))
+    expect(session.backgroundOnly).toBe(false)
+    feed(session, result())
+    expect(session.backgroundOnly).toBe(true)
+    session.markRead()
+    expect(session.backgroundOnly).toBe(true)
+    feed(session, tasksChanged([{ task_id: 'monitor', task_type: 'local_bash', ambient: true }]))
+    expect(session.backgroundOnly).toBe(false)
+  })
+
+  it('publica a espera por subagente e a retomada uma vez mesmo sem mudar de working', () => {
+    const s = session = ready()
+    feed(s, tasksChanged([{ task_id: 'a1', task_type: 'local_agent' }]))
+    const changes: boolean[] = []
+    s.on('status', () => changes.push(s.backgroundOnly))
+    feed(s, result())
+    feed(s, { kind: 'stream', raw: { parent_tool_use_id: 'child' }, text: 'x' })
+    expect(changes).toEqual([true])
+    feed(s, { kind: 'system', subtype: 'turn_starting', raw: {} })
+    feed(s, { kind: 'stream', raw: {}, text: 'x' })
+    expect(changes).toEqual([true, false])
+    expect(s.status).toBe('working')
+  })
+
   it('quando a lista esvazia, o próximo result fecha o turno normalmente', () => {
     session = ready()
     feed(session, tasksChanged([{ task_id: 'a1', description: 'Contar' }]))

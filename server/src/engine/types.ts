@@ -76,6 +76,8 @@ export interface EngineSession extends EventEmitter {
    * hoje; nas outras engines fica ausente.
    */
   readonly backgroundTasks?: BackgroundTask[]
+  /** O turno principal acabou e ainda há tarefas não ambientais em execução. */
+  readonly backgroundOnly?: boolean
   /** Credencial expirada (só Claude): a UI oferece reautenticar em vez de mais um erro. */
   readonly authExpired?: boolean
   /**

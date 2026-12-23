@@ -80,9 +80,22 @@ describe('ler o que passou enquanto o agente escreve', () => {
     ] }))
     expect(screen.getByTestId('background-processes')).toBeTruthy()
     expect(screen.getByText('Hardhat local')).toBeTruthy()
+    expect(document.querySelector('.engine-tab__status')?.textContent).toBe('em segundo plano')
     expect(screen.queryByTestId('running-subagents')).toBeNull()
     expect(screen.queryByTestId('typing-indicator')).toBeNull()
     expect(screen.getByRole('textbox')).toBeTruthy()
+  })
+
+  it('subagente após o result mantém a atividade sem simular digitação', async () => {
+    await abrir()
+    const msg = { type: 'session_status', ...sess, backgroundTasks: [
+      { id: 'a1', taskType: 'local_agent', description: 'Revisão', type: '', prompt: '' },
+    ] }
+    act(() => useStore.getState().applyWsMessage({ ...msg, backgroundOnly: true }))
+    expect(screen.getByTestId('running-subagents')).toBeTruthy()
+    expect(screen.queryByTestId('typing-indicator')).toBeNull()
+    act(() => useStore.getState().applyWsMessage({ ...msg, backgroundOnly: false }))
+    expect(screen.getByTestId('typing-indicator')).toBeTruthy()
   })
 
   it('streaming e eventos de outra sessão não reprocessam os grupos do histórico', async () => {

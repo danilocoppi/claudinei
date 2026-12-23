@@ -1,3 +1,4 @@
+import { isBackgroundOnly } from '../../shared/background-tasks'
 import { awayResult } from './away'
 import { useMemo } from 'react'
 import { create } from 'zustand'
@@ -446,12 +447,50 @@ export const isAdminMe = (me: import('./api').Me | null): boolean => !me || me.i
 const bindingsFor = (overrides: Overrides, me: import('./api').Me | null): State['keybindings'] =>
   ({ overrides, ...resolveBindings(overrides, { mac: isMac(), admin: isAdminMe(me) }) })
 
+// O Claude pode publicar a lista de tarefas logo após o result, ou retomar
+// sozinho quando a última termina. Aguarde essa transição antes de tocar o sino.
+// A leitura, uma pergunta, um novo turno ou a reconexão cancelam o aviso.
+const pendingFinish = new Map<string, ReturnType<typeof setTimeout>>()
+function cancelFinish(id: string) {
+  const timer = pendingFinish.get(id)
+  if (timer === undefined) return
+  clearTimeout(timer)
+  pendingFinish.delete(id)
+}
+
+function cancelAllFinishes() {
+  for (const id of pendingFinish.keys()) cancelFinish(id)
+}
+
+function notifyTransition(projectName: string, previous: SessionInfo | undefined, next: SessionInfo) {
+  const id = next.localId
+  if (next.status !== 'needs_attention' || isBackgroundOnly(next) || next.pendingQuestion || next.pendingPermissions?.length) {
+    cancelFinish(id)
+    if (next.status === 'dead') notifySessionChange(projectName, next.status, previous?.status)
+    return
+  }
+  if (!previous || (previous.status !== 'working' && !isBackgroundOnly(previous))) return
+  if (next.engine !== 'claude') {
+    notifySessionChange(projectName, next.status, previous.status)
+    return
+  }
+  cancelFinish(id)
+  pendingFinish.set(id, setTimeout(() => {
+    pendingFinish.delete(id)
+    const current = useStore.getState().sessions[id]
+    if (current?.status === 'needs_attention' && !isBackgroundOnly(current) && !current.pendingQuestion && !current.pendingPermissions?.length) {
+      notifySessionChange(projectName, 'needs_attention', 'working')
+    }
+  }, 750))
+}
+
 export const useStore = create<State>((set, get) => ({
   authStatus: 'loading',
   me: null,
   setAuth: (requested, me) => set((s) => {
     const identity = me === undefined ? s.me : me
     const authStatus = requested === 'ready' && identity?.access?.allowed === false ? 'locked' : requested
+    if (authStatus !== 'ready' || identity?.id !== s.me?.id) cancelAllFinishes()
     // O atalho do uso depende de quem entrou: resolve de novo só quando isso muda.
     const keybindings = isAdminMe(identity) === isAdminMe(s.me) ? s.keybindings : bindingsFor(s.keybindings.overrides, identity)
     if (authStatus !== 'locked') return { authStatus, me: identity, keybindings,
@@ -812,6 +851,7 @@ export const useStore = create<State>((set, get) => ({
       if(get().sessions[localId] && get().sessions[peerId])
         set(s=>({overlap:{...s.overlap,[localId]:{peerId,path,at},[peerId]:{peerId:localId,path,at}}}))
     } else if (msg.type === 'sessions_snapshot') {
+      cancelAllFinishes()
       const sessions: Record<string, SessionInfo> = {}
       const decisions: State['decisions'] = {}
       for (const { projectId, engine, waiting, done } of msg.decisions ?? []) {
@@ -841,13 +881,14 @@ export const useStore = create<State>((set, get) => ({
         dismissedHeadsUps: pruneOrphans(s.dismissedHeadsUps, sessions),
       }))
     } else if (msg.type === 'session_status') {
-      const prev = get().sessions[msg.localId]?.status
+      const previous = get().sessions[msg.localId]
+      const prev = previous?.status
       // Prefere o projectId do próprio broadcast: numa sessão nova (1º session_status
       // dela) ainda não há entrada no store, e sem isso o aviso de pergunta cairia no
       // "projeto" genérico mesmo a mensagem trazendo o projeto certo.
       const projectId = msg.projectId ?? get().sessions[msg.localId]?.projectId
       const projectName = get().projects.find((p) => p.id === projectId)?.name ?? 'projeto'
-      notifySessionChange(projectName, msg.status, prev)
+
       // Pergunta nova (não havia, agora há): avisa uma vez. Os rebroadcasts do
       // mesmo status com a mesma pergunta não repetem o aviso.
       if (msg.pendingQuestion && !get().sessions[msg.localId]?.pendingQuestion) notifyQuestion(projectName)
@@ -891,7 +932,9 @@ export const useStore = create<State>((set, get) => ({
             engine: msg.engine ?? s.sessions[msg.localId]?.engine ?? 'claude',
             // Subagentes de background rodando agora (estado do processo, não do
             // banco): o servidor manda a lista completa a cada mudança.
-            backgroundTasks: msg.backgroundTasks ?? s.sessions[msg.localId]?.backgroundTasks ?? [],
+            backgroundTasks: ['dead', 'stopped', 'in_terminal'].includes(msg.status)
+              ? [] : msg.backgroundTasks ?? previous?.backgroundTasks ?? [],
+            backgroundOnly: msg.backgroundOnly,
             authExpired: msg.authExpired ?? s.sessions[msg.localId]?.authExpired ?? false,
             // Janela do modelo: chega no init (e a cada troca de modelo).
             contextTokens: msg.contextTokens,
@@ -922,6 +965,7 @@ export const useStore = create<State>((set, get) => ({
           },
         },
       }))
+      notifyTransition(projectName, previous, get().sessions[msg.localId])
     } else if (msg.type === 'terminal_activity') {
       // Heurística do TUI (working/waiting/idle) — efêmera, só enquanto in_terminal.
       const sess = get().sessions[msg.localId]

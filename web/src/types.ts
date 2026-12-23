@@ -68,6 +68,8 @@ export interface SessionInfo {
    * ligados após o turno sem deixar a sessão em working.
    */
   backgroundTasks?: BackgroundTask[]
+  /** O turno principal acabou e ainda há tarefas não ambientais em execução. */
+  backgroundOnly?: boolean
   /**
    * Credencial do Claude expirada. A partir daqui todo turno falha até
    * reautenticar — a UI oferece o login em vez de mostrar mais um erro de API.

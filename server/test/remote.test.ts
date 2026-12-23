@@ -53,6 +53,17 @@ it('requires admin and a separate single-use phone credential', async () => {
   expect((await manage({ action: 'status' }, token)).statusCode).toBe(401)
   expect((await app.inject({ url: '/api/projects', headers: { authorization: 'Bearer ' + token } })).statusCode).toBe(401)
 })
+it('reports background activity to the phone without sending task details', async () => {
+  const key = await pair(await start())
+  const s = sessions.get('a')!
+  Object.assign(s, { backgroundOnly: true, backgroundTasks: [{ description: 'private' }] })
+  const target = async () => (await phone(key, read)).json().targets[0]
+  expect(await target()).toMatchObject({ status: 'background', blocked: false })
+  expect(await target()).not.toHaveProperty('backgroundTasks')
+  Object.assign(s, { pendingQuestion: {} })
+  expect(await target()).toMatchObject({ status: 'question', blocked: true })
+})
+
 it('only delivers visible messages and sends to the selected live sessions', async () => {
   const key = await pair(await start())
   sessions.get('a')!.emit('event', { kind: 'assistant', raw: 'secret', message: { content: [

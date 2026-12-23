@@ -1,3 +1,4 @@
+import { isBackgroundOnly } from '../../shared/background-tasks'
 import type { SessionInfo } from './types'
 import { reviveSession, startSession } from './api'
 
@@ -60,14 +61,21 @@ export async function startOrReviveEngine(
  * 1 Claude idle + 1 Codex working mostrava "idle" no card.
  */
 const STATUS_PRIORITY: Record<SessionInfo['status'], number> = {
-  needs_attention: 6, working: 5, starting: 4, in_terminal: 3, idle: 2, stopped: 1, dead: 0,
+  needs_attention: 7, working: 6, starting: 4, in_terminal: 3, idle: 2, stopped: 1, dead: 0,
 }
 
-/** A sessão "cara do projeto": maior prioridade de status; empate → mais recente. */
+// Uma espera em segundo plano não pode tomar o lugar de uma solicitação
+// de outra engine do projeto. Vem depois do turno ativo e antes do repouso.
+function priority(s: SessionInfo): number {
+  if (s.pendingQuestion || s.pendingPermissions?.length) return 8
+  if (isBackgroundOnly(s)) return 5
+  return STATUS_PRIORITY[s.status] ?? 0
+}
+
 /** Prioridade de status; empate → mais recente. Ordem única do card e das bolinhas. */
 export const byPriorityThenRecency = (a: SessionInfo, b: SessionInfo): number => {
-  const pa = STATUS_PRIORITY[a.status] ?? 0
-  const pb = STATUS_PRIORITY[b.status] ?? 0
+  const pa = priority(a)
+  const pb = priority(b)
   if (pa !== pb) return pb - pa
   return a.updatedAt < b.updatedAt ? 1 : -1
 }
@@ -121,6 +129,7 @@ export function displayStatusKey(s: SessionInfo): string {
   if (s.pendingPermissions?.length) return 'permission'
   // Resumindo o contexto: é "trabalhando", mas o operador quer saber que é ISSO — e que demora.
   if (s.compactingSince) return 'compacting'
+  if (isBackgroundOnly(s)) return 'background'
   if (s.status === 'in_terminal' && s.terminalActivity && s.terminalActivity !== 'idle') {
     return `in_terminal_${s.terminalActivity}`
   }
@@ -137,7 +146,9 @@ export function isWaitingForYou(s: SessionInfo): boolean {
   // Três caminhos: needs_attention (chat), pergunta pendente (o agente parou e
   // perguntou — o turno segue `working`, mas quem trava é você), licença de ferramenta
   // pendente (idem) e o TUI parado.
-  return s.status === 'needs_attention' || !!s.pendingQuestion || !!s.pendingPermissions?.length || (s.status === 'in_terminal' && s.terminalActivity === 'waiting')
+  return !!s.pendingQuestion || !!s.pendingPermissions?.length ||
+    (s.status === 'needs_attention' && !isBackgroundOnly(s)) ||
+    (s.status === 'in_terminal' && s.terminalActivity === 'waiting')
 }
 
 /**
@@ -153,6 +164,7 @@ export function isTerminalProcessing(s: SessionInfo): boolean {
 export function dotClassOf(s: SessionInfo): string {
   if (s.pendingQuestion || s.pendingPermissions?.length) return 'status-dot status-needs_attention'
   if (s.status === 'in_terminal' && s.terminalActivity === 'waiting') return 'status-dot status-needs_attention'
+  if (isBackgroundOnly(s)) return 'status-dot status-background status-dot--pulse'
   if (isTerminalProcessing(s)) return 'status-dot status-in_terminal status-dot--pulse'
   return `status-dot status-${s.status}`
 }

@@ -273,6 +273,8 @@ describe('cartões de permissão no manager', () => {
     mgr.send(localId, 'bg-livre')
     await waitUntil(() => mgr.get(localId)?.status === 'needs_attention')
     expect(mgr.get(localId)?.backgroundTasks).toHaveLength(1)
+    expect(statusesOf(localId).at(-1).backgroundOnly).toBe(true)
+    expect(mgr.list().find(s => s.localId === localId)?.backgroundOnly).toBe(true)
     await expect(mgr.setSessionOptions(localId, { permissionMode: 'default' })).rejects.toMatchObject({ code: 'session_has_background' })
     expect(criadas).toHaveLength(1)
     // Nada mudou: nem o banco nem o processo.

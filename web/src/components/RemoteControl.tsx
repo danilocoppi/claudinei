@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { QRCodeSVG } from 'qrcode.react'
 import type { RemoteAdmin, RemoteState } from '../../../shared/remote'
+import { displayStatusKey } from '../engineSession'
 import { useStore } from '../store'
 import { copyText } from '../clipboard'
 import { VpsSetup } from './VpsSetup'
@@ -125,7 +126,7 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
             <input type="checkbox" checked={selected.includes(s.localId)} onChange={e => select(e.target.checked
               ? [...selected, s.localId] : selected.filter(i => i !== s.localId))} />
             <span>{projectName(s.projectId)} · {s.engine}</span>
-            <small>{t('status.' + s.status, { defaultValue: s.status })}</small>
+            <small>{t('status.' + displayStatusKey(s), { defaultValue: s.status })}</small>
           </label>)}
           {!visible.length && <p>{t(options.length ? 'remote.noMatch' : 'remote.inactive')}</p>}
         </div>

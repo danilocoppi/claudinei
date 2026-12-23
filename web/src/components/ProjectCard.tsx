@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Project, SessionInfo } from '../types'
 import { useStore } from '../store'
-import { startOrReviveEngine } from '../engineSession'
+import { displayStatusKey, dotClassOf, startOrReviveEngine } from '../engineSession'
 import { StartSessionModal } from './StartSessionModal'
 import { DeleteProjectDialog } from './DeleteProjectDialog'
 import { EnginePickerMenu } from './EnginePickerMenu'
@@ -42,8 +42,8 @@ export function ProjectCard({ project, session, unread }: {
       <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-dim)' }}>
         {session ? (
           <>
-            <span className={`status-dot status-${session.status}`} />
-            <span>{t(`status.${session.status}` as const)}</span>
+            <span className={dotClassOf(session)} />
+            <span>{t(`status.${displayStatusKey(session)}` as 'status.in_terminal')}</span>
             {(session.status === 'dead' || session.status === 'stopped') && (
               <button className="ghost" onClick={(e) => {
                 e.stopPropagation()

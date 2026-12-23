@@ -141,7 +141,9 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         continue
       }
       f.id ??= s.sessionId
-      list.push({ localId, name: f.name, engine: f.engine, status: s.status,
+      const status = s.pendingQuestion ? 'question' : s.pendingPermissions?.length ? 'permission'
+        : s.compactingSince ? 'compacting' : s.backgroundOnly ? 'background' : s.status
+      list.push({ localId, name: f.name, engine: f.engine, status,
         blocked: !!(s.pendingQuestion || s.pendingPermissions?.length) })
     }
     return list

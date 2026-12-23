@@ -45,6 +45,8 @@ export interface SessionInfo {
    * nada em background.
    */
   backgroundTasks?: BackgroundTask[]
+  /** O turno principal acabou e ainda há tarefas não ambientais em execução. */
+  backgroundOnly?: boolean
   /** Credencial do Claude expirada: a UI mostra "reautenticar" no lugar do erro cru. */
   authExpired?: boolean
   /** Tamanho do contexto (tokens) do último result da sessão VIVA. Só memória: restaurado pela engine ao retomar ou no próximo turno. */
@@ -835,6 +837,7 @@ export function createSessionManager(deps: Deps) {
         engineSessionId: over.engineSessionId !== undefined ? over.engineSessionId : effectiveEngineSessionId(localId, session),
         detail: over.detail,
         model: info?.model ?? null, permissionMode: info?.permissionMode, effort: info?.effort ?? null,
+        backgroundOnly: info?.backgroundOnly,
         backgroundTasks: info?.backgroundTasks ?? [], authExpired: info?.authExpired ?? false,
         contextTokens: info?.contextTokens,
         contextWindow: info?.contextWindow,
@@ -1144,6 +1147,7 @@ export function createSessionManager(deps: Deps) {
       model: row.model ?? null,
       permissionMode: (row.permission_mode ?? 'bypassPermissions') as PermissionMode,
       effort: row.effort ?? null,
+      backgroundOnly: liveEntry?.session.backgroundOnly,
       backgroundTasks: liveEntry?.session.backgroundTasks ?? [],
       authExpired: liveEntry?.session.authExpired ?? false,
       contextTokens: liveEntry?.contextTokens,
@@ -1614,6 +1618,7 @@ export function createSessionManager(deps: Deps) {
       deps.broadcast({
         type: 'session_status', localId, projectId: row.project_id, engine: info.engine, status: info.status,
         engineSessionId: info.engineSessionId, model: info.model, permissionMode: info.permissionMode, effort: info.effort,
+        backgroundOnly: info.backgroundOnly,
         backgroundTasks: info.backgroundTasks, authExpired: info.authExpired, contextTokens: info.contextTokens, contextWindow: info.contextWindow,
         pendingQuestion: info.pendingQuestion, pendingPermissions: info.pendingPermissions, contextCap: info.contextCap, resting: info.resting, compactingSince: info.compactingSince,
         turnEndedAt: info.turnEndedAt, lastContextTokens: info.lastContextTokens,

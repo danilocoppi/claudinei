@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Virtuoso, type Components, type ContextProp, type ListProps } from 'react-virtuoso'
+import { isBackgroundOnly } from '../../../shared/background-tasks'
 import { useStore } from '../store'
 import { stopSubagentTask } from '../api'
 import { loadHistoryTail } from '../chat/loadTail'
@@ -105,6 +106,7 @@ interface ListContext {
   status: SessionStatus
   items: ChatItem[]
   backgroundTasks: SessionInfo['backgroundTasks']
+  backgroundOnly: boolean
   compactingSince?: number
   hasStreaming: boolean
   /**
@@ -180,7 +182,7 @@ function ListFooter({ context }: { context: ListContext }) {
           onStopTask={(taskId) => stopSubagentTask(localId, taskId)} />
         {/* Compactando, os pontinhos não dizem nada: é uma espera longa e com
             nome — a linha mostra o que está acontecendo e há quanto tempo. */}
-        {status === 'working' && !hasStreaming && (
+        {status === 'working' && !hasStreaming && (!context.backgroundOnly || compactingSince != null) && (
           compactingSince
             ? <CompactingIndicator since={compactingSince} />
             : (
@@ -529,11 +531,18 @@ export function ChatView() {
   }), [activeLocalId, paintMarks])
   const onRangeChanged = useCallback(() => { paintFind(); paintMarks() }, [paintFind, paintMarks])
 
+  // Se o operador sair durante o deploy, ainda deve receber o fim dele.
+  // Uma aba escondida também não pode dar a resposta por lida nas outras.
+  const backgroundOnly = !!session && isBackgroundOnly(session)
   useEffect(() => {
-    if (session?.status === 'needs_attention' && activeLocalId) {
-      ws?.send({ type: 'mark_read', localId: activeLocalId })
+    if (!activeLocalId || session?.status !== 'needs_attention' || backgroundOnly) return
+    const markVisible = () => {
+      if (!document.hidden) ws?.send({ type: 'mark_read', localId: activeLocalId })
     }
-  }, [activeLocalId, session?.status])
+    if (!document.hidden) { markVisible(); return }
+    document.addEventListener('visibilitychange', markVisible)
+    return () => document.removeEventListener('visibilitychange', markVisible)
+  }, [activeLocalId, session?.status, backgroundOnly, ws])
 
   // Após confirmar durante um turno: espera o interrupt tirar a sessão-ALVO de 'working'
   // e então abre o terminal DELA — não da sessão que porventura estiver ativa agora.
@@ -642,12 +651,13 @@ export function ChatView() {
     status: session.status,
     items,
     backgroundTasks: session.backgroundTasks,
+    backgroundOnly,
     compactingSince: session.compactingSince,
     hasStreaming,
     edge,
     onLoadOlder: loadOlder,
     onFooterGrow,
-  } : null, [session?.localId, session?.status, session?.backgroundTasks, session?.compactingSince, items, hasStreaming, edge, loadOlder, onFooterGrow])
+  } : null, [session?.localId, session?.status, backgroundOnly, session?.backgroundTasks, session?.compactingSince, items, hasStreaming, edge, loadOlder, onFooterGrow])
 
   if (!session || !project || !listContext) return <div style={{ padding: 24 }}>{t('chat.select')}</div>
 

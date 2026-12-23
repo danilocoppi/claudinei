@@ -21,7 +21,7 @@ describe('processos de shell em background', () => {
     const { container } = render(<BackgroundProcesses tasks={[
       { id: 'b1', taskType: 'local_bash', description: 'Hardhat', type: '', prompt: '' },
     ]} onStopTask={stop} />)
-    fireEvent.click(screen.getByText(/1 tarefa em background/))
+    fireEvent.click(screen.getByText(/1 tarefa em segundo plano/))
     expect(container.querySelector('.subagent__spinner')).toBeNull()
     expect(container.textContent).not.toMatch(/subagente/i)
     fireEvent.click(screen.getByRole('button', { name: 'Parar Hardhat' }))

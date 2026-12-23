@@ -1,3 +1,4 @@
+import { isBackgroundOnly } from '../../shared/background-tasks'
 import type { Project, SessionInfo, TriageItem } from './types'
 import type { Entry } from './sidebarEntries'
 import { displayStatusKey, isTerminalProcessing } from './engineSession'
@@ -129,7 +130,7 @@ export function isWorking(projectId: number, sessions: Record<string, SessionInf
 
 /** A sessão está em atividade, pelo critério da faixa Trabalhando (ver `isWorking`). */
 export function isSessionWorking(s: SessionInfo): boolean {
-  return s.status === 'working' || !!s.compactingSince || isTerminalProcessing(s)
+  return s.status === 'working' || isBackgroundOnly(s) || !!s.compactingSince || isTerminalProcessing(s)
 }
 
 /** Uma linha da faixa Trabalhando: uma sessão em atividade. */

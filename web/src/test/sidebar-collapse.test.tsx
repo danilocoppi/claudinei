@@ -26,7 +26,7 @@ beforeEach(() => {
       { id: 2, name: 'Beta', path: '/tmp/b', color: '#fff', icon: '🅱️', sectorId: 100 },
       { id: 3, name: 'Gama', path: '/tmp/c', color: '#fff', icon: '🇬' },
     ],
-    groups: [{ id: 10, name: 'Backend', sectorId: 100 }],
+    triage: {}, groups: [{ id: 10, name: 'Backend', sectorId: 100 }],
     sectors: [{ id: 100, name: 'Produto' }],
     schedules: [], sessions: { s1: sess('s1', 1), s2: sess('s2', 2, 'needs_attention') },
     chat: {}, unread: { s2: 4 }, streaming: {}, historyLoadedFor: {},
@@ -72,6 +72,25 @@ describe('recolher e expandir tudo', () => {
 })
 
 describe('terminal colapsável', () => {
+  it('mostra o deploy no cartão fixado, inclusive recolhido, sem chamar o operador', () => {
+    const task = { id: 'b1', taskType: 'local_bash', description: 'Deploy', type: '', prompt: '' }
+    useStore.setState({
+      sessions: { s1: { ...sess('s1', 1, 'needs_attention'), backgroundTasks: [task, { ...task, id: 'b2', ambient: true }] },
+        s2: { ...sess('s2', 1, 'idle'), engine: 'codex' } },
+      triage: { 1: { projectId: 1, pinned: true, settled: false, snoozedUntil: null, pinOrder: null } },
+    })
+    render(<Sidebar />)
+    const card = cardOf('Alpha')
+    expect(card.classList.contains('waiting')).toBe(false)
+    expect(card.querySelector('[data-face="working"]')).toBeTruthy()
+    expect(card.querySelector('.status-background')).toBeTruthy()
+    expect(within(card).getByText('em segundo plano')).toBeTruthy()
+    expect(screen.getByTestId('working-row').textContent).toContain('em segundo plano')
+    fireEvent.click(within(card).getByTitle(/recolher/i))
+    expect(within(card).getByRole('img', { name: '1 tarefa em segundo plano' }).textContent).toBe('1')
+    expect(card.querySelector('.sonar')).toBeNull()
+  })
+
   it('o caret do cartão colapsa só aquele terminal', () => {
     render(<Sidebar />)
     fireEvent.click(within(cardOf('Gama')).getByTitle(/recolher/i))

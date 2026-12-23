@@ -1,3 +1,4 @@
+import { isBackgroundOnly } from '../../shared/background-tasks'
 import { create } from 'zustand'
 import type { SessionInfo } from './types'
 
@@ -62,7 +63,7 @@ export function awayRows(sessions: SessionInfo[], state: State, waiting: (s: Ses
     // A morte sem resposta não é fim de turno, mas aconteceu na ausência: também conta.
     const ended = Math.max(parsed(session.turnEndedAt), parsed(session.stillbornAt))
     const pending = session.pendingQuestion || session.pendingPermissions?.length || waiting(session)
-    const working = session.status === 'working'
+    const working = session.status === 'working' || isBackgroundOnly(session)
     if (session.status === 'stopped' || session.status === 'in_terminal') return []
     if (!result && !working && !pending && !(ended >= Math.floor(state.since / 1000) * 1000)) return []
     const status = session.status === 'dead' || session.authExpired ? 'failed'

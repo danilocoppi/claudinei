@@ -25,6 +25,8 @@ export interface ForkFrom {
 /** Opções genéricas para criar uma sessão de qualquer engine. */
 export interface EngineSessionOptions {
   projectPath: string
+  /** Worktrees do Race herdam as restrições do projeto de origem. */
+  sandboxSource?: string
   resumeSessionId?: string
   continueLatest?: boolean
   model?: string

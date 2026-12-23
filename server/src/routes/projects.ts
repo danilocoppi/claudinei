@@ -37,6 +37,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   scratchDir?: string
   /** A ⭐ fixa para o usuário que clicou. */
   triage: TriageStore
+  hasRace?: (projectId: number) => boolean
   broadcast?: (msg: object) => void
   /** O terminal vai ser excluído: o que não sai pela cascata (os arquivos das páginas) sai aqui. */
   onRemoving?: (projectId: number) => void
@@ -268,6 +269,9 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   app.delete('/api/projects/:id', async (req, reply) => {
     if (!requireAdmin(req, reply)) return
     const id = Number((req.params as { id: string }).id)
+    const raceOpen = () => deps.hasRace?.(id)
+    const raceConflict = () => reply.code(409).send({ error: 'Conclua ou descarte o Race deste terminal antes de excluir.' })
+    if (raceOpen()) return raceConflict()
     const stillOpen = () => deps.manager.hasActiveSession(id) || openSessionsOf(id).length > 0
     if (stillOpen()) {
       // Sem a confirmação do operador, recusa — e diz quais sessões estão abertas,
@@ -298,6 +302,8 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
         await deps.terminalManager.closeAndWait(runKey(a.id))
       }
     }
+    // Um Race pode ter começado durante o encerramento de uma sessão ou ação.
+    if (raceOpen()) return raceConflict()
     // As páginas não impedem a exclusão: o que sobrar a varredura da subida limpa.
     try {
       deps.onRemoving?.(id)

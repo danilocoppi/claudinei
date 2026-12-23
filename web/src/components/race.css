@@ -1,0 +1,60 @@
+.race-view { flex:1; min-height:0; overflow:auto; container-type:inline-size; padding:clamp(12px,3vw,36px); }
+.race-content { max-width:1400px; margin:auto; font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+.race-content,.race-setup { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; }
+.race-view :is(h1,h2,pre,p,fieldset) { margin:0; }
+.race-view h1 { font-size:clamp(21px,3vw,26px); letter-spacing:-.035em; }
+.race-view h2 { font-size:16px; font-weight:650; }
+.race-view :is(small,summary,code) { color:var(--text-dim); font-size:12px; }
+.race-view summary { cursor:pointer; }
+.race-view :is(input,select,textarea) { width:100%; min-width:0; font-size:14px; font-weight:400; background:var(--surface-solid); text-overflow:ellipsis; }
+.race-view textarea { resize:vertical; min-height:96px; line-height:1.6; }
+.race-view header select { width:min(290px,100%); }
+.race-view header>.race-row { max-width:100%; justify-content:flex-end; }
+.race-row,.race-stats { display:flex; align-items:center; flex-wrap:wrap; gap:10px; min-width:0; }
+.race-row { justify-content:space-between; }
+.race-box { display:flex; flex-direction:column; align-items:stretch; gap:14px; padding:18px; min-width:0; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--surface); }
+.race-row>* { min-width:0; }
+.race-source { flex:1 1 260px; }
+.race-view label { display:flex; flex-direction:column; gap:6px; font-weight:600; font-size:13px; min-width:0; }
+.race-view form label+button { margin-top:10px; }
+.race-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.race-entry { container-type:inline-size; }
+.race-selectors { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+@container (min-width:300px) {
+  .race-selectors { grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); }
+  .race-selectors label:first-child { grid-column:1/-1; }
+}
+.race-entry { --lane:var(--accent-2); border-top:3px solid var(--lane); }
+.race-entry:nth-child(2) { --lane:var(--engine-teal,var(--ok)); }
+.race-entry:nth-child(3) { --lane:var(--warn); }
+.race-entry:nth-child(4) { --lane:var(--err); }
+.race-entry>.race-row:first-child { justify-content:flex-start; }
+.race-entry>.race-row:first-child strong { flex:1; }
+.race-entry>.race-row:first-child button { padding:4px 10px; }
+.race-entry>.race-row:last-child { margin-top:auto; }
+.race-id { font-size:14px; font-weight:750; display:grid; place-items:center; border-radius:var(--radius-sm); background:color-mix(in srgb,var(--lane) 19%,transparent); width:30px; height:30px; }
+.race-box .engine-icon { font-size:20px; }
+.race-status,.race-stats span { padding:4px 8px; font-size:12px; border-radius:var(--radius-sm); background:var(--surface-strong); font-variant-numeric:tabular-nums; }
+.race-stats { gap:6px; }
+.race-view :is([data-state=completed],[data-state=applied],.race-add) { color:var(--ok); }
+.race-view :is([data-state=failed],[role=alert],.race-del) { color:var(--err); }
+.race-view :is([data-state=waiting],.race-warning summary,.race-warning) { color:var(--warn); }
+.race-view .race-winner { border-color:var(--ok); }
+.race-view pre { font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:30vh; }
+.race-view .race-output,.race-view .race-diff { background:var(--surface-solid); border-radius:var(--radius-sm); padding:14px; max-height:50vh; }
+.race-view .race-diff { font:12px/1.6 monospace; white-space:pre; }
+@container (min-width:900px) { .race-grid[data-count="3"] { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@container (min-width:1180px) { .race-grid[data-count="4"] { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@container (max-width:600px) {
+  .race-grid { grid-template-columns:minmax(0,1fr); }
+  .race-box { padding:12px; }
+  .race-view :is(input,select,textarea) { font-size:16px; }
+  .race-view header .race-row { width:100%; }
+}
+.race-note { display:flex; gap:9px; align-items:baseline; padding:9px 12px; background:color-mix(in srgb,var(--warn) 8%,transparent); border-radius:var(--radius-sm); font-size:13px; }
+.race-note>span { font-weight:700; color:var(--warn); }
+.race-quota { display:grid; gap:6px; padding:12px; background:var(--surface-solid); border-radius:var(--radius-sm); font-size:13px; font-variant-numeric:tabular-nums; }
+.race-quota-line { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; align-items:baseline; }
+.race-quota-line strong { text-align:right; }
+.race-quota-line small { grid-column:1/-1; }
+.race-export { color:var(--text); text-underline-offset:3px; }

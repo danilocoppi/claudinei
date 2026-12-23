@@ -108,6 +108,51 @@ To install it, see [Installation](install.md).
   its limit, Codex is better at this): the new session starts with the context of the
   old one.
 
+### Race terminal
+
+Administrators can open **Race terminal** in the sidebar or **⋯ → New Race
+terminal** on a project. Select two to four agents and choose the model and
+reasoning effort for each. To compare effort levels, pick the same model twice.
+Each run uses the provider account configured for that CLI. Agents on the same
+account can draw from the same quota.
+
+- **Start together.** Choose a Git repository root with at least one commit.
+  Each participant gets the same prompt in a fresh session and a separate detached
+  worktree alongside the project. All start from the displayed commit. Local
+  edits, untracked files and ignored dependencies stay behind. Each CLI retains
+  its own access to services, credentials and shared Git references. Worktrees
+  isolate the checked-out files only.
+- **Compare.** Watch replies, answer questions and stop individual agents or
+  the whole race. Compare elapsed time, changed lines and the tokens and cost
+  reported by each engine. Token counts exclude cached input. Review the diff
+  and run any checks you need in the working copy before deciding. The preview
+  shows up to 256 KiB. Patches above 8 MiB need manual review in the copy.
+- **Subscription usage.** Race compares account readings before and after each
+  provider runs. Keep the account idle elsewhere. The 5-hour and weekly numbers
+  show changes in percentage points, subject to rounding and reporting delays.
+  Participants using the same provider share one measurement. Their individual
+  estimates are proportional to uncached token counts when all runs complete
+  with usage data. Missing readings, expired windows and overlapping races can
+  prevent attribution.
+- **Decide.** Confirm one solution to apply its changes to the source folder
+  without staging or committing. A changed source branch or commit, conflicting
+  local edits or a modified solution can block application. The copies remain
+  available if this happens. Choosing a winner or discarding the race removes
+  **all** its working copies, including ignored files. Save anything else you
+  want to keep first.
+- **Return later.** Closing the tab leaves the race running. A server restart
+  interrupts active participants without rerunning them. Check the source manually
+  if application was interrupted. Resolve the open race before starting another
+  on the same project.
+- **Analyze past races.** Use **History** and **Load earlier races** to find
+  older results. **View history** shows a participant’s saved replies and diff.
+  **Export JSON** downloads the race with its source commit, prompt, models,
+  effort levels, timing, reported usage, account readings, replies, diffs and
+  decision. The local database keeps the records without automatic expiration,
+  including after cleanup. Diffs can contain sensitive code. Archives exclude
+  ignored files, raw tool logs and permission prompts. A patch above 8 MiB or
+  an interrupted run can leave an incomplete record.
+
 ### Permissions and questions
 
 - **Approval cards (Claude Code).** Outside bypass mode, the agent asks permission in

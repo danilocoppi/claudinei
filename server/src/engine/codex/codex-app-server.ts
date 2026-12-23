@@ -17,7 +17,7 @@ export interface CodexMetadataSnapshot {
  * https://learn.chatgpt.com/docs/app-server
  */
 export function readCodexMetadata(opts: {
-  bin?: string; args?: string[]; timeoutMs?: number
+  bin?: string; args?: string[]; timeoutMs?: number; limitsOnly?: boolean
 } = {}): Promise<CodexMetadataSnapshot> {
   return new Promise((resolve) => {
     const proc = spawn(opts.bin ?? process.env.CLAUDINEI_CODEX_BIN ?? 'codex', opts.args ?? ['app-server'], {
@@ -75,9 +75,9 @@ export function readCodexMetadata(opts: {
         if (method === 'initialize') {
           if (!r) { finish(); return }
           send({ method: 'initialized', params: {} })
-          request('model/list', { includeHidden: false, limit: 100 })
+          if (!opts.limitsOnly) request('model/list', { includeHidden: false, limit: 100 })
           request('account/rateLimits/read')
-          request('config/read', { includeLayers: false })
+          if (!opts.limitsOnly) request('config/read', { includeLayers: false })
         } else if (method === 'model/list' && Array.isArray(r?.data)) {
           models.push(...r.data)
           if (typeof r.nextCursor === 'string' && r.nextCursor) {

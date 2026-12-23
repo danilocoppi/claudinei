@@ -82,8 +82,8 @@ export function createKimiUsageService(opts: Opts = {}) {
   let cache: { at: number; limits: UsageLimit[] } | null = null
 
   return {
-    async getLimits(): Promise<UsageLimit[]> {
-      if (cache && now() - cache.at < cacheMs) return cache.limits
+    async getLimits(fresh = false): Promise<UsageLimit[]> {
+      if (!fresh && cache && now() - cache.at < cacheMs) return cache.limits
       const limits = await fetchLimits().catch(() => [])
       cache = { at: now(), limits }
       return limits

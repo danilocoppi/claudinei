@@ -15,6 +15,7 @@ import { registerAuthRoutes } from './auth/routes.js'
 import { registerProjectRoutes } from './routes/projects.js'
 import { registerSessionRoutes } from './routes/sessions.js'
 import { registerHistorySearchRoutes } from './routes/history-search.js'
+import { registerRaces } from './routes/races.js'
 import { registerEngineRoutes } from './routes/engines.js'
 import { createAnswering } from './delegate/answering.js'
 import { registerHermesRoutes } from './routes/hermes.js'
@@ -79,11 +80,12 @@ export interface AppDeps {
   wsHub?: WsHub
   terminalManager?: TerminalManager
   speech?: TranscribeDeps['speech']
+  raceUsage?: import('./race/quota.js').RaceUsage
   usage?: Pick<UsageService, 'getLimits'>
   /** Limites de plano de outros provedores (Kimi) — misturados na mesma lista do /api/usage. */
   extraUsage?: Array<Pick<UsageService, 'getLimits'>>
   /** Acumulador de tokens por engine (Codex etc.) exposto ao lado dos limites de plano em /api/usage. */
-  engineUsage?: Pick<EngineUsageService, 'all'>
+  engineUsage?: Pick<EngineUsageService, 'all'> & Partial<Pick<EngineUsageService, 'record'>>
   /**
    * Indexador dos históricos locais (Claude e Codex): a rota do relatório só lê o `status()`
    * dele. Ausente (testes) → a rota continua lá, com o índice dado como parado.
@@ -250,7 +252,20 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.get('/api/health', async () => ({ ok: true }))
   const triage = createTriageStore(deps.db)
+  const races = registerRaces(app, {
+    usage: deps.raceUsage,
+    db: deps.db,
+    record: (engine, tokens) => deps.engineUsage?.record?.(engine, tokens),
+    beforeApply(projectId) {
+      if (deps.manager.isShuttingDown() || deps.manager.list().some(s => s.projectId === projectId &&
+          (s.status === 'working' || s.status === 'in_terminal' || s.pendingQuestion || s.pendingPermissions?.length ||
+           s.backgroundOnly || s.compactingSince || undo.holds(projectId, s.engine)))) {
+        throw new Error('Aguarde o projeto de origem ficar livre para aplicar a solução.')
+      }
+    },
+  })
   registerProjectRoutes(app, {
+    hasRace: races.busy,
     db: deps.db, manager: deps.manager, terminalManager: deps.terminalManager, scratchDir: deps.config.scratchDir,
     triage, broadcast: deps.wsHub?.broadcast,
     onRemoving: (projectId) => pages?.removeProject(projectId),

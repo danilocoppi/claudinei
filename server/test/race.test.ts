@@ -1,0 +1,382 @@
+import { EventEmitter } from 'node:events'
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import Fastify from 'fastify'
+import { beforeEach, afterEach, it, expect } from 'vitest'
+import { openDb, type Db } from '../src/db.js'
+import { git } from '../src/checkpoint/git.js'
+import { createProjectsService } from '../src/projects.js'
+import { CodexSession } from '../src/engine/codex/codex-session.js'
+import { ClaudeSession } from '../src/claude/session.js'
+import type { EngineSession, EngineSessionOptions } from '../src/engine/index.js'
+import { raceBase } from '../src/race/git.js'
+import { createRaces } from '../src/race/service.js'
+import { registerRaces } from '../src/routes/races.js'
+import { raceStore } from '../src/race/store.js'
+import type { Race } from '../../shared/race.js'
+
+class Participant extends EventEmitter {
+  status = 'starting'
+  prompt = ''
+  backgroundTasks: object[] = []
+  constructor(readonly opts: EngineSessionOptions) {
+    super()
+  }
+  start() {
+    this.status = 'idle'
+  }
+  send(prompt: string) {
+    this.prompt = prompt
+    this.status = 'working'
+    this.emit('event', { kind: 'stream', text: 'progresso' })
+  }
+  finish(error = false) {
+    this.emit('event', {
+      kind: 'result',
+      resultText: error ? 'Falhou' : 'Resolvido',
+      isError: error,
+      costUsd: 0.08,
+      tokens: { input: 100, cachedInput: 20, output: 12, total: 112, reasoning: 0 },
+    })
+    this.status = 'needs_attention'
+    this.emit('status', this.status)
+  }
+  async interrupt() {}
+  async stop() {
+    this.status = 'stopped'
+  }
+}
+let db: Db, root: string, repo: string, projectId: number
+let service: ReturnType<typeof createRaces>, lanes: Participant[]
+const choices = [
+  { engine: 'claude', model: 'opus', effort: 'high' },
+  { engine: 'claude', model: 'opus', effort: 'low' },
+]
+const start = async () =>
+  service.start({ projectId, ...(await raceBase(repo)), lanes: choices, prompt: 'Realize a tarefa' })
+const ready = (r: Race) =>
+  expect.poll(() => service.get(r.id).status, { interval: 25, timeout: 4500 }).toBe('ready')
+const launched = () => expect.poll(() => lanes.length).toBe(2)
+const makeSession = (_id: string, opts: EngineSessionOptions) => {
+  const p = new Participant(opts)
+  lanes.push(p)
+  return p as unknown as EngineSession
+}
+beforeEach(async () => {
+  db = openDb(':memory:')
+  root = await mkdtemp(join(tmpdir(), 'test-race-'))
+  repo = join(root, 'repo')
+  await mkdir(repo)
+  await git(repo, ['init', '-q'])
+  await writeFile(join(repo, 'base.txt'), 'base\n')
+  await writeFile(join(repo, 'outro.txt'), 'antes\n')
+  await git(repo, ['add', '.'])
+  await git(repo, ['-c', 'commit.gpgsign=false', 'commit', '-qm', 'inicial'])
+  projectId = createProjectsService(db).create({ name: 'Origem', path: repo }).id
+  lanes = []
+  service = createRaces({ db, makeSession })
+})
+afterEach(async () => {
+  await service.close()
+  db.close()
+  await rm(root, { recursive: true, force: true })
+})
+it('inicia os dois antes do primeiro resultado e aplica apenas o diff escolhido, sem mudar HEAD ou stage', async () => {
+  const initial = await raceBase(repo)
+  await writeFile(join(repo, 'outro.txt'), 'trabalho local\n')
+  const r = await start()
+  await launched()
+  expect(lanes.map((l) => l.prompt)).toEqual(['Realize a tarefa', 'Realize a tarefa'])
+  expect(lanes.map((l) => l.opts.effort).sort()).toEqual(['high', 'low'])
+  expect(lanes.every((l) => l.opts.model === 'opus')).toBe(true)
+  expect(new Set(lanes.map((l) => l.opts.projectPath)).size).toBe(2)
+  expect(service.get(r.id).lanes.map((l) => l.text)).toEqual(['progresso', 'progresso'])
+  const [a, b] = r.lanes.map((l) => l.path)
+  expect(await readFile(join(a, 'outro.txt'), 'utf8')).toBe('antes\n')
+  await writeFile(join(a, 'base.txt'), 'vencedora\n')
+  await git(a, ['-c', 'commit.gpgsign=false', 'commit', '-qam', 'solução'])
+  await writeFile(join(a, 'novo.txt'), 'novo')
+  await writeFile(join(b, 'base.txt'), 'outra')
+  lanes.forEach((l) => l.finish())
+  await ready(r)
+  expect(r.lanes[0]).toMatchObject({ status: 'completed', tokens: 92, files: 2, added: 2, removed: 1 })
+  expect(await readFile(join(repo, 'base.txt'), 'utf8')).toBe('base\n')
+  const { digest, diff } = await service.preview(r.id, 0)
+  expect(diff).toContain('+vencedora')
+  await expect(service.choose(r.id, 0, 'errado')).rejects.toThrow()
+  const applied = await service.choose(r.id, 0, digest)
+  expect(applied.cleanupError).toBeUndefined()
+  expect(applied).toMatchObject({ status: 'applied', winner: 0 })
+  expect(await readFile(join(repo, 'base.txt'), 'utf8')).toBe('vencedora\n')
+  expect(await readFile(join(repo, 'novo.txt'), 'utf8')).toBe('novo')
+  expect(await readFile(join(repo, 'outro.txt'), 'utf8')).toBe('trabalho local\n')
+  expect(await raceBase(repo)).toEqual(initial)
+  expect((await git(repo, ['diff', '--cached'])).stdout.length).toBe(0)
+  expect([a, b].some(existsSync)).toBe(false)
+  await expect(service.choose(r.id, 1, r.lanes[1].digest)).rejects.toThrow()
+  expect(createRaces({ db, makeSession }).get(r.id).winner).toBe(0)
+})
+it('bloqueia alterações na origem ou na cópia após revisão, sem apagar o trabalho', async () => {
+  const r = await start()
+  await launched()
+  const a = r.lanes[0].path
+  await writeFile(join(a, 'base.txt'), 'teste')
+  lanes.forEach((l) => l.finish())
+  await ready(r)
+  const { digest } = await service.preview(r.id, 0)
+  await writeFile(join(repo, 'base.txt'), 'edição local')
+  await expect(service.choose(r.id, 0, digest)).rejects.toThrow()
+  expect(await readFile(join(repo, 'base.txt'), 'utf8')).toBe('edição local')
+  await rm(join(repo, 'base.txt'))
+  await expect(service.choose(r.id, 0, digest)).rejects.toThrow(/alterações locais/)
+  expect(existsSync(join(repo, 'base.txt'))).toBe(false)
+  await git(repo, ['add', '-A'])
+  await writeFile(join(repo, 'base.txt'), 'base\n')
+  await expect(service.choose(r.id, 0, digest)).rejects.toThrow(/alterações locais/)
+  await writeFile(join(a, 'base.txt'), 'outra')
+  await expect(service.choose(r.id, 0, digest)).rejects.toThrow(/mudou/)
+  expect(service.get(r.id).status).toBe('ready')
+  expect(existsSync(a)).toBe(true)
+  const discarded = await service.discard(r.id)
+  expect(discarded.status).toBe('discarded')
+  await expect(service.discard(r.id)).rejects.toThrow()
+  expect(existsSync(a)).toBe(false)
+})
+it('parar um agente preserva o outro e uma tarefa em segundo plano adia a conclusão', async () => {
+  const r = await start()
+  await launched()
+  const [a, b] = r.lanes.map((l) => lanes.find((p) => p.opts.projectPath === l.path)!)
+  service.stop(r.id, 0)
+  b.backgroundTasks = [{ id: '1' }]
+  b.finish()
+  await new Promise((resolve) => setTimeout(resolve, 470))
+  expect(a.status).toBe('stopped')
+  expect(r.status).toBe('running')
+  b.backgroundTasks = []
+  b.emit('status', b.status)
+  await ready(r)
+  expect(r.lanes.map((l) => l.status)).toEqual(['stopped', 'completed'])
+  await expect(service.choose(r.id, 0, undefined)).rejects.toThrow()
+  expect((await service.choose(r.id, 1, r.lanes[1].digest)).winner).toBe(1)
+})
+it('valida o modelo, esforço e número de participantes antes de criar pastas', async () => {
+  const input = { projectId, ...(await raceBase(repo)), prompt: 'tarefa' }
+  for (const entries of [
+    choices.slice(0, 1),
+    Array(5).fill(choices[0]),
+    [choices[0], { ...choices[1], model: 'inválido' }],
+    [choices[0], { ...choices[1], effort: 'ultracode' }],
+    [choices[0], { engine: 'kimi', model: '', effort: 'high' }],
+    [choices[0], { engine: 'codex', model: 'gpt-5.6-luna', effort: 'persistent' }],
+  ]) {
+    await expect(service.start({ ...input, lanes: entries })).rejects.toThrow()
+  }
+  expect(service.list()).toEqual([])
+  expect(lanes).toHaveLength(0)
+})
+it('não duplica uma corrida e preserva as pastas depois de parar todos', async () => {
+  const r = await start()
+  await launched()
+  await expect(start()).rejects.toThrow()
+  await expect(service.discard(r.id)).rejects.toThrow()
+  await service.close()
+  const saved = raceStore(db).get(r.id)!
+  expect(saved.status).toBe('ready')
+  expect(saved.lanes.every((l) => l.status === 'stopped' && existsSync(l.path))).toBe(true)
+})
+it('recupera uma aplicação interrompida sem repetir o patch', async () => {
+  const r = await start()
+  service.stop(r.id)
+  await ready(r)
+  raceStore(db).save({ ...r, status: 'applying' })
+  expect(raceStore(db).get(r.id)?.status).toBe('uncertain')
+})
+it('executa o protocolo Claude, resolve perguntas e não consome o catálogo de permissões de outro agente', async () => {
+  const fake = fileURLToPath(new URL('./fake-claude.mjs', import.meta.url))
+  service = createRaces({
+    db,
+    makeSession: (_, opts) =>
+      new ClaudeSession({
+        ...opts,
+        permissionMode: 'acceptEdits',
+        claudeBin: process.execPath,
+        extraArgsOverride: [fake],
+      }),
+  })
+  const r = await service.start({ projectId, ...(await raceBase(repo)), prompt: 'faz-pergunta', lanes: choices })
+  await expect.poll(() => r.lanes.every((l) => !!l.question)).toBe(true)
+  const q = r.lanes[0].question!
+  const answers = Object.fromEntries(q.questions.map((v) => [v.question, 'ok']))
+  expect(() => service.answer(r.id, 0, { requestId: 'antigo', answers })).toThrow()
+  service.answer(r.id, 0, { requestId: q.toolUseId, answers })
+  service.stop(r.id, 1)
+  await ready(r)
+  expect(r.lanes[0].status).toBe('completed')
+  expect(r.lanes[1].status).toBe('stopped')
+})
+it('protege todas as rotas pelo perfil de administrador', async () => {
+  const app = Fastify()
+  app.addHook('onRequest', async (req) => {
+    req.authUser = { kind: 'user', id: 1, username: 'u', isAdmin: false, projectIds: [projectId] }
+  })
+  registerRaces(app, { db, makeSession })
+  try {
+    for (const url of [
+      '/api/races',
+      '/api/races/id',
+      '/api/races/id/lanes/0/diff',
+      '/api/races/id/report',
+      '/api/races/id/lanes/0/archive',
+    ]) {
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(403)
+    }
+    for (const url of [
+      '/api/races',
+      '/api/races/id/stop',
+      '/api/races/id/discard',
+      '/api/races/id/lanes/0/choose',
+      '/api/races/id/lanes/0/answer',
+    ]) {
+      expect((await app.inject({ method: 'POST', url })).statusCode).toBe(403)
+    }
+  } finally {
+    await app.close()
+  }
+})
+
+it('repassa esforços independentes ao protocolo do Codex inclusive ao repetir o mesmo modelo', async () => {
+  const fake = fileURLToPath(new URL('./fake-codex.mjs', import.meta.url))
+  const app = Fastify()
+  const races = registerRaces(app, {
+    db,
+    makeSession: (_, opts) =>
+      new CodexSession({ ...opts, binOverride: process.execPath, extraArgsOverride: [fake] }),
+  })
+  const model = 'gpt-6.3-astra'
+  const entries = ['low', 'persistent'].map((effort) => ({ engine: 'codex', model, effort }))
+  try {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/races',
+      payload: { projectId, ...(await raceBase(repo)), prompt: '__options__', lanes: entries },
+    })
+    expect(created.statusCode).toBe(201)
+    const id = created.json().id
+    await expect.poll(() => races.get(id).status, { timeout: 5000 }).toBe('ready')
+    const result = (await app.inject({ method: 'GET', url: '/api/races/' + id })).json() as Race
+    expect(result.lanes.map((l) => l.status)).toEqual(['completed', 'completed'])
+    expect(result.lanes.map((l) => JSON.parse(l.text))).toEqual(
+      entries.map(({ model, effort }) => ({ model, effort })),
+    )
+    expect((await app.inject({ method: 'POST', url: '/api/races/' + id + '/discard' })).statusCode).toBe(200)
+    expect(result.lanes.some((l) => existsSync(l.path))).toBe(false)
+  } finally {
+    await app.close()
+  }
+})
+
+it('preserva arquivos novos conflitantes e o stage de caminhos independentes', async () => {
+  const r = await start()
+  await launched()
+  await writeFile(join(r.lanes[0].path, 'novo.txt'), 'agente')
+  await writeFile(join(repo, 'novo.txt'), 'local')
+  await writeFile(join(repo, 'outro.txt'), 'stage')
+  await git(repo, ['add', 'outro.txt'])
+  const before = (await git(repo, ['write-tree'])).stdout.toString()
+  lanes.forEach((l) => l.finish())
+  await ready(r)
+  const { digest } = await service.preview(r.id, 0)
+  await expect(service.choose(r.id, 0, digest)).rejects.toThrow()
+  expect(await readFile(join(repo, 'novo.txt'), 'utf8')).toBe('local')
+  await rm(join(repo, 'novo.txt'))
+  await service.choose(r.id, 0, digest)
+  expect(await readFile(join(repo, 'novo.txt'), 'utf8')).toBe('agente')
+  expect((await git(repo, ['write-tree'])).stdout.toString()).toBe(before)
+})
+
+it('mede a conta uma vez por etapa, estima por tokens e guarda o histórico mesmo após descarte', async () => {
+  let reads = 0,
+    events = 0
+  const resetsAt = new Date(Date.now() + 86400000).toISOString()
+  service = createRaces({
+    db,
+    makeSession,
+    usage: {
+      observe: () => {
+        events++
+      },
+      async read(engine) {
+        expect(engine).toBe('claude')
+        const initial = ++reads === 1
+        if (initial) expect(lanes).toHaveLength(0)
+        const limit = { resetsAt, label: null, severity: 'normal' }
+        return {
+          accountHash: 'identidade-temporaria',
+          limits: [
+            { ...limit, group: 'weekly', kind: 'weekly_scoped', label: 'Fable', percent: 90 },
+            { ...limit, group: 'session', kind: 'session', percent: initial ? 20 : 24 },
+            { ...limit, group: 'weekly', kind: 'weekly_all', percent: initial ? 10 : 11 },
+          ],
+        }
+      },
+    },
+  })
+  const r = await start()
+  await launched()
+  const text = 'Começo' + 'x'.repeat(33000) + 'fim'
+  await writeFile(join(r.lanes[0].path, 'base.txt'), 'alteração histórica')
+  for (const [i, l] of r.lanes.entries()) {
+    const p = lanes.find((p) => p.opts.projectPath === l.path)!
+    p.emit('event', { kind: 'raw', raw: { type: 'rate_limit_event', rate_limit_info: {} } })
+    p.emit('event', {
+      kind: 'result',
+      resultText: text,
+      costUsd: 0.11,
+      tokens: { input: i ? 300 : 100, output: 0, cachedInput: 0, total: i ? 300 : 100, reasoning: 0 },
+    })
+    p.status = 'needs_attention'
+    p.emit('status', p.status)
+  }
+  await ready(r)
+  expect(reads).toBe(2)
+  expect(events).toBe(2)
+  await service.discard(r.id)
+  const reopened = createRaces({ db, makeSession })
+  const saved = reopened.get(r.id)
+  expect(saved.lanes.map((l) => l.quotaShare)).toEqual([0.25, 0.75])
+  expect(saved.quotas).toMatchObject([{ session: { delta: 4 }, weekly: { delta: 1 }, finished: true }])
+  expect(saved.lanes[0].text.length).toBeLessThan(text.length)
+  expect(saved.decidedAt).toBeTruthy()
+  expect(saved.lanes.some((l) => existsSync(l.path))).toBe(false)
+  const archive = await reopened.archive(r.id, 0)
+  expect(archive.diff).toContain('alteração histórica')
+  expect(archive.answers[0]).toMatchObject({ text, input: 100, tokens: 100 })
+  const report = await reopened.report(r.id)
+  expect(report.lanes[0]).toMatchObject(archive)
+  expect(JSON.stringify(report)).not.toContain('identidade-temporaria')
+})
+it('pagina todas as corridas mesmo com datas repetidas e mantém abertas antigas na primeira página', async () => {
+  const store = raceStore(db)
+  for (let i = 0; i < 103; i++)
+    store.save({
+      id: 'id' + i,
+      created: Math.floor(i / 2),
+      status: i ? 'discarded' : 'ready',
+      projectId,
+      project: 'App',
+      lanes: [],
+      prompt: 'teste',
+      branch: 'main',
+      top: repo,
+      head: 'abc',
+    })
+  const first = store.list()
+  expect(first).toHaveLength(51)
+  expect(first.at(-1)?.id).toBe('id0')
+  const next = store.list(first[49].id)
+  const last = store.list(next[49].id)
+  expect(new Set([...first, ...next, ...last].map((r) => r.id)).size).toBe(103)
+})

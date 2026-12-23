@@ -44,6 +44,7 @@ import './access-hours.css'
  * vez que é preciso. Em localhost a diferença é nula; em acesso remoto por rede
  * lenta é a diferença entre 1 e 3 segundos até a tela responder.
  */
+const RaceView = lazy(() => import('./components/RaceView'))
 const SchedulesView = lazy(() => import('./components/SchedulesView').then((m) => ({ default: m.SchedulesView })))
 const TerminalView = lazy(() => import('./components/TerminalView').then((m) => ({ default: m.TerminalView })))
 const ActionRunModal = lazy(() => import('./components/ActionRunModal').then((m) => ({ default: m.ActionRunModal })))
@@ -86,6 +87,7 @@ function ZenControls() {
 export default function App() {
   const { t } = useTranslation()
   const view = useStore((s) => s.view)
+  const raceProjectId = useStore((s) => s.raceProjectId)
   const setProjects = useStore((s) => s.setProjects)
   const authStatus = useStore((s) => s.authStatus)
   // Zen esconde a moldura (lateral, topbar do celular, cabeçalho do chat e coluna
@@ -187,7 +189,7 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false)
   const activeLocalId = useStore((s) => s.activeLocalId)
   // Entrar ou sair do Zen também fecha: a gaveta não reaparece aberta ao sair.
-  useEffect(() => { setNavOpen(false) }, [view, activeLocalId, zen])
+  useEffect(() => { setNavOpen(false) }, [view, activeLocalId, zen, raceProjectId])
   useEffect(() => {
     if (!navOpen) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false) }
@@ -202,6 +204,7 @@ export default function App() {
     }
     if (s.view === 'board') return t('sidebar.board')
     if (s.view === 'tasks') return t('sidebar.tasks')
+    if (s.view === 'race') return t('race.title')
     if (s.view === 'usage') return t('usagePage.title')
     return t('sidebar.overview')
   })
@@ -235,6 +238,7 @@ export default function App() {
           {view === 'chat' && <ChatView />}
           {view === 'board' && <BoardPanel />}
           {view === 'tasks' && <TasksPanel />}
+          {view === 'race' && <Suspense fallback={null}><RaceView key={raceProjectId} projectId={raceProjectId} /></Suspense>}
           {view === 'schedules' && <Suspense fallback={null}><SchedulesView /></Suspense>}
           {view === 'terminal' && <Suspense fallback={null}><TerminalView /></Suspense>}
           {view === 'usage' && <Suspense fallback={null}><UsagePage /></Suspense>}

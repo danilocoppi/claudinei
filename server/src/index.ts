@@ -201,7 +201,8 @@ if (process.argv.includes('--hermes')) {
   // Limites do plano do Kimi (mesma fonte do /status da CLI) na MESMA lista do card.
   const { createKimiUsageService } = await import('./engine/kimi/kimi-usage.js')
   const kimiUsage = createKimiUsageService()
-  const { codexMetadata } = await import('./engine/codex/codex-metadata.js')
+  const { codexMetadata, codexLimits } = await import('./engine/codex/codex-metadata.js')
+  const { readCodexMetadata } = await import('./engine/codex/codex-app-server.js')
   const { createCreditHistory } = await import('./engine/codex/credits.js')
   codexMetadata.setHistory(createCreditHistory(db))
   const engineUsage = createEngineUsageService(db)
@@ -348,6 +349,18 @@ if (process.argv.includes('--hermes')) {
   }
   const app = await buildApp({
     config, db, manager, wsHub, terminalManager, speech, usage, extraUsage: [kimiUsage, codexMetadata], engineUsage, usageIndexer, auth,
+    raceUsage: {
+      observe: (info) => usage.observe(info),
+      async read(engine) {
+        if (engine === 'codex') {
+          const snapshot = await readCodexMetadata({ limitsOnly: true, timeoutMs: 3800 })
+          return { limits: codexLimits(snapshot.rateLimits), accountHash: snapshot.accountHash }
+        }
+        if (engine === 'kimi') return { limits: await kimiUsage.getLimits(true) }
+        // Claude combina os eventos do turno com a API, respeitando o backoff da conta.
+        return { limits: engine === 'claude' ? await usage.getLimits() : [] }
+      },
+    },
     browserHost,
     insecure: !!cli.insecure,
     behindProxy,

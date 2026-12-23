@@ -1,0 +1,871 @@
+import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  MAX_RACERS,
+  MAX_RACE_PROMPT,
+  raceLive,
+  raceEfforts,
+  type Race,
+  type RaceLane,
+  type RaceArchive,
+  type Racer,
+  type RaceSummary,
+} from '../../../shared/race'
+import { modelDisplayName } from '../../../shared/engine-options'
+import { req } from '../api'
+import { useStore } from '../store'
+import type { EngineMeta } from '../types'
+import { EngineIcon } from './EngineIcon'
+import { copyText } from '../clipboard'
+import './race.css'
+
+const claudeLabels = {
+  fable: 'session.modelFable',
+  opus: 'session.modelOpus',
+  sonnet: 'session.modelSonnet',
+  haiku: 'session.modelHaiku',
+} as const
+function useModelLabel() {
+  const { t } = useTranslation()
+  return (engine: EngineMeta | undefined, model: string) =>
+    engine?.id === 'claude' && Object.hasOwn(claudeLabels, model)
+      ? t(claudeLabels[model as keyof typeof claudeLabels])
+      : modelDisplayName(engine, model)
+}
+
+type Base = { head: string; branch: string; changes: string }
+type Preview = { digest: string; diff: string; truncated: boolean }
+const api = '/api/races'
+const letter = (i: number) => String.fromCharCode(65 + i)
+const option = (engine: string): Racer => ({ engine, model: '', effort: 'auto' })
+const terminal = (s: RaceLane['status']) => ['stopped', 'completed', 'failed'].includes(s)
+const clock = (duration: number) => {
+  const seconds = Math.max(0, Math.floor(duration / 1000))
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+}
+
+function QuotaNotice({ shared }: { shared: boolean }) {
+  const { t } = useTranslation()
+  return (
+    <aside className="race-note">
+      <span aria-hidden="true">ⓘ</span>
+      <div>
+        {t('race.caution')} {shared && t('race.split')}
+      </div>
+    </aside>
+  )
+}
+
+function Subscription({ race, lane }: { race: Race; lane: RaceLane }) {
+  const { t, i18n } = useTranslation()
+  const quota = race.quotas?.find((q) => q.engine === lane.engine)
+  if (!quota) return null
+  const rate = (value: number) =>
+    (value > 0 && value < 0.01
+      ? '<' + (0.01).toLocaleString(i18n.language)
+      : value.toLocaleString(i18n.language, { maximumFractionDigits: 2 })) + '%'
+  const share = lane.quotaShare
+  const estimated = share != null && share < 1
+  const pending = !quota.finished && raceLive(race.status)
+  const totalsOnly = !pending && share == null && (quota.session.delta != null || quota.weekly.delta != null)
+  return (
+    <div className="race-quota">
+      <b>{t('race.quota')}</b>
+      {estimated && <small>{t('race.estimate')}</small>}
+      {(['session', 'weekly'] as const).map((key) => {
+        const w = quota[key]
+        const total = w.delta
+        const label = key === 'session' ? '5h' : t('race.weekly')
+        const before = w.before,
+          after = w.after
+        const when = [before, after]
+          .filter(Boolean)
+          .map((v) => new Date(v!.at).toLocaleString(i18n.language))
+          .join(' → ')
+        return (
+          <div key={key} className="race-quota-line">
+            <span>{label}</span>
+            <strong>
+              {pending
+                ? '…'
+                : total == null
+                  ? t(`race.${w.issue ?? 'missing'}`)
+                  : !total
+                    ? t('race.unchanged')
+                    : (estimated ? '≈ ' : '') + rate(total * (share ?? 1))}
+            </strong>
+            {(before || after) && (
+              <small title={when}>
+                {t('race.accountTotal')} · {before ? rate(before.percent) : '—'} →{' '}
+                {after ? rate(after.percent) : pending ? '…' : '—'}
+                {estimated && !!total && ' (+' + rate(total) + ')'}
+              </small>
+            )}
+          </div>
+        )
+      })}
+      {quota.overlap ? <small>{t('race.overlap')}</small> : totalsOnly && <small>{t('race.unsplit')}</small>}
+    </div>
+  )
+}
+
+const sharesProvider = (lanes: Racer[]) => new Set(lanes.map((l) => l.engine)).size < lanes.length
+
+function Setup({
+  projectId,
+  history,
+  again,
+  open,
+  busy,
+  start,
+}: {
+  projectId?: number
+  history: RaceSummary[]
+  again?: Race
+  open: (id: string) => void
+  busy: boolean
+  start: (body: unknown) => void
+}) {
+  const { t } = useTranslation()
+  const modelLabel = useModelLabel()
+  const projects = useStore((s) => s.projects)
+  const engines = useStore((s) => s.engines).filter((e) => e.available !== false)
+  const [project, pick] = useState(again?.projectId ?? projectId ?? 0)
+  const [prompt, write] = useState(again?.prompt ?? '')
+  const [choices, set] = useState<Racer[] | undefined>(() =>
+    again?.lanes.map(({ engine, model, effort }) => ({ engine, model, effort })),
+  )
+  const lanes = choices ?? [0, 1].map((i) => option(engines[i]?.id ?? engines[0]?.id ?? ''))
+  const [base, show] = useState<Base>()
+  const [error, fail] = useState('')
+  const [epoch, reload] = useState(0)
+  const existing = history.find((r) => r.projectId === project && !['applied', 'discarded'].includes(r.status))
+  useEffect(() => {
+    let active = true
+    show(undefined)
+    fail('')
+    if (project && !existing)
+      req<Base>('/api/projects/' + project + '/worktree')
+        .then((b) => {
+          if (active) show(b)
+        })
+        .catch((err) => {
+          if (active) fail(err.message)
+        })
+    return () => {
+      active = false
+    }
+  }, [project, epoch, existing?.id])
+  const valid = lanes.every((l) => {
+    const e = engines.find((e) => e.id === l.engine)
+    return e && (!l.model || e.models.includes(l.model)) && raceEfforts(e, l.model).includes(l.effort)
+  })
+  const update = (i: number, choice: Racer) => set(lanes.map((l, j) => (j === i ? choice : l)))
+  return (
+    <form
+      className="race-setup"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!busy && valid && base && !existing && prompt.trim())
+          start({ projectId: project, head: base.head, branch: base.branch, prompt, lanes })
+      }}
+    >
+      <section className="race-box">
+        <div className="race-row">
+          <label className="race-source">
+            {t('race.source')}
+            <select
+              disabled={busy}
+              value={project}
+              onChange={(e) => {
+                show(undefined)
+                pick(Number(e.target.value))
+              }}
+            >
+              <option value={0}>{t('race.select')}</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {base && (
+            <code>
+              ⑂ {base.branch || 'HEAD'} · {base.head.slice(0, 9)}
+            </code>
+          )}
+          {!!project && !existing && (
+            <button type="button" className="ghost" disabled={busy} onClick={() => reload((n) => n + 1)}>
+              ↻ {t('studio.refreshTree')}
+            </button>
+          )}
+        </div>
+        {existing && (
+          <button type="button" className="ghost" onClick={() => open(existing.id)}>
+            🏁 {existing.prompt} · {t(`race.${existing.status}`)} →
+          </button>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <small>
+          {t('race.base')} {t('race.retained')}
+        </small>
+        <QuotaNotice shared={sharesProvider(lanes)} />
+        {base?.changes && (
+          <details className="race-warning">
+            <summary>{t('race.dirty')}</summary>
+            <pre>{base.changes}</pre>
+          </details>
+        )}
+      </section>
+      <div className="race-row">
+        <h2>
+          {t('race.agents')}{' '}
+          <small>
+            {lanes.length}/{MAX_RACERS}
+          </small>
+        </h2>
+        <button
+          type="button"
+          className="ghost"
+          disabled={busy || !engines.length || lanes.length >= MAX_RACERS}
+          onClick={() =>
+            set([...lanes, option((engines.find((e) => !lanes.some((l) => l.engine === e.id)) ?? engines[0]).id)])
+          }
+        >
+          ＋ {t('race.add')}
+        </button>
+      </div>
+      <div className="race-grid" data-count={lanes.length}>
+        {lanes.map((lane, i) => {
+          const engine = engines.find((e) => e.id === lane.engine)
+          const efforts = engine ? raceEfforts(engine, lane.model) : []
+          return (
+            <fieldset
+              key={i}
+              disabled={busy}
+              className="race-box race-entry"
+              aria-label={t('race.agent') + ' ' + letter(i)}
+            >
+              <div className="race-row">
+                <b className="race-id">{letter(i)}</b>
+                <EngineIcon icon={engine?.icon} />
+                <strong>{engine?.label ?? lane.engine}</strong>
+                {lanes.length > 2 && (
+                  <button
+                    className="ghost"
+                    type="button"
+                    aria-label={t('race.remove') + ' ' + letter(i)}
+                    onClick={() => set(lanes.filter((_, j) => j !== i))}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              <div className="race-selectors">
+                <label>
+                  {t('race.agent')}
+                  <select value={lane.engine} onChange={(e) => update(i, option(e.target.value))}>
+                    {!engine && (
+                      <option value={lane.engine} disabled>
+                        {lane.engine || '—'}
+                      </option>
+                    )}
+                    {engines.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t('controls.model')}
+                  <select
+                    disabled={!engine}
+                    value={lane.model}
+                    onChange={(e) => {
+                      const model = e.target.value
+                      update(i, {
+                        ...lane,
+                        model,
+                        effort: engine && raceEfforts(engine, model).includes(lane.effort) ? lane.effort : 'auto',
+                      })
+                    }}
+                  >
+                    <option value="">
+                      {t('session.modelDefault')}
+                      {engine?.defaultModel ? ' · ' + modelLabel(engine, engine.defaultModel) : ''}
+                    </option>
+                    {lane.model && !engine?.models.includes(lane.model) && (
+                      <option disabled value={lane.model}>
+                        {lane.model}
+                      </option>
+                    )}
+                    {engine?.models.filter(Boolean).map((m) => (
+                      <option value={m} key={m}>
+                        {modelLabel(engine, m)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t('controls.effort')}
+                  <select
+                    value={lane.effort}
+                    disabled={efforts.length < 2 && lane.effort === 'auto'}
+                    onChange={(e) => update(i, { ...lane, effort: e.target.value })}
+                  >
+                    {!efforts.includes(lane.effort) && (
+                      <option value={lane.effort} disabled>
+                        {lane.effort}
+                      </option>
+                    )}
+                    {efforts.map((f) => (
+                      <option key={f} value={f}>
+                        {f === 'auto' ? (efforts.length === 1 ? t('race.fixed') : t('session.effortAuto')) : f}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+          )
+        })}
+      </div>
+      {!valid && <div role="alert">{engines.length ? t('studio.mismatch') : t('race.noEngine')}</div>}
+      <section className="race-box">
+        <label>
+          {t('race.prompt')}
+          <textarea
+            value={prompt}
+            disabled={busy}
+            maxLength={MAX_RACE_PROMPT}
+            rows={4}
+            placeholder={t('race.placeholder')}
+            onChange={(e) => write(e.target.value)}
+          />
+        </label>
+        <div className="race-row">
+          <small>
+            {prompt.length.toLocaleString()} / {MAX_RACE_PROMPT.toLocaleString()}
+          </small>
+          <button type="submit" disabled={busy || !base || !!existing || !valid || !prompt.trim()}>
+            {busy ? t('common.loading') : t('race.start') + ' →'}
+          </button>
+        </div>
+      </section>
+    </form>
+  )
+}
+
+type Action = (path: string, body?: unknown) => void
+function Question({
+  question,
+  answer,
+  busy,
+}: {
+  question: NonNullable<RaceLane['question']>
+  answer: Action
+  busy: boolean
+}) {
+  const { t } = useTranslation()
+  const [answers, set] = useState<Record<string, string>>({})
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        answer('answer', { requestId: question.toolUseId, answers })
+      }}
+    >
+      {question.questions.map((q) => (
+        <label key={q.question}>
+          {q.question}
+          <small>{q.options.map((o) => o.label).join(' · ')}</small>
+          <input
+            required
+            value={answers[q.question] ?? ''}
+            onChange={(e) => set({ ...answers, [q.question]: e.target.value })}
+          />
+        </label>
+      ))}
+      <button disabled={busy}>{t('common.send')}</button>
+    </form>
+  )
+}
+
+function Lane({
+  race,
+  i,
+  engine,
+  busy,
+  action,
+  review,
+  archive,
+}: {
+  race: Race
+  i: number
+  engine?: EngineMeta
+  busy: boolean
+  action: Action
+  review: () => void
+  archive: () => void
+}) {
+  const { t } = useTranslation()
+  const l = race.lanes[i]
+  const [copied, copy] = useState(false)
+  const done = terminal(l.status)
+  const winner = race.status === 'applied' && race.winner === i
+  const modelLabel = useModelLabel()
+  const model = l.model ? modelLabel(engine, l.model) : l.actualModel || t('session.modelDefault')
+  const output = useRef<HTMLPreElement>(null)
+  const follow = useRef(true)
+  useEffect(() => {
+    if (follow.current && output.current) output.current.scrollTop = done ? 0 : output.current.scrollHeight
+  }, [l.text, done])
+  return (
+    <section className={'race-box race-entry' + (winner ? ' race-winner' : '')}>
+      <div className="race-row">
+        <b className="race-id">{letter(i)}</b>
+        <EngineIcon icon={engine?.icon} />
+        <strong>{engine?.label ?? l.engine}</strong>
+        <span className="race-status" data-state={l.status}>
+          {winner ? '★ ' + t('race.winner') : t(`race.${l.status}`)}
+        </span>
+      </div>
+      <b title={l.actualModel}>
+        {model} · {l.effort}
+      </b>
+      <div className="race-stats">
+        <span>◷ {l.started ? clock((l.ended ?? Date.now()) - l.started) : '—'}</span>
+        <span>{l.tokens?.toLocaleString() ?? '—'} tokens</span>
+        {l.costUsd != null && <span>US$ {l.costUsd.toFixed(3)}</span>}
+        <span>
+          {l.tools} {t(l.tools === 1 ? 'race.tool' : 'race.tools')}
+        </span>
+      </div>
+      <Subscription lane={l} race={race} />
+      {l.tool && !done && <code>{l.tool}</code>}
+      {l.text && (
+        <pre
+          className="race-output"
+          ref={output}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            follow.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 20
+          }}
+        >
+          {l.text}
+        </pre>
+      )}
+      {l.archiveError && (
+        <p role="alert">
+          {t('race.partial')} · {l.archiveError}
+        </p>
+      )}
+      {l.error && <p role="alert">{l.error}</p>}
+      {l.question && <Question key={l.question.toolUseId} question={l.question} busy={busy} answer={action} />}
+      {l.permission && (
+        <div>
+          <b>{l.permission.tool}</b>
+          <pre>{l.permission.detail}</pre>
+          <div className="race-row">
+            {(['deny', 'once'] as const).map((decision) => (
+              <button
+                key={decision}
+                className={decision === 'deny' ? 'ghost' : ''}
+                disabled={busy}
+                onClick={() => action('answer', { requestId: l.permission!.requestId, decision })}
+              >
+                {t(decision === 'once' ? 'race.allow' : 'race.deny')}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {l.files != null && (
+        <div className="race-stats">
+          <span>
+            {l.files} {t(l.files === 1 ? 'race.file' : 'race.files')}
+          </span>
+          <span className="race-add">+{l.added}</span>
+          <span className="race-del">−{l.removed}</span>
+        </div>
+      )}
+      {(!['applied', 'discarded'].includes(race.status) || race.cleanupError) && (
+        <details>
+          <summary>{t('race.folder')}</summary>
+          <code>{l.path}</code>
+        </details>
+      )}
+      <div className="race-row">
+        {l.text && (
+          <button className="ghost" onClick={() => void copyText(l.text).then(copy)}>
+            {t(copied ? 'common.copied' : 'common.copy')}
+          </button>
+        )}
+        {done && l.archived && (
+          <button disabled={busy} className="ghost" onClick={archive}>
+            {t('race.archive')} {letter(i)}
+          </button>
+        )}
+        {!done && (
+          <button disabled={busy || l.status === 'finishing'} className="ghost" onClick={() => action('stop')}>
+            {t('race.stop')} {letter(i)}
+          </button>
+        )}
+        {l.status === 'completed' && ['running', 'ready'].includes(race.status) && (
+          <button disabled={busy} onClick={review}>
+            {t('race.review')} {letter(i)}
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+export default function RaceView({ projectId }: { projectId?: number }) {
+  const { t } = useTranslation()
+  const engines = useStore((s) => s.engines)
+  const [history, list] = useState<RaceSummary[]>([])
+  const [race, set] = useState<Race>()
+  const [cursor, page] = useState<string>()
+  const [archive, display] = useState<RaceArchive & { i: number }>()
+  const [again, reuse] = useState<Race>()
+  const [busy, lock] = useState(false)
+  const [error, fail] = useState('')
+  const [offline, connection] = useState('')
+  const [preview, show] = useState<Preview & { i: number }>()
+  const [discard, ask] = useState(false)
+  const [loaded, ready] = useState(false)
+  const [epoch, reload] = useState(0)
+  const reviewPanel = useRef<HTMLDivElement>(null)
+  const rev = useRef(0)
+  const retryId = useRef<string>()
+  useEffect(() => {
+    let active = true
+    void req<RaceSummary[]>(api)
+      .then(async (rows) => {
+        if (!active) return
+        list(rows)
+        page(rows[49]?.id)
+        const current = retryId.current
+          ? rows.find((r) => r.id === retryId.current)
+          : rows.find(
+              (r) => (!projectId || r.projectId === projectId) && !['applied', 'discarded'].includes(r.status),
+            )
+        if (current) {
+          const run = await req<Race>(api + '/' + current.id)
+          if (active) set(run)
+        }
+      })
+      .catch((e) => {
+        if (active) fail(e.message)
+      })
+      .finally(() => {
+        if (active) ready(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [projectId, epoch])
+  // Uma consulta por segundo só enquanto a tela está visível. Nunca sobrepor
+  // leituras nem deixar um resultado anterior desfazer uma ação do operador.
+  const id = race?.id
+  const status = race?.status
+  useEffect(() => {
+    if (!id || !status || !raceLive(status) || busy) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const tick = async () => {
+      const revision = rev.current
+      if (!document.hidden) {
+        try {
+          const r = await req<Race>(api + '/' + id)
+          if (active && rev.current === revision) {
+            set(r)
+            connection('')
+          }
+        } catch (e) {
+          if (active) connection((e as Error).message)
+        }
+      }
+      if (active) timer = setTimeout(tick, 1000)
+    }
+    timer = setTimeout(tick, 1000)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [id, status, busy])
+  useEffect(() => {
+    if (id && status) list((rows) => rows.map((r) => (r.id === id ? { ...r, status } : r)))
+  }, [id, status])
+  useEffect(() => {
+    if (preview || discard || archive) reviewPanel.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [preview, discard, archive])
+  const perform = async (job: () => Promise<void>) => {
+    if (busy) return
+    rev.current++
+    lock(true)
+    fail('')
+    connection('')
+    try {
+      await job()
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      lock(false)
+    }
+  }
+  const clear = () => {
+    show(undefined)
+    display(undefined)
+    ask(false)
+    fail('')
+    connection('')
+  }
+  const open = (next: string) =>
+    void perform(async () => {
+      const r = await req<Race>(api + '/' + next)
+      clear()
+      set(r)
+    })
+  const older = () =>
+    void perform(async () => {
+      const rows = await req<RaceSummary[]>(api + '?before=' + cursor)
+      list((prev) => {
+        const known = new Set(prev.map((r) => r.id))
+        return [...prev, ...rows.filter((r) => !known.has(r.id))].sort((a, b) => b.created - a.created)
+      })
+      page(rows[49]?.id)
+    })
+  const showArchive = (i: number) =>
+    void perform(async () => {
+      const data = await req<RaceArchive>(api + '/' + id + '/lanes/' + i + '/archive')
+      clear()
+      display({ ...data, i })
+    })
+  const start = (body: unknown) =>
+    void perform(async () => {
+      const r = await req<Race>(api, { method: 'POST', body: JSON.stringify(body) })
+      const { id, projectId, project, created, status, prompt } = r
+      list((rows) => [{ id, projectId, project, created, status, prompt: prompt.slice(0, 120) }, ...rows])
+      set(r)
+    })
+  const action: Action = (path, body) =>
+    void perform(async () => {
+      const r = await req<Race>(api + '/' + id + '/' + path, {
+        method: 'POST',
+        body: body ? JSON.stringify(body) : undefined,
+      })
+      set(r)
+      clear()
+    })
+  const review = (i: number) =>
+    void perform(async () => {
+      const data = await req<Preview>(api + '/' + id + '/lanes/' + i + '/diff')
+      clear()
+      show({ ...data, i })
+    })
+  const reset = (seed?: Race) => {
+    rev.current++
+    clear()
+    reuse(seed)
+    set(undefined)
+  }
+  const canDiscard = !!race && (['ready', 'uncertain'].includes(race.status) || !!race.cleanupError)
+  return (
+    <div className="race-view">
+      <div className="race-content">
+        <header className="race-row">
+          <div>
+            <h1>
+              <span aria-hidden="true">🏁</span> {t('race.title')}
+            </h1>
+            <small>{t('race.intro')}</small>
+          </div>
+          <div className="race-row">
+            {history.length > 0 && (
+              <select
+                aria-label={t('race.history')}
+                disabled={busy}
+                value={id ?? ''}
+                onChange={(e) => open(e.target.value)}
+              >
+                <option value="" disabled>
+                  {t('race.history')}
+                </option>
+                {history.map((r) => (
+                  <option value={r.id} key={r.id}>
+                    {r.project} · {t(`race.${r.status}`)} · {r.prompt.slice(0, 52)} ·{' '}
+                    {new Date(r.created).toLocaleString()}
+                  </option>
+                ))}
+              </select>
+            )}
+            {cursor && (
+              <button className="ghost" disabled={busy} onClick={older}>
+                {t('race.older')}
+              </button>
+            )}
+            {race && (
+              <button className="ghost" disabled={busy} onClick={() => reset()}>
+                ＋ {t('race.new')}
+              </button>
+            )}
+          </div>
+        </header>
+        {offline && <p role="alert">{offline}</p>}
+        {!loaded ? (
+          <p>{t('common.loading')}</p>
+        ) : !race ? (
+          <Setup projectId={projectId} history={history} again={again} open={open} busy={busy} start={start} />
+        ) : (
+          <>
+            <section className="race-box">
+              <div className="race-row">
+                <h2>{race.project}</h2>
+                <code>
+                  ⑂ {race.branch || 'HEAD'} · {race.head.slice(0, 9)}
+                </code>
+                <b className="race-status" data-state={race.status}>
+                  {t(`race.${race.status}`)}
+                </b>
+              </div>
+              <small>
+                {new Date(race.created).toLocaleString()}{' '}
+                {race.ended && ' → ' + new Date(race.ended).toLocaleString()}
+              </small>
+              <pre>{race.prompt}</pre>
+              <QuotaNotice shared={sharesProvider(race.lanes)} />
+              <div className="race-row">
+                {raceLive(race.status)
+                  ? race.status !== 'applying' && (
+                      <button className="ghost" disabled={busy} onClick={() => action('stop')}>
+                        {t('race.stopAll')}
+                      </button>
+                    )
+                  : !canDiscard && (
+                      <button className="ghost" disabled={busy} onClick={() => reset(race)}>
+                        ↻ {t('race.again')}
+                      </button>
+                    )}
+                {!raceLive(race.status) && (
+                  <a
+                    className="race-export"
+                    href={api + '/' + race.id + '/report'}
+                    download={'race-' + race.id + '.json'}
+                  >
+                    ↓ {t('race.report')}
+                  </a>
+                )}
+                {canDiscard && (
+                  <button
+                    className="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      clear()
+                      ask(true)
+                    }}
+                  >
+                    {t('race.discard')}
+                  </button>
+                )}
+              </div>
+            </section>
+            {race.cleanupError && <p role="alert">{race.cleanupError}</p>}
+            <div className="race-grid" data-count={race.lanes.length}>
+              {race.lanes.map((l, i) => (
+                <Lane
+                  key={race.id + i}
+                  race={race}
+                  i={i}
+                  busy={busy}
+                  engine={engines.find((e) => e.id === l.engine)}
+                  review={() => review(i)}
+                  archive={() => showArchive(i)}
+                  action={(path, body) => action('lanes/' + i + '/' + path, body)}
+                />
+              ))}
+            </div>
+            {archive && (
+              <div className="race-box" ref={reviewPanel}>
+                <div className="race-row">
+                  <h2>
+                    {letter(archive.i)} · {race.lanes[archive.i].engine} · {race.lanes[archive.i].effort}
+                  </h2>
+                  <button className="ghost" onClick={clear}>
+                    {t('common.close')}
+                  </button>
+                </div>
+                {archive.answers.map((answer, n) => (
+                  <div key={n}>
+                    <small>
+                      {new Date(answer.at).toLocaleString()}{' '}
+                      {answer.tokens != null && ' · ' + answer.tokens.toLocaleString() + ' tokens'}
+                    </small>
+                    <pre className="race-output">{answer.text}</pre>
+                  </div>
+                ))}
+                {archive.diff ? (
+                  <pre className="race-diff">{archive.diff}</pre>
+                ) : (
+                  <small>{t(archive.diff === '' ? 'race.noDiff' : 'race.partial')}</small>
+                )}
+              </div>
+            )}
+            {(preview || discard) && (
+              <div className="race-box" ref={reviewPanel}>
+                {preview && (
+                  <>
+                    <h2>
+                      {letter(preview.i)} · {race.lanes[preview.i].engine} · {race.lanes[preview.i].effort}
+                    </h2>
+                    {preview.diff && <pre className="race-diff">{preview.diff}</pre>}
+                    {preview.truncated && <strong className="race-warning">{t('race.truncated')}</strong>}
+                    <p>{t(preview.diff ? 'race.applyHint' : 'race.emptyHint')}</p>
+                  </>
+                )}
+                {discard && <p>{t('race.discardHint')}</p>}
+                <div className="race-row">
+                  <button disabled={busy} className="ghost" onClick={clear}>
+                    {t('common.cancel')}
+                  </button>
+                  {preview && (
+                    <button
+                      disabled={busy || race.status !== 'ready'}
+                      onClick={() => action('lanes/' + preview.i + '/choose', { digest: preview.digest })}
+                    >
+                      {t(preview.diff ? 'race.confirm' : 'race.pick')} {letter(preview.i)}
+                    </button>
+                  )}
+                  {discard && (
+                    <button disabled={busy} onClick={() => action('discard')}>
+                      {t('common.confirm')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+        {error && (
+          <div role="alert">
+            {error}{' '}
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                clear()
+                retryId.current = id
+                reload((n) => n + 1)
+              }}
+            >
+              {t('race.retry')}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

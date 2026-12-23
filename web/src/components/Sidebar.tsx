@@ -1016,6 +1016,11 @@ export function Sidebar() {
               ⓘ
             </button>
           </div>
+          {isAdmin && <button type="button" title={t('race.title')} aria-label={t('race.title')}
+            className={`ghost sidebar__footer-row race-shortcut${view === 'race' ? ' active' : ''}`}
+            onClick={() => useStore.getState().openRace()}>
+            <span aria-hidden="true">🏁</span><span>{t('race.title')}</span>
+          </button>}
           <div className="sidebar__footer-rows">
             <div className={`sidebar__footer-row ${view === 'board' ? 'active' : ''}`} onClick={openBoard}>
               <span>📌</span><span>{t('sidebar.board')}</span>

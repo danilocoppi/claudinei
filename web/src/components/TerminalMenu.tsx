@@ -175,6 +175,10 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
         {onDelivery && <div className="sess-pop__item" onClick={fechaEEntao(onDelivery)}>
           <span aria-hidden="true">✓</span><span>{t('studio.latest')}</span>
         </div>}
+        {admin !== false && <button type="button" className="ghost sess-pop__item race-menu"
+          onClick={fechaEEntao(() => useStore.getState().openRace(project.id))}>
+          <span aria-hidden="true">🏁</span><span>{t('race.new')}</span>
+        </button>}
         {admin && <div className="sess-pop__item" onClick={() => setPhase('tree')}>
           <span aria-hidden="true">⑂</span><span>Git worktree</span>
         </div>}

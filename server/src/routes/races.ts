@@ -1,0 +1,44 @@
+import type { FastifyInstance } from 'fastify'
+import { requireAdmin } from '../auth/guards.js'
+import { errorBody } from '../user-error.js'
+import { createRaces, type RaceDeps } from '../race/service.js'
+
+export function registerRaces(app: FastifyInstance, deps: RaceDeps) {
+  const races = createRaces(deps)
+  app.addHook('onClose', () => races.close())
+  app.register(async (scope) => {
+    scope.addHook('preHandler', async (req, reply) => {
+      if (!requireAdmin(req, reply)) return reply
+      reply.header('Cache-Control', 'no-store')
+    })
+    scope.setErrorHandler((err, req, reply) => reply.code(400).send(errorBody(err)))
+    type Params = { id: string; lane: string }
+    scope.get<{ Querystring: { before?: string } }>('/api/races', async (req) => races.list(req.query.before))
+    scope.get<{ Params: Params }>('/api/races/:id/report', async (req, reply) => {
+      const report = await races.report(req.params.id)
+      reply.header('Content-Disposition', 'attachment; filename="race-' + report.id + '.json"')
+      return report
+    })
+    scope.post('/api/races', async (req, reply) => reply.code(201).send(await races.start(req.body)))
+    scope.get<{ Params: Params }>('/api/races/:id', async (req) => races.get(req.params.id))
+    scope.post<{ Params: Params }>('/api/races/:id/stop', async (req) => races.stop(req.params.id))
+    scope.post<{ Params: Params }>('/api/races/:id/discard', async (req) => races.discard(req.params.id))
+    const lane = '/api/races/:id/lanes/:lane'
+    scope.post<{ Params: Params }>(lane + '/stop', async (req) =>
+      races.stop(req.params.id, Number(req.params.lane)),
+    )
+    scope.get<{ Params: Params }>(lane + '/archive', async (req) =>
+      races.archive(req.params.id, Number(req.params.lane)),
+    )
+    scope.get<{ Params: Params }>(lane + '/diff', async (req) =>
+      races.preview(req.params.id, Number(req.params.lane)),
+    )
+    scope.post<{ Params: Params }>(lane + '/answer', async (req) =>
+      races.answer(req.params.id, Number(req.params.lane), req.body),
+    )
+    scope.post<{ Params: Params }>(lane + '/choose', async (req) =>
+      races.choose(req.params.id, Number(req.params.lane), (req.body as { digest?: unknown })?.digest),
+    )
+  })
+  return races
+}

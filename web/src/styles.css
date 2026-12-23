@@ -4646,3 +4646,9 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
   border: calc(var(--face) * .085) solid var(--light); border-top-color: transparent; transform: rotate(-16deg);
 }
 [data-mascot="saturn"] .agent-face__body::after { width: 16%; height: 16%; right: -7%; background: var(--light); }
+
+button.ghost.race-shortcut, button.ghost.race-menu {
+  width: 100%; border: 0; padding-block: 7px; justify-content: flex-start;
+}
+button.ghost.race-shortcut { justify-content: center; margin: 2px 0; font-size: 13px; }
+button.ghost.race-shortcut:is(:hover, .active), button.ghost.race-menu:hover { background: var(--surface-strong); }

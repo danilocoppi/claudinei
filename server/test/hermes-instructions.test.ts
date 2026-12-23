@@ -116,15 +116,16 @@ describe('instructions do Hermes: mensagem de outro projeto', () => {
 // lista dos outros projetos saiu; update_progress vai junto de outra chamada).
 describe('instructions do Hermes: o texto fixo', () => {
   const sha = (s: string) => createHash('sha256').update(s).digest('hex')
-  it('mesma entrada, mesmo texto (o de d56133b com a isenção do Claudinei e o progresso leve)', () => {
+  it('mantém o texto fixo, incluindo o pedido de marcos breves aos subagentes', () => {
     const muitos = Array.from({ length: 200 }, (_, i) => ({ id: i + 1, name: `Projeto ${i + 1}` }))
     const dois = buildInstructions(1, PROJETOS)
     const generica = buildInstructions(1, undefined)
     const duzentos = buildInstructions(1, muitos)
-    expect([dois.length, generica.length, duzentos.length]).toEqual([2348, 2237, 2308])
-    expect(sha(dois)).toBe('354857f1edb4e3c9f43d61a4b363edfdeb5a4b2d09ab550aad7c907e1fade536')
-    expect(sha(generica)).toBe('cab362e83f90695878535d91f20b1eb51e591a6c07aa4b72ba8826fe9ab51f81')
-    expect(sha(duzentos)).toBe('cf14de2691174e992a0b52a21b1a92222f41d67e644d4ebd7be020d8bb6e30ff')
+    expect([dois.length, generica.length, duzentos.length]).toEqual([2421, 2310, 2381])
+    expect(dois).toContain('Subagents never call it. Ask them for brief milestones')
+    expect(sha(dois)).toBe('6d4d4c153a62c570266985b674b1f61de7ca732e21d7e2090f1ccdaebe76dbad')
+    expect(sha(generica)).toBe('bbd715e4fe8a25d89fe7b51a42ba2b22cce24cfc8e9dc0075fe3ec1ccb135b10')
+    expect(sha(duzentos)).toBe('2c56cc062804453876e24658875beb12b530f86ceb36c0b5e35d90fc43db6813')
     for (const s of [dois, generica, duzentos]) expect(s).not.toMatch(/goal/i)
   })
 })

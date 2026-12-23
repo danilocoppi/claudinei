@@ -1,3 +1,4 @@
+import type { AgentProgress } from '../../../shared/subagent-progress.js'
 import type { BackgroundTask } from '../../../shared/background-tasks.js'
 import type { EventEmitter } from 'node:events'
 import type { ClaudeEvent } from '../claude/events.js'
@@ -78,6 +79,7 @@ export interface EngineSession extends EventEmitter {
    * hoje; nas outras engines fica ausente.
    */
   readonly backgroundTasks?: BackgroundTask[]
+  readonly subagentProgress?: AgentProgress[]
   /** O turno principal acabou e ainda há tarefas não ambientais em execução. */
   readonly backgroundOnly?: boolean
   /** Credencial expirada (só Claude): a UI oferece reautenticar em vez de mais um erro. */

@@ -330,3 +330,25 @@ describe('repouso do Codex', () => {
     expect(events.some(e=>e.kind==='system' && JSON.stringify(e.raw).includes('meu rascunho'))).toBe(true)
   })
 })
+
+it('separa o plano e as ações da thread filha do chat e do contexto principal', () => {
+  const s = mk({ resumeSessionId: 'parent' })
+  const emit = (method: string, data: object) =>
+    (s as any).notification(method, { threadId: 'child', ...data })
+  const events = eventsOf(s)
+  emit('item/completed', { threadId: 'parent', item: { type: 'collabAgentToolCall', tool: 'spawnAgent',
+    status: 'completed', receiverThreadIds: ['child'], prompt: 'Revisar o acesso' } })
+  events.length = 0
+  emit('turn/plan/updated', { plan: [{ step: 'Ler', status: 'completed' }, { step: 'Testar', status: 'inProgress' }] })
+  emit('item/started', { item: { id: 'cmd', type: 'commandExecution', command: 'npm test -- private' } })
+  emit('item/completed', { item: { id: 'cmd', type: 'commandExecution', command: 'npm test', exitCode: 1 } })
+  emit('item/completed', { item: { id: 'think', type: 'reasoning', summary: ['private'] } })
+  emit('item/completed', { threadId: 'unrelated', item: { type: 'agentMessage', text: 'private' } })
+  expect(s.subagentProgress).toMatchObject([{ id: 'child', description: 'Revisar o acesso',
+    steps: [{ name: 'Ler', status: 'done' }, { name: 'Testar', status: 'in_progress' }],
+    recent: [{ state: 'failed', category: 'tests' }] }])
+  expect(JSON.stringify(s.subagentProgress)).not.toContain('private')
+  emit('turn/completed', {})
+  expect(s.subagentProgress).toEqual([])
+  expect(events).toEqual([])
+})

@@ -74,9 +74,11 @@ describe('RunningSubagents', () => {
     expect(screen.queryByText(/tarefa completa de Mapear ALPHA/)).toBeNull()
   })
 
-  it('clicar no chip revela o prompt e o tipo do subagente', () => {
+  it('abre o andamento primeiro e só renderiza o prompt sob demanda', () => {
     render(<RunningSubagents items={[agent('t1', 'Mapear ALPHA', 'Explore')]} />)
     fireEvent.click(screen.getByText('Mapear ALPHA'))
+    expect(screen.queryByText(/tarefa completa de Mapear ALPHA/)).toBeNull()
+    fireEvent.click(screen.getByText('Instrução ao subagente'))
     expect(screen.getByText(/tarefa completa de Mapear ALPHA/)).toBeTruthy()
     expect(screen.getByText('Explore')).toBeTruthy()
   })
@@ -84,22 +86,24 @@ describe('RunningSubagents', () => {
   it('mostra a atividade daquele subagente ao expandir', () => {
     render(<RunningSubagents items={[agent('t1', 'Um'), act('t1', 'Read'), act('t1', 'Edit')]} />)
     fireEvent.click(screen.getByText('Um'))
-    expect(screen.getByText('Read')).toBeTruthy()
-    expect(screen.getByText('Edit')).toBeTruthy()
+    expect(screen.getByText('Leitura')).toBeTruthy()
+    expect(screen.getByText('Edição')).toBeTruthy()
   })
 
   it('não mistura a atividade de subagentes diferentes', () => {
     render(<RunningSubagents items={[agent('t1', 'Um'), agent('t2', 'Dois'), act('t1', 'Read'), act('t2', 'Grep')]} />)
     fireEvent.click(screen.getByText('Um'))
-    expect(screen.getByText('Read')).toBeTruthy()
-    expect(screen.queryByText('Grep')).toBeNull()
+    expect(screen.getByText('Leitura')).toBeTruthy()
+    expect(screen.queryByText('Busca')).toBeNull()
   })
 
   it('clicar de novo recolhe', () => {
     render(<RunningSubagents items={[agent('t1', 'Um')]} />)
     fireEvent.click(screen.getByText('Um'))
+    const chip = screen.getByRole('button', {name:'Um'})
+    fireEvent.click(screen.getByText('Instrução ao subagente'))
     expect(screen.getByText(/tarefa completa/)).toBeTruthy()
-    fireEvent.click(screen.getByText('Um'))
+    fireEvent.click(chip)
     expect(screen.queryByText(/tarefa completa/)).toBeNull()
   })
 })
@@ -111,6 +115,16 @@ describe('RunningSubagents', () => {
  */
 describe('RunningSubagents — tasks em background', () => {
   const bg = (id: string, description: string, type = 'general-purpose', prompt = '') => ({ id, description, type, prompt })
+
+  it('mantém o painel aberto quando o progresso chega com o ID da chamada', () => {
+    const tasks = [bg('a1', 'Verificar')]
+    const { rerender } = render(<RunningSubagents items={[]} backgroundTasks={tasks} />)
+    fireEvent.click(screen.getByText('Verificar'))
+    rerender(<RunningSubagents items={[]} backgroundTasks={tasks} progress={[
+      { id: 'call', taskId: 'a1', steps: [], recent: [], summary: 'Conferindo permissões' },
+    ]} />)
+    expect(screen.getByRole('region', { name: 'Verificar' }).textContent).toContain('Conferindo permissões')
+  })
 
   it('lista a task de background mesmo sem nada pendente no chat', () => {
     render(<RunningSubagents items={[]} backgroundTasks={[bg('a1', 'Contar de 1 a 5')]} />)
@@ -141,6 +155,7 @@ describe('RunningSubagents — painel sem conteúdo', () => {
   it('mostra o prompt da task de background ao expandir', () => {
     render(<RunningSubagents items={[]} backgroundTasks={[{ id: 'a1', description: 'Tokens', type: 'Explore', prompt: 'gere os tokens de tema' }]} />)
     fireEvent.click(screen.getByText('Tokens'))
+    fireEvent.click(screen.getByText('Instrução ao subagente'))
     expect(screen.getByText('gere os tokens de tema')).toBeTruthy()
   })
 
@@ -193,6 +208,7 @@ describe('RunningSubagents — markdown no detalhe', () => {
     const { container } = render(<RunningSubagents items={[]}
       backgroundTasks={[{ id: 'a1', description: 'Task 13', type: 'general-purpose', prompt: md }]} />)
     fireEvent.click(screen.getByText('Task 13'))
+    fireEvent.click(screen.getByText('Instrução ao subagente'))
     expect(container.querySelector('.subagent__prompt strong')?.textContent).toBe('Leia primeiro')
     expect(container.textContent).not.toContain('**Leia primeiro**')
   })
@@ -201,6 +217,7 @@ describe('RunningSubagents — markdown no detalhe', () => {
     const { container } = render(<RunningSubagents items={[]}
       backgroundTasks={[{ id: 'a1', description: 'Task 13', type: '', prompt: md }]} />)
     fireEvent.click(screen.getByText('Task 13'))
+    fireEvent.click(screen.getByText('Instrução ao subagente'))
     expect(container.querySelector('.subagent__prompt code')?.textContent).toBe('src/pages/login/index.jsx')
   })
 
@@ -208,6 +225,58 @@ describe('RunningSubagents — markdown no detalhe', () => {
     const { container } = render(<RunningSubagents items={[]}
       backgroundTasks={[{ id: 'a1', description: 'Task 13', type: '', prompt: md }]} />)
     fireEvent.click(screen.getByText('Task 13'))
+    fireEvent.click(screen.getByText('Instrução ao subagente'))
     expect(container.querySelectorAll('.subagent__prompt li')).toHaveLength(2)
   })
+})
+
+it('une os dois IDs sem duplicar o agente, atualiza o plano aberto e para pelo task_id', () => {
+  const stop = vi.fn()
+  const props = {
+    items: [agent('call', 'Revisar')],
+    backgroundTasks: [{ id: 'bg', type: 'Explore', description: 'Revisar', prompt: 'instruções privadas' }],
+    onStopTask: stop,
+  }
+  const report = { id: 'call', taskId: 'bg', steps: [
+    { id: '1', name: 'Ler contrato', status: 'done' as const },
+    { id: '2', name: 'Testar acesso', status: 'in_progress' as const },
+  ], recent: [{ id: 'b', name: 'Bash', detail: 'Validar permissões', state: 'started' as const }] }
+  const { container, rerender } = render(<RunningSubagents {...props} progress={[report]} />)
+  expect(screen.getByText(/1 subagente trabalhando/i)).toBeTruthy()
+  expect(screen.getByText('1/2')).toBeTruthy()
+  expect(screen.getByText('Testar acesso')).toBeTruthy()
+  fireEvent.click(screen.getByText('Revisar'))
+  expect(screen.getByRole('progressbar').getAttribute('value')).toBe('1')
+  expect(screen.getByText('Validar permissões')).toBeTruthy()
+  expect(container.textContent).not.toContain('instruções privadas')
+  rerender(<RunningSubagents {...props} progress={[{ ...report, steps: report.steps.map(step => ({ ...step, status: 'done' })) }]} />)
+  expect(screen.getByRole('progressbar').getAttribute('value')).toBe('2')
+  fireEvent.click(screen.getByTitle('Parar Revisar'))
+  expect(stop).toHaveBeenCalledWith('bg')
+})
+
+it('sem plano mostra ações observadas e nunca exibe raciocínio, comando ou resultado bruto', () => {
+  const { container } = render(<RunningSubagents items={[
+    agent('call', 'Revisar'),
+    { kind: 'thinking', text: 'secreto', parentId: 'call' },
+    { kind: 'tool_call', id: 'x', name: 'Bash', parentId: 'call', input: { command: 'npm test -- secreto' }, result: 'secreto', isError: true },
+    { kind: 'tool_call', id: 'y', name: 'Edit', parentId: 'call', input: { file_path: '/tmp/secreto/testes/auth.ts' } },
+  ]} />)
+  fireEvent.click(screen.getByText('Revisar'))
+  expect(screen.queryByRole('progressbar')).toBeNull()
+  expect(screen.getByText('Testes')).toBeTruthy()
+  expect(screen.getByText('falhou')).toBeTruthy()
+  expect(container.textContent).toContain('testes/auth.ts')
+  expect(container.textContent).not.toContain('secreto')
+})
+
+it('mostra o resumo nativo sem inventar uma porcentagem e sem sugerir parada para o Codex', () => {
+  render(<RunningSubagents items={[]} progress={[{
+    id: 'c', engine: 'codex', type: 'Codex', description: 'Checar migração', lastTool: 'Read', summary: 'Lendo o esquema',
+    steps: [], recent: [],
+  }]} onStopTask={vi.fn()} />)
+  fireEvent.click(screen.getByText('Checar migração'))
+  expect(screen.getByText('Lendo o esquema')).toBeTruthy()
+  expect(screen.queryByTitle(/Parar/)).toBeNull()
+  expect(screen.queryByRole('progressbar')).toBeNull()
 })

@@ -1,3 +1,4 @@
+import { SubagentTracker } from './subagent-progress.js'
 import type { BackgroundTask } from '../../../shared/background-tasks.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
@@ -181,6 +182,8 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
   private stopping = false
   private stderrTail: string[] = []
   private controlSeq = 0
+  private subagents = new SubagentTracker()
+  get subagentProgress() { return this.subagents.snapshot }
   /**
    * Tasks despachadas com run_in_background que ainda rodam. O CLI manda a lista
    * COMPLETA a cada mudança (system/background_tasks_changed), então ela é a fonte
@@ -325,6 +328,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     this.proc.on('close', (code) => {
       this.bgTasks.clear()
       this.bgMeta.clear()
+      this.subagents.clear()
       this.pending = undefined // a CLI morreu com a pergunta: ninguém mais espera resposta
       // Idem para os cartões; sem os temporizadores, nenhum deny tardio vai para um stdin fechado.
       const hadPermissions = this.permissions.size > 0
@@ -405,7 +409,8 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // Só idle/needs_attention voltam a working: stopped/dead não podem ser
     // ressuscitados por um evento atrasado, e in_terminal é outra visão (o PTY é
     // que manda no status dela).
-    const parentId = ('raw' in evt ? evt.raw as { parent_tool_use_id?: string } | undefined : undefined)?.parent_tool_use_id
+    const source = 'raw' in evt ? evt.raw as { parent_tool_use_id?: string; agent_id?: string } | undefined : undefined
+    const parentId = source?.parent_tool_use_id || source?.agent_id
     if (!parentId && (evt.kind === 'assistant' || evt.kind === 'stream' ||
         (evt.kind === 'system' && evt.subtype === 'turn_starting'))) {
       if (!this.foregroundTurnActive) this.setForeground(true)
@@ -445,6 +450,10 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     this.detectUsageLimit(evt)
     if (evt.kind === 'result') {
       this.setForeground(false)
+    }
+    if (evt.kind === 'system' || evt.kind === 'assistant' || evt.kind === 'user' || evt.kind === 'result') {
+      if (this.subagents.observe(evt, evt.kind === 'system' && evt.subtype === 'background_tasks_changed' ? this.backgroundTasks : []))
+        this.emit('subagentProgress')
     }
     this.emit('event', evt)
   }
@@ -739,6 +748,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // A CLI confirma e anuncia a saída pelo task_updated; o dropBackgroundTask é
     // rede de segurança para o caso de o anúncio não vir.
     await this.sendControl('stop_task', { task_id: taskId }, { allowWorking: true })
+    if (this.subagents.finishTask(taskId)) this.emit('subagentProgress')
     this.dropBackgroundTask(taskId)
   }
 
@@ -788,6 +798,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // a sessão parecendo ocupada para sempre.
     this.bgTasks.clear()
     this.bgMeta.clear()
+    this.subagents.clear()
     if (!this.proc || this.status === 'stopped' || this.status === 'dead') return
     this.stopping = true
     // Os cartões saem já, não no close: entre o end() e o close, um prazo que
@@ -949,13 +960,13 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     if (o?.subtype !== 'background_tasks_changed' || !Array.isArray(o.tasks)) return
     const before = JSON.stringify(this.backgroundTasks)
     this.bgTasks.clear()
-    for (const t of o.tasks as { task_id?: string; task_type?: string; description?: string; ambient?: boolean }[]) {
+    for (const t of o.tasks as { task_id?: string; task_type?: string; description?: string; subagent_type?: string; ambient?: boolean }[]) {
       if (!t?.task_id) continue
       const meta = this.bgMeta.get(t.task_id)
       this.bgTasks.set(t.task_id, {
         id: t.task_id,
         description: t.description ?? meta?.description ?? '',
-        type: meta?.type ?? '',
+        type: t.subagent_type ?? meta?.type ?? '',
         // O prompt só vem no task_started; a lista de mudança não o repete.
         prompt: meta?.prompt ?? '',
         ...(t.task_type || meta?.taskType ? { taskType: t.task_type ?? meta?.taskType } : {}),

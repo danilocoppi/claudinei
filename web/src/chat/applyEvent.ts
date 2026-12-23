@@ -277,7 +277,7 @@ export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: On
   const keyed = (it: ChatItem): ChatItem => ({ ...it, ...at, key: pos === undefined ? liveKey() : posKey(list, pos) })
   switch (evt.kind) {
     case 'assistant': {
-      const parentId = (evt.raw as any)?.parent_tool_use_id
+      const parentId = (evt.raw as any)?.parent_tool_use_id || (evt.raw as any)?.agent_id
       const fromSubagent = !!parentId
       // Guardar de QUAL subagente veio (não só QUE veio de um) é o que permite
       // acompanhar vários em paralelo: sem o parentId, as ações de três
@@ -302,7 +302,7 @@ export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: On
     }
     case 'user': {
       const raw = evt.raw as any
-      const parentId = raw?.parent_tool_use_id
+      const parentId = raw?.parent_tool_use_id || raw?.agent_id
       const fromSubagent = !!parentId
       // Conteúdo do lado do usuário que a ENGINE injetou (não foi digitado):
       // isMeta (skills/harness) e isCompactSummary (continuação de contexto).

@@ -523,3 +523,24 @@ describe('motores embutidos', () => {
     expect(embutidos.filter((e) => e.midTurnInput).map((e) => e.id).sort()).toEqual(['claude', 'codex'])
   })
 })
+
+it('progresso dos filhos não vira mensagem nem altera o contexto, o plano ou a prévia do pai', () => {
+  const apply = useStore.getState().applyWsMessage
+  const session = { localId: 'p', projectId: 3, engine: 'claude', status: 'working', contextTokens: 1200 }
+  apply({ type: 'sessions_snapshot', sessions: [session] })
+  const progress = useStore.getState().progress
+  const chat = useStore.getState().chat
+  const agents = [{ id: 'a', steps: [], recent: [] }]
+  apply({ type: 'subagent_progress', localId: 'p', agents })
+  expect(useStore.getState().chat).toBe(chat)
+  expect(useStore.getState().progress).toBe(progress)
+  expect(useStore.getState().sessions.p.subagentProgress).toEqual(agents)
+  apply({ type: 'session_event', localId: 'p', event: { kind: 'stream', text: 'pai' } })
+  apply({ type: 'session_event', localId: 'p', event: { kind: 'assistant', contextTokens: 90, raw: { agent_id: 'a' },
+    message: { content: [{ type: 'text', text: 'filho' }] } } })
+  expect(useStore.getState().chat.p.at(-1)).toMatchObject({ parentId: 'a', fromSubagent: true })
+  expect(useStore.getState().sessions.p.contextTokens).toBe(1200)
+  expect(useStore.getState().streaming.p).toBe('pai')
+  apply({ type: 'session_status', ...session, status: 'stopped' })
+  expect(useStore.getState().sessions.p.subagentProgress).toBeUndefined()
+})

@@ -1377,3 +1377,18 @@ describe('ganchos do árbitro do próximo envio', () => {
     expect(operator).toEqual([project.id])
   })
 })
+
+it('consolida mudanças dos subagentes sem republicar status e restaura no snapshot', async () => {
+  const stub = Object.assign(new EventEmitter(), {
+    status: 'working', lastStderr: '', start() {}, send() {}, stop: async () => {},
+    subagentProgress: [{ id: 'child', steps: [], recent: [] }],
+  })
+  const mgr = createSessionManager({ db, sessionFactory: () => stub as never, broadcast: (m) => broadcasts.push(m) })
+  const { localId } = mgr.start(project)
+  broadcasts.length = 0
+  stub.emit('subagentProgress')
+  stub.emit('subagentProgress')
+  await waitUntil(() => broadcasts.length > 0)
+  expect(broadcasts).toEqual([{ type: 'subagent_progress', localId, projectId: project.id, agents: stub.subagentProgress }])
+  expect(mgr.list().find(x => x.localId === localId)?.subagentProgress).toEqual(stub.subagentProgress)
+})

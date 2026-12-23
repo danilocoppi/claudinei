@@ -1,3 +1,4 @@
+import type { AgentProgress } from '../../../shared/subagent-progress.js'
 import type { BackgroundTask } from '../../../shared/background-tasks.js'
 import { Activity } from './activity.js'
 import { resolve } from 'node:path'
@@ -46,6 +47,7 @@ export interface SessionInfo {
    * nada em background.
    */
   backgroundTasks?: BackgroundTask[]
+  subagentProgress?: AgentProgress[]
   /** O turno principal acabou e ainda há tarefas não ambientais em execução. */
   backgroundOnly?: boolean
   /** Credencial do Claude expirada: a UI mostra "reautenticar" no lugar do erro cru. */
@@ -872,6 +874,17 @@ export function createSessionManager(deps: Deps) {
     }
     const wired = live.get(localId)
     if (wired) wired.publishStatus = () => deps.broadcast(statusMsg())
+    // Coalesce bursts without writing a session status or repeating the prompt.
+    let progressTimer: ReturnType<typeof setTimeout> | undefined
+    session.on('subagentProgress', () => {
+      if (progressTimer) return
+      progressTimer = setTimeout(() => {
+        progressTimer = undefined
+        if (live.get(localId)?.session !== session) return
+        deps.broadcast({ type: 'subagent_progress', localId, projectId, agents: session.subagentProgress ?? [] })
+      }, 120)
+      progressTimer.unref()
+    })
     session.on('status', (status: SessionStatus) => {
       const entryT = live.get(localId)
       if (entryT?.session === session) {
@@ -1065,7 +1078,8 @@ export function createSessionManager(deps: Deps) {
       // Subagente não conta: a conversa dele é outra, e menor — deixá-la entrar
       // faria o medidor pular para baixo no meio do turno principal.
       if (event.kind === 'assistant' && typeof event.contextTokens === 'number') {
-        const deSubagente = !!(event.raw as { parent_tool_use_id?: string } | undefined)?.parent_tool_use_id
+        const raw = event.raw as { parent_tool_use_id?: string; agent_id?: string } | undefined
+        const deSubagente = !!(raw?.parent_tool_use_id || raw?.agent_id)
         const entry = live.get(localId)
         if (entry && !deSubagente) { entry.contextTokens = event.contextTokens; saveContext(localId, event.contextTokens) }
       }
@@ -1173,6 +1187,7 @@ export function createSessionManager(deps: Deps) {
       effort: row.effort ?? null,
       backgroundOnly: liveEntry?.session.backgroundOnly,
       backgroundTasks: liveEntry?.session.backgroundTasks ?? [],
+      subagentProgress: nonEmpty(liveEntry?.session.subagentProgress),
       authExpired: liveEntry?.session.authExpired ?? false,
       contextTokens: liveEntry?.contextTokens,
       contextWindow: liveEntry?.contextWindow,

@@ -26,8 +26,12 @@ To install it, see [Installation](install.md).
   tap, a line marks each change of day, and the last answer of a turn shows how long the
   turn took. It works for old conversations too.
 - **Subagents and background tasks.** Running subagents and background shell tasks show
-  up above the input, each with its own Stop, so a long `npm test` or a parallel agent
-  is never invisible. When only background tasks remain, the sidebar keeps the
+  up above the input. Select an agent to see its latest update, declared steps,
+  and recent actions. Step counts use the agent's own plan when available.
+  Without a plan, the panel shows observed activity. Expand the instructions
+  separately to read the original prompt. Claude background tasks have individual
+  Stop buttons. Codex shows linked child threads while the engine reports them.
+  When only background tasks remain, the sidebar keeps the
   terminal in the Working strip and shows a clock with the task count on collapsed
   cards. Questions and permission requests still take priority. A shell process
   keeps the background indicator until it exits, even if it is a long-lived server.

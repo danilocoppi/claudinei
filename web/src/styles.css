@@ -1640,7 +1640,7 @@ button.usage-page__row--link:hover { filter: none; background: var(--surface-str
   color: var(--text-dim); font-weight: 700; margin-bottom: 6px;
 }
 .subagents__chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.subagent { max-width: 100%; }
+.subagent { min-width: 0; max-width: 100%; }
 button.subagent__chip {
   display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
   padding: 4px 10px; border-radius: 999px; cursor: pointer;
@@ -1648,7 +1648,13 @@ button.subagent__chip {
   color: var(--text); font-size: 12px; line-height: 1.4;
 }
 button.subagent__chip:hover { background: color-mix(in srgb, var(--subagent-violet) 20%, transparent); filter: none; }
-.subagent__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.subagent__chip[aria-expanded="true"] { border-color: var(--subagent-violet); }
+.subagent__label, .subagent__hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subagent__hint {
+  border-left: 1px solid var(--border); padding-left: 7px; max-width: 34ch;
+  font-weight: 400; color: var(--text-dim); flex-shrink: 2;
+}
+.subagent__count { flex: none; font-variant-numeric: tabular-nums; }
 .subagent__count {
   font-size: 10px; padding: 0 6px; border-radius: 999px;
   background: color-mix(in srgb, var(--sheen) calc(10% * var(--sheen-k)), transparent); color: var(--text-dim);
@@ -1672,12 +1678,13 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
 
 .subagent { display: inline-flex; align-items: center; }
 .subagent__detail {
-  margin: 6px 0 2px; padding: 8px 10px; border-radius: var(--radius-md);
+  margin: 7px 0 2px; padding: 10px 12px; border-radius: var(--radius-md);
+  max-height: min(380px, 45dvh); overflow: auto; font-size: 12px; overflow-wrap: anywhere;
   background: color-mix(in srgb, var(--ink) calc(18% * var(--ink-k)), transparent); border: 1px solid var(--border);
 }
 .subagent__type {
   font-size: 10px; text-transform: uppercase; letter-spacing: .5px;
-  color: var(--subagent-violet); font-weight: 700; margin-bottom: 4px;
+  color: var(--subagent-violet); font-weight: 700;
 }
 /* O prompt vai renderizado como markdown: sem `white-space: pre-wrap`, que
    duplicaria as quebras que os <p>/<li> já produzem. Margens apertadas porque
@@ -1692,8 +1699,32 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
 .subagent__prompt ul, .subagent__prompt ol { padding-left: 18px; }
 .subagent__prompt pre { padding: 8px; font-size: 11px; }
 .subagent__prompt code { font-size: 11px; }
-.subagent__activity { margin: 0; padding-left: 16px; font-size: 12px; color: var(--text-dim); }
-.subagent__activity li { margin: 1px 0; }
+.subagent__top, .subagent__heading { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.subagent__top { justify-content: space-between; font-size: 13px; }
+.subagent__now { margin: 6px 0; }
+.subagent__now strong { margin-right: 5px; color: var(--subagent-violet); }
+.subagent__heading > span { margin-left: auto; font-weight: 400; }
+.subagent__note { margin: 5px 0 0; line-height: 1.45; color: var(--text-dim); }
+.subagent__heading { color: var(--text-dim); font-size: 11px; font-weight: 650; margin: 10px 0 5px; }
+.subagent__heading progress { width: 76px; height: 6px; accent-color: var(--subagent-violet); }
+.subagent__steps, .subagent__activity { margin: 0; padding: 0; list-style: none; }
+.subagent__row {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 6px;
+  padding: 4px 5px; line-height: 1.4; align-items: baseline;
+}
+.subagent__row small, .subagent__verb, .subagent__row.is-pending { color: var(--text-dim); }
+.subagent__row small { font-size: 11px; }
+.subagent__row:is(.is-in_progress,.is-started) { background: color-mix(in srgb, var(--subagent-violet) 10%, transparent); border-radius: var(--radius-sm); }
+.subagent__row:is(.is-in_progress,.is-started) :is(span:first-child,small) { color: var(--subagent-violet); }
+.subagent__row:is(.is-done,.is-finished) > span:first-child { color: var(--ok); }
+.subagent__row:is(.is-blocked,.is-failed) :is(span:first-child,small) { color: var(--err); }
+.subagent__instructions { margin-top: 8px; border-top: 1px solid var(--border); }
+.subagent__instructions > button { background: transparent; border: 0; color: var(--text-dim); padding: 7px 0 0; font-size: 11px; }
+@media (hover: none) { button.subagent__stop { opacity: .8; width: 28px; height: 28px; } }
+@media (max-width: 540px) {
+  .subagent__hint { max-width: 33vw; }
+  .subagent__detail { padding: 9px; }
+}
 
 .typing { display:inline-flex; gap:5px; align-items:center; padding:10px 4px; }
 .typing span { width:7px; height:7px; border-radius:50%; background:var(--text-dim); animation:typing-bounce 1.2s infinite ease-in-out both; }

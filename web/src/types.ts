@@ -1,3 +1,4 @@
+import type { AgentProgress } from '../../shared/subagent-progress.js'
 import type { BackgroundTask } from '../../shared/background-tasks.js'
 import type { ModelCatalog } from '../../shared/engine-options'
 
@@ -68,6 +69,7 @@ export interface SessionInfo {
    * ligados após o turno sem deixar a sessão em working.
    */
   backgroundTasks?: BackgroundTask[]
+  subagentProgress?: AgentProgress[]
   /** O turno principal acabou e ainda há tarefas não ambientais em execução. */
   backgroundOnly?: boolean
   /**

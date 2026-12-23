@@ -106,6 +106,7 @@ interface ListContext {
   status: SessionStatus
   items: ChatItem[]
   backgroundTasks: SessionInfo['backgroundTasks']
+  subagentProgress: SessionInfo['subagentProgress']
   backgroundOnly: boolean
   compactingSince?: number
   hasStreaming: boolean
@@ -170,11 +171,12 @@ function ListFooter({ context }: { context: ListContext }) {
     <div className="chat-scroll__foot">
       <div ref={ref} className="chat-scroll__inner chat-scroll__inner--bottom">
         <StreamingPreview localId={localId} />
-        {/* Só com a sessão em `working`: num turno interrompido o tool_call do
-            Agent fica sem resultado para sempre, e a faixa afirmaria que há
-            subagente trabalhando quando não há mais nada rodando. */}
-        {status === 'working' && <RunningSubagents
-            items={items}
+        {/* Só o turno ativo pode ter chamadas Agent pendentes. Threads filhas
+            do Codex têm sinal próprio e podem continuar após o turno do pai. */}
+        {(status === 'working' || !!context.subagentProgress?.some(p => p.engine === 'codex')) && <RunningSubagents
+            key={localId}
+            items={status === 'working' && !context.backgroundOnly ? items : EMPTY_ITEMS}
+            progress={context.subagentProgress}
             backgroundTasks={backgroundTasks}
             onStopTask={(taskId) => { void stopSubagentTask(localId, taskId).catch(() => {}) }}
           />}
@@ -651,13 +653,14 @@ export function ChatView() {
     status: session.status,
     items,
     backgroundTasks: session.backgroundTasks,
+    subagentProgress: session.subagentProgress,
     backgroundOnly,
     compactingSince: session.compactingSince,
     hasStreaming,
     edge,
     onLoadOlder: loadOlder,
     onFooterGrow,
-  } : null, [session?.localId, session?.status, backgroundOnly, session?.backgroundTasks, session?.compactingSince, items, hasStreaming, edge, loadOlder, onFooterGrow])
+  } : null, [session?.localId, session?.status, backgroundOnly, session?.backgroundTasks, session?.subagentProgress, session?.compactingSince, items, hasStreaming, edge, loadOlder, onFooterGrow])
 
   if (!session || !project || !listContext) return <div style={{ padding: 24 }}>{t('chat.select')}</div>
 

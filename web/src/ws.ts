@@ -33,6 +33,8 @@ export function connectWs(
       try {
         const msg = JSON.parse(e.data)
         if (msg?.type === 'session_event' && msg.event?.kind === 'stream' && typeof msg.event.text === 'string') {
+          // Only the parent's preview goes into the chat's shared stream buffer.
+          if (msg.event.raw?.parent_tool_use_id || msg.event.raw?.agent_id) return
           const previous = streams.get(msg.localId)
           streams.set(msg.localId, previous ? { ...msg, event: { ...msg.event, text: previous.event.text + msg.event.text } } : msg)
           streamTimer ??= setTimeout(flushStreams, typeof document !== 'undefined' && document.hidden ? 250 : STREAM_BATCH_MS)

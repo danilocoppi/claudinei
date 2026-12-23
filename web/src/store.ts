@@ -882,6 +882,12 @@ export const useStore = create<State>((set, get) => ({
         headsUps: pruneOrphans(s.headsUps, sessions),
         dismissedHeadsUps: pruneOrphans(s.dismissedHeadsUps, sessions),
       }))
+    } else if (msg.type === 'subagent_progress' && Array.isArray(msg.agents)) {
+      set(s => {
+        const session = s.sessions[msg.localId]
+        if (!session || ['dead', 'stopped', 'in_terminal'].includes(session.status)) return s
+        return { sessions: { ...s.sessions, [msg.localId]: { ...session, subagentProgress: msg.agents } } }
+      })
     } else if (msg.type === 'session_status') {
       const previous = get().sessions[msg.localId]
       const prev = previous?.status
@@ -936,6 +942,7 @@ export const useStore = create<State>((set, get) => ({
             // banco): o servidor manda a lista completa a cada mudança.
             backgroundTasks: ['dead', 'stopped', 'in_terminal'].includes(msg.status)
               ? [] : msg.backgroundTasks ?? previous?.backgroundTasks ?? [],
+            subagentProgress: ['dead', 'stopped', 'in_terminal'].includes(msg.status) ? undefined : previous?.subagentProgress,
             backgroundOnly: msg.backgroundOnly,
             authExpired: msg.authExpired ?? s.sessions[msg.localId]?.authExpired ?? false,
             // Janela do modelo: chega no init (e a cada troca de modelo).
@@ -1009,8 +1016,8 @@ export const useStore = create<State>((set, get) => ({
           ? { sessions: { ...s.sessions, [localId]: { ...s.sessions[localId], contextTokens: undefined } } }
           : s))
       }
-      if (event.kind === 'assistant' && typeof event.contextTokens === 'number'
-          && !(event.raw as { parent_tool_use_id?: string } | undefined)?.parent_tool_use_id) {
+      const child = event.raw?.parent_tool_use_id || event.raw?.agent_id
+      if (event.kind === 'assistant' && typeof event.contextTokens === 'number' && !child) {
         // Medidor de contexto: o usage de cada mensagem `assistant` é o que ENTROU
         // naquela requisição — o tamanho da conversa no instante em que foi lida.
         // O usage do result NÃO serve: soma as requisições do turno inteiro.
@@ -1033,7 +1040,7 @@ export const useStore = create<State>((set, get) => ({
         const grew = nextChat.length > (s.chat[localId] ?? []).length
         // Apaga a CHAVE (não grava '') para o mapa não acumular entradas mortas.
         let streaming = s.streaming
-        if ((event.kind === 'assistant' || event.kind === 'result') && localId in s.streaming) {
+        if (((event.kind === 'assistant' && !child) || event.kind === 'result') && localId in s.streaming) {
           const { [localId]: _gone, ...rest } = s.streaming
           streaming = rest
         }

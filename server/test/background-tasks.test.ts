@@ -258,6 +258,9 @@ describe('parar tasks em background', () => {
     await session.stopTask('a1')
     await wait(() => session!.backgroundTasks.length === 0)
     expect(session.backgroundTasks).toEqual([])
+    expect(session.subagentProgress).toEqual([])
+    feed(session, { kind: 'system', subtype: 'task_progress', raw: { task_id: 'a1', summary: 'atrasado' } })
+    expect(session.subagentProgress).toEqual([])
   })
 
   it('interrupt para também as tasks em background', async () => {
@@ -281,5 +284,67 @@ describe('parar tasks em background', () => {
     await session.interrupt()
     await wait(() => session!.backgroundTasks.length === 0)
     expect(session.backgroundTasks).toEqual([])
+  })
+})
+
+describe('andamento por subagente', () => {
+  it('preserva plano, atividade e resumo após o despacho e remove no encerramento', () => {
+    const s = session = ready()
+    const task = { task_id: 'bg', tool_use_id: 'call', run_id: '01', task_type: 'local_agent' }
+    const system = (subtype: string, data: object) => feed(s, { kind: 'system', subtype, raw: { subtype, ...task, ...data } })
+    system('task_started', { description: 'Migrar', subagent_type: 'Explore', is_backgrounded: true })
+    feed(s, { kind: 'user', raw: {}, message: { content: [{ type: 'tool_result', tool_use_id: 'call', content: 'async' }] } })
+    feed(s, tasksChanged([task]))
+    expect(s.subagentProgress[0]?.description).toBe('Migrar')
+    feed(s, result())
+    const raw = { parent_tool_use_id: 'call', agent_id: 'bg' }
+    const send = (content: object[]) => feed(s, { kind: 'assistant', raw, message: { content } })
+    const done = (id: string, is_error = false) => feed(s, { kind: 'user', raw, message: {
+      content: [{ type: 'tool_result', tool_use_id: id, content: 'private output', is_error }],
+    } })
+    const todos = [{ content: 'Revisar', status: 'completed' }, { content: 'Testar', status: 'in_progress' }]
+    send([{ type: 'tool_use', name: 'TodoWrite', id: 'todo', input: { todos } }])
+    done('todo')
+    send([{ type: 'thinking', thinking: 'private' }, { type: 'tool_use', name: 'Bash', id: 'b', input: {
+      command: 'npm test -- private', description: 'Verificar permissões',
+    } }])
+    done('b', true)
+    system('task_progress', { summary: 'Conferindo o acesso', usage: { tool_uses: 12 }, last_tool_name: 'Bash' })
+    feed(s, tasksChanged([task]))
+    expect(s.backgroundOnly).toBe(true)
+    expect(s.subagentProgress).toHaveLength(1)
+    expect(s.subagentProgress[0]).toMatchObject({
+      id: 'call', taskId: 'bg', summary: 'Conferindo o acesso', toolCount: 12,
+      steps: [{ name: 'Revisar', status: 'done' }, { name: 'Testar', status: 'in_progress' }],
+    })
+    expect(s.subagentProgress[0].recent[0]).toMatchObject({ state: 'failed', category: 'tests', detail: 'Verificar permissões' })
+    expect(JSON.stringify(s.subagentProgress)).not.toContain('private')
+    system('task_started', { run_id: '02', tool_use_id: 'new', description: 'Retomada' })
+    system('task_progress', { summary: 'atrasado' })
+    expect(s.subagentProgress[0]).toMatchObject({ id: 'new', recent: [], steps: [], runId: '02' })
+    expect(s.subagentProgress[0].summary).toBeUndefined()
+    feed(s, tasksChanged([]))
+    expect(s.subagentProgress).toEqual([])
+  })
+
+  it('mantém TaskCreate e TaskUpdate isolados mesmo com IDs de tarefa repetidos', () => {
+    const s = session = ready()
+    function tool(agent_id: string, id: string, name: string, input: object, error = false) {
+      const raw = { agent_id }
+      feed(s, { kind: 'assistant', raw, message: { content: [{ type: 'tool_use', name, input, id }] } })
+      feed(s, { kind: 'user', raw, message: { content: [{ type: 'tool_result', tool_use_id: id,
+        content: [{ type: 'text', text: 'Task #1 created successfully: X' }], is_error: error }] } })
+    }
+    tool('a', 'c1', 'TaskCreate', { subject: 'Revisar' })
+    tool('b', 'c2', 'TaskCreate', { subject: 'Escrever teste' })
+    tool('a', 'u1', 'TaskUpdate', { taskId: '1', status: 'in_progress' })
+    tool('b', 'u2', 'TaskUpdate', { taskId: '1', status: 'completed' }, true)
+    expect(s.subagentProgress.map(p => p.steps[0])).toMatchObject([
+      { name: 'Revisar', status: 'in_progress' }, { name: 'Escrever teste', status: 'pending' },
+    ])
+    tool('a', 'u3', 'TaskUpdate', { taskId: '1', status: 'completed' })
+    expect(s.subagentProgress[0].steps[0].status).toBe('done')
+    feed(s, result())
+    expect(s.subagentProgress).toEqual([])
   })
 })

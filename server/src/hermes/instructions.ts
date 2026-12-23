@@ -49,7 +49,7 @@ After options 1 or 4, disregard that subject from then on: do not bring it up, a
  * chamada vai junto da próxima ação, menos a final.
  */
 export const PROGRESS_RULE = `## Progress tracking (required)
-Every request that makes you change files or work through three or more steps must be tracked with update_progress (load it with ToolSearch first if it is deferred): call it before you start, listing every planned step; again each time a step finishes or changes status; when you are blocked or need the operator; and at the end, with every step done. Make each call in the same response as another tool call (your next work action), never alone in a response, except the final call when nothing else is left to do: a response with only update_progress costs an extra request. Skip it only for questions, explanations and a single quick command. Subagents never call it.`
+Every request that makes you change files or work through three or more steps must be tracked with update_progress (load it with ToolSearch first if it is deferred): call it before you start, listing every planned step; again each time a step finishes or changes status; when you are blocked or need the operator; and at the end, with every step done. Make each call in the same response as another tool call (your next work action), never alone in a response, except the final call when nothing else is left to do: a response with only update_progress costs an extra request. Skip it only for questions, explanations and a single quick command. Subagents never call it. Ask them for brief milestones alongside work in the operator's language.`
 
 /** Nome entre aspas (JSON): aspas e quebras de linha num nome não viram texto de instrução. */
 function describe(p: HermesProject): string {

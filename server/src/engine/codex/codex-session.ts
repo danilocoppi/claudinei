@@ -1,3 +1,4 @@
+import { action, brief, emptyProgress, planSteps, recordAction, type AgentProgress } from '../../../../shared/subagent-progress.js'
 import { execFile } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
@@ -44,6 +45,45 @@ export class CodexSession extends EventEmitter implements EngineSession {
   private asleep = false
   private openItems = new Set<string>()
   private children = new Set<string>()
+  // Only expose threads explicitly linked by this parent's collaboration events.
+  private reports = new Map<string, AgentProgress>()
+  get subagentProgress() { return [...this.reports.values()] }
+
+  private closeChild(id: string) {
+    this.children.delete(id)
+    if (this.reports.delete(id)) this.emit('subagentProgress')
+  }
+
+  private childActivity(method: string, p: any) {
+    const report = this.reports.get(p.threadId)
+    if (!report) return
+    const item = p.item
+    if (method === 'turn/plan/updated') {
+      const steps = planSteps(p.plan)
+      if (!steps) return
+      report.steps = steps
+      if (p.explanation) report.summary = brief(p.explanation)
+    } else if (method === 'item/completed' && item?.type === 'agentMessage') {
+      report.summary = brief(item.text)
+    } else if ((method === 'item/started' || method === 'item/completed') && typeof item?.id === 'string') {
+      const state = method === 'item/started' ? 'started' :
+        item.status === 'failed' || item.error || (item.exitCode != null && item.exitCode !== 0) ? 'failed' : 'finished'
+      let name: string
+      let input: unknown
+      switch (item.type) {
+        case 'commandExecution':
+          name = 'shell'
+          input = { command: item.command, file_path: item.commandActions?.[0]?.path }
+          break
+        case 'fileChange': name = 'Edit'; input = { file_path: item.changes?.[0]?.path }; break
+        case 'webSearch': name = 'WebSearch'; input = { query: item.query }; break
+        case 'mcpToolCall': name = brief(item.tool) || 'MCP'; break
+        default: return
+      }
+      recordAction(report, action(item.id, name, input, state))
+    } else return
+    this.emit('subagentProgress')
+  }
   get runningTool(): boolean { return this.openItems.size > 0 || this.children.size > 0 }
   get resting(): boolean { return this.asleep }
   async rest(): Promise<void> {
@@ -279,7 +319,8 @@ export class CodexSession extends EventEmitter implements EngineSession {
         this.children.add(p.threadId)
       if (method === 'turn/completed' || method === 'thread/closed' ||
           (method === 'thread/status/changed' && ['idle','notLoaded','systemError'].includes(p.status?.type)))
-        this.children.delete(p.threadId)
+        this.closeChild(p.threadId)
+      else this.childActivity(method, p)
       return
     }
     if (method === 'item/completed' && p.item?.type === 'collabAgentToolCall') {
@@ -288,9 +329,19 @@ export class CodexSession extends EventEmitter implements EngineSession {
         if (typeof id !== 'string' || id === this.sessionId) continue
         const state = agentsStates?.[id]?.status
         if (['completed','errored','shutdown','notFound'].includes(state) ||
-            (tool === 'closeAgent' && p.item.status === 'completed')) this.children.delete(id)
+            (tool === 'closeAgent' && p.item.status === 'completed')) this.closeChild(id)
         else if (state === 'running' || state === 'pendingInit' ||
-            (['spawnAgent','sendInput','resumeAgent'].includes(tool) && p.item.status !== 'failed')) this.children.add(id)
+            (['spawnAgent','sendInput','resumeAgent'].includes(tool) && p.item.status !== 'failed')) {
+          this.children.add(id)
+          if (!this.reports.has(id)) {
+            const report = emptyProgress(id)
+            report.engine = 'codex'
+            report.type = 'Codex'
+            report.description = brief(p.item.prompt, 100)
+            this.reports.set(id, report)
+            this.emit('subagentProgress')
+          }
+        }
       }
     }
     if (method.startsWith('item/') || method.startsWith('turn/')) this.emit('activity')
@@ -455,6 +506,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
   private event(event: AgentEvent): void { this.emit('event', event) }
   private setStatus(status: SessionStatus): void {
     if (this.status === 'dead' || this.status === 'stopped') return
+    if (status === 'dead' || status === 'stopped') { this.children.clear(); this.reports.clear() }
     if (status !== this.status) { this.status = status; this.emit('status', status) }
   }
 }

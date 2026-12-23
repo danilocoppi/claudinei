@@ -152,3 +152,15 @@ describe('connectWs', () => {
     now.mockRestore()
   })
 })
+
+it('não junta texto parcial de subagentes ao buffer de streaming do pai', () => {
+  const received = vi.fn()
+  const conn = connectWs(received)
+  for (const [text, raw] of [['um', {}], ['filho', { parent_tool_use_id: 'c' }], ['outro', { agent_id: 'a' }], ['dois', {}]]) {
+    FakeWS.instances[0].onmessage?.({ data: JSON.stringify({ type: 'session_event', localId: 'x', event: { kind: 'stream', text, raw } }) })
+  }
+  vi.advanceTimersByTime(300)
+  expect(received).toHaveBeenCalledOnce()
+  expect(received.mock.calls[0][0].event.text).toBe('umdois')
+  conn.close()
+})

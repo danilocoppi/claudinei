@@ -1,50 +1,139 @@
-import { useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { runningSubagents } from '../subagents'
+import { runningSubagents, type RunningSubagent } from '../subagents'
 import { AssistantMarkdown } from './MessageBlock'
 import type { ChatItem } from '../types'
-import { isBackgroundAgent, type BackgroundTask } from '../../../shared/background-tasks'
+import type { BackgroundTask } from '../../../shared/background-tasks'
+import type { AgentAction, AgentProgress, StepStatus } from '../../../shared/subagent-progress'
 
-/**
- * Subagentes em execução, logo acima do indicador de "processando".
- *
- * Enquanto um Agent roda, o chat principal fica em silêncio — o trabalho todo
- * acontece dentro dele. Esta faixa responde "quantos estão trabalhando e no
- * quê", e cada chip expande para a tarefa que foi dada e o que ele já executou.
- *
- * Quem renderiza deve montar isto só com a sessão em `working`: num turno
- * interrompido o tool_call fica sem resultado para sempre, e a lista passaria a
- * afirmar que há alguém trabalhando quando não há.
- */
+const icons: Record<StepStatus, string> = { done: '✓', in_progress: '◐', blocked: '!', pending: '○', review: '◎' }
+const noTasks: BackgroundTask[] = []
+const noProgress: AgentProgress[] = []
+
+function Activity({ entry }: { entry: AgentAction }) {
+  const { t } = useTranslation()
+  const kind =
+    entry.name === 'Bash' || entry.name === 'shell'
+      ? entry.category || 'shell'
+      : entry.name === 'Read'
+        ? 'read'
+        : ['Write', 'MultiEdit', 'Edit'].includes(entry.name)
+          ? 'edit'
+          : ['Glob', 'Grep', 'WebSearch'].includes(entry.name)
+            ? 'search'
+            : undefined
+  const title = entry.detail || (kind ? t(`chat.agentWork.${kind}`) : entry.name)
+  return (
+    <li className={`subagent__row is-${entry.state}`}>
+      <span aria-hidden="true">{entry.state === 'failed' ? '!' : entry.state === 'finished' ? '✓' : '◐'}</span>
+      <span>
+        {entry.detail && kind && !entry.category && kind !== 'shell' && (
+          <span className="subagent__verb">{t(`chat.agentWork.${kind}`)} · </span>
+        )}
+        {title}
+      </span>
+      <small>{t(`chat.agentWork.${entry.state}`)}</small>
+    </li>
+  )
+}
+
+function AgentDetail({ agent, id }: { agent: RunningSubagent; id: string }) {
+  const { t } = useTranslation()
+  const [instructions, setInstructions] = useState(false)
+  const { steps, recent, summary, lastTool, toolCount } = agent.report
+  const visible = recent.filter(
+    (a) =>
+      a.state === 'failed' ||
+      !['TaskCreate', 'TaskUpdate', 'TodoWrite', 'update_plan', 'TaskList', 'TaskGet'].includes(a.name),
+  )
+  const now = steps.find((s) => s.status === 'blocked') ?? steps.find((s) => s.status === 'in_progress')
+  const note = summary && summary !== agent.description && summary !== now?.name ? summary : ''
+  const count = steps.filter((s) => s.status === 'done').length
+  return (
+    <section className="subagent__detail" id={id} aria-label={agent.description || t('chat.subagent')}>
+      <div className="subagent__top">
+        <strong>{agent.description || agent.type || t('chat.subagent')}</strong>
+        {agent.type && agent.description && <span className="subagent__type">{agent.type}</span>}
+      </div>
+      {now && (
+        <p className="subagent__now">
+          <strong>{now.status === 'blocked' ? t('progress.status.blocked') : t('progress.now')}</strong> {now.name}
+        </p>
+      )}
+      {note && <p className="subagent__note">{note}</p>}
+      {steps.length > 0 && (
+        <>
+          <div className="subagent__heading">
+            {t('progress.tasks')}
+            <progress max={steps.length} value={count} aria-label={t('progress.tasks')} />
+            {t('progress.count', { done: count, total: steps.length })}
+          </div>
+          <ul className="subagent__steps">
+            {steps.map((step) => (
+              <li className={`subagent__row is-${step.status}`} key={step.id}>
+                <span aria-hidden="true">{icons[step.status]}</span>
+                <span>{step.name}</span>
+                <small>{t(`progress.status.${step.status}`)}</small>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {(visible.length > 0 || !!toolCount) && (
+        <div className="subagent__heading">
+          {t('chat.agentWork.recent')}
+          {!!toolCount && <span>{t('chat.agentWork.tools', { count: toolCount })}</span>}
+        </div>
+      )}
+      {visible.length > 0 && (
+        <ul className="subagent__activity">
+          {visible.slice(0, 3).map((a) => (
+            <Activity entry={a} key={a.id} />
+          ))}
+        </ul>
+      )}
+      {!visible.length && lastTool && (
+        <p className="subagent__note">{t('chat.agentWork.lastTool', { name: lastTool })}</p>
+      )}
+      {!steps.length && !visible.length && !lastTool && !note && !toolCount && (
+        <p className="subagent__note">{t('chat.subagentNoDetail')}</p>
+      )}
+      {agent.prompt && (
+        <div className="subagent__instructions">
+          <button type="button" aria-expanded={instructions} onClick={() => setInstructions(!instructions)}>
+            <span aria-hidden="true">{instructions ? '▾' : '▸'}</span> {t('chat.subagentPrompt')}
+          </button>
+          {instructions && (
+            <div className="subagent__prompt markdown">
+              <AssistantMarkdown text={agent.prompt} />
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function RunningSubagents({
-  items, backgroundTasks = [], onStopTask,
+  items,
+  backgroundTasks = noTasks,
+  progress = noProgress,
+  onStopTask,
 }: {
   items: ChatItem[]
-  /** Subagentes de background, vindos do status da sessão (ver nota abaixo). */
   backgroundTasks?: BackgroundTask[]
-  /**
-   * Para UM subagente. Só existe para os de background: parar por id usa o
-   * `stop_task` do protocolo, que pede um task_id — um subagente de primeiro
-   * plano não tem um, ele vive dentro do turno (quem o para é o Stop do chat).
-   */
+  progress?: AgentProgress[]
   onStopTask?: (taskId: string) => void
 }) {
   const { t } = useTranslation()
   const [openId, setOpenId] = useState<string | null>(null)
-  const fromChat = runningSubagents(items)
-  // Um subagente de background não é detectável pelo chat: seu tool_call recebeu
-  // resultado no instante do despacho e ele segue rodando depois do turno. Quem
-  // sabe dele é o servidor, que acompanha os eventos de task do CLI.
-  const seen = new Set(fromChat.map((s) => s.id))
-  const bgIds = new Set(backgroundTasks.map((b) => b.id))
-  const running = [
-    ...fromChat,
-    ...backgroundTasks
-      .filter((b) => !b.ambient && isBackgroundAgent(b) && !seen.has(b.id))
-      .map((b) => ({ id: b.id, description: b.description, type: b.type, prompt: b.prompt, activity: [] as ChatItem[] })),
-  ]
-  if (running.length === 0) return null
-
+  const id = useId()
+  const running = useMemo(
+    () => runningSubagents(items, backgroundTasks, progress),
+    [items, backgroundTasks, progress],
+  )
+  if (!running.length) return null
+  const selected = running.find((s) => s.id === openId || s.stopId === openId)
   return (
     <div className="subagents" data-testid="running-subagents">
       <div className="subagents__head">
@@ -53,70 +142,48 @@ export function RunningSubagents({
       </div>
       <div className="subagents__chips">
         {running.map((s) => {
-          const open = openId === s.id
-          // Sem description (o campo é opcional na tool) o chip cairia vazio e
-          // não daria para clicar: o tipo serve de rótulo de reserva.
+          const open = s === selected
           const label = s.description || s.type || t('chat.subagent')
+          const { steps, recent, summary } = s.report
+          const now =
+            steps.find((step) => step.status === 'blocked') ?? steps.find((step) => step.status === 'in_progress')
+          const hint = now?.name || recent[0]?.detail || summary || s.report.lastTool
+          const stopId = s.stopId
           return (
-            <div key={s.id} className={`subagent${open ? ' open' : ''}`}>
+            <div key={stopId ?? s.id} className={`subagent${open ? ' open' : ''}`}>
               <button
                 type="button"
                 className="subagent__chip"
                 aria-expanded={open}
-                onClick={() => setOpenId(open ? null : s.id)}
+                aria-controls={open ? id : undefined}
+                onClick={() => setOpenId(open ? null : (stopId ?? s.id))}
               >
                 <span className="subagent__spinner" aria-hidden="true" />
                 <span className="subagent__label">{label}</span>
-                <span className="subagent__count">{s.activity.length}</span>
+                {!!steps.length && (
+                  <span className="subagent__count">
+                    {steps.filter((step) => step.status === 'done').length}/{steps.length}
+                  </span>
+                )}
+                {!open && hint && hint !== label && <span className="subagent__hint">{hint}</span>}
+                <span aria-hidden="true">{open ? '▾' : '▸'}</span>
               </button>
-              {onStopTask && bgIds.has(s.id) && (
+              {onStopTask && stopId && (
                 <button
                   type="button"
                   className="subagent__stop"
                   title={t('chat.stopSubagent', { name: label })}
                   aria-label={t('chat.stopSubagent', { name: label })}
-                  // stopPropagation: o ✕ mora dentro do chip; sem isso o clique
-                  // também abriria/fecharia o detalhe.
-                  onClick={(e) => { e.stopPropagation(); onStopTask(s.id) }}
+                  onClick={() => onStopTask(stopId)}
                 >
                   ✕
                 </button>
-              )}
-              {open && (
-                <div className="subagent__detail">
-                  {s.type && <div className="subagent__type">{s.type}</div>}
-                  {/* O prompt do subagente é escrito em .md como o das tasks —
-                      sem renderizar, os "**" e as crases dos caminhos chegam
-                      literais na tela. */}
-                  {s.prompt && (
-                    <div className="subagent__prompt markdown">
-                      <AssistantMarkdown text={s.prompt} />
-                    </div>
-                  )}
-                  {/* Sem tipo, prompt nem atividade o painel saía como um retângulo
-                      em branco — nada indicava se era erro ou ausência de dado. */}
-                  {!s.type && !s.prompt && s.activity.length === 0 && (
-                    <div className="subagent__prompt">{t('chat.subagentNoDetail')}</div>
-                  )}
-                  {s.activity.length > 0 && (
-                    <ul className="subagent__activity">
-                      {s.activity.map((a, i) => (
-                        <li key={i}>
-                          {a.kind === 'tool_call'
-                            ? a.name
-                            : a.kind === 'assistant_text' || a.kind === 'thinking'
-                            ? a.text.slice(0, 90)
-                            : a.kind}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
               )}
             </div>
           )
         })}
       </div>
+      {selected && <AgentDetail key={openId} agent={selected} id={id} />}
     </div>
   )
 }

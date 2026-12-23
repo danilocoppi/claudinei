@@ -187,8 +187,9 @@ account can draw from the same quota.
   terminal checks the engines it uses, and only those get a tab, so the header is not
   crowded with engines you never open there.
 - **Local voice transcription.** The browser sends dictated audio to your Claudinei
-  server. Use Parakeet v3 on CPU, optional Whisper Turbo on GPU or hybrid
-  dictation with Parakeet previews and a Turbo final pass. In **Settings → Voice**,
+  server. Use TAGARELA v2 for Brazilian Portuguese, multilingual Parakeet v3
+  on CPU, Whisper Turbo on GPU or hybrid dictation with CPU previews and a
+  Turbo final pass. In **Settings → Voice**,
   choose your microphone and test its level for up to 15 seconds. Test audio stays
   in the browser. Your choices are saved per account in this browser. See
   [voice settings](install.md#3-voice-transcription-optional-recommended).

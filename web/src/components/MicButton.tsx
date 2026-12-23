@@ -6,7 +6,7 @@ import { rmsOf, normalizePeak } from '../speech/audio'
 import { pcmToWav } from '../speech/wav'
 import { transcribeAudio as defaultTranscribe } from '../api'
 import { lowerMusicUntilStop } from '../speech/music'
-import type { SpeechOptions } from '../../../shared/speech'
+import type { SpeechOptions, SpeechModels } from '../../../shared/speech'
 import { readVoice } from '../speech/preferences'
 import { useStore } from '../store'
 import { useMicShortcut } from '../speech/shortcut'
@@ -17,6 +17,8 @@ export interface MicDeps {
   /** Relógio do atalho (toque × segurar). Injetável nos testes. */
   now?: () => number
 }
+
+const engineNames: Record<keyof SpeechModels, string> = { tagarela: 'TAGARELA v2', turbo: 'Whisper Turbo', parakeet: 'Parakeet' }
 
 const realDeps: MicDeps = { startMicCapture: defaultCapture, transcribeAudio: defaultTranscribe }
 
@@ -184,7 +186,7 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
     try {
       const { text, engine } = await deps.transcribeAudio(pcmToWav(normalizePeak(pcm)), finalOptions.current)
       if (genRef.current === gen + 1) {
-        setLastEngine(engine === 'turbo' ? 'Whisper Turbo' : engine === 'parakeet' ? 'Parakeet' : '')
+        setLastEngine(engine ? engineNames[engine] : '')
         if (text.trim()) onText(text)
         else onError(t('voice.empty'))
       }

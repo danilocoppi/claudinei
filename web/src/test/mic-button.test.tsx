@@ -290,3 +290,13 @@ it('mantém modelo e idioma da abertura até o fim e ignora a prévia atrasada',
     expect(screen.getByRole('button').title).toContain('Whisper Turbo')
   } finally { localStorage.clear() }
 })
+
+it('identifica TAGARELA v2 quando o servidor o usa na transcrição final', async () => {
+  const { deps } = makeDeps()
+  vi.mocked(deps.transcribeAudio).mockResolvedValue({ text: 'Olá.', engine: 'tagarela' })
+  render(<MicButton onText={vi.fn()} onDone={vi.fn()} onError={vi.fn()} deps={deps} />)
+  fireEvent.click(screen.getByRole('button'))
+  await waitFor(() => expect(screen.getByRole('button').textContent).toContain('⏺'))
+  fireEvent.click(screen.getByRole('button'))
+  await waitFor(() => expect(screen.getByRole('button').title).toContain('TAGARELA v2'))
+})

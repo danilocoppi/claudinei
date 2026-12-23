@@ -4,7 +4,7 @@ import { micSupported, startMicCapture } from '../speech/recorder'
 import { req } from '../api'
 import { useStore } from '../store'
 import { rmsOf } from '../speech/audio'
-import { speechModes } from '../../../shared/speech'
+import { speechModes, type SpeechModels } from '../../../shared/speech'
 import { LOCALES } from '../i18n'
 import type { VoicePrefs } from '../speech/preferences'
 
@@ -22,11 +22,11 @@ export function VoiceTab({ value, onChange }: Props) {
   const meter = useRef<HTMLMeterElement>(null)
   const supported = micSupported()
   const admin = useStore(s => s.me?.isAdmin)
-  const [models, setModels] = useState<{ parakeet: boolean; turbo: boolean }>()
+  const [models, setModels] = useState<SpeechModels>()
   useEffect(() => {
     if (!supported) return
-    void req<{ parakeet: boolean; turbo: boolean }>('/api/speech/models')
-      .then(setModels).catch(() => setModels({ parakeet: true, turbo: false }))
+    void req<SpeechModels>('/api/speech/models')
+      .then(setModels).catch(() => setModels({ parakeet: true, turbo: false, tagarela: false }))
   }, [supported])
   const [music, setMusic] = useState(false)
   useEffect(() => {
@@ -85,6 +85,10 @@ export function VoiceTab({ value, onChange }: Props) {
   }, [testing, value, t])
 
   if (!supported) return <p className="ap-hint">{t('voice.unavailable')}</p>
+  const whisper = value.mode === 'hybrid' || value.mode === 'balanced'
+  const useTagarela = models?.tagarela && (!models.parakeet || value.mode === 'economy' ||
+    (whisper && (value.language === 'pt' || value.language === 'auto')))
+  const engine = useTagarela ? 'TAGARELA v2' : 'Parakeet'
   const change = (patch: Partial<VoicePrefs>) => {
     setError('')
     setTesting(false)
@@ -117,12 +121,16 @@ export function VoiceTab({ value, onChange }: Props) {
         <label className="ap-field">
           <span>{t('voice.mode')}</span>
           <select value={value.mode} onChange={e => change({ mode: e.target.value as VoicePrefs['mode'] })}>
-            {speechModes.map(mode => <option key={mode} value={mode} disabled={mode !== 'economy' && !models?.turbo}>
-              {t(`voice.${mode}`)}
-            </option>)}
+            {speechModes.map(mode => {
+              if (mode === 'multilingual' && value.mode !== mode && !(models?.tagarela && models.parakeet)) return null
+              const gpu = mode === 'hybrid' || mode === 'balanced'
+              return <option key={mode} value={mode} disabled={gpu && !models?.turbo}>
+                {mode === 'economy' && models?.tagarela ? 'TAGARELA v2 (pt-BR)' : t(`voice.${mode}`)}
+              </option>
+            })}
           </select>
         </label>
-        {value.mode !== 'economy' && <label className="ap-field">
+        {whisper && <label className="ap-field">
           <span>{t('voice.language')}</span>
           <select value={value.language} onChange={e => change({ language: e.target.value as VoicePrefs['language'] })}>
             <option value="auto">{t('voice.auto')}</option>
@@ -130,9 +138,12 @@ export function VoiceTab({ value, onChange }: Props) {
           </select>
         </label>}
       </div>
-      <p className="ap-hint">{t(`voice.${value.mode}Hint`)}</p>
-      {models && (!models.parakeet || !models.turbo || value.mode !== 'economy') &&
-        <p className="ap-hint">{t(!models.parakeet ? 'voice.noParakeet' : !models.turbo ? 'voice.noTurbo' : 'voice.fallback')}</p>}
+      <p className="ap-hint">{t(`voice.${value.mode}Hint`, { engine })}</p>
+      {models && !models.tagarela && <p className="ap-hint">{t('voice.noTagarela')}</p>}
+      {models && !models.parakeet && (!models.tagarela || value.mode === 'multilingual') &&
+        <p className="ap-hint">{t('voice.noParakeet')}</p>}
+      {models && (!models.turbo || whisper) &&
+        <p className="ap-hint">{t(!models.turbo ? 'voice.noTurbo' : 'voice.fallback', { engine })}</p>}
     </div>
     {(['echoCancellation', 'noiseSuppression', 'autoGainControl', 'detectSpeech'] as const).map(field => {
       const unsupported = field !== 'detectSpeech' && constraints && !constraints[field]

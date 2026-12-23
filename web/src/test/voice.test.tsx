@@ -104,3 +104,18 @@ it('não oferece modos de GPU sem o Turbo e ignora preferências inválidas', as
   expect((screen.getByRole('option', { name: 'Híbrido' }) as HTMLOptionElement).disabled).toBe(true)
   expect(await screen.findByText(/setup:turbo/)).toBeTruthy()
 })
+
+it('mostra TAGARELA v2 na opção padrão e permite salvar o Parakeet multilíngue sem GPU', async () => {
+  vi.mocked(fetch).mockImplementation(async () =>
+    new Response(JSON.stringify({ options: [], parakeet: true, tagarela: true, turbo: false })))
+  localStorage.setItem('claudinei.voice.11', JSON.stringify({ mode: 'economy', deviceId: 'usb' }))
+  await open()
+  const mode = screen.getByRole('combobox', { name: 'Modo de ditado' }) as HTMLSelectElement
+  expect(mode.selectedOptions[0].textContent).toBe('TAGARELA v2 (pt-BR)')
+  expect(screen.getByText(/TAGARELA v2 usa a CPU/)).toBeTruthy()
+  expect((screen.getByRole('option', { name: 'Parakeet multilíngue' }) as HTMLOptionElement).disabled).toBe(false)
+  fireEvent.change(mode, { target: { value: 'multilingual' } })
+  expect(screen.queryByRole('combobox', { name: 'Idioma do Whisper' })).toBeNull()
+  fireEvent.click(screen.getByText('Salvar'))
+  expect(readVoice(11)).toMatchObject({ mode: 'multilingual', deviceId: 'usb' })
+})

@@ -95,7 +95,7 @@ The pieces you would otherwise script around the CLI, in one place.
 - **Four engines, chosen per terminal.** Claude Code, Codex, Kimi and OpenCode; each
   terminal shows tabs only for the engines it uses.
 - **Local voice transcription.** The microphone transcribes on your own server with
-  NVIDIA Parakeet v3; audio never leaves your server.
+  TAGARELA v2 for Brazilian Portuguese, multilingual Parakeet v3 or Whisper Turbo.
 - **Schedules.** Recurring tasks per terminal (every N minutes or hours, daily, weekly,
   monthly or cron), each with its own engine, model and effort, and a result history.
 - **Actions and `!` commands.** One-click commands (`npm run deploy`) that run on the

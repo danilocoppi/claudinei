@@ -4,6 +4,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { turboBackend } from './turbo.js'
+import { tagarelaBackend } from './tagarela.js'
 import type { SpeechOptions, SpeechResult } from '../../../shared/speech.js'
 import { speechPaths, speechInstalled } from './paths.js'
 import { moduleDirname, moduleFilename } from '../dirname.js'
@@ -15,6 +16,7 @@ export interface SpeechService {
   installed(): boolean
   transcribe(wavPath: string): Promise<string>
   turboInstalled(): boolean
+  tagarelaInstalled(): boolean
   dictate(wavPath: string, options: SpeechOptions): Promise<SpeechResult>
   stop(): Promise<void>
 }
@@ -29,6 +31,8 @@ interface Opts {
   timeoutMs?: number
   turbo?: ReturnType<typeof turboBackend>
   turboIdleMs?: number
+  tagarela?: ReturnType<typeof tagarelaBackend>
+  tagarelaIdleMs?: number
   workerArgs?: string[]
   /** Dir real onde o sherpa-onnx.node foi extraído (binário empacotado — ver
    *  pkg-runtime.ts). Quando setado, sobrepõe a resolução via require.resolve,
@@ -247,6 +251,8 @@ function createWorker(start: () => ChildProcessWithoutNullStreams, timeoutMs: nu
 
 export function createSpeechService(opts: Opts): SpeechService {
   const backend = opts.turbo ?? turboBackend(opts.speechDir)
+  const tagarela = opts.tagarela ?? tagarelaBackend(opts.speechDir)
+  const pt = createWorker(tagarela.spawn, opts.timeoutMs ?? 30_000)
   const cpu = createWorker(parakeetSpawner(opts), opts.timeoutMs ?? 30_000)
   const gpu = createWorker(backend.spawn, opts.timeoutMs ?? 12_000)
   let idle: NodeJS.Timeout | undefined
@@ -255,6 +261,32 @@ export function createSpeechService(opts: Opts): SpeechService {
   let pending = 0
   let decoding = 0
   let preparing: Promise<boolean> | undefined
+  let ptIdle: NodeJS.Timeout | undefined
+  let ptPending = 0
+  let ptRetryAt = 0
+
+  async function local(wav: string, preferPortuguese: boolean): Promise<SpeechResult> {
+    if (stopped) throw new Error('serviço de fala parado')
+    const hasBase = speechInstalled(opts.speechDir)
+    if ((preferPortuguese || !hasBase) && (!hasBase || Date.now() >= ptRetryAt) && tagarela.installed()) {
+      clearTimeout(ptIdle)
+      ptPending++
+      try {
+        const text = await pt.transcribe(wav)
+        return { text, engine: 'tagarela' }
+      } catch (error) {
+        if (stopped || !hasBase) throw error
+        // Do not repeatedly try to boot a broken installation on every live tick.
+        if (!pt.started()) ptRetryAt = Date.now() + 60_000
+      } finally {
+        if (--ptPending === 0 && !stopped && pt.started()) {
+          ptIdle = setTimeout(() => { void pt.stop() }, opts.tagarelaIdleMs ?? 120_000)
+          ptIdle.unref()
+        }
+      }
+    }
+    return { text: await cpu.transcribe(wav), engine: 'parakeet' }
+  }
 
   async function prepareGPU() {
     if (stopped || Date.now() < retryAt || !backend.installed()) return false
@@ -291,24 +323,27 @@ export function createSpeechService(opts: Opts): SpeechService {
   return {
     installed: () => speechInstalled(opts.speechDir),
     turboInstalled: backend.installed,
+    tagarelaInstalled: tagarela.installed,
     async transcribe(wav) {
-      if (stopped) throw new Error('serviço de fala parado')
-      return cpu.transcribe(wav)
+      return (await local(wav, true)).text
     },
     async dictate(wav, options) {
+      if (stopped) throw new Error('serviço de fala parado')
+      if (options.mode === 'economy') return local(wav, true)
+      if (options.mode === 'multilingual') return local(wav, false)
       if (options.mode === 'hybrid' && options.phase === 'live') {
         if (!gpu.started() && !preparing) void turbo(wav, options, true)
-      } else if (options.mode !== 'economy') {
+      } else {
         const text = await turbo(wav, options, false)
         if (text?.trim()) return { text, engine: 'turbo' }
       }
-      if (stopped) throw new Error('serviço de fala parado')
-      return { text: await cpu.transcribe(wav), engine: 'parakeet' }
+      return local(wav, options.language === 'pt' || options.language === 'auto')
     },
     async stop() {
       stopped = true
       clearTimeout(idle)
-      await Promise.all([cpu.stop(), gpu.stop()])
+      clearTimeout(ptIdle)
+      await Promise.all([cpu.stop(), pt.stop(), gpu.stop()])
     },
   }
 }

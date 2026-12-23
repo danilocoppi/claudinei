@@ -95,7 +95,25 @@ node -e "require('node-pty'); console.log('node-pty OK')"
 
 ### 3. Voice transcription (optional, recommended)
 
-The chat's 🎤 uses **Parakeet v3** running locally on the backend. One time only:
+The chat's 🎤 runs on your server. For Brazilian Portuguese, install
+[Parakeet TDT TAGARELA v2](https://huggingface.co/alefiury/parakeet-tdt-tagarela-v2-onnx)
+from the repository root as the service user. On Linux, you need `uv`, `curl`
+and `sha256sum`. The model uses the CPU.
+
+```bash
+npm run setup:tagarela -w server
+```
+
+This installs an isolated Python 3.12 environment and the INT8 ONNX model
+(~663 MB of weights) in `~/.claudinei/speech/tagarela-v2` or
+`$CLAUDINEI_SPEECH/tagarela-v2`. Setup checks the files and loads the model
+before activating it. Running setup again verifies the existing installation.
+The worker runs offline and releases its memory after two idle minutes.
+
+The default Economy mode uses **TAGARELA v2 (pt-BR)** when installed. Browsers
+that saved Hybrid or Balanced keep that choice. To switch, select **TAGARELA
+v2 (pt-BR)** in **Settings → Voice** and save. For multilingual dictation
+or automatic recovery if TAGARELA fails, install the original **Parakeet v3** too.
 
 ```bash
 cd server
@@ -115,7 +133,7 @@ previews during pauses. Stopping dictation still transcribes the full recording.
 
 #### Optional Whisper Large v3 Turbo
 
-Keep Parakeet installed for previews and recovery. For GPU transcription, use
+Keep a CPU model installed for previews and recovery. For GPU transcription, use
 a Linux x86_64 server with a CUDA 12 compatible NVIDIA driver, `/usr/bin/nvidia-smi`
 and `uv`. Run this once from the repository root as the service user.
 
@@ -133,14 +151,17 @@ In **Settings → Voice**, choose a mode and save it in the current browser.
 
 | Mode | Live previews | After stopping |
 |---|---|---|
-| Economy (default) | Parakeet on CPU | Parakeet on CPU |
-| Hybrid | Parakeet on CPU | Whisper Turbo on GPU |
+| TAGARELA v2 (default when installed) | TAGARELA v2 on CPU | TAGARELA v2 on CPU |
+| Multilingual Parakeet (Economy without TAGARELA) | Parakeet on CPU | Parakeet on CPU |
+| Hybrid | Local CPU model | Whisper Turbo on GPU |
 | Balanced | Whisper Turbo on GPU | Whisper Turbo on GPU |
 
 Hybrid starts loading Turbo during the first preview. Select the spoken language
-for Whisper or leave automatic detection enabled. Parakeet always detects the
-language. If the GPU is busy, memory is low, or Turbo fails or returns empty text,
-Parakeet processes the same recording. Hover over the microphone after dictation
+for Whisper or leave automatic detection enabled. If the GPU is busy, memory
+is low, or Turbo fails or returns empty text, a CPU model processes the same
+recording. CPU previews and recovery prefer TAGARELA for Portuguese or Auto
+and multilingual Parakeet for English or Spanish. With only one CPU model
+installed, that model handles all CPU requests. Hover over the microphone after dictation
 to check the final engine. The GPU worker exits after two idle minutes.
 
 #### Optional music control

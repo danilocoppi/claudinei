@@ -65,7 +65,7 @@ it('publica as capacidades, valida os parâmetros e informa o modelo utilizado',
     installed: () => true, turboInstalled: () => true, transcribe: async () => '',
     dictate: async (_, options) => ({ text: JSON.stringify(options), engine: 'turbo' }),
   })
-  expect((await app.inject({ url: '/api/speech/models' })).json()).toEqual({ parakeet: true, turbo: true })
+  expect((await app.inject({ url: '/api/speech/models' })).json()).toEqual({ parakeet: true, turbo: true, tagarela: false })
   const send = (query: string) => app.inject({
     method: 'POST', url: '/api/transcribe?' + query, payload: WAV, headers: { 'content-type': 'audio/wav' },
   })
@@ -75,5 +75,21 @@ it('publica as capacidades, valida os parâmetros e informa o modelo utilizado',
   const response = (await send('mode=hybrid&phase=final&language=pt')).json()
   expect(response.engine).toBe('turbo')
   expect(JSON.parse(response.text)).toEqual({ mode: 'hybrid', phase: 'final', language: 'pt' })
+  expect(readdirSync(uploadsDir)).toHaveLength(0)
+})
+
+it('aceita TAGARELA v2 sem a instalação multilíngue e limpa o WAV', async () => {
+  await build({
+    installed: () => false, tagarelaInstalled: () => true, transcribe: async () => 'oi',
+    dictate: async () => ({ text: 'oi', engine: 'tagarela' }),
+  })
+  expect((await app.inject({ url: '/api/speech/models' })).json()).toEqual({
+    parakeet: false, tagarela: true, turbo: false,
+  })
+  const res = await app.inject({
+    method: 'POST', url: '/api/transcribe?mode=economy&phase=final',
+    payload: WAV, headers: { 'content-type': 'audio/wav' },
+  })
+  expect(res.json()).toEqual({ text: 'oi', engine: 'tagarela' })
   expect(readdirSync(uploadsDir)).toHaveLength(0)
 })

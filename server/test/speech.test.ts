@@ -187,3 +187,53 @@ describe('ditado híbrido', () => {
     }
   })
 })
+
+describe('TAGARELA v2', () => {
+  const final = { mode: 'economy', language: 'auto', phase: 'final' } as const
+  function setup() {
+    const tagarela = {
+      installed: () => true,
+      spawn: vi.fn(() => spawn(process.execPath, [FAKE_WORKER], { env: { ...process.env, FAKE_TURBO: '1' } })),
+    }
+    const svc = createSpeechService({
+      speechDir: makeInstalled(), serverDir: join(__dirname, '..'), workerPath: FAKE_WORKER,
+      tagarela, tagarelaIdleMs: 300, timeoutMs: 2000,
+    })
+    services.push(svc)
+    return { svc, tagarela }
+  }
+
+  it('usa um único worker para a prévia, texto final e chamadas antigas e o libera na ociosidade', async () => {
+    const { svc, tagarela } = setup()
+    expect((await svc.dictate('a', { ...final, phase: 'live' })).engine).toBe('tagarela')
+    expect((await svc.dictate('b', final)).engine).toBe('tagarela')
+    expect(await svc.transcribe('c')).toBe('undefined:c')
+    expect(tagarela.spawn).toHaveBeenCalledOnce()
+    const child = tagarela.spawn.mock.results[0].value
+    await new Promise<void>(resolve => child.once('exit', () => resolve()))
+    expect(child.exitCode).toBe(0)
+    expect((await svc.dictate('d', final)).engine).toBe('tagarela')
+    expect(tagarela.spawn).toHaveBeenCalledTimes(2)
+  })
+
+  it('mantém o modelo multilíngue disponível e respeita o idioma do híbrido', async () => {
+    const { svc, tagarela } = setup()
+    expect((await svc.dictate('a', { ...final, mode: 'multilingual' })).engine).toBe('parakeet')
+    const live = { mode: 'hybrid', phase: 'live' } as const
+    expect((await svc.dictate('b', { ...live, language: 'en' })).engine).toBe('parakeet')
+    expect(tagarela.spawn).not.toHaveBeenCalled()
+    expect((await svc.dictate('c', { ...live, language: 'pt' })).engine).toBe('tagarela')
+    expect((await svc.dictate('d', { ...final, mode: 'balanced' })).engine).toBe('tagarela')
+  })
+
+  it('recupera o mesmo áudio após falha, sem repetir o arranque a cada prévia', async () => {
+    const { svc, tagarela } = setup()
+    expect(await svc.dictate('fail', final)).toEqual({ text: 'transcrito:fail', engine: 'parakeet' })
+    expect((await svc.dictate('ok', final)).engine).toBe('tagarela')
+    expect((await svc.dictate('exit', final)).engine).toBe('parakeet')
+    expect((await svc.dictate('again', final)).engine).toBe('parakeet')
+    expect(tagarela.spawn).toHaveBeenCalledOnce()
+    await svc.stop()
+    await expect(svc.dictate('after', final)).rejects.toThrow('parado')
+  })
+})

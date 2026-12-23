@@ -1,4 +1,9 @@
-export const speechModes = ['economy', 'hybrid', 'balanced'] as const
+export const speechModes = ['economy', 'multilingual', 'hybrid', 'balanced'] as const
+export interface SpeechModels {
+  parakeet: boolean
+  turbo: boolean
+  tagarela: boolean
+}
 export const speechLanguages = ['auto', 'pt', 'en', 'es'] as const
 export interface SpeechOptions {
   mode: typeof speechModes[number]
@@ -7,5 +12,5 @@ export interface SpeechOptions {
 }
 export interface SpeechResult {
   text: string
-  engine?: 'parakeet' | 'turbo'
+  engine?: keyof SpeechModels
 }

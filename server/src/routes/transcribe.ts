@@ -7,7 +7,7 @@ import { speechLanguages, speechModes, type SpeechResult } from '../../../shared
 import type { SpeechService } from '../speech/transcriber.js'
 
 export interface TranscribeDeps {
-  speech: Pick<SpeechService, 'installed' | 'transcribe'> & Partial<Pick<SpeechService, 'dictate' | 'turboInstalled'>>
+  speech: Pick<SpeechService, 'installed' | 'transcribe'> & Partial<Pick<SpeechService, 'dictate' | 'turboInstalled' | 'tagarelaInstalled'>>
   uploadsDir: string
 }
 
@@ -23,13 +23,14 @@ export async function registerTranscribeRoutes(app: FastifyInstance, deps: Trans
   registerMusicRoutes(app)
   app.get('/api/speech/models', async () => ({
     parakeet: deps.speech.installed(), turbo: deps.speech.turboInstalled?.() ?? false,
+    tagarela: deps.speech.tagarelaInstalled?.() ?? false,
   }))
   // WAV cru no corpo — sem multipart, o navegador manda o Blob direto
   app.addContentTypeParser('audio/wav', { parseAs: 'buffer', bodyLimit: MAX_WAV_BYTES }, (_req, body, done) => done(null, body))
 
   app.post('/api/transcribe', async (req, reply) => {
-    if (!deps.speech.installed()) {
-      return reply.code(503).send({ error: 'modelo de transcrição não instalado — rode "npm run setup:speech" no server' })
+    if (!deps.speech.installed() && !deps.speech.tagarelaInstalled?.()) {
+      return reply.code(503).send({ error: 'Instale um modelo com npm run setup:tagarela -w server ou npm run setup:speech -w server.' })
     }
     const parsed = Object.keys(req.query as object).length ? options.safeParse(req.query) : undefined
     if (parsed && !parsed.success) return reply.code(400).send({ error: 'invalid_speech_options' })

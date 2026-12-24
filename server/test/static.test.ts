@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { registerStatic } from '../src/static.js'
 
 function makeDist(): string {
@@ -18,6 +19,27 @@ afterEach(() => app?.close())
 
 describe('registerStatic', () => {
   beforeEach(() => { app = Fastify() })
+
+  it('negocia os arquivos com hash e revalida a entrada do SPA', async () => {
+    const dir = makeDist()
+    const url = '/assets/index-a1b2c3d4.js'
+    const src = Buffer.from('console.log(1)'.repeat(1024))
+    const br = brotliCompressSync(src), gz = gzipSync(src)
+    writeFileSync(join(dir, url), src)
+    writeFileSync(join(dir, url + '.br'), br)
+    writeFileSync(join(dir, url + '.gz'), gz)
+    await registerStatic(app, dir)
+    for (const [accept, encoding, body] of [['br, gzip;q=0.5', 'br', br], ['br;q=0, gzip', 'gzip', gz], ['identity', undefined, src]] as const) {
+      const res = await app.inject({ url, headers: { 'accept-encoding': accept } })
+      expect(res.headers['content-encoding']).toBe(encoding)
+      expect(res.headers['content-type']).toMatch(/javascript/)
+      expect(res.headers.vary).toMatch(/accept-encoding/i)
+      expect(res.headers['cache-control']).toContain('immutable')
+      expect(res.rawPayload.equals(body)).toBe(true)
+    }
+    expect((await app.inject('/')).headers['cache-control']).toBe('no-cache')
+    expect((await app.inject('/assets/app.js')).headers['cache-control']).not.toContain('immutable')
+  })
 
   it('GET / serve o index.html', async () => {
     await registerStatic(app, makeDist())

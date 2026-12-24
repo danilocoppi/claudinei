@@ -1,0 +1,86 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Db } from '../db.js'
+import { buildUsageReport, type UsagePeriod, type UsageReport } from './report.js'
+import { usageRevision } from './store.js'
+
+type Options = Parameters<typeof buildUsageReport>[1]
+type Job = { resolve: (report: UsageReport) => void; reject: (err: Error) => void }
+
+// Um único leitor por servidor, só ao abrir 30/90 dias. Dorme entre
+// visitas. Uma falha não deve bloquear a consulta das demais rotas.
+export function createReportReader(db: Db) {
+  const projects = db.prepare('SELECT id, name, path FROM projects ORDER BY sort_order, id')
+  const cache = new Map<string, Promise<UsageReport>>()
+  const jobs = new Map<number, Job>()
+  let next = 0
+  let child: ChildProcess | undefined
+  let timer: NodeJS.Timeout | undefined
+  function close() {
+    clearTimeout(timer)
+    child?.kill()
+    child = undefined
+    for (const job of jobs.values()) job.reject(new Error('usage worker stopped'))
+    jobs.clear()
+  }
+  function armTimeout() {
+    clearTimeout(timer)
+    timer = setTimeout(close, 30_000)
+    timer.unref()
+  }
+  function start() {
+    const args = 'pkg' in process ? ['--usage-worker']
+      : ['--import', 'tsx', join(dirname(fileURLToPath(import.meta.url)), 'report-worker.ts')]
+    const proc = spawn(process.execPath, args, {
+      env: { ...process.env, PKG_EXECPATH: '' },
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      cwd: 'pkg' in process ? undefined : dirname(fileURLToPath(import.meta.url)),
+    })
+    const stop = () => { if (child === proc) close() }
+    proc.once('error', stop)
+    proc.once('exit', stop)
+    proc.on('message', ({ id, report }: { id: number; report?: UsageReport }) => {
+      if (proc !== child) return
+      const job = jobs.get(id)
+      jobs.delete(id)
+      if (report) job?.resolve(report)
+      else job?.reject(new Error('usage worker failed'))
+      armTimeout()
+    })
+    return proc
+  }
+  function request(options: Options): Promise<UsageReport> {
+    if (db.memory || options.period === '7d' || options.period === '24h') {
+      return Promise.resolve(buildUsageReport(db, options))
+    }
+    if (jobs.size >= 8) throw new Error('usage report queue full')
+    return new Promise<UsageReport>((resolveReport, reject) => {
+      child ??= start()
+      const id = ++next
+      jobs.set(id, { resolve: resolveReport, reject })
+      armTimeout()
+      child.send({ id, options, file: resolve(db.name) }, err => {
+        if (!err) return
+        jobs.delete(id)
+        reject(err)
+      })
+    })
+  }
+  return {
+    close,
+    read(period: UsagePeriod, tzOffsetMin: number, now = new Date()) {
+      const refs = projects.all() as Options['projects']
+      const hour = (ms: number) => Math.floor(ms / 3_600_000)
+      const key = JSON.stringify([period, tzOffsetMin, hour(+now), hour(+now - tzOffsetMin * 60_000),
+        usageRevision(db), db.pragma('data_version', { simple: true }), refs])
+      const hit = cache.get(key)
+      if (hit) return hit
+      const response = request({ period, tzOffsetMin, now, projects: refs })
+      if (cache.size >= 4) cache.delete(cache.keys().next().value!)
+      cache.set(key, response)
+      void response.catch(() => { if (cache.get(key) === response) cache.delete(key) })
+      return response
+    },
+  }
+}

@@ -10,3 +10,5 @@ claudinei_tunnel.pub
 dist-pkg/
 release/
 .superpowers/
+
+/web/dist-perf.json

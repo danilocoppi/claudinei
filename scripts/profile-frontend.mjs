@@ -2,16 +2,19 @@
 // commands, injected store, Vite, or JS sampling profiler in the timed window.
 import { parseArgs } from 'node:util'
 import { readFile, writeFile, access } from 'node:fs/promises'
+import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+import { readdir } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 
 const { values } = parseArgs({ options: {
   assets: { type: 'string' }, fixtures: { type: 'string' }, output: { type: 'string' },
   session: { type: 'string' }, modes: { type: 'string', default: 'waiting,stream,reduced-motion,glass-off' },
   seconds: { type: 'string', default: '6' }, samples: { type: 'string', default: '1' },
+  software: { type: 'boolean' }, check: { type: 'boolean' },
   'sidebar-faces': { type: 'string', default: 'as-built' },
 } })
-if (!values.assets || !values.fixtures || !values.output) {
-  throw new Error('Required: --assets DIR --fixtures GET_RESPONSES.json --output METRICS.json')
+if (!values.assets || !values.output) {
+  throw new Error('Required: --assets DIR --output METRICS.json [--fixtures GET_RESPONSES.json]')
 }
 const seconds = Number(values.seconds), samples = Number(values.samples)
 if (!(seconds >= 1 && seconds <= 60 && Number.isInteger(samples) && samples >= 1 && samples <= 10)) {
@@ -27,21 +30,35 @@ const diagnosticCss = {
   'compacting-pause-status': '.engine-tabs .status-dot, .engine-tabs .status-dot::after { animation-play-state: paused !important }',
   'compacting-pause-indicators': '.engine-tabs .status-dot, .engine-tabs .status-dot::after, .compacting__spinner { animation-play-state: paused !important }',
 }
-if (modes.some(m => !['waiting', 'stream', 'idle', 'compacting', 'reduced-motion', 'glass-off', 'glass-on', 'compacting-glass-on', ...Object.keys(diagnosticCss)].includes(m))) throw new Error('Unknown mode')
+if (modes.some(m => !['agents', 'background-agents', 'waiting', 'stream', 'idle', 'compacting', 'reduced-motion', 'glass-off', 'glass-on', 'compacting-glass-on', ...Object.keys(diagnosticCss)].includes(m))) throw new Error('Unknown mode')
 const assets = resolve(values.assets)
-const fixtures = JSON.parse(await readFile(values.fixtures, 'utf8'))
+if (values.check) {
+  for (const name of await readdir(resolve(assets, 'assets'))) {
+    if (!/\.(?:js|css)$/.test(name)) continue
+    const path = resolve(assets, 'assets', name)
+    const raw = await readFile(path)
+    if (raw.length < 1024) continue
+    if (!gunzipSync(await readFile(path + '.gz')).equals(raw) ||
+        !brotliDecompressSync(await readFile(path + '.br')).equals(raw)) {
+      throw new Error('Compressed asset mismatch: ' + name)
+    }
+  }
+}
+const fixtures = values.fixtures ? JSON.parse(await readFile(values.fixtures, 'utf8')) : syntheticFixtures()
 const sessions = fixtures['/api/sessions']
 const active = sessions.find(s => values.session ? s.localId === values.session : s.engine === 'codex' && s.status === 'working')
 if (!active) throw new Error('Fixture needs the active session (--session can select it)')
 const project = fixtures['/api/projects'].find(p => p.id === active.projectId)
-const history = fixtures[`/api/sessions/${active.localId}/history`]
+const historyPath = `/api/sessions/${active.localId}/history`
+const history = fixtures[historyPath]?.events ?? fixtures[historyPath]
+if (Array.isArray(fixtures[historyPath])) fixtures[historyPath] = { events: history, before: 0, atStart: true }
 if (!project || !Array.isArray(history) || !history.length) throw new Error('Missing project/history fixture')
 
 // Optional profiling dependency; production installation does not need it.
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
 const browser = await chromium.launch({
   ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
-  headless: true,
+  headless: true, args: values.software ? ['--disable-gpu'] : [],
 })
 let streamTimer
 try {
@@ -115,6 +132,19 @@ try {
     if (diagnosticCss[mode]) await page.addStyleTag({ content: diagnosticCss[mode] })
     if (mode.startsWith('compacting')) await page.waitForSelector('[data-testid="compacting-indicator"]')
     await page.locator('.chat-scroll').evaluate(e => e.scrollTop = e.scrollHeight)
+    if (mode === 'agents' || mode === 'background-agents') {
+      const target = mode === 'agents' ? modeActive : modeSessions.find(s => s !== modeActive && s.status === 'working')
+      if (!target) throw new Error('Need another working session')
+      streamTimer = setInterval(() => {
+        sent++
+        const agents = Array.from({ length: 3 }, (_, i) => ({
+          id: 'thread' + i, engine: 'codex', type: 'Codex', description: 'Revisar arquivos ' + i,
+          steps: [{ id: 'st', name: 'Rodando testes ' + sent, status: 'in_progress' }],
+          recent: [], summary: 'Conferindo os arquivos',
+        }))
+        wire.send(JSON.stringify({ type: 'subagent_progress', localId: target.localId, projectId: target.projectId, agents }))
+      }, 125)
+    }
     if (mode === 'stream') streamTimer = setInterval(() => {
       sent++
       wire.send(JSON.stringify({ type: 'session_event', localId: active.localId, event: { kind: 'stream', text: ' texto', raw: {} } }))
@@ -123,6 +153,7 @@ try {
     const cdp = await ctx.newCDPSession(page)
     await cdp.send('Performance.enable')
     const metrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(m => [m.name, m.value]))
+    await cdp.send('HeapProfiler.collectGarbage')
     const beforeProcesses = await processes(), before = await metrics()
     const beforeCalls = await page.evaluate(() => ({ ...window.profileCalls }))
     await page.waitForTimeout(seconds * 1000)
@@ -131,6 +162,7 @@ try {
     clearInterval(streamTimer)
     await page.waitForTimeout(350)
     const visual = await page.evaluate(() => ({
+      subagents: document.querySelectorAll('.subagent__chip').length,
       attributes: { ...document.documentElement.dataset },
       sidebarFilter: getComputedStyle(document.querySelector('.sidebar')).backdropFilter,
       faces: [...document.querySelectorAll('.sidebar .agent-face')].map(e => {
@@ -155,7 +187,8 @@ try {
       throw new Error('Glass off left backdrop filters')
     }
     const row = {
-      mode, sample, seconds: after.Timestamp - before.Timestamp,
+      mode, sample, heapMiB: before.JSHeapUsedSize / 1048576, nodes: before.Nodes,
+      seconds: after.Timestamp - before.Timestamp,
       mainThreadMs: 1000 * (after.TaskDuration - before.TaskDuration),
       scriptMs: 1000 * (after.ScriptDuration - before.ScriptDuration),
       layoutMs: 1000 * (after.LayoutDuration - before.LayoutDuration),
@@ -167,10 +200,46 @@ try {
     results.samples.push(row)
     console.log(JSON.stringify(row))
     await writeFile(values.output, JSON.stringify(results, null, 2), { mode: 0o600 })
+    if (mode === 'agents' && visual.subagents !== 3) throw new Error('Missing subagent progress')
+    if (mode === 'background-agents' && visual.subagents) throw new Error('Progress crossed sessions')
     if (errors.length) throw new Error('Frontend errors; see output')
     await ctx.close()
+  }
+  if (values.check) {
+    for (const [mode, limit] of [['agents', 22], ['background-agents', 14]]) {
+      const rates = results.samples.filter(s => s.mode === mode).map(s => s.scriptMs / s.seconds).sort((a, b) => a - b)
+      if (!rates.length) throw new Error('Missing check mode: ' + mode)
+      const median = rates[Math.floor(rates.length / 2)]
+      if (median > limit) throw new Error(`${mode} script ${median.toFixed(1)} ms/s exceeds ${limit} ms/s`)
+    }
   }
 } finally {
   clearInterval(streamTimer)
   await browser.close()
+}
+
+// Reproducible offline case. No auth cookie, API capture or live transcript.
+function syntheticFixtures() {
+  const projects = Array.from({ length: 66 }, (_, i) => ({
+    id: i + 1, name: 'Lab' + String(i + 1).padStart(3, '0'), path: '/test/' + (i + 1),
+    color: '#a29bfe', engines: ['codex'], icon: 'L', sortOrder: i + 1,
+  }))
+  const sessions = projects.map(({ id }) => ({
+    localId: 's' + id, projectId: id, engineSessionId: 'id' + id, engine: 'codex', model: 'codex',
+    status: id <= 4 ? 'working' : id <= 12 ? 'idle' : 'stopped', updatedAt: '2026-12-23T11:30:00Z',
+  }))
+  const events = Array.from({ length: 120 }, (_, i) => {
+    const role = i % 2 ? 'assistant' : 'user'
+    const text = 'Teste ' + i + '\n\n' + (i % 2
+      ? '**Concluído** com testes. A versão foi conferida e está ok.\n\n- Primeiro passo\n- Segundo passo\n\n`arquivo.ts`\n\n'.repeat(2)
+      : 'Pode verificar o andamento?')
+    return { kind: role, at: 1798000000000 + i * 60000, pos: i * 500, message: { role, content: [{ type: 'text', text }] }, raw: {} }
+  })
+  return {
+    '/api/auth/me': { id: 1, setupRequired: false, username: 'teste', isAdmin: true, projectIds: [] },
+    '/api/projects': projects, '/api/sessions': sessions, '/api/prefs': {}, '/api/groups': [], '/api/sectors': [],
+    '/api/engines': [{ id: 'codex', label: 'Codex', icon: 'codex', models: ['codex'], efforts: ['auto'],
+      permissions: ['default'], slashSource: 'protocol', slashCommands: [] }],
+    '/api/sessions/s1/history': { events, before: 0, atStart: true },
+  }
 }

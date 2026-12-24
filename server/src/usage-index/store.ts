@@ -17,6 +17,11 @@ export interface UsageRow {
   reasoning: number
 }
 
+// Todos os escritores do índice nesta conexão passam por commitSlice/resetFile.
+// PRAGMA data_version só detecta escritas de outras conexões SQLite.
+const revisions = new WeakMap<Db, number>()
+export const usageRevision = (db: Db) => revisions.get(db) ?? 0
+
 export interface FileState {
   path: string
   engine: UsageEngine
@@ -216,7 +221,9 @@ export function createUsageIndexStore(db: Db) {
      * arquivo); soma os hits que sobraram em `usage_index_hourly`. Devolve quantos foram contados.
      */
     commitSlice(state: FileState, hits: Array<{ key?: string; row: UsageRow }>, uses: PluginUse[] = [], details: ClaudeDetail[] = []): number {
-      return commit(state, hits, uses, details)
+      const count = commit(state, hits, uses, details)
+      if (count || details.length) revisions.set(db, usageRevision(db) + 1)
+      return count
     },
     /** Esquece a chave de um uso de plugin (testes de backfill). */
     forgetPluginKey(key: string): void {
@@ -244,6 +251,7 @@ export function createUsageIndexStore(db: Db) {
     /** Arquivo reescrito: apaga as linhas e as chaves que vieram dele e o estado salvo. */
     resetFile(path: string): void {
       reset(path)
+      revisions.set(db, usageRevision(db) + 1)
     },
     fileCount(): number {
       return (countFiles.get() as { n: number }).n

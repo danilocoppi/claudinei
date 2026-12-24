@@ -50,13 +50,17 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
     const prompt = recent.find(it => it.kind === 'user_text' && !it.fromEngine && !it.fromSubagent)
     const first = history.find(it => it.kind === 'user_text' && !it.fromEngine && !it.fromSubagent && !it.compactSummary)
     const initial = first?.kind === 'user_text' ? first.text : ''
-    const checks = recent.flatMap(it => {
-      if (it.kind !== 'tool_call' || it.fromSubagent || !it.result) return []
-      const input = it.input as {cmd?:string;command?:string}|null
+    const checks: string[] = []
+    for (const it of recent) {
+      if (it.kind !== 'tool_call' || it.fromSubagent) continue
+      const input = it.input as { cmd?: string; command?: string } | null
       const cmd = input?.cmd ?? input?.command
-      return typeof cmd === 'string' && /\b(test|vitest|pytest|jest|tsc|playwright)\b/.test(cmd) ?
-        [(it.isError ? '✗ ' : '')+cmd.slice(0,150)+'\n'+it.result.slice(-240)] : []
-    }).slice(0,3)
+      if (typeof cmd !== 'string' || !/\b(test|vitest|pytest|jest|tsc|playwright)\b/.test(cmd)) continue
+      const result = it.result
+      if (!result) continue
+      checks.push((it.isError ? '✗ ' : '') + cmd.slice(0, 150) + '\n' + result.slice(-240))
+      if (checks.length === 3) break
+    }
     const reply = recent.find(it => it.kind === 'assistant_text' && !it.fromSubagent)
     const result = reply?.kind === 'assistant_text' ? reply.text.slice(0, 2400) : ''
     const fields = [

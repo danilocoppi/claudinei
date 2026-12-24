@@ -42,7 +42,7 @@ export async function startBridge(opts: {
   const accept = async (s: Socket) => {
     const nonce = randomBytes(32).toString('hex')
     s.write(nonce + '\n')
-    const parts = /^([1-9]\d{0,15}) ([01]) ([0-9a-f]{64})$/.exec(await line(s))
+    const parts = /^([1-9]\d{0,15}) ([012]) ([0-9a-f]{64})$/.exec(await line(s))
     if (!parts) throw Error()
     const projectId = Number(parts[1])
     const challenge = nonce + ' ' + parts[1] + ' ' + parts[2]
@@ -59,7 +59,7 @@ export async function startBridge(opts: {
     await runHermes({
       api: opts.api,
       serviceTokenFile: opts.serviceTokenFile,
-      engine: 'codex',
+      engine: parts[2] === '2' ? 'claude' : 'codex',
       projectId,
       compactCatalog: parts[2] === '1',
       input,

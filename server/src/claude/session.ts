@@ -155,7 +155,8 @@ export function buildClaudeArgs(opts: {
       mcpServers: {
         hermes: {
           command: opts.hermes.command,
-          args: opts.hermes.args,
+          args: opts.hermes.bridgePath && opts.hermes.engine === 'claude'
+            ? [...opts.hermes.args, '--bridge', opts.hermes.bridgePath] : opts.hermes.args,
           env: {
             CLAUDINEI_API: opts.hermes.apiUrl,
             CLAUDINEI_PROJECT_ID: String(opts.hermes.projectId),

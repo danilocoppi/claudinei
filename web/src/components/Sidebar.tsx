@@ -1,11 +1,11 @@
 import { useShallow } from 'zustand/react/shallow'
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { GoalStatus, Project, SessionInfo, TerminalState } from '../types'
 import { createScratchProject, deleteGroup, deleteSector, fetchGroups, fetchProjects, fetchSectors, putSidebarOrder, updateGroup, updateSector, type Group, type SidebarEntry } from '../api'
 import { useStore } from '../store'
-import { displayStatusKey, dotClassOf, isWaitingForYou, liveSessionsOf, primarySessionOf, startOrReviveEngine, unreadOf } from '../engineSession'
+import { displayStatusKey, dotClassOf, isWaitingForYou, liveSessionsOf, primarySessionOf, startOrReviveEngine } from '../engineSession'
 import { buildEntries, entryKey, filterEntries, moveEntry, moveInto, projectsOf, railRows, type Entry, type RailGuide } from '../sidebarEntries'
 import { movePinned, nextExpiry, splitSections, triageStateOf } from '../triageSections'
 import { applyTriage, reorderPins } from '../triageActions'
@@ -131,9 +131,41 @@ type Drag = TreeDrag | { kind: 'pinned'; id: number }
 const DRAG_PREFIX = { project: 'p', group: 'g', sector: 's' } as const
 const dragKeyOf = (d: TreeDrag) => `${DRAG_PREFIX[d.kind]}-${d.id}`
 
+// A lateral não usa os contadores de contexto. Reutilize a referência
+// anterior só se os demais campos da sessão não mudaram.
+export function sidebarSessions() {
+  let input: Record<string, SessionInfo> | undefined
+  let output: Record<string, SessionInfo> = {}
+  return (sessions: Record<string, SessionInfo>) => {
+    if (sessions === input) return output
+    input = sessions
+    const ids = Object.keys(sessions)
+    if (ids.length !== Object.keys(output).length || ids.some(id => {
+      const a = sessions[id], b = output[id]
+      if (!b || a === b) return !b
+      const fields = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof SessionInfo)[])
+      fields.delete('contextTokens')
+      fields.delete('contextWindow')
+      fields.delete('activeAt')
+      for (const field of fields) if (a[field] !== b[field]) return true
+      return false
+    })) output = sessions
+    return output
+  }
+}
+
+// Só o contador que mudou precisa redesenhar. Os grupos e setores somam
+// apenas as sessões dos projetos que passaram pelos filtros.
+function UnreadBadge({ ids, rail }: { ids: string[]; rail?: boolean }) {
+  const count = useStore(s => ids.reduce((n, id) => n + (s.unread[id] ?? 0), 0))
+  if (!count) return null
+  return <span className={rail ? 'rail-badge' : 'badge'}>{rail && count > 99 ? '99+' : count}</span>
+}
+
 export function Sidebar() {
+  const selectSessions = useMemo(sidebarSessions, [])
   const { t, i18n } = useTranslation()
-  const { projects, sessions, unread, activeLocalId, view, engines, groups, sectors, schedules, openSession, openDashboard, openBoard, openTasks, setProjects, setGroups, setSectors } = useStore(useShallow((s) => ({ projects: s.projects, sessions: s.sessions, unread: s.unread, activeLocalId: s.activeLocalId, view: s.view, engines: s.engines, groups: s.groups, sectors: s.sectors, schedules: s.schedules, openSession: s.openSession, openDashboard: s.openDashboard, openBoard: s.openBoard, openTasks: s.openTasks, setProjects: s.setProjects, setGroups: s.setGroups, setSectors: s.setSectors })))
+  const { projects, sessions, activeLocalId, view, engines, groups, sectors, schedules, openSession, openDashboard, openBoard, openTasks, setProjects, setGroups, setSectors } = useStore(useShallow((s) => ({ projects: s.projects, sessions: selectSessions(s.sessions), activeLocalId: s.activeLocalId, view: s.view, engines: s.engines, groups: s.groups, sectors: s.sectors, schedules: s.schedules, openSession: s.openSession, openDashboard: s.openDashboard, openBoard: s.openBoard, openTasks: s.openTasks, setProjects: s.setProjects, setGroups: s.setGroups, setSectors: s.setSectors })))
   // Ícone da engine da sessão (badge ao lado do status) — distingue 1 Claude + 1
   // Codex no mesmo projeto. Não é um hook: `engines` já veio do useStore() acima
   // (subscrito), então isto é só uma busca simples, segura dentro do .map de cards.
@@ -270,7 +302,17 @@ export function Sidebar() {
 
   // A sessão principal e as bolinhas compartilham a prioridade de engineSession.
   // Sem sessão viva, vale a parada mais recente de um motor da lista do terminal.
-  const sessionOf = (p: Project): SessionInfo | undefined => primarySessionOf(p.id, sessions, listedOf(p))
+  const byProject = useMemo(() => {
+    const map = new Map<number, Record<string, SessionInfo>>()
+    for (const s of Object.values(sessions)) {
+      if (!map.has(s.projectId)) map.set(s.projectId, {})
+      map.get(s.projectId)![s.localId] = s
+    }
+    return map
+  }, [sessions])
+  const projectSessions = (p: Project) => byProject.get(p.id) ?? {}
+  const idsOf = (p: Project) => Object.keys(projectSessions(p))
+  const sessionOf = (p: Project): SessionInfo | undefined => primarySessionOf(p.id, projectSessions(p), listedOf(p))
 
   // Árvore na ordem visual (setores, grupos e soltos pelo sortOrder unificado).
   const entries: Entry[] = buildEntries(projects, groups, sectors)
@@ -437,11 +479,10 @@ export function Sidebar() {
     const inTree = where === 'tree'
     const inPinned = where === 'pinned'
     const s = sessionOf(p)
-    const live = liveSessionsOf(p.id, sessions)
+    const live = liveSessionsOf(p.id, projectSessions(p))
     const active = !!s && s.localId === activeLocalId && (view === 'chat' || view === 'terminal')
     const canOpen = !!s && s.status !== 'stopped' && s.status !== 'dead'
     const revivable = !!s && (s.status === 'stopped' || s.status === 'dead')
-    const badge = unreadOf(p.id, sessions, unread)
     // Qualquer engine viva esperando acende o chamado: olhar só a sessão principal
     // perderia o caso, porque in_terminal+waiting perde de working na prioridade.
     const waiting = live.some(isWaitingForYou)
@@ -554,7 +595,7 @@ export function Sidebar() {
               </span>
             )
           })()}
-          {badge > 0 && <span className="badge">{badge}</span>}
+          <UnreadBadge ids={idsOf(p)} />
           <button className={`term-card__action term-card__favorite ${pinned ? 'is-favorite' : ''}`}
                   type="button" disabled={pendingFavoriteIds.includes(p.id)} aria-pressed={pinned}
                   aria-label={t(pinned ? 'sidebar.unpin' : 'sidebar.pin', { name: p.name })}
@@ -623,7 +664,7 @@ export function Sidebar() {
 
   /** Algum destes terminais espera por você? (usado pelos cabeçalhos fechados) */
   const anyWaiting = (list: Project[]) =>
-    list.some((p) => liveSessionsOf(p.id, sessions).some(isWaitingForYou))
+    list.some((p) => liveSessionsOf(p.id, projectSessions(p)).some(isWaitingForYou))
 
   const renderGroup = (g: Group, items: Project[]) => {
     // Grupo vazio só aparece pra admin (é quem pode arrastar algo pra dentro).
@@ -631,7 +672,6 @@ export function Sidebar() {
     // Buscando, o fechado abre: o resultado não pode ficar escondido num grupo
     // recolhido. Só a visão muda — o que está salvo volta ao limpar a busca.
     const isCollapsed = !searching && collapsed.includes(g.id)
-    const badgeSum = items.reduce((acc, p) => acc + unreadOf(p.id, sessions, unread), 0)
     const key = `g-${g.id}`
     // Com filtros ligados, `items` só tem os terminais visíveis — o total real
     // vem do store. O contador vira "3/8" para não parecer que sumiram do grupo.
@@ -665,7 +705,7 @@ export function Sidebar() {
           <Icon className="term-group__icon" value={g.icon ?? '🗂️'} size={14} />
           <span className="term-group__name">{g.name}</span>
           <span className="term-group__count">{filtering || items.length !== total ? `${items.length}/${total}` : total}</span>
-          {badgeSum > 0 && <span className="badge">{badgeSum}</span>}
+          <UnreadBadge ids={items.flatMap(idsOf)} />
           {isCollapsed && (
             <span className="term-group__dots">
               {items.slice(0, 6).map((p) => {
@@ -718,7 +758,6 @@ export function Sidebar() {
     // setor marcando 0/9 com nove terminais em grupos confundiria mais que ajudaria.
     const full = entries.find((e): e is Extract<Entry, { kind: 'sector' }> => e.kind === 'sector' && e.s.id === sec.id)
     const total = full ? projectsOf(full).length : shown.length
-    const badgeSum = shown.reduce((acc, p) => acc + unreadOf(p.id, sessions, unread), 0)
     return (
       <div
         key={key}
@@ -745,7 +784,7 @@ export function Sidebar() {
           <Icon className="term-sector__icon" value={sec.icon ?? '🏢'} size={14} />
           <span className="term-sector__name">{sec.name}</span>
           <span className="term-group__count">{filtering || shown.length !== total ? `${shown.length}/${total}` : total}</span>
-          {badgeSum > 0 && <span className="badge">{badgeSum}</span>}
+          <UnreadBadge ids={shown.flatMap(idsOf)} />
           {isCollapsed && (
             <span className="term-group__dots">
               {shown.slice(0, 6).map((p) => {
@@ -826,9 +865,8 @@ export function Sidebar() {
     const abertoEm = activeLocalId ? sessions[activeLocalId]?.projectId : undefined
 
     const linhaDoTerminal = (p: Project, key: string, guides: RailGuide[]) => {
-      const live = liveSessionsOf(p.id, sessions)
+      const live = liveSessionsOf(p.id, projectSessions(p))
       const principal = sessionOf(p)
-      const badge = unreadOf(p.id, sessions, unread)
       const esperando = live.some(isWaitingForYou)
       return (
         <div key={key} title={p.name}
@@ -846,7 +884,7 @@ export function Sidebar() {
                          title={principal ? t(`status.${displayStatusKey(principal)}` as 'status.in_terminal') : undefined} />
               <Icon className="rail-ico" value={p.icon} size={12} />
             </span>
-            {badge > 0 && <span className="rail-badge">{badge > 99 ? '99+' : badge}</span>}
+            <UnreadBadge ids={idsOf(p)} rail />
           </span>
         </div>
       )

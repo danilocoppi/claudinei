@@ -270,9 +270,9 @@ function fillOrphans(list: ChatItem[], orphans: OrphanResults): ChatItem[] {
   let out = list
   for (let i = 0; i < list.length; i++) {
     const it = list[i]
-    if (it.kind !== 'tool_call' || it.result !== undefined) continue
+    if (it.kind !== 'tool_call') continue
     const found = orphans[it.id]
-    if (!found) continue
+    if (!found || it.result !== undefined) continue
     if (out === list) out = list.slice()
     out[i] = { ...it, result: found.result, isError: found.isError }
     delete orphans[it.id]

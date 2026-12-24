@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import type { Db } from '../db.js'
 import { requireAdmin } from '../auth/guards.js'
-import { createProjectsService } from '../projects.js'
-import { buildUsageReport, type UsagePeriod } from '../usage-index/report.js'
+import { createReportReader } from '../usage-index/report-reader.js'
+import type { UsagePeriod } from '../usage-index/report.js'
 import { ensureUsageSchema } from '../usage-index/store.js'
 import type { IndexStatus, UsageIndexer } from '../usage-index/indexer.js'
 
@@ -22,21 +22,17 @@ function parseTz(raw: unknown): number {
 }
 
 export function registerUsageReportRoutes(app: FastifyInstance, deps: UsageReportRouteDeps): void {
-  const projects = createProjectsService(deps.db)
   // As tabelas do índice são criadas uma vez aqui, mesmo que o indexador ainda não tenha rodado.
   ensureUsageSchema(deps.db)
+  const reports = createReportReader(deps.db)
+  app.addHook('onClose', async () => { reports.close() })
   // Só lê o índice: nunca dispara nem espera uma passada, que roda sozinha no indexador.
   app.get('/api/usage/report', async (req, reply) => {
     if (!requireAdmin(req, reply)) return
     const q = req.query as { period?: string; tz?: string }
     const period = PERIODS.find((p) => p === q.period)
     if (!period) return reply.code(400).send({ error: 'invalid_period' })
-    const report = buildUsageReport(deps.db, {
-      period,
-      now: new Date(),
-      tzOffsetMin: parseTz(q.tz),
-      projects: projects.list(),
-    })
+    const report = await reports.read(period, parseTz(q.tz))
     return { ...report, index: deps.usageIndexer?.status() ?? { ...IDLE } }
   })
 }

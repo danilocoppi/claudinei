@@ -1,3 +1,6 @@
+import { EventEmitter } from 'node:events'
+import { createProjectsService } from '../src/projects.js'
+import { createSessionManager } from '../src/claude/manager.js'
 import { it, expect, vi } from 'vitest'
 import Fastify from 'fastify'
 import { openDb } from '../src/db.js'
@@ -34,12 +37,57 @@ it('nega repouso com fila, agendamento próximo, tarefa, limite ou acesso revoga
     }
     projects = []
     expect(await attempt()).toBe(403)
+    expect((await app.inject({ method: "PUT", url: "/api/codex-auto-rest", payload: { minutes: 15 } })).statusCode).toBe(403)
     expect(rest).not.toHaveBeenCalled()
     projects = [1]
     expect(await attempt()).toBe(200)
     expect(rest).toHaveBeenCalledOnce()
   } finally {
     await app.close()
+    db.close()
+  }
+})
+
+it('repouso automático começa desligado, respeita inatividade contínua e para ao desativar', async () => {
+  const db = openDb(':memory:')
+  const project = createProjectsService(db).create({ name: 'P', path: process.cwd() })
+  const session = Object.assign(new EventEmitter(), {
+    status: 'idle', sessionId: 'c', start: vi.fn(), send: vi.fn(), rest: vi.fn(async () => {}),
+    runningTool: false,
+  })
+  const manager = createSessionManager({ db, broadcast() {}, sessionFactory: () => session as never })
+  const app = Fastify()
+  registerSessionRoutes(app, { manager, db, config: loadConfig({}) })
+  const url = '/api/codex-auto-rest'
+  const put = (minutes: number) => app.inject({ method: 'PUT', url, payload: { minutes } })
+  try {
+    expect((await app.inject(url)).json()).toEqual({ minutes: 0 })
+    expect((await put(1)).statusCode).toBe(400)
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    manager.start(project, { engine: 'codex' })
+    const minute = 60_000
+    await vi.advanceTimersByTimeAsync(120 * minute)
+    expect(session.rest).not.toHaveBeenCalled()
+    expect((await put(15)).json()).toEqual({ minutes: 15 })
+    await vi.advanceTimersByTimeAsync(14 * minute)
+    session.status = 'working'
+    session.emit('status', session.status)
+    await vi.advanceTimersByTimeAsync(2 * minute)
+    session.status = 'idle'
+    session.emit('status', session.status)
+    await vi.advanceTimersByTimeAsync(14 * minute)
+    session.runningTool = true
+    await vi.advanceTimersByTimeAsync(2 * minute)
+    session.runningTool = false
+    expect(session.rest).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(minute)
+    expect(session.rest).toHaveBeenCalledOnce()
+    await put(0)
+    await vi.advanceTimersByTimeAsync(30 * minute)
+    expect(session.rest).toHaveBeenCalledOnce()
+  } finally {
+    await app.close()
+    vi.useRealTimers()
     db.close()
   }
 })

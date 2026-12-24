@@ -53,7 +53,14 @@ export function latestTranscriptId(claudeConfigDir: string, projectPath: string,
 // chegou lá primeiro — ver src/tail.ts).
 export async function readTranscript(claudeConfigDir: string, projectPath: string, engineSessionId: string): Promise<ClaudeEvent[]> {
   const file = transcriptPath(claudeConfigDir, projectPath, engineSessionId)
-  const parse = (lines: PositionedLine[]) => parseTranscriptText(lines.map((l) => l.text).join('\n'))
+  const parse = (lines: PositionedLine[]) => {
+    const events: ClaudeEvent[] = []
+    for (const { text } of lines) {
+      const evt = classifyTranscriptLine(text)
+      if (evt) events.push(evt)
+    }
+    return events
+  }
   return (await readTranscriptTail(file, parse, { minItems: MIN_ITEMS })).items
 }
 

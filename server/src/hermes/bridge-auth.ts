@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { Socket } from 'node:net'
-// Só o Codex empacotado usa a ponte. Não transmitir a credencial, nem mesmo
+// Ponte local do Hermes no binário empacotado. Não transmitir a credencial, nem mesmo
 // no socket privado. A prova vale para um desafio, projeto e catálogo.
 export function proof(file: string, text: string) {
   const token = readFileSync(file, 'utf8').trim()

@@ -1,3 +1,4 @@
+import { hasPendingCodexWork } from '../engine/codex/rest.js'
 import type { FastifyInstance } from 'fastify'
 import type { SessionManager } from '../claude/manager.js'
 import type { Db } from '../db.js'
@@ -201,6 +202,34 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     return contextAlert()
   })
 
+  // Global, desligado por padrão. Sem timer até o admin habilitar.
+  let restTimer: ReturnType<typeof setInterval> | undefined
+  function scheduleRest(minutes: number) {
+    clearInterval(restTimer)
+    if (!minutes) return
+    const enabledAt = Date.now()
+    restTimer = setInterval(() => {
+      void deps.manager.restIdleCodex(minutes, enabledAt).catch(err => console.warn('[codex-rest]', err))
+    }, 60_000)
+    restTimer.unref()
+  }
+  scheduleRest(settings.getCodexRestMinutes())
+  app.addHook('onClose', async () => { clearInterval(restTimer) })
+  app.get('/api/codex-auto-rest', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
+    return { minutes: settings.getCodexRestMinutes() }
+  })
+  app.put('/api/codex-auto-rest', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
+    const minutes = (req.body as { minutes?: number })?.minutes
+    if (typeof minutes !== 'number' || ![0, 15, 30, 60, 120].includes(minutes)) {
+      return reply.code(400).send({ error: 'invalid_minutes' })
+    }
+    settings.set('codexRestMinutes', String(minutes))
+    scheduleRest(minutes)
+    return { minutes }
+  })
+
   // Prazo dos cartões de permissão: minutos até o pedido sem resposta ser negado
   // sozinho. Global da instalação, como o auto-compact; a sessão o lê a cada
   // pedido novo. PUT é admin-only.
@@ -274,12 +303,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     const p = info.projectId
     const blocked = () => reply.code(409).send({error:'O terminal tem trabalho pendente ou ainda não pode entrar em repouso.'})
     if (info.engine !== 'codex' || !info.engineSessionId || info.status !== 'idle' ||
-        deps.db.prepare(`SELECT 1 FROM operator_queue WHERE project_id=? AND engine='codex'
-          UNION ALL SELECT 1 FROM tasks WHERE (to_project_id=? OR from_project_id=?) AND (status IN ('queued','in_progress') OR notify='pending')
-          UNION ALL SELECT 1 FROM terminal_state WHERE project_id=? AND engine='codex' AND
-            (interrupted_at IS NOT NULL OR limit_action='armed' OR goal_status IN ('active','waiting'))
-          UNION ALL SELECT 1 FROM schedules WHERE project_id=? AND enabled=1 AND (engine IS NULL OR engine='codex')
-            AND (next_run_at IS NULL OR datetime(next_run_at) <= datetime('now','+5 minutes')) LIMIT 1`).get(p,p,p,p,p)) return blocked()
+        hasPendingCodexWork(deps.db, p)) return blocked()
     try { await deps.manager.rest(localId) } catch { return blocked() }
     return deps.manager.get(localId)
   })

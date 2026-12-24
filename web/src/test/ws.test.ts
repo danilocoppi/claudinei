@@ -60,6 +60,19 @@ describe('connectWs', () => {
     expect(received.mock.calls.map(([msg]) => msg)).toEqual([stream('ac'), stream('b', 'other')])
   })
 
+  it('progresso e outros terminais não interrompem o lote', () => {
+    const received = vi.fn()
+    const conn = connectWs(received)
+    receive(stream('x'))
+    receive({ type: 'subagent_progress', localId: 'a', agents: [] })
+    receive({ type: 'session_status', localId: 'b' })
+    receive(stream('y'))
+    expect(received).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(300)
+    expect(received).toHaveBeenLastCalledWith(stream('xy'))
+    conn.close()
+  })
+
   it('resposta final recebe os deltas antes dela, sem preview reaparecer depois', () => {
     const received = vi.fn(); connectWs(received)
     const final = { type: 'session_event', localId: 'a', event: { kind: 'result' } }

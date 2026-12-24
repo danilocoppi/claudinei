@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { Db } from '../db.js'
+import { hasPendingCodexWork } from '../engine/codex/rest.js'
 import { createSettingsService } from '../settings.js'
 import type { Project } from '../projects.js'
 import { asksPermission, isPermissionMode, type SessionStatus, type PermissionMode, type PendingQuestion, type PendingPermission, type PermissionDecision } from './session.js'
@@ -432,6 +433,7 @@ export function createSessionManager(deps: Deps) {
     session: EngineSession; projectId: number; engine: EngineId; contextTokens?: number; contextWindow?: number; autoCompacting?: boolean; initModel?: string
     /** O último contexto gravado em `sessions.context_tokens` (evita reescrever o mesmo número a cada mensagem). */
     savedContext?: number | null
+    idleSince?: number
     /**
      * A auto-compactação foi decidida neste result e ainda não abriu o turno
      * dela. O "livre" desta transição espera: a compactação (lugar 1) vem antes
@@ -888,6 +890,7 @@ export function createSessionManager(deps: Deps) {
     session.on('status', (status: SessionStatus) => {
       const entryT = live.get(localId)
       if (entryT?.session === session) {
+        entryT.idleSince = status === 'idle' ? Date.now() : undefined
         if (status === 'working' && root) activity.start({localId,projectId,engine,root})
         else if (status === 'dead' || status === 'stopped') activity.clear(localId)
         else activity.end(localId)
@@ -1141,6 +1144,7 @@ export function createSessionManager(deps: Deps) {
       deps.broadcast({ type: 'session_event', localId, event: withTime(event, Date.now()) })
     })
     session.start()
+    if (wired && session.status === 'idle') wired.idleSince = Date.now()
     if (engine === 'claude' && compactPct() !== null) void syncCompaction(localId, session, true)
     // O status inicial não vem como evento, e a CLI retomando uma conversa só
     // emite o init junto da 1ª mensagem: sem gravar aqui, o revive deixava a linha
@@ -1173,7 +1177,10 @@ export function createSessionManager(deps: Deps) {
 
   const infoOf = (localId: string): SessionInfo | undefined => {
     const row = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
-    if (!row) return undefined
+    return row ? infoFromRow(row) : undefined
+  }
+  const infoFromRow = (row: any): SessionInfo => {
+    const localId: string = row.local_id
     const liveEntry = live.get(localId)
     return {
       localId,
@@ -1430,6 +1437,24 @@ export function createSessionManager(deps: Deps) {
       } finally {
         interrupting.delete(localId)
       }
+    },
+
+    async restIdleCodex(minutes: number, enabledAt: number): Promise<void> {
+      if (shuttingDown || minutes <= 0) return
+      const cutoff = Date.now() - minutes * 60_000
+      if (enabledAt > cutoff) return
+      const pending: Promise<void>[] = []
+      for (const [id, entry] of live) {
+        const s = entry.session
+        if (entry.engine !== 'codex' || s.status !== 'idle' || s.resting || !s.sessionId ||
+            entry.idleSince === undefined || entry.idleSince > cutoff || s.runningTool ||
+            s.subagentProgress?.length || s.compactingSince || s.backgroundOnly ||
+            hasPendingCodexWork(deps.db, entry.projectId)) continue
+        // A operação testa a sessão de novo no mesmo tick, antes de parar
+        // o RPC. Uma sessão ocupada pode tentar de novo na próxima rodada.
+        pending.push(this.rest(id))
+      }
+      await Promise.allSettled(pending)
     },
 
     async rest(localId: string): Promise<void> {
@@ -1833,7 +1858,8 @@ export function createSessionManager(deps: Deps) {
     },
 
     list(): SessionInfo[] {
-      const rows = deps.db.prepare('SELECT local_id, project_id, engine FROM sessions ORDER BY updated_at DESC').all() as any[]
+      const rows = deps.db.prepare('SELECT * FROM sessions ORDER BY updated_at DESC').all() as any[]
+      const byId = new Map(rows.map(row => [row.local_id, row]))
       const keep = new Set<string>()
       // Dedup por (projeto, ENGINE), não por projeto: com 1 Claude + 1 Codex no mesmo
       // projeto, se ambos saem do `live` (ex.: os dois in_terminal, ou ambos stopped),
@@ -1845,7 +1871,7 @@ export function createSessionManager(deps: Deps) {
         if (!seenPerEngine.has(key)) { seenPerEngine.add(key); keep.add(r.local_id) }
       }
       for (const localId of live.keys()) keep.add(localId)
-      return [...keep].map((id) => infoOf(id)!).filter(Boolean)
+      return [...keep].flatMap(id => byId.has(id) ? [infoFromRow(byId.get(id))] : [])
     },
 
     get: infoOf,

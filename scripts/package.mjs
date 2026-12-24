@@ -68,9 +68,16 @@ await build({
   outfile: join(root, 'dist-pkg', 'relay.cjs'), bundle: true,
   platform: 'node', format: 'cjs', target: 'node24',
 })
+await build({
+  entryPoints: [join(root, 'server', 'src', 'usage-index', 'report-worker.ts')],
+  outfile: join(root, 'dist-pkg', 'report-worker.cjs'), bundle: true,
+  platform: 'node', format: 'cjs', target: 'node24', external: ['better-sqlite3'],
+})
 writeFileSync(launcher, `
 if (process.argv.includes('--hermes') && process.argv.includes('--bridge')) {
   require('./relay.cjs').relay().then(connected => { if (!connected) require('./server.cjs') })
+} else if (process.argv.includes('--usage-worker') && process.send) {
+  require('./report-worker.cjs')
 } else require('./server.cjs')
 `)
 

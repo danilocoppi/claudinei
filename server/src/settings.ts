@@ -13,6 +13,10 @@ export function createSettingsService(db: Db) {
     set(key: string, value: string): void {
       db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value)
     },
+    getCodexRestMinutes(): number {
+      const n = Number(this.get('codexRestMinutes'))
+      return [15, 30, 60, 120].includes(n) ? n : 0
+    },
     /** Sem preferência mantém o agente nativo. "0" e o antigo valor vazio são Off explícito. */
     getAutoCompactPct(): number | null {
       const raw = this.get('autoCompactPct')

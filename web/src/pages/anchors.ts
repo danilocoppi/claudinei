@@ -10,9 +10,9 @@ import type { ChatItem } from '../types'
  * imprima um id não passa pelo nome.
  */
 export function pageIdOfToolCall(item: ChatItem): string | null {
-  if (item.kind !== 'tool_call' || item.isError || typeof item.result !== 'string') return null
-  if (!isShowPageName(item.name)) return null
-  return pageIdIn(item.result)
+  if (item.kind !== 'tool_call' || item.isError || !isShowPageName(item.name)) return null
+  const result = item.result
+  return typeof result === 'string' ? pageIdIn(result) : null
 }
 
 /**

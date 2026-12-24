@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, screen, fireEvent, within } from '@testing-library/react'
-import { Sidebar } from '../components/Sidebar'
+import { Sidebar, sidebarSessions } from '../components/Sidebar'
 import { useStore } from '../store'
 import type { EngineMeta, SessionInfo } from '../types'
 
@@ -512,4 +512,12 @@ describe('motores por terminal no cartão', () => {
     expect(useStore.getState().activeLocalId).toBe('x1')
     useStore.setState({ railMode: false })
   })
+})
+
+it('ignora contagem de tokens mas propaga mudança de estado na lateral', () => {
+  const select = sidebarSessions()
+  const s = sess('s', 1, 'idle')
+  const first = select({ s })
+  expect(select({ s: { ...s, contextTokens: 50, contextWindow: 100 } })).toBe(first)
+  expect(select({ s: { ...s, compactingSince: 1 } })).not.toBe(first)
 })

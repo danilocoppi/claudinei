@@ -1,5 +1,39 @@
 # Desempenho do chat
 
+## Teste de regressão sem dados reais
+
+Com as dependências dos workspaces instaladas, gere a interface de produção
+e indique o executável do Chrome ou Chromium local.
+
+```sh
+npm run build -w web
+CHROMIUM_PATH=/usr/bin/google-chrome npm run test:perf
+```
+
+O teste usa renderização por software e intercepta a rede. Simula 66 terminais,
+quatro trabalhando, e 120 mensagens. Mede três janelas de quatro segundos por
+cenário. Acompanhe o resultado em `web/dist-perf.json`.
+
+| Cenário | O que se verifica |
+| --- | --- |
+| Três subagentes no chat aberto | Três indicadores visíveis e mediana de até 22 ms de script por segundo |
+| Três subagentes em outro terminal | Nenhum indicador alheio no chat e mediana de até 14 ms de script por segundo |
+| Texto em fluxo contínuo | O último texto exibido contém todos os fragmentos enviados, em ordem |
+
+Os limites de script são referências para a máquina de ensaio. Compare
+versões no mesmo navegador e com carga semelhante. Evite rodar outros
+testes durante a medição. CPU total inclui também composição e pintura.
+O comando verifica ainda se os arquivos Brotli e gzip do build descompactam
+para os bytes originais de cada JS e CSS de pelo menos 1 KiB.
+
+### Resultados de ferramentas fora do chat aberto
+
+O navegador compacta em pequenas etapas as saídas de 8.192 a 524.288
+unidades UTF-16 nos chats fora de foco quando há economia de espaço.
+O cartão recupera a saída completa ao ser aberto. A estratégia preserva
+o conteúdo que pode faltar no histórico do motor. A memória ainda pode
+crescer com saídas pouco compressíveis ou fora desse intervalo.
+
 ## Estado atual
 
 O usuário pediu depois: "Quero voltar os rostinhos, mas precisamos fazer uma

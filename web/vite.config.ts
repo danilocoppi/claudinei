@@ -1,6 +1,9 @@
 /// <reference types="vitest/config" />
 import { defineConfig, createLogger } from 'vite'
 import react from '@vitejs/plugin-react'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 
 // Logger customizado que engole o "ws proxy socket error" (EPIPE/ECONNRESET)
 // do proxy de WebSocket em dev. Esse erro é benigno: ocorre quando o navegador
@@ -13,7 +16,25 @@ logger.error = (msg, options) => {
 }
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'precompress-assets',
+    apply: 'build',
+    enforce: 'post',
+    // O Vite ainda injeta o mapa dos imports dinâmicos no generateBundle.
+    // Comprima somente os bytes finais gravados no disco.
+    writeBundle({ dir }, bundle) {
+      if (!dir) return
+      for (const file of Object.values(bundle)) {
+        if (!/\.(?:js|css)$/.test(file.fileName)) continue
+        const path = join(dir, file.fileName)
+        const body = readFileSync(path)
+        if (body.length < 1024) continue
+        const br = brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } })
+        writeFileSync(path + '.br', br)
+        writeFileSync(path + '.gz', gzipSync(body, { level: 9 }))
+      }
+    },
+  }],
   customLogger: logger,
   server: {
     port: 9100,

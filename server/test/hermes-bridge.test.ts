@@ -15,6 +15,7 @@ it('isola dez clientes, rejeita credencial ou projeto inválido e relê token ap
   const calls: unknown[] = []
   const api = 'http://example.invalid'
   vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (url.endsWith('/api/hermes/projects')) return Response.json([{ id: 1, name: 'Projeto Claude' }])
     calls.push({ url, body: JSON.parse(options.body as string), auth: (options.headers as any).Authorization })
     return Response.json({})
   })
@@ -60,6 +61,18 @@ it('isola dez clientes, rejeita credencial ou projeto inválido e relê token ap
     await clients[0].post()
     expect(calls.at(-1)).toMatchObject({ auth: 'Bearer next', body: { projectId: 1 } })
     clients[0].s.end()
+    const claude = await connectBridge(bridge.path, { projectId: 1, serviceTokenFile, engine: 'claude', compactCatalog: false })
+    const input = createInterface({ input: claude })[Symbol.asyncIterator]()
+    claude.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+      protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' },
+    } }) + '\n')
+    expect(JSON.parse((await input.next()).value!).result.instructions).toContain('Projeto Claude')
+    claude.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: {
+      name: 'update_progress', arguments: { title: 't', now: { title: 'n' }, tasks: [] },
+    } }) + '\n')
+    expect(JSON.parse((await input.next()).value!).result.isError).toBeFalsy()
+    expect(calls.at(-1)).toMatchObject({ body: { engine: 'claude', projectId: 1 } })
+    claude.end()
   } finally {
     bridge.dispose()
     vi.unstubAllGlobals()

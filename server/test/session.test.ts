@@ -57,6 +57,13 @@ describe('buildClaudeArgs', () => {
     expect(args).toContain('--include-partial-messages')
   })
 
+  it('Claude empacotado usa a ponte quando disponível', () => {
+    const args = buildClaudeArgs({ hermes: { command: 'bin', args: ['--hermes'], projectId: 7, engine: 'claude',
+      bridgePath: '/tmp/socket', apiUrl: 'http://h' } })
+    const cfg = JSON.parse(args[args.indexOf('--mcp-config') + 1])
+    expect(cfg.mcpServers.hermes.args).toEqual(['--hermes', '--bridge', '/tmp/socket'])
+  })
+
   it('sem hermes → não inclui --mcp-config', () => {
     const args = buildClaudeArgs({})
     expect(args).not.toContain('--mcp-config')

@@ -26,6 +26,13 @@ export function connectWs(
     streams.clear()
   }
 
+  const flushSession = (id: string) => {
+    const pending = streams.get(id)
+    if (!pending) return
+    streams.delete(id)
+    deliver(pending)
+  }
+
   const open = () => {
     const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://'
     ws = new WebSocket(`${scheme}${location.host}/ws`)
@@ -38,10 +45,11 @@ export function connectWs(
           const previous = streams.get(msg.localId)
           streams.set(msg.localId, previous ? { ...msg, event: { ...msg.event, text: previous.event.text + msg.event.text } } : msg)
           streamTimer ??= setTimeout(flushStreams, typeof document !== 'undefined' && document.hidden ? 250 : STREAM_BATCH_MS)
-          if (streams.get(msg.localId).event.text.length >= 32_768) flushStreams()
+          if (streams.get(msg.localId).event.text.length >= 32_768) flushSession(msg.localId)
         } else {
           // Publica os deltas ANTES da resposta final/status que limpa o preview.
-          flushStreams()
+          if (!msg?.localId) flushStreams()
+          else if (msg.type !== 'subagent_progress') flushSession(msg.localId)
           deliver(msg)
         }
       } catch (err) {

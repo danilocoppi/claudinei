@@ -104,7 +104,28 @@ export function parseRolloutLines(lines: PositionedLine[]): PositionedEvent[] {
 
 /** Uma página do rollout: os eventos antes de `opts.before`, de trás para a frente. */
 export async function readRolloutPage(file: string, opts: HistoryPageOptions): Promise<HistoryPage> {
-  const r = await readPositionedTail(file, parseRolloutLines, opts)
+  // Apenas a primeira compactação de um bloco pode depender de um
+  // token_count do bloco anterior. Um token_count inválido também encerra
+  // a busca. O estado é privado de cada leitura, inclusive sob concorrência.
+  let pending: { pre_tokens?: number } | undefined
+  const r = await readPositionedTail(file, lines => {
+    const events: PositionedEvent[] = []
+    const state: EstadoRollout = {}
+    let first: typeof pending
+    for (const { text, pos } of lines) {
+      parseRolloutLine(text, state, e => {
+        if (e.kind === 'system' && e.subtype === 'compact_boundary' && !('preTokens' in state)) {
+          first = (e.raw as { compact_metadata: { pre_tokens?: number } }).compact_metadata
+        }
+        events.push({ ...e, pos })
+      })
+    }
+    if ('preTokens' in state) {
+      if (pending) pending.pre_tokens = state.preTokens
+      pending = first
+    }
+    return events
+  }, { ...opts, firstChunkBytes: opts.firstChunkBytes ?? 768 * 1024 })
   return { events: r.items, start: r.start, atStart: r.atStart }
 }
 

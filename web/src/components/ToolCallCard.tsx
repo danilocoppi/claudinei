@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChatItem } from '../types'
 import { DiffView } from './DiffView'
@@ -23,6 +24,7 @@ export function ToolCallCard({ item, currentLocalId }: { item: ToolCallItem; cur
   const { t } = useTranslation()
   const [open, setOpen] = useFold(currentLocalId, item.key, 'tool')
   const input = (item.input ?? {}) as Record<string, unknown>
+  const result = useMemo(() => open ? item.result : undefined, [item, open])
   const isEdit = ['Edit', 'Write', 'MultiEdit'].includes(item.name)
 
   return (
@@ -74,14 +76,14 @@ export function ToolCallCard({ item, currentLocalId }: { item: ToolCallItem; cur
             </div>
           )}
           <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 6 }}>{t('toolcall.result')}</div>
-          {item.result === undefined ? (
+          {result === undefined ? (
             <div style={{ color: 'var(--text-dim)', fontStyle: 'italic' }}>{t('toolcall.running')}</div>
           ) : (
             <div className="copy-wrap">
               <pre style={{ fontSize: 12, overflow: 'auto', maxHeight: 300, background: 'rgba(0,0,0,.3)', padding: 8, borderRadius: 6 }}>
-                {item.result}
+                {result}
               </pre>
-              <CopyButton text={item.result} />
+              <CopyButton text={result} />
             </div>
           )}
         </div>

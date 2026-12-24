@@ -37,6 +37,23 @@ const renderWithWs = (session: SessionInfo, send = vi.fn()) => {
 }
 
 describe('SessionControls', () => {
+  it('admin altera o tempo de repouso de todos os terminais Codex', async () => {
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, options) => {
+      if (String(url).endsWith('/codex-auto-rest')) {
+        return Response.json({ minutes: options?.method === 'PUT' ? 30 : 0 })
+      }
+      return Response.json({})
+    })
+    renderWithWs(sess({ engine: 'codex' }))
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    const select = await screen.findByLabelText('Repouso automático do Codex') as HTMLSelectElement
+    await vi.waitFor(() => expect(select.value).toBe('0'))
+    fireEvent.change(select, { target: { value: '30' } })
+    await vi.waitFor(() => expect(select.value).toBe('30'))
+    expect(globalThis.fetch).toHaveBeenCalledWith('/api/codex-auto-rest',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ minutes: 30 }) }))
+  })
+
   it('salva o perfil do motor no navegador e aplica modelo e esforço juntos', async () => {
     localStorage.clear()
     const send = renderWithWs(sess({engine:'codex', model:'gpt-5.6-sol'}))

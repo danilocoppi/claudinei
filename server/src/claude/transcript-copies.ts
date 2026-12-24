@@ -246,7 +246,7 @@ export async function copiedRanges(file: string, opts: { chunkBytes?: number; bo
 }
 
 /** `readLinesBefore` do transcript do Claude, sem as cópias. `maxBytes` conta só o que é lido. */
-async function transcriptLinesBefore(file: string, before: number | undefined, maxBytes: number): Promise<LinesBefore> {
+async function transcriptLinesBefore(file: string, before: number | undefined, maxBytes: number, remaining?: number, fromTail = false): Promise<LinesBefore> {
   let ranges: CopiedRange[] | undefined
   if (before === undefined) {
     // Se a cauda contém cópias e a versão não mudou, vá direto aos trechos
@@ -258,11 +258,11 @@ async function transcriptLinesBefore(file: string, before: number | undefined, m
         && current.size === cached.size && current.ctimeMs === cached.ctimeMs) ranges = cached.ranges
     }
   }
-  if (before === undefined && !ranges) {
+  if ((before === undefined || fromTail) && !ranges) {
     // O fim da conversa é o que mais se lê. Sem fronteira nele, não paga a
     // varredura: a CLI grava o bloco e a fronteira em seguida, no fim da
     // compactação (nenhum registro entre os dois, nos 48 medidos).
-    const tail = await readLinesBefore(file, undefined, maxBytes)
+    const tail = await readLinesBefore(file, before, maxBytes, 0, remaining)
     if (!tail.lines.some((l) => l.text.includes(BOUNDARY))) return tail
     ranges = await copiedRanges(file, { boundaryInTail: true })
     if (!ranges.some((r) => r.end > tail.start)) return tail
@@ -276,7 +276,8 @@ async function transcriptLinesBefore(file: string, before: number | undefined, m
     const inside = ranges.find((r) => r.start < limit && limit <= r.end)
     if (inside) end = inside.start
     const floor = ranges.filter((r) => r.end < (end ?? Infinity)).at(-1)?.end ?? 0
-    const r = await readLinesBefore(file, end, budget, floor)
+    const r = await readLinesBefore(file, end, budget, floor, remaining)
+    if (r.start === end && !r.atStart) return { lines: parts.flat(), start: r.start, atStart: false }
     parts.unshift(r.lines)
     const last = r.lines.at(-1)
     if (last) budget -= last.pos + Buffer.byteLength(last.text) + 1 - r.start
@@ -289,5 +290,12 @@ async function transcriptLinesBefore(file: string, before: number | undefined, m
 export function readTranscriptTail<T>(
   file: string, parseLines: (lines: PositionedLine[]) => T[], opts: Omit<PositionedTailOptions, 'readLines'>,
 ): Promise<{ items: T[]; start: number; atStart: boolean }> {
-  return readPositionedTail(file, parseLines, { ...opts, readLines: transcriptLinesBefore })
+  let needsIndex = opts.before !== undefined
+  return readPositionedTail(file, parseLines, { ...opts, readLines: async (path, before, size, remaining) => {
+    const result = await transcriptLinesBefore(path, before, size, remaining, !needsIndex)
+    // Antes de encontrar a primeira fronteira na cauda, nenhum bloco
+    // anterior pode ser uma cópia sem sua fronteira nas linhas lidas.
+    if (!needsIndex && result.lines.some(line => line.text.includes(BOUNDARY))) needsIndex = true
+    return result
+  } })
 }

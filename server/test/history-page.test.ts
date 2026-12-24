@@ -122,6 +122,25 @@ describe('readLinesBefore', () => {
     expect(r.atStart).toBe(true)
   })
 
+  it('uma linha maior que o orçamento restante fica inteira para a próxima página', async () => {
+    const { file, inicios } = gravar(['início', 'a'.repeat(1000), 'fim'])
+    const tail = await readPositionedTail(file, lines => lines, { minItems: 3, firstChunkBytes: 10, maxBytes: 50 })
+    expect(tail).toEqual({ items: [{ text: 'fim', pos: inicios[2] }], start: inicios[2], atStart: false })
+    const older = await readPositionedTail(file, lines => lines, { minItems: 1, firstChunkBytes: 10, before: tail.start })
+    expect(older.items[0].text.length).toBe(1000)
+  })
+
+  it('cada linha é interpretada uma única vez, inclusive ao ampliar a janela', async () => {
+    const { file, inicios } = gravar(Array.from({ length: 500 }, (_, i) => 'á' + i))
+    const seen: number[] = []
+    const p = await readPositionedTail(file, lines => {
+      seen.push(...lines.map(l => l.pos))
+      return lines.map(l => l.pos)
+    }, { minItems: 501, firstChunkBytes: 32 })
+    expect(p.items).toEqual(inicios)
+    expect(seen).toHaveLength(inicios.length)
+  })
+
   it('readPositionedTail sempre avança, mesmo com o teto menor que uma linha', async () => {
     const linhas = ['curta', 'y'.repeat(300), 'outra', 'z'.repeat(500), 'fim']
     const { file, inicios } = gravar(linhas)
@@ -234,6 +253,8 @@ describe('readHistoryPage por engine', () => {
     const boundary = page.events[1] as any
     expect(boundary).toMatchObject({ kind: 'system', subtype: 'compact_boundary' })
     expect(boundary.raw.compact_metadata.pre_tokens).toBe(98765)
+    const split = await codexEngine.readHistoryPage!('/p', threadId, { minItems: 300, firstChunkBytes: 185 })
+    expect(split).toEqual(page)
     expect(semPos(page.events)).toEqual(await codexEngine.readHistory('/p', threadId))
   })
 

@@ -33,6 +33,21 @@ const PERMISSION_DECISIONS = new Set(['once', 'session', 'always', 'deny'])
 /** Teto do motivo que acompanha a resposta (vai à CLI dentro do deny). */
 const PERMISSION_MESSAGE_MAX = 2000
 
+// A sessão continua usando o evento integral para contabilização e histórico.
+// No fio, o conteúdo já está em message/text/resultText. Preserve a filiação
+// do agente e todas as marcas usadas para classificar mensagens no chat.
+export function serializeBroadcast(msg: object): string {
+  const { type, event } = msg as { type?: string; event?: import('../claude/events.js').ClaudeEvent }
+  if (type === 'session_event' && event && 'raw' in event && event.raw &&
+      ['assistant', 'user', 'stream', 'result', 'context'].includes(event.kind)) {
+    const { parent_tool_use_id, agent_id, isMeta, isCompactSummary, isSynthetic, isApiErrorMessage } =
+      event.raw as Record<string, unknown>
+    const raw = { parent_tool_use_id, agent_id, isMeta, isCompactSummary, isSynthetic, isApiErrorMessage }
+    return JSON.stringify({ ...msg, event: { ...event, raw } })
+  }
+  return JSON.stringify(msg)
+}
+
 export function createWsHub() {
   const clients = new Set<Client>()
   // O manager chega no register(); broadcast antes disso (não ocorre em produção)
@@ -88,7 +103,7 @@ export function createWsHub() {
 
   return {
     broadcast(msg: object): void {
-      const data = JSON.stringify(msg)
+      let data: string | undefined
       const event = msg as { type?: string; state?: TerminalStateDto }
       const state = event.type === 'terminal_state' ? event.state : undefined
       for (const c of clients) {
@@ -99,7 +114,7 @@ export function createWsHub() {
         // pelo snapshot em vez de segurar memória indefinidamente.
         if (c.ws.bufferedAmount > MAX_BUFFERED_BYTES) { c.ws.close(1013, 'backpressure'); continue }
         const visible = state && terminalStateFor(c.user, state)
-        c.access.send(visible === state ? data : JSON.stringify({ ...msg, state: visible }))
+        c.access.send(visible === state ? (data ??= serializeBroadcast(msg)) : JSON.stringify({ ...msg, state: visible }))
       }
     },
 

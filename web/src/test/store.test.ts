@@ -531,10 +531,12 @@ it('progresso dos filhos não vira mensagem nem altera o contexto, o plano ou a 
   const progress = useStore.getState().progress
   const chat = useStore.getState().chat
   const agents = [{ id: 'a', steps: [], recent: [] }]
+  const sessions = useStore.getState().sessions
   apply({ type: 'subagent_progress', localId: 'p', agents })
+  expect(useStore.getState().sessions).toBe(sessions)
   expect(useStore.getState().chat).toBe(chat)
   expect(useStore.getState().progress).toBe(progress)
-  expect(useStore.getState().sessions.p.subagentProgress).toEqual(agents)
+  expect(useStore.getState().agentReports.p).toEqual(agents)
   apply({ type: 'session_event', localId: 'p', event: { kind: 'stream', text: 'pai' } })
   apply({ type: 'session_event', localId: 'p', event: { kind: 'assistant', contextTokens: 90, raw: { agent_id: 'a' },
     message: { content: [{ type: 'text', text: 'filho' }] } } })
@@ -542,5 +544,10 @@ it('progresso dos filhos não vira mensagem nem altera o contexto, o plano ou a 
   expect(useStore.getState().sessions.p.contextTokens).toBe(1200)
   expect(useStore.getState().streaming.p).toBe('pai')
   apply({ type: 'session_status', ...session, status: 'stopped' })
+  expect(useStore.getState().agentReports.p).toBeUndefined()
+  apply({ type: 'sessions_snapshot', sessions: [{ ...session, subagentProgress: agents }] })
+  expect(useStore.getState().agentReports.p).toEqual(agents)
   expect(useStore.getState().sessions.p.subagentProgress).toBeUndefined()
+  apply({ type: 'sessions_snapshot', sessions: [] })
+  expect(useStore.getState().agentReports).toEqual({})
 })

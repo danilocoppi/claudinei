@@ -113,6 +113,9 @@ export async function readLinesBefore(
   before: number | undefined,
   maxBytes: number,
   floor = 0,
+  // Blocos adicionais não podem esticar uma linha além do orçamento
+  // restante. Nesse caso, a próxima página começa na mesma fronteira.
+  remaining?: number,
 ): Promise<LinesBefore> {
   const vazio = { lines: [], start: floor, atStart: floor === 0 }
   let fh
@@ -148,7 +151,12 @@ export async function readLinesBefore(
       // Nenhuma linha inteira na janela: estica até o começo da linha que
       // termina em `fimLinhas`. Não há quebra entre o início da janela e ela,
       // então a varredura começa no menor dos dois.
-      comeco = (await ultimaQuebraAntes(fh, Math.min(inicioJanela, fimLinhas - 1))) + 1
+      const limit = Math.max(floor, fimLinhas - (remaining ?? MAX_BYTES))
+      comeco = (await ultimaQuebraAntes(fh, Math.min(inicioJanela, fimLinhas - 1), Math.max(0, limit - 1))) + 1
+      if (comeco < limit) {
+        if (remaining !== undefined && before !== undefined) return { lines: [], start: before, atStart: false }
+        throw new RangeError('Linha de histórico excede o limite de leitura')
+      }
       buf = await lerTrecho(fh, comeco, fimLinhas)
       base = comeco
     }
@@ -171,16 +179,17 @@ export async function readLinesBefore(
 type Handle = Awaited<ReturnType<typeof open>>
 
 async function lerTrecho(fh: Handle, de: number, ate: number): Promise<Buffer> {
+  if (ate - de > MAX_BYTES) throw new RangeError('Bloco de histórico excede o limite de leitura')
   const buf = Buffer.allocUnsafe(ate - de)
   const { bytesRead } = await fh.read(buf, 0, buf.length, de)
   return buf.subarray(0, bytesRead)
 }
 
 /** Byte da última `\n` antes de `pos` (exclusivo), ou -1 se não houver. */
-async function ultimaQuebraAntes(fh: Handle, pos: number): Promise<number> {
+async function ultimaQuebraAntes(fh: Handle, pos: number, floor = 0): Promise<number> {
   let ate = pos
-  while (ate > 0) {
-    const de = Math.max(0, ate - PASSO_VARREDURA)
+  while (ate > floor) {
+    const de = Math.max(floor, ate - PASSO_VARREDURA)
     const buf = await lerTrecho(fh, de, ate)
     const q = buf.lastIndexOf(NL)
     if (q !== -1) return de + q
@@ -195,30 +204,42 @@ export interface PositionedTailOptions {
   maxBytes?: number
   firstChunkBytes?: number
   /** Quem lê cada janela; o transcript do Claude troca por um que pula as cópias. */
-  readLines?: (file: string, before: number | undefined, maxBytes: number) => Promise<LinesBefore>
+  readLines?: (file: string, before: number | undefined, maxBytes: number, remaining?: number) => Promise<LinesBefore>
 }
 
 /**
- * `parseFromTail` com posição e a partir de um byte: lê as linhas antes de
- * `before` numa janela que cresce 4× (mesmo motivo da cauda: densidade de
- * conversa varia demais) até o parser render `minItems`, a janela chegar a
- * `maxBytes` ou o começo do arquivo.
+ * Lê blocos anteriores sem reler ou reprocessar a cauda. O parser recebe
+ * blocos do mais recente para o mais antigo, com linhas em ordem dentro
+ * de cada bloco. O cursor é sempre uma fronteira de linha.
  */
 export async function readPositionedTail<T>(
   file: string,
   parseLines: (lines: PositionedLine[]) => T[],
   opts: PositionedTailOptions,
 ): Promise<{ items: T[]; start: number; atStart: boolean }> {
-  const maxBytes = opts.maxBytes ?? MAX_BYTES
-  const readLines = opts.readLines ?? readLinesBefore
-  // Piso de 1 byte: janela 0 nunca cresceria (0 × 4) e o laço não sairia.
-  let janela = Math.max(1, Math.min(opts.firstChunkBytes ?? FIRST_CHUNK, maxBytes))
+  const maxBytes = Math.max(1, Math.min(MAX_BYTES, opts.maxBytes ?? MAX_BYTES))
+  const readLines = opts.readLines ?? ((path, end, size, remaining) => readLinesBefore(path, end, size, 0, remaining))
+  let budget = maxBytes
+  let chunk = Math.max(1, Math.min(opts.firstChunkBytes ?? FIRST_CHUNK, budget))
+  let before = opts.before
+  const blocks: T[][] = []
+  let count = 0
   for (;;) {
-    const r = await readLines(file, opts.before, janela)
+    const r = await readLines(file, before, chunk, blocks.length ? Math.min(budget, MAX_BYTES) : undefined)
     const items = parseLines(r.lines)
-    if (items.length >= opts.minItems || r.atStart || janela >= maxBytes) {
-      return { items, start: r.start, atStart: r.atStart }
+    blocks.push(items)
+    count += items.length
+    // O leitor do Claude pula regiões copiadas. O deslocamento no disco
+    // pode exceder os bytes lidos em muitas ordens de grandeza.
+    const last = r.lines.at(-1)
+    const read = last && !opts.readLines ? last.pos + Buffer.byteLength(last.text) - r.start : 0
+    budget -= Math.max(chunk, read)
+    if (count >= opts.minItems || r.atStart || budget <= 0 || r.start === before) {
+      return { items: blocks.length === 1 ? items : blocks.reverse().flat(), start: r.start, atStart: r.atStart }
     }
-    janela = Math.min(janela * 4, maxBytes)
+    before = r.start
+    // Limita a fatia síncrona de JSON.parse e devolve o controle ao loop
+    // entre leituras, inclusive em rollouts de centenas de MB.
+    chunk = Math.min(chunk * 4, FIRST_CHUNK, budget)
   }
 }

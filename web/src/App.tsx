@@ -180,10 +180,19 @@ export default function App() {
     return () => window.removeEventListener('click', once)
   }, [])
 
-  const totalUnread = useStore((s) => Object.values(s.unread).reduce((a, b) => a + b, 0))
+  // O título pertence ao navegador. Atualizá-lo não precisa renderizar
+  // a árvore inteira do App quando chegam mensagens em outros terminais.
   useEffect(() => {
-    document.title = totalUnread > 0 ? `(${totalUnread}) Claudinei` : 'Claudinei'
-  }, [totalUnread])
+    const update = (unread: Record<string, number>) => {
+      const total = Object.values(unread).reduce((a, b) => a + b, 0)
+      const title = total > 0 ? `(${total}) Claudinei` : 'Claudinei'
+      if (document.title !== title) document.title = title
+    }
+    update(useStore.getState().unread)
+    return useStore.subscribe((s, prev) => {
+      if (s.unread !== prev.unread) update(s.unread)
+    })
+  }, [])
 
   // Gaveta mobile: navegar (trocar de visão/sessão) fecha; Esc fecha.
   const [navOpen, setNavOpen] = useState(false)

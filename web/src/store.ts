@@ -1,4 +1,5 @@
 import { isBackgroundOnly } from '../../shared/background-tasks'
+import { compactSlice } from './chat/coldResults'
 import { awayResult } from './away'
 import { useMemo } from 'react'
 import { create } from 'zustand'
@@ -115,6 +116,11 @@ function moveFolds<F extends Record<string, true> | undefined>(folds: F, renamed
   return changed ? out as F : folds
 }
 
+function withoutReport(reports: State['agentReports'], id: string) {
+  const { [id]: _removed, ...rest } = reports
+  return rest
+}
+
 /** Mantém em `map` só as chaves presentes em `keep`; devolve o próprio `map` se nada mudou. */
 function pruneOrphans<T>(map: Record<string, T>, keep: Record<string, unknown>): Record<string, T> {
   const kept = Object.keys(map).filter((k) => k in keep)
@@ -178,6 +184,7 @@ interface State {
   setAuth(status: 'loading' | 'setup' | 'login' | 'ready' | 'locked', me?: import('./api').Me | null): void
   projects: Project[]
   sessions: Record<string, SessionInfo>
+  agentReports: Record<string, NonNullable<SessionInfo['subagentProgress']>>
   overlap: Record<string, {peerId:string;path:string;at:number}>
   chat: Record<string, ChatItem[]>
   unread: Record<string, number>
@@ -501,12 +508,13 @@ export const useStore = create<State>((set, get) => ({
     // saved windows also prevents an old ActionRun from launching again later.
     saveRuns([])
     return { authStatus, me: identity, keybindings, view: 'dashboard', activeLocalId: undefined,
-      projects: [], sessions: {}, decisions: {}, overlap: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
+      projects: [], sessions: {}, agentReports: {}, decisions: {}, overlap: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
       actionRuns: [], fileViewer: null, fileEditDirty: false, fileMenu: null, inlineFile: null, externalLink: null, headsUps: {}, dismissedHeadsUps: {}, progress: {}, terminalStates: {}, queues: {}, marks: {}, triage: {}, undo: null, triageError: null,
       board: [], tasks: [], schedules: [], editRequest: undefined, fieldRequests: {} }
   }),
   projects: [],
   sessions: {},
+  agentReports: {},
   overlap: {},
   chat: {},
   unread: {},
@@ -649,7 +657,7 @@ export const useStore = create<State>((set, get) => ({
   markHistoryLoaded: (localId, engineSessionId) =>
     set((s) => ({ historyLoadedFor: { ...s.historyLoadedFor, [localId]: engineSessionId } })),
 
-  resyncOnReconnect: () => set((s) => ({ historyLoadedFor: {}, streaming: {}, progress: {}, progressEpoch: s.progressEpoch + 1 })),
+  resyncOnReconnect: () => set((s) => ({ historyLoadedFor: {}, streaming: {}, agentReports: {}, progress: {}, progressEpoch: s.progressEpoch + 1 })),
 
   // Já nasce com o que ficou de um recarregamento; quem restaura de fato é a
   // janela, que só se mantém se o servidor confirmar que o processo continua de pé.
@@ -859,9 +867,13 @@ export const useStore = create<State>((set, get) => ({
       for (const { projectId, engine, waiting, done } of msg.decisions ?? []) {
         decisions[progressKey(projectId, engine)] = { waiting, done }
       }
+      const agentReports: State['agentReports'] = {}
       const antes = get().sessions
       // A resposta ao aviso de cache frio é só do navegador: atravessa a reconexão.
-      for (const info of msg.sessions as SessionInfo[]) {
+      for (const { subagentProgress, ...info } of msg.sessions as SessionInfo[]) {
+        if (subagentProgress?.length && !['dead', 'stopped', 'in_terminal'].includes(info.status)) {
+          agentReports[info.localId] = subagentProgress
+        }
         const activeAt = antes[info.localId]?.activeAt
         sessions[info.localId] = activeAt === undefined ? info : { ...info, activeAt }
       }
@@ -870,6 +882,7 @@ export const useStore = create<State>((set, get) => ({
       // mapas por-sessão — sem esta poda, chat/unread/etc. crescem para sempre.
       set((s) => ({
         sessions,
+        agentReports,
         decisions,
         overlap: {},
         chat: pruneOrphans(s.chat, sessions),
@@ -886,7 +899,7 @@ export const useStore = create<State>((set, get) => ({
       set(s => {
         const session = s.sessions[msg.localId]
         if (!session || ['dead', 'stopped', 'in_terminal'].includes(session.status)) return s
-        return { sessions: { ...s.sessions, [msg.localId]: { ...session, subagentProgress: msg.agents } } }
+        return { agentReports: { ...s.agentReports, [msg.localId]: msg.agents } }
       })
     } else if (msg.type === 'session_status') {
       const previous = get().sessions[msg.localId]
@@ -925,6 +938,8 @@ export const useStore = create<State>((set, get) => ({
         })
       }
       set((s) => ({
+        agentReports: s.agentReports[msg.localId] && ['dead', 'stopped', 'in_terminal'].includes(msg.status)
+          ? withoutReport(s.agentReports, msg.localId) : s.agentReports,
         sessions: {
           ...s.sessions,
           [msg.localId]: {
@@ -942,7 +957,6 @@ export const useStore = create<State>((set, get) => ({
             // banco): o servidor manda a lista completa a cada mudança.
             backgroundTasks: ['dead', 'stopped', 'in_terminal'].includes(msg.status)
               ? [] : msg.backgroundTasks ?? previous?.backgroundTasks ?? [],
-            subagentProgress: ['dead', 'stopped', 'in_terminal'].includes(msg.status) ? undefined : previous?.subagentProgress,
             backgroundOnly: msg.backgroundOnly,
             authExpired: msg.authExpired ?? s.sessions[msg.localId]?.authExpired ?? false,
             // Janela do modelo: chega no init (e a cada troca de modelo).
@@ -1022,12 +1036,16 @@ export const useStore = create<State>((set, get) => ({
         // naquela requisição — o tamanho da conversa no instante em que foi lida.
         // O usage do result NÃO serve: soma as requisições do turno inteiro.
         // Subagente fica fora: a conversa dele é outra, e menor.
-        set((s) => (s.sessions[localId]
+        set((s) => (s.sessions[localId] && s.sessions[localId].contextTokens !== event.contextTokens
           ? { sessions: { ...s.sessions, [localId]: { ...s.sessions[localId], contextTokens: event.contextTokens } } }
           : s))
       }
       if (event.kind === 'context') {
-        set((s) => s.sessions[localId] ? { sessions: { ...s.sessions, [localId]: { ...s.sessions[localId], contextTokens: event.contextTokens, contextWindow: event.contextWindow } } } : s)
+        set((s) => {
+          const prev = s.sessions[localId]
+          if (!prev || (prev.contextTokens === event.contextTokens && prev.contextWindow === event.contextWindow)) return s
+          return { sessions: { ...s.sessions, [localId]: { ...prev, contextTokens: event.contextTokens, contextWindow: event.contextWindow } } }
+        })
         return
       }
       if (event.kind === 'stream') {
@@ -1044,8 +1062,9 @@ export const useStore = create<State>((set, get) => ({
           const { [localId]: _gone, ...rest } = s.streaming
           streaming = rest
         }
+        if (nextChat === s.chat[localId] && streaming === s.streaming) return s
         return {
-          chat: { ...s.chat, [localId]: nextChat },
+          chat: nextChat === s.chat[localId] ? s.chat : { ...s.chat, [localId]: nextChat },
           unread: isActive || !grew ? s.unread : { ...s.unread, [localId]: (s.unread[localId] ?? 0) + 1 },
           streaming,
         }
@@ -1156,6 +1175,39 @@ export const useStore = create<State>((set, get) => ({
       return fileResolved ? { fileResolved } : s
     }),
 }))
+
+// A fila só contém ids. A cada fatia relê a lista atual, inclusive depois
+// de reconexões, logout, trocas de conversa e resultados que chegam tarde.
+const coldQueue = new Map<string, number>()
+let coldTimer: ReturnType<typeof setTimeout> | undefined
+let compactingCache = false
+function processColdChat() {
+  coldTimer = undefined
+  const [id, cursor] = coldQueue.entries().next().value!
+  coldQueue.delete(id)
+  const s = useStore.getState()
+  const chat = s.chat[id]
+  if (chat && s.activeLocalId !== id) {
+    const slice = compactSlice(chat, cursor)
+    if (slice.cursor < chat.length) coldQueue.set(id, slice.cursor)
+    if (slice.items !== chat) {
+      compactingCache = true
+      try { useStore.setState({ chat: { ...s.chat, [id]: slice.items } }) }
+      finally { compactingCache = false }
+    }
+  }
+  if (coldQueue.size) coldTimer = setTimeout(processColdChat, 8)
+}
+
+useStore.subscribe((s, prev) => {
+  if (compactingCache || (s.chat === prev.chat && s.activeLocalId === prev.activeLocalId)) return
+  for (const id in s.chat) {
+    if (id !== s.activeLocalId && (id === prev.activeLocalId || s.chat[id] !== prev.chat[id])) {
+      coldQueue.set(id, 0)
+    }
+  }
+  if (coldQueue.size && coldTimer === undefined) coldTimer = setTimeout(processColdChat, 200)
+})
 
 /**
  * Resolve a engine da sessão dada dentro de uma lista de engines já carregada.

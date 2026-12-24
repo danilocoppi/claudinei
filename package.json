@@ -10,6 +10,7 @@
     "claudinei": "bin/claudinei.mjs"
   },
   "scripts": {
+    "test:perf": "node scripts/profile-frontend.mjs --assets web/dist --output web/dist-perf.json --software --modes agents,background-agents,stream --samples 3 --seconds 4 --check",
     "test": "npm run test -w server && npm run test -w web",
     "dev": "npm run dev -w server & npm run dev -w web & wait",
     "start": "node bin/claudinei.mjs",

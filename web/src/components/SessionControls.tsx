@@ -16,6 +16,42 @@ import { effortsForModel, modelDisplayName } from '../../../shared/engine-option
  * sem entrada aqui usam o nome retornado pela engine, ou o id como fallback. */
 const MODEL_KEY: Record<string, string> = { '': 'session.modelDefault', fable: 'session.modelFable', opus: 'session.modelOpus', sonnet: 'session.modelSonnet', haiku: 'session.modelHaiku' }
 
+function CodexAutoRest() {
+  const { t } = useTranslation()
+  const [minutes, setMinutes] = useState<number>()
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const endpoint = '/api/codex-auto-rest'
+  useEffect(() => {
+    let active = true
+    void req<{ minutes: number }>(endpoint).then(value => {
+      if (active) setMinutes(value.minutes)
+    }).catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [])
+  return <>
+    <label className="sess-pop__item sess-pop__item--row">
+      <span style={{ flex: 1 }}>{t('studio.autoRest')}</span>
+      <select className="sess-pop__select" disabled={saving || minutes === undefined}
+        value={minutes ?? ''} onChange={async e => {
+          const next = Number(e.target.value)
+          setSaving(true)
+          setFailed(false)
+          try {
+            const saved = await req<{ minutes: number }>(endpoint, { method: 'PUT', body: JSON.stringify({ minutes: next }) })
+            setMinutes(saved.minutes)
+          } catch { setFailed(true) } finally { setSaving(false) }
+        }}>
+        {minutes === undefined && <option value="">…</option>}
+        <option value="0">{t('studio.autoRestOff')}</option>
+        {[15, 30, 60, 120].map(min => <option value={min} key={min}>{min} min</option>)}
+      </select>
+    </label>
+    <p className="sess-pop__hint">{t('studio.autoRestHint')}</p>
+    {failed && <p className="sess-pop__error" role="alert">{t('studio.autoRestError')}</p>}
+  </>
+}
+
 export function SessionControls({ session, draft = '' }: { session: SessionInfo; draft?:string }) {
   const { t } = useTranslation()
   const ws = useContext(WsContext)
@@ -195,6 +231,7 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
                     setOpen(false)
                   } catch { setError(t('studio.restBusy')) } finally { park(false) }
                 }}>☾ {t('studio.rest')}</button>)}
+            {isAdmin && session.engine === 'codex' && <CodexAutoRest />}
             {engine && <ExecutionProfiles key={session.localId} prompt={draft.trim() || phase} model={model} engine={engine} busy={busy || !!session.authExpired || engine.available===false} apply={async choice => {
               await setSessionOptions(session.localId, session.contextCap && choice.contextCap === undefined ? {...choice, contextCap:0} : choice)
               if (slashCommands.includes('effort') && ws) {

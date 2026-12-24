@@ -106,7 +106,6 @@ interface ListContext {
   status: SessionStatus
   items: ChatItem[]
   backgroundTasks: SessionInfo['backgroundTasks']
-  subagentProgress: SessionInfo['subagentProgress']
   backgroundOnly: boolean
   compactingSince?: number
   hasStreaming: boolean
@@ -152,6 +151,7 @@ function ListHeader({ context }: { context: ListContext }) {
 function ListFooter({ context }: { context: ListContext }) {
   const { t } = useTranslation()
   const ref = useRef<HTMLDivElement>(null)
+  const reports = useStore(s => s.agentReports[context.localId])
   const { onFooterGrow } = context
   useEffect(() => {
     const el = ref.current
@@ -173,10 +173,10 @@ function ListFooter({ context }: { context: ListContext }) {
         <StreamingPreview localId={localId} />
         {/* Só o turno ativo pode ter chamadas Agent pendentes. Threads filhas
             do Codex têm sinal próprio e podem continuar após o turno do pai. */}
-        {(status === 'working' || !!context.subagentProgress?.some(p => p.engine === 'codex')) && <RunningSubagents
+        {(status === 'working' || !!reports?.some(p => p.engine === 'codex')) && <RunningSubagents
             key={localId}
             items={status === 'working' && !context.backgroundOnly ? items : EMPTY_ITEMS}
-            progress={context.subagentProgress}
+            progress={reports}
             backgroundTasks={backgroundTasks}
             onStopTask={(taskId) => { void stopSubagentTask(localId, taskId).catch(() => {}) }}
           />}
@@ -653,14 +653,13 @@ export function ChatView() {
     status: session.status,
     items,
     backgroundTasks: session.backgroundTasks,
-    subagentProgress: session.subagentProgress,
     backgroundOnly,
     compactingSince: session.compactingSince,
     hasStreaming,
     edge,
     onLoadOlder: loadOlder,
     onFooterGrow,
-  } : null, [session?.localId, session?.status, backgroundOnly, session?.backgroundTasks, session?.subagentProgress, session?.compactingSince, items, hasStreaming, edge, loadOlder, onFooterGrow])
+  } : null, [session?.localId, session?.status, backgroundOnly, session?.backgroundTasks, session?.compactingSince, items, hasStreaming, edge, loadOlder, onFooterGrow])
 
   if (!session || !project || !listContext) return <div style={{ padding: 24 }}>{t('chat.select')}</div>
 

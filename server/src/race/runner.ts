@@ -76,7 +76,10 @@ export async function runLane(
         }
       }
     }
-    if (e.kind === 'init' && e.model) lane.actualModel = e.model
+    if (e.kind === 'init') {
+      if (e.model) lane.actualModel = e.model
+      if (e.sessionId) lane.sessionId = e.sessionId
+    }
     if (e.kind === 'stream') {
       streamed += e.text
       partial = true
@@ -102,15 +105,20 @@ export async function runLane(
       if (Array.isArray(content))
         for (const block of content)
           if (block.type === 'tool_use') {
-            lane.tools++
+            const turn = lane.turns?.at(-1)
+            if (turn) turn.tools++
+            if (turn?.mode !== 'test') lane.tools++
             lane.tool = block.name
           }
     }
     if (e.kind !== 'result') return
     const measured = measuredUsage(e)
     const tokens = measured?.tokens
-    if (tokens != null) lane.tokens = (lane.tokens ?? 0) + tokens
-    if (e.costUsd > 0) lane.costUsd = (lane.costUsd ?? 0) + e.costUsd
+    const turn = lane.turns?.at(-1)
+    for (const target of turn ? (turn.mode === 'test' ? [turn] : [lane, turn]) : [lane]) {
+      if (tokens != null) target.tokens = (target.tokens ?? 0) + tokens
+      if (e.costUsd > 0) target.costUsd = (target.costUsd ?? 0) + e.costUsd
+    }
     if (e.tokens && record) {
       try {
         record(lane.engine, e.tokens)
@@ -160,6 +168,7 @@ export async function runLane(
     delete lane.tool
     lane.status = 'finishing'
     if (signal.aborted || !result) await session.interrupt().catch(() => {})
+    if (session.sessionId) lane.sessionId = session.sessionId
     await session.stop()
   }
 }

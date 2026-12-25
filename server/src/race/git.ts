@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -33,7 +34,7 @@ export async function checkout(race: Race, i: number) {
   await run(race.top, ['worktree', 'add', '--detach', '--', lanePath(race, i), race.head])
 }
 
-async function verifyTree(race: Race, i: number) {
+export async function verifyTree(race: Race, i: number) {
   const path = lanePath(race, i)
   const tree = await resolveRepo(path)
   const source = await resolveRepo(race.top)
@@ -81,12 +82,23 @@ async function withIndex<T>(job: (options: GitOptions) => Promise<T>) {
 
 // Retrato de tudo o que o participante produziu, inclusive commits e arquivos novos.
 // O índice temporário não muda o stage da origem nem o do participante.
-export async function snapshot(race: Race, i: number) {
+export const PREVIEW_BYTES = 256 * 1024
+const ARCHIVE_BYTES = 24 * 1024 * 1024
+type Snapshot = {
+  patch: Buffer
+  truncated: boolean
+  paths: Set<string>
+  summary: { digest: string; files: number; added: number; removed: number; tree: string }
+}
+
+// O Git escreve o patch em uma pasta privada. O hash e a aplicação usam todos
+// os bytes, mesmo quando a prévia ou o histórico precisa ser limitado.
+async function withSnapshot<T>(race: Race, i: number, limit: number, use: (data: Snapshot, file: string) => Promise<T>) {
   const cwd = await verifyTree(race, i)
   return withIndex(async (opts) => {
     await run(cwd, ['read-tree', 'HEAD'], opts)
     await run(cwd, ['add', '-A', '--', '.'], opts)
-    const tree = await run(cwd, ['write-tree'], opts)
+    const tree = (await run(cwd, ['write-tree'], opts)).stdout.toString().trim()
     const args = [
       'diff',
       '--no-ext-diff',
@@ -96,10 +108,21 @@ export async function snapshot(race: Race, i: number) {
       '--src-prefix=a/',
       '--dst-prefix=b/',
       race.head,
-      tree.stdout.toString().trim(),
+      tree,
       '--',
     ]
-    const patch = (await run(cwd, [args[0], '--binary', '--full-index', ...args.slice(1)], opts)).stdout
+    const file = join(dirname(opts.indexFile!), 'changes.patch')
+    await run(cwd, ['diff', '--binary', '--full-index', '--output=' + file, ...args.slice(1)], opts)
+    const hash = createHash('sha256')
+    let size = 0
+    const chunks: Buffer[] = []
+    for await (const chunk of createReadStream(file)) {
+      hash.update(chunk)
+      if (size < limit) chunks.push(chunk.subarray(0, limit - size))
+      size += chunk.length
+    }
+    const truncated = size > limit
+    const patch = Buffer.concat(chunks, Math.min(size, limit, truncated ? PREVIEW_BYTES : limit))
     const stats = (await run(cwd, [args[0], '--numstat', '-z', ...args.slice(1)], opts)).stdout
       .toString()
       .split('\0')
@@ -113,21 +136,35 @@ export async function snapshot(race: Race, i: number) {
       added += Number(a) || 0
       removed += Number(b) || 0
     }
-    const digest = createHash('sha256').update(patch).digest('hex')
-    return { patch, paths, summary: { digest, files: paths.size, added, removed } }
+    const digest = hash.digest('hex')
+    return use({ patch, paths, truncated, summary: { digest, files: paths.size, added, removed, tree } }, file)
   })
 }
 
-export async function reviewedPatch(race: Race, i: number) {
-  const { patch, paths, summary } = await snapshot(race, i)
-  if (summary.digest !== race.lanes[i].digest)
-    throw new Error('A solução mudou depois da execução. Confira a pasta isolada.')
-  return { patch, paths }
+export function snapshot(race: Race, i: number) {
+  return withSnapshot(race, i, ARCHIVE_BYTES, async data => data)
 }
 
-export async function applyWinner(race: Race, i: number) {
-  const { patch, paths } = await reviewedPatch(race, i)
-  if (!patch.length) return // Uma resposta sem alterações também pode vencer.
+function checkReview(race: Race, i: number, data: Snapshot) {
+  if (data.summary.digest !== race.lanes[i].digest)
+    throw new Error('A solução mudou depois da execução. Confira a pasta isolada e atualize a revisão.')
+}
+
+export function reviewedPatch(race: Race, i: number) {
+  return withSnapshot(race, i, PREVIEW_BYTES, async data => {
+    checkReview(race, i, data)
+    return data
+  })
+}
+
+export function applyWinner(race: Race, i: number) {
+  return withSnapshot(race, i, 0, async (data, file) => {
+    checkReview(race, i, data)
+    if (data.paths.size) await applyPatch(race, data.paths, file)
+  })
+}
+
+async function applyPatch(race: Race, paths: Set<string>, file: string) {
   const current = await raceBase(race.top)
   if (current.top !== race.top || current.head !== race.head || current.branch !== race.branch)
     throw new Error('A branch ou o commit de origem mudou. A solução continua na pasta isolada.')
@@ -156,8 +193,7 @@ export async function applyWinner(race: Race, i: number) {
     await run(race.top, ['read-tree', race.head], opts)
     await run(race.top, ['update-index', '--refresh'], { ...opts, allowFail: true })
     const args = ['apply', '--index', '--binary', '--whitespace=nowarn']
-    const options = { ...opts, input: patch }
-    await run(race.top, [...args, '--check'], options)
-    await run(race.top, args, options)
+    await run(race.top, [...args, '--check', '--', file], opts)
+    await run(race.top, [...args, '--', file], opts)
   })
 }

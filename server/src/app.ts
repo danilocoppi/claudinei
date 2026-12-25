@@ -254,6 +254,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const triage = createTriageStore(deps.db)
   const races = registerRaces(app, {
     usage: deps.raceUsage,
+    terminalManager: deps.terminalManager,
     db: deps.db,
     record: (engine, tokens) => deps.engineUsage?.record?.(engine, tokens),
     beforeApply(projectId) {

@@ -167,6 +167,16 @@ describe('findRollout / parseRollout / latestThreadForCwd', () => {
     for (const event of events.slice(1)) expect(event).not.toHaveProperty('fromEngine')
   })
 
+  it('lê metadados extensos do Codex e não retoma o subagente da mesma pasta', () => {
+    root = mkdtempSync(join(tmpdir(), 'codex-sessions-'))
+    const date: [string, string, string] = ['2026', '12', '25']
+    const meta = sessionMeta('principal', '/tmp/cópia')
+    const parent = writeRollout(root, 'principal', date, [{ ...meta, payload: { instructions: 'ã'.repeat(12000), ...meta.payload } }])
+    utimesSync(parent, 1, 1)
+    writeRollout(root, 'sub', date, [{ ...meta, payload: { ...meta.payload, id: 'sub', source: { subagent: {} } } }])
+    expect(latestThreadForCwd(root, '/tmp/cópia')).toBe('principal')
+  })
+
   it('latestThreadForCwd devolve o thread_id do rollout cujo cwd bate', () => {
     root = mkdtempSync(join(tmpdir(), 'codex-sessions-'))
     writeRollout(root, 'thread-a', ['2026', '01', '01'], [sessionMeta('thread-a', '/tmp/alfa')])

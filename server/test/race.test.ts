@@ -12,6 +12,8 @@ import { createProjectsService } from '../src/projects.js'
 import { CodexSession } from '../src/engine/codex/codex-session.js'
 import { getEngine } from '../src/engine/index.js'
 import type { EngineSession, EngineSessionOptions } from '../src/engine/index.js'
+import { createTerminalManager } from '../src/terminal/manager.js'
+import { laneTime } from '../../shared/race.js'
 import { raceBase } from '../src/race/git.js'
 import { createRaces } from '../src/race/service.js'
 import { registerRaces } from '../src/routes/races.js'
@@ -284,6 +286,10 @@ it('protege todas as rotas pelo perfil de administrador', async () => {
       '/api/races/id/discard',
       '/api/races/id/lanes/0/choose',
       '/api/races/id/lanes/0/answer',
+      '/api/races/id/lanes/0/refresh',
+      '/api/races/id/lanes/0/interact',
+      '/api/races/id/lanes/0/terminal',
+      '/api/races/id/lanes/0/close-terminal',
     ]) {
       expect((await app.inject({ method: 'POST', url })).statusCode).toBe(403)
     }
@@ -316,6 +322,12 @@ it('repassa esforços independentes ao protocolo do Codex inclusive ao repetir o
     expect(result.lanes.map((l) => JSON.parse(l.text))).toEqual(
       entries.map(({ model, effort }) => ({ model, effort })),
     )
+    const follow = await app.inject({ method: 'POST', url: '/api/races/' + id + '/lanes/1/interact',
+      payload: { mode: 'resume', prompt: '__options__' } })
+    expect(follow.statusCode).toBe(200)
+    await expect.poll(() => races.get(id).status, { timeout: 5000 }).toBe('ready')
+    expect(races.get(id).lanes[1]).toMatchObject({ status: 'completed', sessionId: result.lanes[1].sessionId })
+    expect(JSON.parse(races.get(id).lanes[1].text)).toEqual({ model, effort: 'persistent' })
     expect((await app.inject({ method: 'POST', url: '/api/races/' + id + '/discard' })).statusCode).toBe(200)
     expect(result.lanes.some((l) => existsSync(l.path))).toBe(false)
   } finally {
@@ -481,4 +493,122 @@ it('apagar uma corrida aplicada mantém o resultado no projeto', async () => {
   await service.remove(r.id)
   expect(await readFile(join(repo, 'base.txt'), 'utf8')).toBe('aplicado')
   expect(service.list()).toEqual([])
+})
+
+it('recupera o estouro antigo só com a árvore original e aplica até o fim de um diff grande', async () => {
+  const r = await start()
+  await launched()
+  const a = r.lanes[0]
+  const content = 'a'.repeat(9 * 1024 * 1024) + 'fim\n'
+  await writeFile(join(a.path, 'grande.txt'), content)
+  lanes.forEach(p => p.finish())
+  await ready(r)
+  expect(a.status).toBe('completed')
+  const digest = a.digest
+  expect((await service.preview(r.id, 0)).truncated).toBe(true)
+  const archive = raceStore(db)
+  a.archiveError = 'git diff --binary --full-index --no-color ' + r.head + ' ' + a.tree + ' -- falhou (-1): saída acima de 8388608 bytes'
+  a.status = 'failed'
+  delete a.tree
+  delete a.digest
+  await archive.archive(r, 0, { answers: [{ text: 'resultado anterior', at: 2 }] })
+  await writeFile(join(a.path, 'base.txt'), 'alterado')
+  await expect(service.refresh(r.id, 0, undefined)).rejects.toThrow(/mudou/)
+  await writeFile(join(a.path, 'base.txt'), 'base\n')
+  const recovered = await service.refresh(r.id, 0, undefined)
+  expect(recovered.lanes[0]).toMatchObject({ status: 'completed', digest })
+  expect(recovered.lanes[0].archiveError).toBeUndefined()
+  expect((await service.archive(r.id, 0)).answers[0].text).toBe('resultado anterior')
+  expect((await archive.readArchive(r.id, 0)).diff?.endsWith('fim\n')).toBe(true)
+  await service.choose(r.id, 0, digest)
+  expect((await readFile(join(repo, 'grande.txt'), 'utf8')) === content).toBe(true)
+})
+
+it('retoma cada conversa na própria pasta e separa teste, pausa e retomada inclusive após reabrir', async () => {
+  const r = await start()
+  await launched()
+  const [a, b] = r.lanes
+  for (const [i, lane] of r.lanes.entries()) {
+    const agent = lanes.find(p => p.opts.projectPath === lane.path)!
+    agent.emit('event', { kind: 'init', sessionId: 'original-' + i, model: 'opus' })
+    agent.finish()
+  }
+  await ready(r)
+  const initial = laneTime(a)
+  const paused = laneTime(b)
+  const oldDigest = a.digest
+  await service.close()
+  service = createRaces({ db, makeSession })
+  await expect(service.interact(r.id, 0, { mode: 'test', prompt: ' ' })).rejects.toThrow()
+  await service.interact(r.id, 0, { mode: 'resume', prompt: 'termine', sessionId: 'vizinho', path: repo })
+  await expect(service.interact(r.id, 0, { mode: 'test', prompt: 'duplicado' })).rejects.toThrow()
+  await service.interact(r.id, 1, { mode: 'test', prompt: 'suba serviços' })
+  await expect.poll(() => lanes.length).toBe(4)
+  const agent = lanes.slice(2).find(p => p.opts.projectPath === a.path)!
+  const test = lanes.slice(2).find(p => p.opts.projectPath === b.path)!
+  expect(agent.opts).toMatchObject({ resumeSessionId: 'original-0', model: 'opus', effort: 'high', sandboxSource: repo })
+  expect(test.opts.resumeSessionId).toBe('original-1')
+  expect(test.prompt).toBe('suba serviços')
+  expect(agent.prompt).toBe('termine')
+  expect(laneTime(service.get(r.id).lanes[1], Date.now() + 90000)).toBe(paused)
+  await writeFile(join(a.path, 'base.txt'), 'continuou\n')
+  agent.finish()
+  test.finish()
+  await ready(r)
+  const result = service.get(r.id)
+  const turn = result.lanes[0].turns![0]
+  expect(laneTime(result.lanes[0])).toBe(initial + turn.ended! - turn.started)
+  expect(result.lanes[0].tokens).toBe(184)
+  expect(result.lanes[1].tokens).toBe(92)
+  expect(result.lanes[1].turns![0]).toMatchObject({ tokens: 92, mode: 'test', costUsd: 0.08 })
+  expect(laneTime(result.lanes[1])).toBe(paused)
+  const history = await service.archive(r.id, 0)
+  expect(history.answers.map(x => x.turn)).toEqual([undefined, 0])
+  expect(history.diff).toContain('+continuou')
+  expect(history.revisions).toEqual([oldDigest])
+  expect((await service.archive(r.id, 0, oldDigest)).diff).toBe('')
+  await expect(service.choose(r.id, 0, oldDigest)).rejects.toThrow()
+  await service.interact(r.id, 0, { mode: 'test', prompt: 'só confira' })
+  service.stop(r.id, 0)
+  await ready(r)
+  expect(service.get(r.id).lanes[0].status).toBe('completed')
+  expect(service.get(r.id).lanes[0].turns?.at(-1)?.status).toBe('stopped')
+  await service.remove(r.id)
+  expect(db.prepare('SELECT * FROM race_revisions').all()).toEqual([])
+})
+
+it('terminais de teste isolam as pastas e conexões e encerram antes de remover cópias', async () => {
+  const paths: string[] = []
+  const exits: string[] = []
+  const tm = createTerminalManager({ ptyFactory(_, __, {cwd}) {
+    paths.push(cwd)
+    let end = (_: { exitCode: number }) => {}
+    return {
+      onData() {}, onExit(cb) { end = cb }, write() {}, resize() {},
+      kill() { expect(existsSync(cwd)).toBe(true); exits.push(cwd); end({exitCode: 0}) },
+    }
+  } })
+  service = createRaces({ db, makeSession, terminalManager: tm })
+  const r = await start()
+  await launched()
+  lanes.forEach(l => l.finish())
+  await ready(r)
+  const first = await service.openShell(r.id, 0)
+  const reconnect = await service.openShell(r.id, 0, true)
+  const second = await service.openShell(r.id, 1)
+  expect(first.wsUrl).toBe(reconnect.wsUrl)
+  expect(first.token).not.toBe(reconnect.token)
+  expect(second.wsUrl).not.toBe(first.wsUrl)
+  expect(paths).toEqual(r.lanes.map(l => l.path))
+  await expect(service.choose(r.id, 0, r.lanes[0].digest)).rejects.toThrow(/terminais/)
+  await service.endShell(r.id, 0)
+  await expect(service.openShell(r.id, 0, true)).rejects.toThrow()
+  await writeFile(join(paths[0], 'base.txt'), 'feito à mão')
+  await expect(service.preview(r.id, 0)).rejects.toThrow(/mudou/)
+  await service.refresh(r.id, 0, r.lanes[0].digest)
+  expect((await service.preview(r.id, 0)).diff).toContain('+feito à mão')
+  await service.discard(r.id)
+  expect(exits).toEqual(paths)
+  await expect(service.openShell(r.id, 0)).rejects.toThrow()
+  await expect(service.interact(r.id, 0, {mode: 'test', prompt: 'teste'})).rejects.toThrow()
 })

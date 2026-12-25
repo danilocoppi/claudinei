@@ -210,3 +210,41 @@ it('confirma a interrupção ao apagar diretamente um Race ativo e mantém a tel
   expect(screen.getByLabelText('Histórico')).toBeTruthy()
   expect(screen.getByText('Apagar Race')).toBeTruthy()
 })
+
+it('envia a continuação só para A, deixa o teste de B separado e resolve links na cópia correta', async () => {
+  const active = {
+    ...race,
+    lanes: race.lanes.map((l, i) => ({
+      ...l, path: '/tmp/lane-' + i, started: 1, ended: 61001, text: '## Resultado\n\n[Projeto](./dist/teste.zip)',
+    })),
+  }
+  const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => Response.json(url === '/api/races' ? [active] : active))
+  render(<RaceView projectId={1} />)
+  expect(await screen.findAllByRole('heading', { name: 'Resultado' })).toHaveLength(2)
+  fireEvent.click(screen.getAllByRole('link', {name: 'Projeto'})[1])
+  expect(useStore.getState().fileMenu?.path).toBe('/tmp/lane-1/dist/teste.zip')
+  fireEvent.click(screen.getByText('Retomar tarefa A'))
+  fireEvent.change(screen.getByPlaceholderText('Mensagem para A'), { target: { value: 'corrija o erro' } })
+  fireEvent.click(screen.getByText('Enviar para A'))
+  await waitFor(() => expect(calls).toHaveBeenCalledWith('/api/races/a/lanes/0/interact',
+    expect.objectContaining({method:'POST',body:JSON.stringify({mode:'resume',prompt:'corrija o erro'})})))
+  fireEvent.click(screen.getByText('Testar com agente B'))
+  fireEvent.change(screen.getByPlaceholderText('Mensagem para B'), { target: { value: 'verifique a porta' } })
+  fireEvent.click(screen.getByText('Enviar para B'))
+  await waitFor(() => expect(calls).toHaveBeenCalledWith('/api/races/a/lanes/1/interact',
+    expect.objectContaining({method:'POST',body:JSON.stringify({mode:'test',prompt:'verifique a porta'})})))
+  fireEvent.click(screen.getByText('Terminal B'))
+  await waitFor(() => expect(calls).toHaveBeenCalledWith('/api/races/a/lanes/1/terminal',expect.objectContaining({method:'POST'})))
+})
+it('oferece recuperar o diff antigo sem repetir a tarefa ou selecionar vencedora', async () => {
+  const head = '1'.repeat(40)
+  const active = { ...race, head, lanes: [{ ...race.lanes[0], started: 1, ended: 2000, digest: undefined,
+    archived: true, status: 'failed', archiveError: 'git diff --binary --full-index --no-color ' + head + ' ' +
+      '2'.repeat(40) + ' -- falhou (-1): saída acima de 8388608 bytes' }, race.lanes[1]] }
+  const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) =>
+    Response.json(url === '/api/races' ? [active] : opts?.method === 'POST' ? race : active))
+  render(<RaceView projectId={1} />)
+  fireEvent.click(await screen.findByText('Recuperar solução A'))
+  expect(await screen.findByText('Revisar solução A')).toBeTruthy()
+  expect(calls.mock.calls.filter(([,o]) => o?.method === 'POST').map(([url]) => url)).toEqual(['/api/races/a/lanes/0/refresh'])
+})

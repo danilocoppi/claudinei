@@ -1,7 +1,7 @@
 import { gzip, gunzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import type { Db } from '../db.js'
-import type { Race, RaceSummary, RaceArchive } from '../../../shared/race.js'
+import { laneTime, type Race, type RaceSummary, type RaceArchive } from '../../../shared/race.js'
 
 // Persistir bordas de estado, nunca um UPDATE por token. Uma aplicação interrompida
 // precisa de conferência humana: repetir o patch automaticamente seria incorreto.
@@ -14,6 +14,10 @@ export function raceStore(db: Db) {
   CREATE TABLE IF NOT EXISTS race_archives (
     race_id TEXT NOT NULL REFERENCES races(id), lane INTEGER NOT NULL,
     payload BLOB NOT NULL, PRIMARY KEY(race_id, lane)
+  );
+  CREATE TABLE IF NOT EXISTS race_revisions (
+    race_id TEXT NOT NULL REFERENCES races(id), lane INTEGER NOT NULL,
+    digest TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(race_id,lane,digest)
   );`)
   const write = db.prepare(`INSERT INTO races(id, project_id, created, status, summary, data)
     VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,
@@ -27,7 +31,7 @@ export function raceStore(db: Db) {
       created,
       status,
       JSON.stringify(summary),
-      JSON.stringify(r, (key, value) => (key === 'permission' || key === 'question' ? undefined : value)),
+      JSON.stringify(r, (key, value) => (key === 'permission' || key === 'question' || key === 'shellOpen' ? undefined : value)),
     )
   }
   const read = db.prepare('SELECT data FROM races WHERE id=?')
@@ -39,6 +43,12 @@ export function raceStore(db: Db) {
     r.status = r.status === 'applying' ? 'uncertain' : 'ready'
     for (const lane of r.lanes) {
       if (['preparing', 'running', 'waiting', 'finishing'].includes(lane.status)) {
+        const turn = lane.turns?.at(-1)
+        if (turn && !turn.ended) {
+          lane.elapsedMs = laneTime(lane)
+          turn.ended = Date.now()
+          turn.status = 'stopped'
+        }
         lane.status = 'stopped'
         lane.ended = Date.now()
         delete lane.question
@@ -47,18 +57,33 @@ export function raceStore(db: Db) {
     }
     save(r)
   }
+  const replace = db.transaction((race: Race, lane: number, payload: Buffer, previous?: string) => {
+    const id = race.id
+    if (previous && previous !== race.lanes[lane].digest) {
+      db.prepare(`INSERT OR IGNORE INTO race_revisions(race_id,lane,digest,payload)
+        SELECT race_id,lane,?,payload FROM race_archives WHERE race_id=? AND lane=?`).run(previous, id, lane)
+    }
+    db.prepare('INSERT OR REPLACE INTO race_archives(race_id,lane,payload) VALUES(?,?,?)').run(id, lane, payload)
+    save(race)
+  })
   return {
     save,
     remove: db.transaction((id: string) => {
+      db.prepare('DELETE FROM race_revisions WHERE race_id=?').run(id)
       db.prepare('DELETE FROM race_archives WHERE race_id=?').run(id)
       db.prepare('DELETE FROM races WHERE id=?').run(id)
     }),
-    async archive(id: string, lane: number, record: RaceArchive) {
+    async archive(race: Race, lane: number, record: RaceArchive, previous?: string) {
       const payload = await promisify(gzip)(JSON.stringify(record), { level: 1 })
-      db.prepare('INSERT INTO race_archives(race_id,lane,payload) VALUES(?,?,?)').run(id, lane, payload)
+      replace(race, lane, payload, previous)
     },
-    async readArchive(id: string, lane: number): Promise<RaceArchive> {
-      const row = db.prepare('SELECT payload FROM race_archives WHERE race_id=? AND lane=?').get(id, lane) as
+    revisions(id: string, lane: number) {
+      return (db.prepare('SELECT digest FROM race_revisions WHERE race_id=? AND lane=? ORDER BY rowid').all(id, lane) as {digest: string}[]).map(r => r.digest)
+    },
+    async readArchive(id: string, lane: number, revision?: string): Promise<RaceArchive> {
+      const row = (revision
+        ? db.prepare('SELECT payload FROM race_revisions WHERE race_id=? AND lane=? AND digest=?').get(id, lane, revision)
+        : db.prepare('SELECT payload FROM race_archives WHERE race_id=? AND lane=?').get(id, lane)) as
         | { payload: Buffer }
         | undefined
       if (!row) throw new Error('Histórico detalhado indisponível.')

@@ -174,11 +174,21 @@ function readFirstLine(file: string): string | null {
   let fd: number
   try { fd = openSync(file, 'r') } catch { return null }
   try {
-    const buf = Buffer.alloc(8192)
-    const n = readSync(fd, buf, 0, buf.length, 0)
-    const text = buf.toString('utf8', 0, n)
-    const nl = text.indexOf('\n')
-    return nl === -1 ? text : text.slice(0, nl)
+    // Os metadados podem incluir instruções com dezenas de KiB. Junte os
+    // bytes antes de decodificar para não quebrar caracteres na fronteira.
+    const chunks: Buffer[] = []
+    let size = 0
+    while (size < 1024 * 1024) {
+      const buf = Buffer.allocUnsafe(8192)
+      const n = readSync(fd, buf, 0, buf.length, size)
+      if (!n) break
+      const part = buf.subarray(0, n)
+      const nl = part.indexOf(10)
+      chunks.push(nl < 0 ? part : part.subarray(0, nl))
+      if (nl >= 0 || n < buf.length) break
+      size += n
+    }
+    return Buffer.concat(chunks).toString('utf8')
   } catch { return null } finally { closeSync(fd) }
 }
 
@@ -188,7 +198,7 @@ export function latestThreadForCwd(root: string, cwd: string, exclude?: Readonly
     if (!first) continue
     try {
       const o = JSON.parse(first)
-      if (o?.type === 'session_meta' && o.payload?.cwd === cwd) {
+      if (o?.type === 'session_meta' && o.payload?.cwd === cwd && !o.payload.source?.subagent) {
         const id = o.payload.id ?? null
         // Thread do vizinho: segue procurando, em vez de devolver o 1º achado.
         if (id && exclude?.has(id)) continue

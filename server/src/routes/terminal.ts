@@ -43,6 +43,11 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: TerminalRoute
   app.get('/ws/terminal/:localId', { websocket: true }, (socket, req) => {
     const { localId } = req.params as { localId: string }
     const token = (req.query as { token?: string }).token ?? ''
+    const user = req.authUser
+    if (localId.startsWith('race-') && user && (user.kind !== 'user' || !user.isAdmin)) {
+      socket.close(1008, 'admin_only')
+      return
+    }
     if (!originAllowed(req)) { socket.close(1008, 'origin'); return }
     const access = watchSocketAccess(socket, req)
     if (!access.allowed()) return

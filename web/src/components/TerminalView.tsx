@@ -6,7 +6,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useStore } from '../store'
 import { EngineTabs } from './EngineTabs'
-import { openTerminal as openTerminalApi, closeTerminal as closeTerminalApi, reviveSession } from '../api'
+import { req, openTerminal as openTerminalApi, closeTerminal as closeTerminalApi, reviveSession } from '../api'
 
 const MAX_RETRIES = 3
 const legacyPalette: ITheme = { background: '#0b1020' }
@@ -33,12 +33,16 @@ function terminalPalette(themeId: string): ITheme {
 
 type ConnState = 'online' | 'reconnecting' | 'offline'
 
-export function TerminalView() {
+export function TerminalView({ raceUrl }: { raceUrl?: string } = {}) {
   const { t } = useTranslation()
-  const localId = useStore((s) => s.activeLocalId)
+  const localId = useStore((s) => raceUrl ?? s.activeLocalId)
   const projectId = useStore((s) => (localId ? s.sessions[localId]?.projectId : undefined))
   const openDashboard = useStore((s) => s.openDashboard)
   const openSession = useStore((s) => s.openSession)
+  // No StrictMode o primeiro efeito é imediatamente desmontado. Esperar
+  // estabilizar evita criar dois xterms e disputar o token do mesmo PTY.
+  const [ready, setReady] = useState(!raceUrl)
+  useEffect(() => { if (raceUrl) setReady(true) }, [raceUrl])
   const ref = useRef<HTMLDivElement>(null)
   const terminal = useRef<Terminal | null>(null)
   const theme = useStore((s) => s.appearance.theme)
@@ -47,7 +51,7 @@ export function TerminalView() {
   const retryRef = useRef<() => void>(() => {})
 
   useEffect(() => {
-    if (!localId || !ref.current) return
+    if (!ready || !localId || !ref.current) return
     let ws: WebSocket | undefined
     let disposed = false
     let attempts = 0
@@ -67,6 +71,8 @@ export function TerminalView() {
       if (ws?.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(d))
     })
     window.addEventListener('resize', sendResize)
+    const observer = raceUrl && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sendResize) : undefined
+    observer?.observe(ref.current)
 
     // Queda de transporte (backend reiniciou, rede): tenta reconectar com
     // backoff; após MAX_RETRIES mostra o banner offline com retry manual.
@@ -83,7 +89,9 @@ export function TerminalView() {
 
     const connect = async () => {
       try {
-        const { token, wsUrl } = await openTerminalApi(localId)
+        const { token, wsUrl } = raceUrl
+          ? await req<{ token: string; wsUrl: string }>(raceUrl, { method: 'POST', body: JSON.stringify({ attachOnly: true }) })
+          : await openTerminalApi(localId)
         if (disposed) return
         const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://'
         ws = new WebSocket(`${scheme}${location.host}${wsUrl}?token=${encodeURIComponent(token)}`)
@@ -91,6 +99,7 @@ export function TerminalView() {
         ws.onopen = () => {
           attempts = 0
           setConn('online')
+          if (raceUrl) term.focus()
           sendResize()
         }
         ws.onmessage = (e) => term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data as ArrayBuffer))
@@ -113,6 +122,7 @@ export function TerminalView() {
     return () => {
       disposed = true
       if (retryTimer) clearTimeout(retryTimer)
+      observer?.disconnect()
       window.removeEventListener('resize', sendResize)
       onData.dispose()
       if (ws) {
@@ -122,7 +132,7 @@ export function TerminalView() {
       terminal.current = null
       term.dispose()
     }
-  }, [localId])
+  }, [localId, raceUrl, ready])
 
   // Uma mudança visual não deve reabrir o WebSocket nem recriar o terminal.
   useEffect(() => {
@@ -132,7 +142,7 @@ export function TerminalView() {
     term.options.theme = palette
     // ANSI branco em fundo claro e preto em fundo escuro precisam de contraste.
     term.options.minimumContrastRatio = palette === legacyPalette ? 1 : 4.5
-  }, [localId, theme, accent])
+  }, [localId, theme, accent, ready])
 
   const voltarAoChat = async () => {
     if (localId) {
@@ -150,7 +160,7 @@ export function TerminalView() {
   return (
     <div className="terminal-view">
       <div className="terminal-view__bar">
-        {projectId !== undefined && <EngineTabs projectId={projectId} activeLocalId={localId} />}
+        {!raceUrl && projectId !== undefined && <EngineTabs projectId={projectId} activeLocalId={localId} />}
         {conn !== 'online' && (
           <span className={`terminal-view__conn terminal-view__conn--${conn}`} data-testid="conn-banner">
             {conn === 'reconnecting' ? t('terminal.reconnecting') : t('terminal.disconnected')}
@@ -159,7 +169,7 @@ export function TerminalView() {
             )}
           </span>
         )}
-        <button onClick={voltarAoChat}>{t('terminal.backToChat')}</button>
+        {!raceUrl && <button onClick={voltarAoChat}>{t('terminal.backToChat')}</button>}
       </div>
       <div className="terminal-view__screen" ref={ref} />
     </div>

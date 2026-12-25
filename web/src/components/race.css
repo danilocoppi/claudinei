@@ -58,3 +58,17 @@
 .race-quota-line strong { text-align:right; }
 .race-quota-line small { grid-column:1/-1; }
 .race-export { color:var(--text); text-underline-offset:3px; }
+.race-interact,.race-interact form { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); }
+.race-interact { border-top:1px solid var(--border); padding-top:12px; }
+.race-interact button[aria-pressed=true] { color:var(--lane); border-color:currentColor; }
+.race-interact .race-row { gap:6px; justify-content:flex-start; }
+.race-interact form .race-row { justify-content:flex-end; }
+.race-pty { height:clamp(260px,46vh,600px); overflow:hidden; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg); }
+.race-pty .terminal-view__bar:empty { display:none; }
+.race-pty .terminal-view__screen { overflow:hidden; }
+.race-output { overflow:auto; }
+.race-output .markdown > * + * { margin-top:.65em; }
+.race-output .markdown :is(h1,h2,h3) { font-size:1.1em; }
+.race-turn { padding:10px; border-left:3px solid var(--lane); background:var(--surface-solid); border-radius:var(--radius-sm); }
+.race-output .markdown a { color:var(--accent); text-underline-offset:3px; }
+.race-output > pre { max-height:none; }

@@ -32,8 +32,22 @@ export function registerRaces(app: FastifyInstance, deps: RaceDeps) {
     scope.post<{ Params: Params }>(lane + '/stop', async (req) =>
       races.stop(req.params.id, Number(req.params.lane)),
     )
-    scope.get<{ Params: Params }>(lane + '/archive', async (req) =>
-      races.archive(req.params.id, Number(req.params.lane)),
+    scope.post<{ Params: Params }>(lane + '/interact', async req =>
+      races.interact(req.params.id, Number(req.params.lane), req.body),
+    )
+    scope.post<{ Params: Params }>(lane + '/terminal', async req =>
+      (req.body as { attachOnly?: boolean })?.attachOnly === true
+        ? races.openShell(req.params.id, Number(req.params.lane), true)
+        : races.startShell(req.params.id, Number(req.params.lane)),
+    )
+    scope.post<{ Params: Params }>(lane + '/close-terminal', async req =>
+      races.endShell(req.params.id, Number(req.params.lane)),
+    )
+    scope.post<{ Params: Params }>(lane + '/refresh', async req =>
+      races.refresh(req.params.id, Number(req.params.lane), (req.body as { digest?: string })?.digest),
+    )
+    scope.get<{ Params: Params; Querystring: { revision?: string } }>(lane + '/archive', async (req) =>
+      races.archive(req.params.id, Number(req.params.lane), req.query.revision),
     )
     scope.get<{ Params: Params }>(lane + '/diff', async (req) =>
       races.preview(req.params.id, Number(req.params.lane)),

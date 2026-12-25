@@ -1,3 +1,4 @@
+import { DEFAULT_PERMISSION_MODE } from '../../../shared/engine-options.js'
 import type { AgentProgress } from '../../../shared/subagent-progress.js'
 import type { BackgroundTask } from '../../../shared/background-tasks.js'
 import { Activity } from './activity.js'
@@ -661,7 +662,7 @@ export function createSessionManager(deps: Deps) {
       projectPath,
       resumeSessionId: reviveResume ?? undefined,
       continueLatest: reviveContinue,
-      permissionMode: (row.permission_mode ?? 'bypassPermissions') as PermissionMode,
+      permissionMode: (row.permission_mode ?? DEFAULT_PERMISSION_MODE) as PermissionMode,
       model: row.model ?? undefined,
       effort: row.effort ?? undefined,
       hermes: deps.hermes ? { ...deps.hermes, projectId: row.project_id, engine } : undefined,
@@ -1190,7 +1191,7 @@ export function createSessionManager(deps: Deps) {
       engineSessionId: (heldEngineId.has(localId) ? undefined : liveEntry?.session.sessionId) ?? row.claude_session_id,
       updatedAt: row.updated_at,
       model: row.model ?? null,
-      permissionMode: (row.permission_mode ?? 'bypassPermissions') as PermissionMode,
+      permissionMode: (row.permission_mode ?? DEFAULT_PERMISSION_MODE) as PermissionMode,
       effort: row.effort ?? null,
       backgroundOnly: liveEntry?.session.backgroundOnly,
       backgroundTasks: liveEntry?.session.backgroundTasks ?? [],
@@ -1278,7 +1279,7 @@ export function createSessionManager(deps: Deps) {
       const sharedResume = shared && opts?.continueLatest
         ? ownResume(project.id, engine, project.path)
         : undefined
-      const permissionMode = opts?.permissionMode ?? 'bypassPermissions'
+      const permissionMode = opts?.permissionMode ?? DEFAULT_PERMISSION_MODE
       // Perfil do terminal: modelo e effort só das conversas Claude NOVAS que não pedem outro.
       // Continuar (--continue), retomar a própria da pasta compartilhada ou copiar um ramo
       // abre uma conversa que já existe: trocar o modelo dela (Opus de 400k para Haiku, por
@@ -1585,7 +1586,7 @@ export function createSessionManager(deps: Deps) {
         projectPath: project.path,
         resumeSessionId: opts.resumeSessionId ?? undefined,
         continueLatest: false,
-        permissionMode: (row.permission_mode ?? 'bypassPermissions') as PermissionMode,
+        permissionMode: (row.permission_mode ?? DEFAULT_PERMISSION_MODE) as PermissionMode,
         model: row.model ?? undefined,
         effort: row.effort ?? undefined,
         hermes: deps.hermes ? { ...deps.hermes, projectId: row.project_id, engine } : undefined,

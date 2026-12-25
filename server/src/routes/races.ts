@@ -22,7 +22,12 @@ export function registerRaces(app: FastifyInstance, deps: RaceDeps) {
     scope.post('/api/races', async (req, reply) => reply.code(201).send(await races.start(req.body)))
     scope.get<{ Params: Params }>('/api/races/:id', async (req) => races.get(req.params.id))
     scope.post<{ Params: Params }>('/api/races/:id/stop', async (req) => races.stop(req.params.id))
-    scope.post<{ Params: Params }>('/api/races/:id/discard', async (req) => races.discard(req.params.id))
+    type Removal = { Params: Params; Querystring: { stop?: string } }
+    scope.post<Removal>('/api/races/:id/discard', (req) => races.discard(req.params.id, req.query.stop === 'true'))
+    scope.delete<Removal>('/api/races/:id', async (req, reply) => {
+      await races.remove(req.params.id, req.query.stop === 'true')
+      return reply.code(204).send()
+    })
     const lane = '/api/races/:id/lanes/:lane'
     scope.post<{ Params: Params }>(lane + '/stop', async (req) =>
       races.stop(req.params.id, Number(req.params.lane)),

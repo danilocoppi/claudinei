@@ -410,6 +410,10 @@ rl.on('line', (line) => {
     out({ type: 'control_cancel_request', request_id: cancela[1] })
     return
   }
+  if (text.includes('pede-webfetch')) {
+    pedeCartao('p-req-fetch', 'toolu_fetch', 'WebFetch', { input: { url: 'https://example.invalid/' } })
+    return
+  }
   if (text.includes('pede-bash')) { pedeCartao('p-req-1', 'toolu_p_1', 'Bash', BASH_MEDIDO); return }
   if (text.includes('pede-sem-regra')) {
     pedeCartao('p-req-9', 'toolu_p_9', 'Bash', { input: { command: 'rm -rf build' }, description: 'Remove build' })

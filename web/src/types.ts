@@ -1,10 +1,10 @@
 import type { AgentProgress } from '../../shared/subagent-progress.js'
 import type { BackgroundTask } from '../../shared/background-tasks.js'
-import type { ModelCatalog } from '../../shared/engine-options'
+import type { ModelCatalog, PermissionMode } from '../../shared/engine-options'
 
 export type SessionStatus = 'starting' | 'idle' | 'working' | 'needs_attention' | 'stopped' | 'dead' | 'in_terminal'
 
-export type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'bypassPermissions'
+export type { PermissionMode } from '../../shared/engine-options'
 
 /** Faixas globais do aviso de contexto, em tokens, em ordem crescente (lista vazia desliga). */
 export interface ContextAlertLimits { steps: number[] }

@@ -10,6 +10,8 @@ import {
   raceEfforts,
   raceLive,
 } from '../../../shared/race.js'
+import { DEFAULT_PERMISSION_MODE } from '../../../shared/engine-options.js'
+import { isPermissionMode } from '../claude/session.js'
 import { createProjectsService } from '../projects.js'
 import type { Db } from '../db.js'
 import { createSettingsService } from '../settings.js'
@@ -49,6 +51,20 @@ function validate(value: unknown, testing: boolean): Racer {
 
 export function createRaces(deps: RaceDeps) {
   const store = raceStore(deps.db)
+  // Mesma preferência do terminal de origem, inclusive ao repetir uma corrida.
+  // Não aceitar um modo enviado pelo cliente nem copiar o de outro motor.
+  const terminal = deps.db.prepare(`SELECT permission_mode, skip_permissions FROM sessions
+    WHERE project_id=? AND engine=?
+    ORDER BY (status IN ('starting','idle','working','needs_attention','in_terminal')) DESC,
+             updated_at DESC, rowid DESC LIMIT 1`)
+  function permissionFor(projectId: number, engine: string) {
+    const modes = getEngine(engine).capabilities().permissions
+    if (!modes.length) return undefined
+    const row = terminal.get(projectId, engine) as { permission_mode: string | null; skip_permissions: number } | undefined
+    const mode = row?.permission_mode ?? (row?.skip_permissions === 0 ? 'default' : DEFAULT_PERMISSION_MODE)
+    if (!isPermissionMode(mode) || !modes.includes(mode)) throw new Error('Confira o modo de permissão do terminal.')
+    return mode
+  }
   const projects = createProjectsService(deps.db)
   const settings = createSettingsService(deps.db)
   const live = new Map<
@@ -85,7 +101,7 @@ export function createRaces(deps: RaceDeps) {
         model: lane.model || undefined,
         effort: lane.effort === 'auto' ? undefined : lane.effort,
         terminalMarker: terminalMarker(race.projectId, lane.engine),
-        permissionMode: 'acceptEdits',
+        permissionMode: lane.permissionMode,
         permissionTimeoutMs: () => settings.getPermissionTimeoutMin() * 60000,
         sandboxSource: sourcePath,
       }
@@ -170,6 +186,13 @@ export function createRaces(deps: RaceDeps) {
       ),
     }
     const engines = [...new Set(race.lanes.map((l) => l.engine))]
+    for (const engine of engines) {
+      const mode = permissionFor(projectId, engine)
+      if (!mode) continue
+      for (const lane of race.lanes) {
+        if (lane.engine === engine) lane.permissionMode = mode
+      }
+    }
     race.quotas = engines.map((engine) => ({ engine, session: {}, weekly: {} }))
     for (const { race: other } of live.values()) {
       for (const quota of race.quotas) {
@@ -202,11 +225,18 @@ export function createRaces(deps: RaceDeps) {
     live.set(id, { race, controllers, sessions, job })
     return race
   }
-  async function exclusive(id: string, action: (r: Race) => Promise<void>) {
-    if (closing || locks.has(id) || live.has(id)) throw new Error('Aguarde os participantes pararem.')
-    const race = get(id)
+  async function exclusive(id: string, action: (r: Race) => Promise<void>, stop = false) {
+    const running = live.get(id)
+    if (closing || locks.has(id) || (running && !stop)) throw new Error('Aguarde os participantes pararem.')
     locks.add(id)
     try {
+      if (running) {
+        running.controllers.forEach((controller) => controller.abort())
+        // O encerramento ainda grava respostas e diffs. Não remover uma
+        // pasta em uso nem deixar a última gravação recriar um Race apagado.
+        await running.job
+      }
+      const race = get(id)
       await action(race)
       return race
     } finally {
@@ -216,6 +246,13 @@ export function createRaces(deps: RaceDeps) {
   async function clean(race: Race) {
     await removeTrees(race)
     store.save(race)
+  }
+  async function discardCopies(race: Race) {
+    if (raceLive(race.status) || (!race.cleanupError && ['applied', 'discarded'].includes(race.status)))
+      throw invalid()
+    if (race.status !== 'applied') race.status = 'discarded'
+    race.decidedAt ??= Date.now()
+    await clean(race)
   }
   return {
     get,
@@ -300,14 +337,15 @@ export function createRaces(deps: RaceDeps) {
         store.save(race)
         await clean(race)
       }),
-    discard: (id: string) =>
-      exclusive(id, async (race) => {
-        if (raceLive(race.status) || (!race.cleanupError && ['applied', 'discarded'].includes(race.status)))
-          throw invalid()
-        if (race.status !== 'applied') race.status = 'discarded'
-        race.decidedAt ??= Date.now()
-        await clean(race)
-      }),
+    discard: (id: string, stop = false) => exclusive(id, discardCopies, stop),
+    async remove(id: string, stop = false) {
+      await exclusive(id, async (race) => {
+        // Uma corrida já limpa não é dona de pastas recriadas mais tarde.
+        if (race.cleanupError || !['applied', 'discarded'].includes(race.status)) await discardCopies(race)
+        if (race.cleanupError) throw new Error(race.cleanupError)
+        store.remove(id)
+      }, stop)
+    },
     async close() {
       closing = true
       const jobs = [...live.values()]

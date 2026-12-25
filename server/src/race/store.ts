@@ -49,6 +49,10 @@ export function raceStore(db: Db) {
   }
   return {
     save,
+    remove: db.transaction((id: string) => {
+      db.prepare('DELETE FROM race_archives WHERE race_id=?').run(id)
+      db.prepare('DELETE FROM races WHERE id=?').run(id)
+    }),
     async archive(id: string, lane: number, record: RaceArchive) {
       const payload = await promisify(gzip)(JSON.stringify(record), { level: 1 })
       db.prepare('INSERT INTO race_archives(race_id,lane,payload) VALUES(?,?,?)').run(id, lane, payload)

@@ -154,3 +154,59 @@ it('mostra o aviso, a estimativa individual e a conta sem atribuir a janela rein
   expect(await screen.findByText('Histórico completo')).toBeTruthy()
   expect(screen.getByText('+arquivo')).toBeTruthy()
 })
+
+it('confirma descarte em execução, mantém o histórico e permite apagá-lo depois', async () => {
+  const live: Race = {
+    ...race, status: 'running',
+    lanes: race.lanes.map(l => ({ ...l, status: 'running', permissionMode: 'bypassPermissions' })),
+  }
+  const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (url === '/api/races') return Response.json([live])
+    if (url === '/api/races/a/discard?stop=true') return Response.json({ ...race, status: 'discarded' })
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 })
+    if (url === '/api/projects/1/worktree') return Response.json({ head: 'abcd', branch: 'main' })
+    return Response.json(live)
+  })
+  render(<RaceView projectId={1} />)
+  fireEvent.click(await screen.findByText('Parar e descartar cópias'))
+  expect(screen.getAllByText(/Pular permissões/)).toHaveLength(2)
+  expect(screen.getByText(/Todos os participantes/)).toBeTruthy()
+  fireEvent.click(screen.getByText('Confirmar'))
+  await screen.findByText('Cópias descartadas')
+  expect(request).toHaveBeenCalledWith('/api/races/a/discard?stop=true', expect.objectContaining({ method: 'POST' }))
+  expect(screen.getByLabelText('Histórico')).toBeTruthy()
+  fireEvent.click(screen.getByText('Apagar Race'))
+  expect(screen.getByText(/Esta ação é permanente/)).toBeTruthy()
+  fireEvent.click(screen.getByText('Cancelar'))
+  expect(request.mock.calls.some(([, o]) => o?.method === 'DELETE')).toBe(false)
+  fireEvent.click(screen.getByText('Apagar Race'))
+  fireEvent.click(screen.getByText('Apagar definitivamente'))
+  await screen.findByText(/Iniciar Race/)
+  expect(request).toHaveBeenCalledWith('/api/races/a', expect.objectContaining({ method: 'DELETE' }))
+  expect(screen.queryByLabelText('Histórico')).toBeNull()
+})
+it('bloqueia a remoção enquanto a solução está sendo aplicada', async () => {
+  const applying = { ...race, status: 'applying' }
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async url => Response.json(url === '/api/races' ? [applying] : applying))
+  render(<RaceView projectId={1} />)
+  await screen.findByText('Aplicando')
+  expect(screen.queryByText('Apagar Race')).toBeNull()
+  expect(screen.queryByText('Descartar cópias')).toBeNull()
+})
+
+it('confirma a interrupção ao apagar diretamente um Race ativo e mantém a tela em caso de erro', async () => {
+  const live = { ...race, status: 'running' }
+  const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (init?.method === 'DELETE') return Response.json({ error: 'Limpeza pendente' }, { status: 400 })
+    return Response.json(url === '/api/races' ? [live] : live)
+  })
+  render(<RaceView projectId={1} />)
+  fireEvent.click(await screen.findByText('Apagar Race'))
+  expect(screen.getByText(/Todos os participantes/)).toBeTruthy()
+  expect(request.mock.calls.some(([, o]) => o?.method === 'DELETE')).toBe(false)
+  fireEvent.click(screen.getByText('Apagar definitivamente'))
+  expect(await screen.findByRole('alert')).toBeTruthy()
+  expect(request).toHaveBeenCalledWith('/api/races/a?stop=true', expect.objectContaining({ method: 'DELETE' }))
+  expect(screen.getByLabelText('Histórico')).toBeTruthy()
+  expect(screen.getByText('Apagar Race')).toBeTruthy()
+})

@@ -12,6 +12,7 @@ import {
   type RaceSummary,
 } from '../../../shared/race'
 import { modelDisplayName } from '../../../shared/engine-options'
+import { MODE_KEY } from '../permissionLabels'
 import { req } from '../api'
 import { useStore } from '../store'
 import type { EngineMeta } from '../types'
@@ -208,7 +209,7 @@ function Setup({
         )}
         {error && <p role="alert">{error}</p>}
         <small>
-          {t('race.base')} {t('race.retained')}
+          {t('race.base')} {t('race.permissions')} {t('race.retained')}
         </small>
         <QuotaNotice shared={sharesProvider(lanes)} />
         {base?.changes && (
@@ -436,6 +437,7 @@ function Lane({
         {model} · {l.effort}
       </b>
       <div className="race-stats">
+        {l.permissionMode && <span>{t('controls.permission')} · {t(MODE_KEY[l.permissionMode])}</span>}
         <span>◷ {l.started ? clock((l.ended ?? Date.now()) - l.started) : '—'}</span>
         <span>{l.tokens?.toLocaleString() ?? '—'} tokens</span>
         {l.costUsd != null && <span>US$ {l.costUsd.toFixed(3)}</span>}
@@ -535,7 +537,7 @@ export default function RaceView({ projectId }: { projectId?: number }) {
   const [error, fail] = useState('')
   const [offline, connection] = useState('')
   const [preview, show] = useState<Preview & { i: number }>()
-  const [discard, ask] = useState(false)
+  const [removal, ask] = useState<'discard' | 'delete'>()
   const [loaded, ready] = useState(false)
   const [epoch, reload] = useState(0)
   const reviewPanel = useRef<HTMLDivElement>(null)
@@ -601,8 +603,8 @@ export default function RaceView({ projectId }: { projectId?: number }) {
     if (id && status) list((rows) => rows.map((r) => (r.id === id ? { ...r, status } : r)))
   }, [id, status])
   useEffect(() => {
-    if (preview || discard || archive) reviewPanel.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [preview, discard, archive])
+    if (preview || removal || archive) reviewPanel.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [preview, removal, archive])
   const perform = async (job: () => Promise<void>) => {
     if (busy) return
     rev.current++
@@ -620,7 +622,7 @@ export default function RaceView({ projectId }: { projectId?: number }) {
   const clear = () => {
     show(undefined)
     display(undefined)
-    ask(false)
+    ask(undefined)
     fail('')
     connection('')
   }
@@ -673,7 +675,24 @@ export default function RaceView({ projectId }: { projectId?: number }) {
     reuse(seed)
     set(undefined)
   }
-  const canDiscard = !!race && (['ready', 'uncertain'].includes(race.status) || !!race.cleanupError)
+  const running = status === 'preparing' || status === 'running'
+  const canDiscard = !!race && (running || ['ready', 'uncertain'].includes(race.status) || !!race.cleanupError)
+  const confirmRemoval = () => {
+    if (!race || !removal || race.status === 'applying') return
+    const stop = running ? '?stop=true' : ''
+    if (removal === 'discard') return action('discard' + stop)
+    void perform(async () => {
+      await req<void>(api + '/' + race.id + stop, { method: 'DELETE' })
+      list((rows) => rows.filter((row) => row.id !== race.id))
+      // O cursor da próxima página precisa apontar para uma linha existente.
+      if (cursor === race.id) {
+        const index = history.findIndex((row) => row.id === race.id)
+        page(history[index - 1]?.id)
+      }
+      retryId.current = undefined
+      reset()
+    })
+  }
   return (
     <div className="race-view">
       <div className="race-content">
@@ -760,18 +779,32 @@ export default function RaceView({ projectId }: { projectId?: number }) {
                   </a>
                 )}
                 {canDiscard && (
-                  <button
-                    className="ghost"
-                    disabled={busy}
-                    onClick={() => {
-                      clear()
-                      ask(true)
-                    }}
-                  >
-                    {t('race.discard')}
+                  <button className="ghost" disabled={busy} onClick={() => { clear(); ask('discard') }}>
+                    {t(running ? 'race.stopDiscard' : 'race.discard')}
+                  </button>
+                )}
+                {race.status !== 'applying' && (
+                  <button className="ghost race-del" disabled={busy} onClick={() => { clear(); ask('delete') }}>
+                    {t('race.delete')}
                   </button>
                 )}
               </div>
+              {removal && race.status !== 'applying' && (
+                <div className="race-box" ref={reviewPanel} role="group" aria-label={t('common.confirm')}>
+                  <p>
+                    {running && <strong>{t('race.stopHint')} </strong>}
+                    {t(removal === 'delete' ? 'race.deleteHint' : 'race.discardHint')}
+                  </p>
+                  <div className="race-row">
+                    <button disabled={busy} className="ghost" onClick={clear}>
+                      {t('common.cancel')}
+                    </button>
+                    <button disabled={busy} onClick={confirmRemoval}>
+                      {t(removal === 'delete' ? 'race.deleteConfirm' : 'common.confirm')}
+                    </button>
+                  </div>
+                </div>
+              )}
             </section>
             {race.cleanupError && <p role="alert">{race.cleanupError}</p>}
             <div className="race-grid" data-count={race.lanes.length}>
@@ -814,36 +847,24 @@ export default function RaceView({ projectId }: { projectId?: number }) {
                 )}
               </div>
             )}
-            {(preview || discard) && (
+            {preview && (
               <div className="race-box" ref={reviewPanel}>
-                {preview && (
-                  <>
-                    <h2>
-                      {letter(preview.i)} · {race.lanes[preview.i].engine} · {race.lanes[preview.i].effort}
-                    </h2>
-                    {preview.diff && <pre className="race-diff">{preview.diff}</pre>}
-                    {preview.truncated && <strong className="race-warning">{t('race.truncated')}</strong>}
-                    <p>{t(preview.diff ? 'race.applyHint' : 'race.emptyHint')}</p>
-                  </>
-                )}
-                {discard && <p>{t('race.discardHint')}</p>}
+                <h2>
+                  {letter(preview.i)} · {race.lanes[preview.i].engine} · {race.lanes[preview.i].effort}
+                </h2>
+                {preview.diff && <pre className="race-diff">{preview.diff}</pre>}
+                {preview.truncated && <strong className="race-warning">{t('race.truncated')}</strong>}
+                <p>{t(preview.diff ? 'race.applyHint' : 'race.emptyHint')}</p>
                 <div className="race-row">
                   <button disabled={busy} className="ghost" onClick={clear}>
                     {t('common.cancel')}
                   </button>
-                  {preview && (
-                    <button
-                      disabled={busy || race.status !== 'ready'}
-                      onClick={() => action('lanes/' + preview.i + '/choose', { digest: preview.digest })}
-                    >
-                      {t(preview.diff ? 'race.confirm' : 'race.pick')} {letter(preview.i)}
-                    </button>
-                  )}
-                  {discard && (
-                    <button disabled={busy} onClick={() => action('discard')}>
-                      {t('common.confirm')}
-                    </button>
-                  )}
+                  <button
+                    disabled={busy || race.status !== 'ready'}
+                    onClick={() => action('lanes/' + preview.i + '/choose', { digest: preview.digest })}
+                  >
+                    {t(preview.diff ? 'race.confirm' : 'race.pick')} {letter(preview.i)}
+                  </button>
                 </div>
               </div>
             )}

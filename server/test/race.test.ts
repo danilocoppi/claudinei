@@ -10,7 +10,7 @@ import { openDb, type Db } from '../src/db.js'
 import { git } from '../src/checkpoint/git.js'
 import { createProjectsService } from '../src/projects.js'
 import { CodexSession } from '../src/engine/codex/codex-session.js'
-import { ClaudeSession } from '../src/claude/session.js'
+import { getEngine } from '../src/engine/index.js'
 import type { EngineSession, EngineSessionOptions } from '../src/engine/index.js'
 import { raceBase } from '../src/race/git.js'
 import { createRaces } from '../src/race/service.js'
@@ -194,18 +194,62 @@ it('recupera uma aplicação interrompida sem repetir o patch', async () => {
   raceStore(db).save({ ...r, status: 'applying' })
   expect(raceStore(db).get(r.id)?.status).toBe('uncertain')
 })
-it('executa o protocolo Claude, resolve perguntas e não consome o catálogo de permissões de outro agente', async () => {
+function withClaude() {
   const fake = fileURLToPath(new URL('./fake-claude.mjs', import.meta.url))
   service = createRaces({
     db,
-    makeSession: (_, opts) =>
-      new ClaudeSession({
-        ...opts,
-        permissionMode: 'acceptEdits',
-        claudeBin: process.execPath,
-        extraArgsOverride: [fake],
-      }),
+    makeSession: (engine, opts) =>
+      getEngine(engine).createSession({ ...opts, bin: process.execPath, extraArgsOverride: [fake] }),
   })
+}
+function terminal(id: string, mode: string, status = 'idle', engine = 'claude', pid = projectId) {
+  db.prepare(`INSERT INTO sessions (local_id, project_id, engine, permission_mode, status)
+    VALUES (?, ?, ?, ?, ?)`).run(id, pid, engine, mode, status)
+}
+it('WebFetch passa nas duas cópias com o mesmo modo livre do terminal, inclusive sem sessão anterior', async () => {
+  withClaude()
+  terminal('outro-motor', 'plan', 'idle', 'codex')
+  const other = createProjectsService(db).create({ name: 'Outro', path: root }).id
+  terminal('outro-projeto', 'default', 'idle', 'claude', other)
+  for (const hasSession of [false, true]) {
+    if (hasSession) terminal('origem', 'bypassPermissions')
+    const r = await service.start({ projectId, ...(await raceBase(repo)), prompt: 'pede-webfetch', lanes: choices })
+    await ready(r)
+    for (const lane of service.get(r.id).lanes) {
+      expect(lane).toMatchObject({ permissionMode: 'bypassPermissions', status: 'completed', text: 'eco: permitido WebFetch -' })
+      expect(lane.permission).toBeUndefined()
+    }
+    await service.discard(r.id)
+  }
+})
+it('prioriza a sessão ativa e respeita o modo restrito mesmo se o cliente enviar outro', async () => {
+  terminal('ativa', 'acceptEdits', 'working')
+  terminal('inativa', 'bypassPermissions', 'stopped')
+  withClaude()
+  const r = await service.start({ projectId, ...(await raceBase(repo)), prompt: 'pede-webfetch',
+    lanes: choices.map(c => ({ ...c, permissionMode: 'bypassPermissions' })) })
+  await expect.poll(() => r.lanes.every(l => l.permission?.tool === 'WebFetch')).toBe(true)
+  for (const [i, lane] of r.lanes.entries()) {
+    expect(lane.permissionMode).toBe('acceptEdits')
+    service.answer(r.id, i, { requestId: lane.permission!.requestId, decision: i ? 'deny' : 'once' })
+  }
+  await ready(r)
+  expect(r.lanes[0].text).toContain('permitido WebFetch')
+  expect(r.lanes[1].text).toContain('negado')
+})
+it('recupera a última permissão salva e mantém a política do Codex no projeto original', async () => {
+  terminal('anterior', 'bypassPermissions', 'dead')
+  terminal('recente', 'plan', 'stopped')
+  const r = await service.start({ projectId, ...(await raceBase(repo)), prompt: 'teste',
+    lanes: [choices[0], { engine: 'codex', model: '', effort: 'auto' }] })
+  await launched()
+  const [claude, codex] = r.lanes.map(l => lanes.find(p => p.opts.projectPath === l.path)!)
+  expect(claude.opts.permissionMode).toBe('plan')
+  expect(codex.opts.permissionMode).toBeUndefined()
+  expect(codex.opts.sandboxSource).toBe(repo)
+})
+it('continua exibindo perguntas reais mesmo em modo livre', async () => {
+  withClaude()
   const r = await service.start({ projectId, ...(await raceBase(repo)), prompt: 'faz-pergunta', lanes: choices })
   await expect.poll(() => r.lanes.every((l) => !!l.question)).toBe(true)
   const q = r.lanes[0].question!
@@ -224,6 +268,7 @@ it('protege todas as rotas pelo perfil de administrador', async () => {
   })
   registerRaces(app, { db, makeSession })
   try {
+    expect((await app.inject({ method: 'DELETE', url: '/api/races/id?stop=true' })).statusCode).toBe(403)
     for (const url of [
       '/api/races',
       '/api/races/id',
@@ -379,4 +424,61 @@ it('pagina todas as corridas mesmo com datas repetidas e mantém abertas antigas
   const next = store.list(first[49].id)
   const last = store.list(next[49].id)
   expect(new Set([...first, ...next, ...last].map((r) => r.id)).size).toBe(103)
+})
+
+it('para e descarta preservando o histórico, depois apaga só o Race escolhido', async () => {
+  const app = Fastify()
+  service = registerRaces(app, { db, makeSession })
+  try {
+    const r = await start()
+    await launched()
+    const url = '/api/races/' + r.id
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(400)
+    expect(lanes.every(l => l.status === 'working')).toBe(true)
+    const discarded = await app.inject({ method: 'POST', url: url + '/discard?stop=true' })
+    expect(discarded.json()).toMatchObject({ status: 'discarded' })
+    expect(lanes.every(l => l.status === 'stopped')).toBe(true)
+    expect(r.lanes.some(l => existsSync(l.path))).toBe(false)
+    expect((await service.archive(r.id, 0)).answers[0].text).toBe('progresso')
+    const other = await start()
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204)
+    expect(service.list().map(x => x.id)).toEqual([other.id])
+    expect(() => service.get(r.id)).toThrow()
+    await expect(service.archive(r.id, 0)).rejects.toThrow()
+    expect((await app.inject({ method: 'DELETE', url: '/api/races/' + other.id + '?stop=true' })).statusCode).toBe(204)
+    expect(service.list()).toEqual([])
+    expect(db.prepare('SELECT * FROM race_archives').all()).toEqual([])
+    expect(other.lanes.some(l => existsSync(l.path))).toBe(false)
+    expect(await readFile(join(repo, 'base.txt'), 'utf8')).toBe('base\n')
+  } finally {
+    await app.close()
+  }
+})
+it('só apaga o histórico após a limpeza e preserva uma pasta que não pertence à corrida', async () => {
+  const r = await start()
+  await launched()
+  lanes.forEach(l => l.finish())
+  await ready(r)
+  const path = r.lanes[0].path
+  await git(repo, ['worktree', 'remove', '--force', '--', path])
+  await mkdir(path)
+  await writeFile(join(path, 'outra'), 'preservar')
+  await expect(service.remove(r.id)).rejects.toThrow(/worktree/)
+  expect(service.get(r.id).cleanupError).toBeTruthy()
+  expect((await service.archive(r.id, 1)).answers).toHaveLength(1)
+  expect(await readFile(join(path, 'outra'), 'utf8')).toBe('preservar')
+  await rm(path, { recursive: true })
+  await service.remove(r.id)
+  expect(service.list()).toEqual([])
+})
+it('apagar uma corrida aplicada mantém o resultado no projeto', async () => {
+  const r = await start()
+  await launched()
+  await writeFile(join(r.lanes[0].path, 'base.txt'), 'aplicado')
+  lanes.forEach(l => l.finish())
+  await ready(r)
+  await service.choose(r.id, 0, r.lanes[0].digest)
+  await service.remove(r.id)
+  expect(await readFile(join(repo, 'base.txt'), 'utf8')).toBe('aplicado')
+  expect(service.list()).toEqual([])
 })

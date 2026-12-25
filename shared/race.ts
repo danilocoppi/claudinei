@@ -1,4 +1,4 @@
-import { effortsForModel, type ModelCatalog } from './engine-options.js'
+import { effortsForModel, type ModelCatalog, type PermissionMode } from './engine-options.js'
 
 export const MAX_RACERS = 4
 export const MAX_RACE_PROMPT = 16000
@@ -29,6 +29,8 @@ export interface RaceArchive {
   diff?: string
 }
 export interface RaceLane extends Racer {
+  /** Modo no início da corrida. Ausente em históricos antigos e motores sem seletor. */
+  permissionMode?: PermissionMode
   archived?: boolean
   archiveError?: string
   status: LaneStatus

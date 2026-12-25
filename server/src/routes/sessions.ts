@@ -1,3 +1,4 @@
+import { DEFAULT_PERMISSION_MODE } from '../../../shared/engine-options.js'
 import { hasPendingCodexWork } from '../engine/codex/rest.js'
 import type { FastifyInstance } from 'fastify'
 import type { SessionManager } from '../claude/manager.js'
@@ -257,7 +258,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     if (engine === 'codex' && body.model && !model) return reply.code(400).send(fail('model_unavailable', 'Modelo indisponível no catálogo do Codex. Atualize a página e escolha outro modelo.'))
     const permissionMode = body?.permissionMode && PERMISSION_MODES.has(body.permissionMode)
       ? (body.permissionMode as PermissionMode)
-      : 'bypassPermissions'
+      : DEFAULT_PERMISSION_MODE
     try {
       const started = deps.manager.start(project, {
         continueLatest: body?.continueConversation ?? true,

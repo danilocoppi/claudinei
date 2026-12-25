@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../shared/engine-options.js'
 import { SubagentTracker } from './subagent-progress.js'
 import type { BackgroundTask } from '../../../shared/background-tasks.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -17,7 +18,7 @@ import { UserError } from '../user-error.js'
 
 export type SessionStatus = 'starting' | 'idle' | 'working' | 'needs_attention' | 'stopped' | 'dead' | 'in_terminal'
 
-export type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'bypassPermissions'
+export type { PermissionMode } from '../../../shared/engine-options.js'
 /** Os modos que o Claudinei aceita: na rota (PATCH/POST) e no modo que a CLI reporta. */
 export const PERMISSION_MODES: ReadonlySet<string> = new Set<PermissionMode>(['default', 'auto', 'acceptEdits', 'plan', 'bypassPermissions'])
 export const isPermissionMode = (v: unknown): v is PermissionMode => typeof v === 'string' && PERMISSION_MODES.has(v)

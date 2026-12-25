@@ -1,3 +1,6 @@
+export type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'bypassPermissions'
+export const DEFAULT_PERMISSION_MODE: PermissionMode = 'bypassPermissions'
+
 export interface ModelOptions {
   /** Nome publicado pela engine; o id continua sendo enviado à CLI. */
   displayName?: string

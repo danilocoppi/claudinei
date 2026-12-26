@@ -81,7 +81,23 @@ it('navegar por uma família não aplica a escolha', () => {
   expect(pick).toHaveBeenCalledWith('orbit')
 })
 
-it('mantém o mesmo DOM dos rostos clássicos nos nove personagens', () => {
+it('oferece sete formas estáveis e permite experimentar estados sem aplicar a escolha', () => {
+  const pick = vi.fn()
+  const { container } = render(<MascotPicker pick={pick} />)
+  expect(normalize({ mascot: 'shapes' }).mascot).toBe('shapes')
+  expect(new Set(Array.from({ length: 7 }, (_, i) => mascotFor('shapes', i))).size).toBe(7)
+  expect(mascotFor('shapes', 1)).toBe(mascotFor('shapes', 8))
+  expect(container.querySelectorAll('[data-shape]')).toHaveLength(7)
+  fireEvent.change(screen.getByLabelText('Prévia'), { target: { value: 'working' } })
+  expect(container.querySelectorAll('[data-shape][data-face="working"]')).toHaveLength(7)
+  expect(pick).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Pingo'))
+  expect(pick).toHaveBeenCalledWith('pip')
+  fireEvent.click(screen.getByText(/Variar por projeto/))
+  expect(pick).toHaveBeenCalledWith('shapes')
+})
+
+it('mantém o mesmo DOM dos rostos clássicos em todas as famílias', () => {
   const { container, rerender } = render(<AgentFace state="working" />)
   const count = container.querySelectorAll('*').length
   for (const mascot of Object.values(families).flat()) {

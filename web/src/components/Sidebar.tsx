@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { GoalStatus, Project, SessionInfo, TerminalState } from '../types'
@@ -23,6 +23,7 @@ import { ColorField } from './ColorField'
 import { AppearancePanel } from './AppearancePanel'
 import { Icon } from './Icon'
 import { mascotFor } from '../appearance'
+import { installSidebarCanvas } from '../mascots/sidebar'
 import { AgentFace, faceStateOf } from './AgentFace'
 import { InterruptedCardMarker } from './InterruptedNotice'
 import { TaskResultCardMarker } from './TaskResultNotice'
@@ -207,6 +208,19 @@ export function Sidebar() {
   const [pendingFavoriteIds, setPendingFavoriteIds] = useState<number[]>([])
   const mascot = useStore(s => s.appearance.mascot)
   const railMode = useStore((s) => s.railMode)
+  const surface = useRef<HTMLCanvasElement>(null)
+  const [useCanvas, setUseCanvas] = useState(() =>
+    typeof Path2D !== 'undefined' && !!Path2D.prototype.roundRect && typeof ResizeObserver !== 'undefined' &&
+    typeof IntersectionObserver !== 'undefined' && typeof DOMMatrixReadOnly !== 'undefined' && !!Element.prototype.animate)
+  useLayoutEffect(() => {
+    const canvas = surface.current
+    if (!canvas || !useCanvas) return
+    try {
+      return installSidebarCanvas(canvas.parentElement!, canvas, () => setUseCanvas(false))
+    } catch {
+      setUseCanvas(false)
+    }
+  }, [railMode, useCanvas])
   const toggleRail = useStore((s) => s.toggleRail)
   const triage = useStore((s) => s.triage)
   const setTriageItem = useStore((s) => s.setTriageItem)
@@ -547,7 +561,7 @@ export function Sidebar() {
       >
         {waiting && <Sonar />}
         <div className="term-card__title">
-          <AgentFace mascot={mascotFor(mascot, p.id)} state={faceStateOf(s)} size={20}
+          <AgentFace canvas={useCanvas} projectId={p.id} mascot={mascotFor(mascot, p.id)} state={faceStateOf(s)} size={20}
                      title={s ? t(`status.${displayStatusKey(s)}` as 'status.in_terminal') : t('sidebar.noSession')} />
           <Icon className="term-card__icon" value={p.icon} size={15} />
           <span className="term-card__name">{p.name}</span>
@@ -880,7 +894,7 @@ export function Sidebar() {
                 o estado continua sendo o que se lê primeiro, e a identidade do
                 terminal vem grudada nele. */}
             <span className="rail-mark">
-              <AgentFace mascot={mascotFor(mascot, p.id)} state={faceStateOf(principal)} size={22}
+              <AgentFace canvas={useCanvas} projectId={p.id} mascot={mascotFor(mascot, p.id)} state={faceStateOf(principal)} size={22}
                          title={principal ? t(`status.${displayStatusKey(principal)}` as 'status.in_terminal') : undefined} />
               <Icon className="rail-ico" value={p.icon} size={12} />
             </span>
@@ -923,6 +937,7 @@ export function Sidebar() {
 
   return (
     <div className={`sidebar ${railMode ? 'rail-mode' : ''}`}>
+      {useCanvas && <canvas className="sidebar-faces" aria-hidden="true" ref={surface} width={0} height={0} />}
       <div className="sidebar__top">
         <div className="sidebar__logo" onClick={openDashboard} title={t('sidebar.overview')}>
           <BrandMark /> <span className="sidebar__logo-text">Claudinei</span>

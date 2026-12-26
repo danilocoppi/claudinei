@@ -9,6 +9,7 @@
  */
 
 export const families = {
+  shapes: ['pip', 'puff', 'dune', 'loop', 'drop', 'bloom', 'kite'],
   grove: ['kitten', 'cub', 'bunny'],
   reef: ['axolotl', 'whale', 'jelly'],
   orbit: ['robot', 'alien', 'saturn'],

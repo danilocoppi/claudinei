@@ -1,10 +1,12 @@
+import { INDICATOR_FPS, keyframeRules, sourceFrames } from './indicatorFrames'
+import { faceGestures } from './faceGestures'
+export { INDICATOR_FPS } from './indicatorFrames'
+
 /** Decorative indicators keep their CSS artwork and timing, but do not need
  * the display's 60/120/144 Hz refresh rate. Sample the browser's own interpolation
  * once, then let native stepped keyframes play it. There is no per-frame JS
  * playback loop; preparation alone is split into small batches.
  */
-export const INDICATOR_FPS = 20
-
 const names = /^(?:pulse|ping|sonar|typing-bounce|act-pulse|face-.+)$/
 const properties = new Set(['opacity', 'transform', 'boxShadow'])
 const rootSelector = '.agent-face, .status-dot, .typing, .compacting__spinner, .sonar, .subagent__spinner, .actrun__dot'
@@ -19,41 +21,6 @@ interface Entry {
   sampling?: Sampling
   visible: boolean
   pausedByUs: boolean
-}
-
-function keyframeRules(doc: Document): Map<string, CSSKeyframesRule> {
-  const found = new Map<string, CSSKeyframesRule>()
-  const visit = (rules: CSSRuleList) => {
-    for (const rule of rules) {
-      if (rule instanceof CSSKeyframesRule) found.set(rule.name, rule)
-      else if ('cssRules' in rule) visit((rule as CSSGroupingRule).cssRules)
-    }
-  }
-  for (const sheet of doc.styleSheets) {
-    try { visit(sheet.cssRules) } catch { /* Cross-origin sheets cannot be read. */ }
-  }
-  return found
-}
-
-function sourceFrames(rule: CSSKeyframesRule | undefined, effect: KeyframeEffect): Keyframe[] {
-  if (!rule || !effect.target) return effect.getKeyframes()
-  const easing = getComputedStyle(effect.target, effect.pseudoElement).animationTimingFunction
-  const frames: Keyframe[] = []
-  for (const item of rule.cssRules) {
-    const keyframe = item as CSSKeyframeRule
-    for (const offset of keyframe.keyText.split(',')) {
-      const frame: Keyframe = { offset: parseFloat(offset) / 100, easing: keyframe.style.animationTimingFunction || easing }
-      for (const name of keyframe.style) {
-        if (name === 'animation-timing-function') continue
-        const key = name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())
-        frame[key] = keyframe.style.getPropertyValue(name)
-      }
-      frames.push(frame)
-    }
-  }
-  // Keep var()/percentages, rather than retaining getKeyframes()'s resolved
-  // colors/pixels. Theme and size changes must be interpolated afresh.
-  return frames.sort((a, b) => Number(a.offset) - Number(b.offset))
 }
 
 interface Sampling {
@@ -135,8 +102,21 @@ export function installIndicatorMotion(doc: Document = document): () => void {
   let rebuild = false
   let sources = keyframeRules(doc)
 
+  const gestures = faceGestures(doc, INDICATOR_FPS)
+  const canMove = () => !doc.hidden && !reduced.matches && doc.documentElement.dataset.motion !== 'reduced'
+  const syncGestures = () => {
+    const faces: HTMLElement[] = []
+    if (canMove() && !pointers.size && interactionTimer === undefined) {
+      for (const [root, state] of roots) {
+        if (state.visible && root instanceof HTMLElement && root.dataset.face && root.isConnected) faces.push(root)
+      }
+    }
+    gestures.update(faces)
+  }
+
   const activity = () => {
-    const allowed = !doc.hidden && !reduced.matches && doc.documentElement.dataset.motion !== 'reduced'
+    syncGestures()
+    const allowed = canMove()
     for (const entry of entries.values()) {
       if (!allowed || !entry.visible) {
         if (entry.animation.playState === 'running') {
@@ -188,11 +168,13 @@ export function installIndicatorMotion(doc: Document = document): () => void {
     }
     cancelAnimationFrame(samplingFrame)
     samplingFrame = 0
+    if (interactionTimer === undefined) gestures.update([])
     clearTimeout(interactionTimer)
     interactionTimer = setTimeout(() => {
       interactionTimer = undefined
       if (disposed || pointers.size) return
       if (discoveryPending) queue()
+      else syncGestures()
       if ([...entries.values()].some(entry => entry.visible && entry.needsSampling)) queueSampling()
     }, 180)
   }
@@ -274,7 +256,7 @@ export function installIndicatorMotion(doc: Document = document): () => void {
     // and offscreen rows need no samples. Spread visible work across frames so a
     // large list cannot monopolize the main thread on slower devices. Native CSS
     // keeps playing until that animation has its sampled frames ready.
-    if (doc.hidden || reduced.matches || doc.documentElement.dataset.motion === 'reduced') return
+    if (!canMove()) return
     const deadline = performance.now() + 8
     for (const entry of entries.values()) {
       if (!entry.visible || !entry.needsSampling) continue
@@ -336,6 +318,7 @@ export function installIndicatorMotion(doc: Document = document): () => void {
 
   return () => {
     disposed = true
+    gestures.dispose()
     cancelAnimationFrame(frame)
     cancelAnimationFrame(samplingFrame)
     clearTimeout(interactionTimer)

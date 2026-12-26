@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { isBackgroundOnly } from '../../../shared/background-tasks'
+import { families } from '../appearance'
 import type { SessionInfo } from '../types'
 import { isTerminalProcessing, isWaitingForYou } from '../engineSession'
 
@@ -97,23 +98,46 @@ function Cena({ state }: { state: FaceState }) {
   )
 }
 
-export function AgentFace({ state, size = 20, title, mascot }: { mascot?: string; state: FaceState; size?: number; title?: string }) {
+interface AgentFaceProps {
+  canvas?: boolean
+  state: FaceState
+  mascot?: string
+  projectId?: number
+  size?: number
+  title?: string
+}
+
+const shapes = new Set<string>(families.shapes)
+
+export function AgentFace({ canvas, state, size = 20, title, mascot, projectId = 0 }: AgentFaceProps) {
+  // Desencontra respirações e piscadas sem mudar a cadência nem sortear a cada render.
+  const phase = (projectId * 37 % 103) * 50
   return (
-    <span className="agent-face" data-face={state} data-mascot={mascot} data-small={mascot && size <= 24 ? '' : undefined} title={title} style={{ ['--face' as string]: `${size}px` }}>
-      <span className="agent-face__shadow" aria-hidden="true" />
-      <Props state={state} size={size} />
-      <span className="agent-face__body">
-        {/* As setas ficam DENTRO do corpo, atravessando-o: é o único adereço que
-            o design põe por dentro, e é o que dá o sentido de "subindo". */}
-        {state === 'uploading' && (
-          <span className="agent-face__arrows" aria-hidden="true"><i /><i /><i /></span>
-        )}
-        <span className="agent-face__eyes">
-          <i className="agent-face__eye" />
-          <i className="agent-face__eye" />
+    <span className="agent-face" data-canvas-face={canvas ? '' : undefined} data-project={projectId} data-face={state} data-mascot={mascot}
+          data-shape={mascot && shapes.has(mascot) ? '' : undefined}
+          data-small={mascot && size <= 24 ? '' : undefined} title={title}
+          style={{ ['--face' as string]: `${size}px`, ['--phase' as string]: `${-phase}ms` }}>
+      {!canvas && <>
+        <span className="agent-face__shadow" aria-hidden="true" />
+        <Props state={state} size={size} />
+        {/* Camadas independentes para o gesto não disputar transform com o movimento de estado. */}
+        <span className="agent-face__gesture">
+          <span className="agent-face__body">
+            {/* As setas ficam DENTRO do corpo, atravessando-o: é o único adereço que
+                o design põe por dentro, e é o que dá o sentido de "subindo". */}
+            {state === 'uploading' && (
+              <span className="agent-face__arrows" aria-hidden="true"><i /><i /><i /></span>
+            )}
+            <span className="agent-face__eyes">
+              <span className="agent-face__gaze">
+                <i className="agent-face__eye" />
+                <i className="agent-face__eye" />
+              </span>
+            </span>
+          </span>
         </span>
-      </span>
-      <Cena state={state} />
+        <Cena state={state} />
+      </>}
     </span>
   )
 }

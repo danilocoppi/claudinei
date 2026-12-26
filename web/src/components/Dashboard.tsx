@@ -19,7 +19,7 @@ export function Dashboard() {
   const sessionOf = (projectId: number) => primarySessionOf(projectId, sessions)
 
   return (
-    <div className="project-home">
+    <div className="project-home" data-large-grid={projects.length >= 50 ? '' : undefined}>
       <Decisions />
       <AwaySummary />
       <div className="studio-row" style={{justifyContent:'space-between', marginBottom: 16}}>

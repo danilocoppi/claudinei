@@ -22,8 +22,8 @@ faceModule.paths=require.resolve.paths('react')
 faceModule._compile(faceBundle.outputFiles[0].text,repo+'/scripts/agent-face-fixture.cjs')
 await require('i18next').use(require('react-i18next').initReactI18next).init({lng:'en',resources:{en:{translation:{status:{yourTurn:'Your turn'}}}}})
 const states=['idle','working','attention','waiting','uploading','sleeping','terminal','compacting']
-const companions=['kitten','cub','bunny','axolotl','whale','jelly','robot','alien','saturn']
-const faces=states.map((state,i)=>`<div style="display:flex;gap:30px;margin:12px">${[20,22].map(size=>require('react-dom/server').renderToStaticMarkup(require('react').createElement(faceModule.exports.AgentFace,{state,size,title:state,mascot:process.env.CHECK_COMPANIONS ? companions[(i*2+(size===20?0:1))%companions.length] : undefined}))).join('')}</div>`).join('')
+const companions=['pip','puff','dune','loop','drop','bloom','kite','kitten','cub','bunny','axolotl','whale','jelly','robot','alien','saturn']
+const faces=states.map((state,i)=>`<div style="display:flex;gap:30px;margin:12px">${[20,22].map(size=>require('react-dom/server').renderToStaticMarkup(require('react').createElement(faceModule.exports.AgentFace,{state,size,projectId:i+1,title:state,mascot:process.env.CHECK_COMPANIONS ? companions[(i*2+(size===20?0:1))%companions.length] : undefined}))).join('')}</div>`).join('')
 const browser=await chromium.launch({args:['--disable-gpu'],...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),headless:true})
 try {
  const page=await browser.newPage({viewport:{width:900,height:800}});const errors=[];page.on('pageerror',e=>errors.push(e.message))
@@ -70,7 +70,22 @@ try {
  assert.deepEqual(poseResult.mismatch,[])
  await page.waitForTimeout(3000);await page.evaluate(()=>window.motionRafs=0);await page.waitForTimeout(300)
  assert.equal(await page.evaluate(()=>window.motionRafs),0,'Unexpected continuous JavaScript frame loop')
- await page.evaluate(()=>document.querySelector('.typing').style.marginTop='2000px')
+ // A spontaneous gesture uses exactly two native tracks on a single face.
+ await page.evaluate(()=>{
+  window.gestures=()=>document.getAnimations().filter(a=>a.effect.target.matches('.agent-face__gesture,.agent-face__gaze'))
+ })
+ await page.waitForFunction(()=>window.gestures().length===2)
+ assert.ok(await page.evaluate(()=>{
+  const tracks=window.gestures()
+  return tracks.length===2 && new Set(tracks.map(a=>a.effect.target.closest('.agent-face'))).size===1 &&
+   tracks.every(a=>a.effect.getTiming().duration===(a.effect.getKeyframes().length-1)*50 &&
+    a.effect.getKeyframes().every(f=>/^steps\(1/.test(f.easing)))
+ }),'Gesture tracks lost their 20 Hz timing or target')
+ await page.evaluate(()=>{
+  document.dispatchEvent(new Event('scroll'))
+  document.querySelector('.typing').style.marginTop='2000px'
+ })
+ assert.equal(await page.evaluate(()=>window.gestures().length),0,'Scroll did not cancel the gesture')
  await page.waitForFunction(()=>document.querySelector('.typing').getAnimations({subtree:true}).every(a=>a.playState==='paused'&&!a.pending))
  const paused=await page.evaluate(()=>document.querySelector('.typing').getAnimations({subtree:true}).map(a=>a.currentTime));await page.waitForTimeout(200)
  assert.deepEqual(await page.evaluate(()=>document.querySelector('.typing').getAnimations({subtree:true}).map(a=>a.currentTime)),paused)
@@ -90,6 +105,16 @@ try {
  await page.waitForTimeout(300)
  const recolored=await page.evaluate(()=>{const s=document.querySelector('.sonar i'),probe=document.createElement('i');probe.style.color=getComputedStyle(s).getPropertyValue('--warn').trim();document.body.append(probe);const color=getComputedStyle(probe).color;probe.remove();return {color,shadow:s.getAnimations()[0].effect.getKeyframes()[5].boxShadow}})
  assert.ok(recolored.shadow.includes(recolored.color),'Theme color was not resampled')
+ await page.evaluate(()=>{
+  const row=document.querySelector('.sidebar .agent-face').parentElement
+  row.classList.add('term-card')
+  row.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}))
+ })
+ assert.ok(await page.evaluate(()=>window.gestures().length===2&&window.gestures().every(a=>a.effect.target.closest('.term-card'))),'No greeting on hover')
+ await page.evaluate(()=>document.querySelector('.term-card .agent-face').dataset.face='sleeping')
+ await page.waitForFunction(()=>window.gestures().length===0)
+ await page.evaluate(()=>document.querySelector('.term-card').dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'})))
+ assert.equal(await page.evaluate(()=>window.gestures()[0]?.effect.getTiming().duration),1550,'Wrong sleeping gesture')
  await page.evaluate(()=>window.stopIndicatorMotion())
  assert.ok(await page.evaluate(()=>document.getAnimations().every(a=>a.effect.getKeyframes().length<10)),'Cleanup did not restore CSS frames')
  assert.deepEqual(errors,[])
@@ -185,6 +210,6 @@ try {
  assert.deepEqual(await mobile.evaluate(()=>[window.faceReads,window.discoveryReads]),[0,0],'Disposed controller resumed deferred work')
  await mobile.close()
  assert.deepEqual(errors,[])
- const result={status:'passed',sidebarStates:states,sidebarFaces:16,sidebarSizes:[20,22],originalAnimations:before,poses:poseResult.checked,maxNumericPoseDifference:poseResult.maxError,steadyJavaScriptFrames:0,offscreenPause:true,offscreenResume:true,hiddenPause:true,osReducedMotion:true,appReducedMotion:true,stateChanges:true,themeAndSizeRebuild:true,mobileHiddenSampling:false,resizeOnlyAffectedFace:true,touchDefersPreparation:true,momentumScrollDefersPreparation:true,lostPointerRecovery:true,deferredCleanup:true,cleanup:true,recolored,errors}
+ const result={status:'passed',sidebarStates:states,sidebarFaces:16,sidebarSizes:[20,22],originalAnimations:before,poses:poseResult.checked,maxNumericPoseDifference:poseResult.maxError,steadyJavaScriptFrames:0,autonomousGesture:true,hoverGesture:true,offscreenPause:true,offscreenResume:true,hiddenPause:true,osReducedMotion:true,appReducedMotion:true,stateChanges:true,themeAndSizeRebuild:true,mobileHiddenSampling:false,resizeOnlyAffectedFace:true,touchDefersPreparation:true,momentumScrollDefersPreparation:true,lostPointerRecovery:true,deferredCleanup:true,cleanup:true,recolored,errors}
  if (process.argv[2]) await writeFile(process.argv[2],JSON.stringify(result,null,2));console.log(JSON.stringify(result))
 } finally {await browser.close()}

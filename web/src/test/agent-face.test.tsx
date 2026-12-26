@@ -195,6 +195,16 @@ describe('no cartão do terminal', () => {
 
 describe('movimento', () => {
   /** Um gesto por estado — cada um tem o seu, e nenhum fica parado. */
+  it('mantém a fase por projeto nas duas larguras sem sincronizar projetos vizinhos', () => {
+    const { container, rerender } = render(<AgentFace state="idle" projectId={10} />)
+    const phase = () => (container.firstChild as HTMLElement).style.getPropertyValue('--phase')
+    const initial = phase()
+    rerender(<AgentFace state="working" size={22} projectId={10} />)
+    expect(phase()).toBe(initial)
+    rerender(<AgentFace state="idle" projectId={11} />)
+    expect(phase()).not.toBe(initial)
+  })
+
   it('cada estado tem o seu gesto', () => {
     for (const state of ['idle', 'working', 'attention', 'waiting', 'uploading', 'sleeping', 'terminal']) {
       const bloco = css.slice(css.indexOf(`[data-face="${state}"]`))

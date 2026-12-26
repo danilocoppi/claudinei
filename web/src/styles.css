@@ -589,6 +589,21 @@
   --face-spark: #f3b45f;
   --face-waiting-dot: #8b83f5;
   --face-zzz: #b9aef8;
+  /* Formas conservam tons de verde em repouso e têm cores próprias na prévia. */
+  --shape-eye: #fff;
+  --shape-pip: #009974;
+  --shape-puff: #159c92;
+  --shape-dune: #119b62;
+  --shape-loop: #00967e;
+  --shape-drop: #008b79;
+  --shape-bloom: #129d81;
+  --shape-kite: #009d65;
+  --shape-pip-preview: #da5567;
+  --shape-puff-preview: #4a78ec;
+  --shape-dune-preview: #e47d24;
+  --shape-drop-preview: #b055cf;
+  --shape-bloom-preview: #139eab;
+  --shape-kite-preview: #805ce0;
 }
 
 /* ===== FIM DOS PACOTES DE TEMA ===== */
@@ -615,7 +630,12 @@ body {
    acompanha a área visível (com o interactive-widget do index.html, também o
    teclado). O vh fica de fallback para navegador sem dvh. */
 .app { display: flex; height: 100vh; height: 100dvh; }
+.sidebar-faces {
+  position: absolute; top: 0; pointer-events: none; z-index: 1;
+}
+.rail-mark .rail-ico, .rail-body .rail-badge { z-index: 2; }
 .sidebar {
+  position: relative;
   width: var(--sidebar-w, 250px); flex: none; overflow-y: auto;
   padding: calc(14px * var(--density));
   display: flex; flex-direction: column; gap: calc(6px * var(--density));
@@ -688,6 +708,9 @@ button.ghost.zen-exit:hover { color: var(--text); filter: none; }
   box-shadow: 0 8px 32px var(--shadow); transition: transform .15s, background .15s;
 }
 .card:hover { background: var(--surface-strong); transform: translateY(-3px); }
+/* WebKit can repaint every backdrop when a neighboring canvas changes.
+   Keep the translucent surface, without a separate blur per project. */
+.project-home[data-large-grid] .card { backdrop-filter: none; -webkit-backdrop-filter: none; }
 button {
   background: linear-gradient(135deg, var(--accent), var(--accent-2)); border: 0; color: var(--on-accent);
   border-radius: var(--radius-md); padding: 9px 16px; cursor: pointer; font-weight: 600; transition: filter .15s;
@@ -3513,6 +3536,11 @@ button.usage-info-btn:hover { color: var(--accent); filter: none; background: tr
   filter: blur(calc(var(--face) * .067));
 }
 
+.agent-face__gesture { display: flex; width: 100%; height: 100%; }
+.agent-face__gaze {
+  display: flex; width: 100%; height: 100%; gap: inherit;
+  align-items: center; justify-content: center;
+}
 .agent-face__body {
   position: relative; width: 100%; height: 100%; border-radius: 50%;
   background: var(--face-color);
@@ -3532,11 +3560,10 @@ button.usage-info-btn:hover { color: var(--accent); filter: none; background: tr
   animation: face-blink 5.4s infinite;
 }
 
-/* --- ocioso: respira devagar, pisca, e o olhar passeia --- */
+/* --- ocioso: respira e pisca. O olhar passeia nos gestos de faceGestures. --- */
 [data-face="idle"] { --face-color: var(--face-idle); --face-eye: var(--face-idle-eye); }
 [data-face="idle"] .agent-face__body { animation: face-breathe 3.6s ease-in-out infinite; }
 [data-face="idle"] .agent-face__shadow { animation: face-shadow 3.6s ease-in-out infinite; }
-[data-face="idle"] .agent-face__eyes { animation: face-drift 7.5s ease-in-out infinite; }
 
 /* --- trabalhando: balança no ritmo, aperta os olhos, solta faíscas --- */
 [data-face="working"] { --face-color: var(--face-working); --face-eye: var(--face-working-eye); }
@@ -3722,6 +3749,9 @@ button.usage-info-btn:hover { color: var(--accent); filter: none; background: tr
   width: calc(var(--face) * .05); height: calc(var(--face) * .14);
   background: var(--face-term-screen);
   animation: face-caret 1s steps(1) infinite;
+}
+.agent-face[data-face] :is(.agent-face__body, .agent-face__eyes, .agent-face__eye, .agent-face__shadow) {
+  animation-delay: var(--phase, 0s);
 }
 @keyframes face-caret { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
 @keyframes face-term-glow { 0%, 100% { opacity: .18; } 50% { opacity: .42; } }
@@ -4588,6 +4618,9 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
 :root[data-theme="relevo"] .msg-bubble:not([class*="msg-bubble--"]) { color: var(--text); }
 .ap-swatch[data-theme="relevo"].on { box-shadow: var(--bevel), 0 0 0 2px var(--accent); }
 
+.companions__preview { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); }
+.companions__preview select { flex: 1; min-width: 0; padding: 6px 9px; font-size: 13px; border-radius: var(--radius-sm); }
+@media (pointer: coarse) { .companions__preview select { font-size: 16px; } }
 .companions__choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
 .companions__choices button, .companions__mix {
   background: var(--surface); color: var(--text); font: 500 12px var(--font-ui);
@@ -4596,7 +4629,7 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
 .companions__choices button { display: grid; justify-items: center; gap: 14px; padding-top: 22px; }
 .companions__choices button:hover, .companions__mix:hover { border-color: var(--text-dim); }
 .companions__choices button[aria-pressed="true"], .companions__mix[aria-pressed="true"] {
-  color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent);
 }
 @media (max-width: 380px) {
   .companions__choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -4678,6 +4711,66 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
   border: calc(var(--face) * .085) solid var(--light); border-top-color: transparent; transform: rotate(-16deg);
 }
 [data-mascot="saturn"] .agent-face__body::after { width: 16%; height: 16%; right: -7%; background: var(--light); }
+
+/* Formas. A silhueta identifica o personagem até a 20px. A cor continua
+   indicando o estado da sessão. Na vitrine, cada um mostra sua cor de repouso. */
+.agent-face[data-shape] .agent-face__body {
+  background-image: none;
+  box-shadow: none;
+  border-radius: var(--outline);
+  rotate: var(--tilt, 0deg);
+}
+.agent-face[data-shape] .agent-face__shadow { filter: none; background: color-mix(in srgb, var(--face-ground) 45%, transparent); }
+.agent-face[data-shape]:not([data-mascot="bloom"]) .agent-face__body::before,
+.agent-face[data-shape]:not([data-mascot="bloom"]) .agent-face__body::after { content: none; }
+.agent-face[data-shape]:is([data-face="idle"],[data-face="waiting"],[data-face="terminal"],[data-face="uploading"]) {
+  --eye-w: calc(var(--face) * .13);
+  --eye-h: calc(var(--face) * .25);
+  --eye-r: var(--face);
+  --eye-gap: calc(var(--face) * .16);
+  --face-eye: var(--shape-eye);
+}
+.agent-face[data-shape][data-face="idle"] {
+  --face-color: var(--rest);
+}
+.agent-face[data-shape][data-face="terminal"] { --eye-gap: calc(var(--face) * .075); --eye-h: calc(var(--face) * .17); }
+.agent-face[data-shape][data-face="sleeping"] { --face-eye: var(--shape-eye); }
+.agent-face[data-shape]:is([data-face="working"],[data-face="compacting"]) .agent-face__eye {
+  width: 17%; height: max(1.5px, calc(var(--face) * .055));
+}
+[data-mascot="pip"] { --rest: var(--shape-pip); --outline: 50% 50% 46% 54% / 56% 43% 57% 44%; --tilt: -9deg; }
+[data-mascot="pip"][data-shape][data-face="idle"] .agent-face__eye { width: 19%; height: 20%; }
+[data-mascot="pip"][data-shape][data-face="idle"] .agent-face__eye:last-child { width: 13%; height: 14%; }
+[data-mascot="puff"] { --rest: var(--shape-puff); --outline: 40% 40% 31% 31% / 42% 42% 60% 60%; --tilt: 8deg; }
+[data-mascot="dune"] { --rest: var(--shape-dune); --outline: 54% 46% 12% 12% / 82% 82% 18% 18%; --tilt: -4deg; }
+[data-mascot="dune"]:not([data-face="terminal"]) .agent-face__body { height: 83%; margin-top: 13%; }
+[data-mascot="dune"] .agent-face__eyes { top: 14%; }
+[data-mascot="loop"] { --rest: var(--shape-loop); --outline: 42% / 50%; }
+[data-mascot="loop"]:not([data-face="terminal"]) .agent-face__body { height: 74%; margin-top: 13%; }
+[data-mascot="drop"] { --rest: var(--shape-drop); --outline: 24% 56% 51% 54% / 24% 54% 51% 56%; --tilt: 35deg; }
+[data-mascot="drop"] .agent-face__eyes { rotate: -30deg; top: 7%; }
+[data-mascot="drop"][data-shape][data-face="idle"] .agent-face__eye { width: 20%; height: 19%; }
+[data-mascot="bloom"] { --rest: var(--shape-bloom); --outline: 50%; }
+.agent-face[data-mascot="bloom"] .agent-face__body { background: transparent; }
+.agent-face[data-mascot="bloom"] .agent-face__body::before,
+.agent-face[data-mascot="bloom"] .agent-face__body::after {
+  inset: 4% 21%; width: auto; height: auto; border-radius: 50% / 32%; transform: rotate(16deg);
+}
+.agent-face[data-mascot="bloom"] .agent-face__body::after { transform: rotate(106deg); }
+[data-mascot="bloom"] :is(.agent-face__eyes,.agent-face__arrows) { z-index: 1; }
+[data-mascot="kite"] { --rest: var(--shape-kite); --outline: 29% 52% 33% 55%; --tilt: -15deg; }
+[data-mascot="kite"][data-shape][data-face="idle"] .agent-face__eye {
+  width: 19%; height: 14%; border-radius: 50% 50% 0 0 / 85% 85% 0 0;
+  background: transparent; border: max(1.5px, calc(var(--face) * .062)) solid var(--face-eye); border-bottom: 0;
+}
+
+[data-preview="palette"] [data-mascot="pip"] { --rest: var(--shape-pip-preview); }
+[data-preview="palette"] [data-mascot="puff"] { --rest: var(--shape-puff-preview); }
+[data-preview="palette"] [data-mascot="dune"] { --rest: var(--shape-dune-preview); }
+[data-preview="palette"] [data-mascot="drop"] { --rest: var(--shape-drop-preview); }
+[data-preview="palette"] [data-mascot="bloom"] { --rest: var(--shape-bloom-preview); }
+[data-preview="palette"] [data-mascot="kite"] { --rest: var(--shape-kite-preview); }
+
 
 button.ghost.race-shortcut, button.ghost.race-menu {
   width: 100%; border: 0; padding-block: 7px; justify-content: flex-start;

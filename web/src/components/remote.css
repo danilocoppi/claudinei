@@ -15,9 +15,9 @@
 .rc-options span { flex: 1; }
 .rc-options input { width: 18px; height: 18px; accent-color: var(--accent); }
 .rc-code { display: grid; justify-items: center; gap: 8px; }
-.rc-phone { max-width: 740px; margin: auto; height: 100dvh; font-size: 16px; padding: max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left)); }
+.rc-phone { position: fixed; inset: 0 0 auto; width: 100%; gap: 8px; max-width: 740px; margin: auto; height: 100dvh; font-size: 16px; padding: max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left)); }
 .rc-chat { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.rc-chat article { white-space: pre-wrap; margin-bottom: 12px; padding: 12px 14px; border-radius: 15px 15px 15px 3px; background: var(--surface); max-width: 96%; width: fit-content; }
+.rc-chat article { overflow-wrap: anywhere; line-height: 1.55; margin-bottom: 12px; padding: 12px 14px; border-radius: 15px 15px 15px 3px; background: var(--surface); max-width: 96%; width: fit-content; }
 .rc-chat .rc-user { margin-left: auto; border-radius: 15px 15px 3px; background: color-mix(in srgb, var(--accent) 25%, var(--surface-solid)); }
 .rc-phone textarea { resize: none; flex: 1; min-width: 0; }
 .rc-online { color: var(--ok); }
@@ -38,3 +38,32 @@
 .rc-filter { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .rc-filter input { flex: 1; min-width: 0; font: inherit; padding: 10px 12px; background: transparent; border: 0; color: var(--text); }
 .rc-filter button { width: 44px; padding: 0; border: 0; font-size: 23px; background: transparent; }
+.rc-phone > header small { display: block; font-size: 12px; }
+.rc-phone > select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.rc-chat { min-width: 0; padding: 6px 0; }
+.rc-chat .rc-assistant { background: none; max-width: 100%; width: 100%; padding: 6px 4px; }
+.rc-chat .rc-user { white-space: pre-wrap; }
+.rc-chat .rc-user small { display: block; margin-bottom: 4px; font-size: 12px; }
+.rc-chat .markdown > :first-child { margin-top: 0; }
+.rc-chat .markdown > :last-child { margin-bottom: 0; }
+.rc-chat .markdown p { color: inherit; margin: .65em 0; }
+.rc-chat :is(h1,h2,h3,h4) { font-size: 1.12em; line-height: 1.35; margin: 1em 0 .5em; }
+.rc-chat :is(ol,ul) { padding-inline-start: 1.4em; }
+.rc-chat blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--accent); color: var(--text-dim); }
+.rc-chat .markdown pre { min-height: 46px; font-size: 14px; padding-right: 48px; }
+.rc-chat .copy-btn { top: 3px; right: 3px; opacity: 1; padding: 8px; min-height: 36px; min-width: 36px; }
+.rc-chat button.rc-link { display: inline; background: none; border: none; padding: 0; min-height: 0; text-decoration: underline; text-underline-offset: 3px; color: color-mix(in srgb, var(--accent) 55%, var(--text)); overflow-wrap: anywhere; text-align: inherit; }
+.rc-phone .rc-bottom { position: absolute; right: 20px; bottom: calc(86px + env(safe-area-inset-bottom)); width: 46px; border-radius: 50%; background: var(--surface-solid); font-size: 20px; padding: 0; }
+.rc-compose form { align-items: flex-end; gap: 6px; }
+.rc-compose form button { width: 46px; height: 46px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
+.rc-compose textarea::placeholder { color: var(--text-dim); opacity: 1; }
+.rc-compose textarea { max-height: min(160px, 26dvh); font-size: 16px; border-radius: 18px; }
+.rc-compose .rc-record { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; color: var(--accent); }
+.rc-popup { width: min(94vw, 650px); background: var(--surface-solid); color: var(--text); border-radius: 18px; border: 1px solid var(--border); margin: auto; padding: 0; overflow: hidden; }
+.rc-popup::backdrop { background: #0009; }
+.rc-popup > div { display: flex; flex-direction: column; padding: 16px; max-height: 84dvh; gap: 14px; }
+.rc-popup p { max-height: 20dvh; overflow: auto; font-size: 14px; }
+.rc-popup img { max-width: 100%; min-height: 0; object-fit: contain; }
+.rc-popup pre { padding: 12px; border-radius: 8px; background: var(--bg); overflow: auto; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rc-popup footer { display: flex; gap: 10px; justify-content: flex-end; }
+.rc-popup a { padding: 10px 14px; border-radius: 10px; text-decoration: none; }

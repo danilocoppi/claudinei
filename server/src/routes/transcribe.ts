@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { registerMusicRoutes } from './music.js'
 import type { FastifyInstance } from 'fastify'
 import { writeFile, unlink, mkdir } from 'node:fs/promises'
@@ -38,26 +39,31 @@ export async function registerTranscribeRoutes(app: FastifyInstance, deps: Trans
     if (!Buffer.isBuffer(body) || body.length === 0) {
       return reply.code(400).send({ error: 'corpo vazio — envie o WAV como audio/wav' })
     }
-    const tmp = join(deps.uploadsDir, `mic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`)
-    // resposta é montada aqui e só enviada após o `finally` limpar o tmp —
-    // chamar reply.send() antes do unlink terminar cria uma corrida (o
-    // response pode fechar antes do arquivo sumir do disco).
-    let result: { code: number; body: SpeechResult | { error: string } }
-    try {
-      // instalação nova pode não ter a pasta ainda (o upload de chat cria a dele sob demanda)
-      await mkdir(deps.uploadsDir, { recursive: true })
-      await writeFile(tmp, body, { mode: 0o600 })
-      const transcript = parsed && deps.speech.dictate
-        ? await deps.speech.dictate(tmp, parsed.data)
-        : { text: await deps.speech.transcribe(tmp) }
-      result = { code: 200, body: transcript }
-    } catch (err) {
-      const msg = (err as Error).message
-      const code = /tempo limite/.test(msg) ? 504 : 500
-      result = { code, body: { error: msg } }
-    } finally {
-      await unlink(tmp).catch(() => {})
-    }
+    const result = await transcribeWav(deps, body, parsed?.data)
     return reply.code(result.code).send(result.body)
   })
+}
+
+export async function transcribeWav(deps: TranscribeDeps, body: Buffer, params?: z.infer<typeof options>) {
+  const tmp = join(deps.uploadsDir, 'mic-' + randomUUID() + '.wav')
+  // resposta é montada aqui e só enviada após o `finally` limpar o tmp —
+  // chamar reply.send() antes do unlink terminar cria uma corrida (o
+  // response pode fechar antes do arquivo sumir do disco).
+  let result: { code: number; body: SpeechResult | { error: string } }
+  try {
+    // instalação nova pode não ter a pasta ainda (o upload de chat cria a dele sob demanda)
+    await mkdir(deps.uploadsDir, { recursive: true })
+    await writeFile(tmp, body, { mode: 0o600 })
+    const transcript = params && deps.speech.dictate
+      ? await deps.speech.dictate(tmp, params)
+      : { text: await deps.speech.transcribe(tmp) }
+    result = { code: 200, body: transcript }
+  } catch (err) {
+    const msg = (err as Error).message
+    const code = /tempo limite/.test(msg) ? 504 : 500
+    result = { code, body: { error: msg } }
+  } finally {
+    await unlink(tmp).catch(() => {})
+  }
+  return result
 }

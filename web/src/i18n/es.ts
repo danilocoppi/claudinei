@@ -279,6 +279,11 @@ export const es: typeof en = {
     noTests: "Sin pruebas reconocidas en este turno.",
   },
   remote: {
+    extend: 'Prorrogar hasta {{time}}',
+    resume: "El teléfono vinculado vuelve a conectarse tras reiniciar el servicio hasta la fecha original. Con el túnel, el audio y los archivos citados también pasan por el VPS.",
+    noSpeech: "El dictado no está disponible en este servidor.",
+    unavailableFile: "Solo se pueden abrir archivos de hasta 12 MB citados por el agente dentro del proyecto. Comprueba si el archivo aún existe.",
+    latest: "Ir al último mensaje",
     settings: "Configuración",
     check: "Probar HTTPS sin abrir el túnel",
     reachable: "HTTPS accesible. El túnel se validará al activarlo.",

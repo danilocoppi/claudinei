@@ -279,6 +279,11 @@ export const ptBR: typeof en = {
     noTests: "Sem comando de teste reconhecido neste turno.",
   },
   remote: {
+    extend: 'Prorrogar até {{time}}',
+    resume: "O celular pareado volta a conectar após reiniciar o serviço, até a data original. Áudio e arquivos citados também passam pela VPS se você usar o túnel.",
+    noSpeech: "O ditado está indisponível neste servidor.",
+    unavailableFile: "Só é possível abrir arquivos de até 12 MB citados pelo agente dentro do projeto. Confira se o arquivo ainda existe.",
+    latest: "Ir para a última mensagem",
     settings: "Configurações",
     check: "Testar HTTPS sem abrir túnel",
     reachable: "HTTPS acessível. A validação do túnel ocorre durante a ativação.",

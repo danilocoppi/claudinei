@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { RemoteComposer } from './RemoteComposer'
+import { RemoteMessage, RemotePopup, type Destination } from './RemoteMessages'
+import { remoteHours } from '../../../shared/remote'
+import type { Draft } from '../speech/dictation'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { QRCodeSVG } from 'qrcode.react'
@@ -9,18 +13,22 @@ import { copyText } from '../clipboard'
 import { VpsSetup } from './VpsSetup'
 import './remote.css'
 
-async function post<T>(body: object, token?: string): Promise<T> {
+async function request(body: object, token?: string, signal?: AbortSignal) {
   const phone = token !== undefined
   const response = await fetch('/api/remote/' + (phone ? 'phone' : 'manage'), {
     method: 'POST', credentials: phone ? 'omit' : 'same-origin',
     headers: { 'Content-Type': 'application/json', ...(phone ? { 'X-Remote-Token': token } : {}) },
-    body: JSON.stringify(body), signal: AbortSignal.timeout(16000), redirect: 'error',
+    body: JSON.stringify(body), redirect: 'error',
+    signal: signal && AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : signal ?? AbortSignal.timeout(16000),
   })
   if (!response.ok) {
     if (!phone && response.status === 502) throw (await response.json()).error
     throw response.status
   }
-  return response.json()
+  return response
+}
+async function post<T>(body: object, token?: string, signal?: AbortSignal): Promise<T> {
+  return (await request(body, token, signal)).json()
 }
 
 function httpsOrigin(value: string) {
@@ -30,7 +38,7 @@ function httpsOrigin(value: string) {
   } catch { /* incomplete input */ }
   return ''
 }
-const time = (ts: number) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const time = (ts: number) => new Date(ts).toLocaleString(document.documentElement.lang || undefined, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 export function RemoteDialog({ projectId, localId, close }: { projectId: number; localId?: string; close: () => void }) {
   const { t, i18n } = useTranslation()
@@ -90,6 +98,10 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
   }, [busy, state])
   const origin = state?.tunnelActive ? state.origin! : address ?? (state?.tunnelAvailable ? undefined : state?.origin) ?? httpsOrigin(location.origin)
   const ids = selected.filter(id => options.some(s => s.localId === id))
+  const picker = <header><span>{t('remote.duration')}</span>
+    <select aria-label={t('remote.duration')} value={hours} onChange={e => duration(Number(e.target.value))}>
+      {remoteHours.map(n => <option key={n} value={n}>{n} h</option>)}
+    </select></header>
   const hidden = ids.filter(id => !visible.some(s => s.localId === id))
   const link = state?.invite && httpsOrigin(origin) && httpsOrigin(origin) + '/remote#' + state.invite + '.' + i18n.language
   return createPortal(<div className="rc-overlay" onClick={close}>
@@ -112,6 +124,12 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
           <span>{s.name} · {s.engine}</span>
           <button disabled={busy} onClick={() => update('remove', s.localId)}>{t('remote.remove')}</button>
         </header>)}
+        {state.paired && <>
+          {picker}
+          <button disabled={busy || state.expires >= Date.now() + hours * 3600000} onClick={() => update('extend')}>
+            {t('remote.extend', { time: time(Date.now() + hours * 3600000) })}
+          </button>
+        </>}
         <button className="rc-danger" disabled={busy} onClick={() => update('stop')}>{t('remote.stop')}</button>
       </> : state ? <>
         <p>{t('remote.choose')}</p>
@@ -130,9 +148,8 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
           </label>)}
           {!visible.length && <p>{t(options.length ? 'remote.noMatch' : 'remote.inactive')}</p>}
         </div>
-        <header><span>{t('remote.duration')}</span><select value={hours} onChange={e => duration(Number(e.target.value))}>
-          {[1,4,8].map(n => <option key={n} value={n}>{n} h</option>)}
-        </select></header>
+        {picker}
+        <small>{t('remote.resume')}</small>
         <strong>{t('remote.tunnelOff')}</strong>
         {state.tunnelAvailable ? <>
           <small>{state.origin}</small>
@@ -160,6 +177,7 @@ function connect() {
   if (!invite) return pairing ?? Promise.resolve(sessionStorage.getItem(storageKey) || '')
   history.replaceState(null, '', location.pathname)
   sessionStorage.removeItem(storageKey)
+  sessionStorage.removeItem(storageKey + '.selected')
   pairing = post<{ token: string }>({ action: 'pair' }, invite).then(({ token }) => {
     sessionStorage.setItem(storageKey, token)
     return token
@@ -173,7 +191,11 @@ export function RemotePhone() {
   const [switching, switchTo] = useState(false)
   const [ended, end] = useState(false)
   const [offline, disconnect] = useState(false)
-  const [draft, edit] = useState<Record<string, string>>({})
+  const [draft, edit] = useState<Record<string, Draft>>({})
+  const [link, open] = useState<Destination>()
+  const main = useRef<HTMLElement>(null)
+  const [away, setAway] = useState(false)
+  const selectedKey = storageKey + '.selected'
   const [busy, wait] = useState(false)
   const [error, fail] = useState(false)
   const token = useRef('')
@@ -184,6 +206,8 @@ export function RemotePhone() {
   function finish() {
     token.current = ''
     sessionStorage.removeItem(storageKey)
+    sessionStorage.removeItem(selectedKey)
+    open(undefined)
     end(true)
     set(undefined)
     edit({})
@@ -201,7 +225,12 @@ export function RemotePhone() {
       try {
         const next = await post<RemoteState>({ action: 'read', id, revision: last?.selected === id ? last.revision : -1 }, token.current)
         if (disposed || n !== seq || !token.current) return
-        if (next.selected !== last?.selected) stick.current = true
+        if (next.selected !== last?.selected) {
+          sessionStorage.setItem(selectedKey, next.selected)
+          open(undefined)
+          setAway(false)
+          stick.current = true
+        }
         wanted.current = next.selected
         last = { ...next, lines: next.lines ?? last?.lines }
         set(last)
@@ -220,26 +249,51 @@ export function RemotePhone() {
     void connect().then(key => {
       if (disposed) return
       if (!key) return finish()
+      wanted.current = sessionStorage.getItem(selectedKey) || ''
       token.current = key
       void poll()
     }).catch(() => { if (!disposed) finish() })
     document.addEventListener('visibilitychange', poll)
     return () => { disposed = true; clearTimeout(timer); document.removeEventListener('visibilitychange', poll) }
   }, [])
-  useEffect(() => {
+  function bottom() {
     if (scroll.current && stick.current) scroll.current.scrollTop = scroll.current.scrollHeight
-  }, [state?.lines])
+  }
+  useLayoutEffect(bottom, [state?.lines])
+  useEffect(() => {
+    const vv = window.visualViewport
+    function fit() {
+      if (!vv || !main.current) return
+      main.current.style.height = vv.height + 'px'
+      main.current.style.top = vv.offsetTop + 'px'
+      bottom()
+    }
+    fit()
+    vv?.addEventListener('resize', fit)
+    vv?.addEventListener('scroll', fit)
+    return () => {
+      vv?.removeEventListener('resize', fit)
+      vv?.removeEventListener('scroll', fit)
+    }
+  }, [])
+  useEffect(() => {
+    if (!scroll.current || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(bottom)
+    observer.observe(scroll.current)
+    return () => observer.disconnect()
+  }, [state?.selected])
   const id = state?.selected || ''
   const current = state?.targets.find(s => s.localId === id)
-  const text = draft[id] ?? ''
+  const value = draft[id] ?? { text: '' }
+  const text = value.text
   async function submit(leave: boolean) {
     if (busy || (!leave && (offline || !text.trim() || current?.blocked || id !== wanted.current))) return
     wait(true)
     fail(false)
     try {
-      await post(leave ? { action: 'leave' } : { action: 'send', id, text }, token.current)
+      await post(leave ? { action: 'leave' } : { action: 'send', id, text, dictated: !!value.spoken?.length }, token.current)
       if (leave) return finish()
-      edit(prev => ({ ...prev, [id]: '' }))
+      edit(prev => prev[id] === value ? { ...prev, [id]: { text: '' } } : prev)
       stick.current = true
       refresh.current()
     } catch (err) {
@@ -247,8 +301,9 @@ export function RemotePhone() {
       else fail(true)
     } finally { wait(false) }
   }
-  return <main className="rc rc-phone">
-    <header><strong>Claudinei · {t('remote.title')}</strong>
+  return <main ref={main} className="rc rc-phone">
+    <header><div><strong>Claudinei</strong>
+      {state && <small className={offline ? '' : 'rc-online'}>{t('remote.connected', { time: time(state.expires) })}</small>}</div>
       {state && <button disabled={busy} onClick={() => submit(true)}>{t('remote.leave')}</button>}</header>
     {offline && <p role="alert">{t('remote.offline')}</p>}
     {ended ? <p>{t('remote.ended')}</p> : !state || !current ? <p>{t('common.loading')}</p> : <>
@@ -260,21 +315,22 @@ export function RemotePhone() {
       }}>
         {state.targets.map(s => <option key={s.localId} value={s.localId}>{s.name} · {s.engine} · {t('status.' + s.status, { defaultValue: s.status })}</option>)}
       </select>
-      <small>{t('remote.connected', { time: time(state.expires) })}</small>
       <div className="rc-chat" ref={scroll} onScroll={e => {
         const el = e.currentTarget
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+        setAway(!stick.current)
       }}>
-        {state.lines?.map((l, i) => <article key={i} className={'rc-' + l.role}>{l.text}</article>)}
+        {state.lines?.map((l, i) => <RemoteMessage key={i} {...l} open={open} />)}
         {!state.lines?.length && <p>{t('remote.empty')}</p>}
       </div>
+      {away && <button className="rc-bottom" aria-label={t('remote.latest')} onClick={() => { stick.current = true; bottom(); setAway(false) }}>↓</button>}
       {current.blocked && <p>{t('remote.blocked')}</p>}
       {error && <p role="alert">{t('remote.failed')}</p>}
-      <form onSubmit={e => { e.preventDefault(); void submit(false) }}>
-        <textarea rows={2} maxLength={8000} placeholder={t('remote.message')} value={text} disabled={busy}
-          onChange={e => edit({ ...draft, [id]: e.target.value })} />
-        <button className="rc-primary" disabled={switching || offline || busy || current.blocked || !text.trim()}>{t('common.send')}</button>
-      </form>
+      <RemoteComposer key={id} draft={value} change={d => edit(prev => ({ ...prev, [id]: d }))}
+        disabled={switching || offline || busy || current.blocked} send={() => void submit(false)}
+        speech={!!state.speech} request={(body, signal) => post({ ...body, id }, token.current, signal)}/>
+      {link && <RemotePopup link={link} close={() => open(undefined)}
+        load={(path, signal) => request({ action: 'file', id, path }, token.current, signal)} />}
     </>}
   </main>
 }

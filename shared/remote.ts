@@ -1,4 +1,7 @@
-export type RemoteLine = { role: 'user' | 'assistant'; text: string }
+export const remoteHours = [1, 4, 8, 12, 24, 48, 72, 168, 336, 720] as const
+export const audioBlockBytes = 45 * 1024
+export const remoteAudioSeconds = 180
+export type RemoteLine = { role: 'user' | 'assistant'; text: string; dictated?: true }
 export interface RemoteTarget {
   localId: string
   name: string
@@ -11,6 +14,7 @@ export interface RemoteState {
   targets: RemoteTarget[]
   selected: string
   revision: number
+  speech?: boolean
   lines?: RemoteLine[]
 }
 export interface RemoteAdmin {

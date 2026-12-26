@@ -277,6 +277,11 @@ export const en = {
     noTests: "No recognized test command in this turn.",
   },
   remote: {
+    extend: 'Extend until {{time}}',
+    resume: "The paired phone reconnects after a service restart until the original expiry. Audio and linked files also pass through the VPS when using the tunnel.",
+    noSpeech: "Dictation is unavailable on this server.",
+    unavailableFile: "Only files up to 12 MB linked by the agent inside the project are available. Check that the file still exists.",
+    latest: "Jump to latest message",
     settings: "Settings",
     check: "Test HTTPS without opening a tunnel",
     reachable: "HTTPS reachable. The tunnel will be verified on activation.",

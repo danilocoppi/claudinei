@@ -326,6 +326,13 @@ Verificação: `web/src/test/chat-find.test.tsx` (fatias até o começo, teto de
 - **Decisões aceitas** busca até cinco resultados entre as 200 revisões aceitas mais recentes do usuário no projeto, dentro do período escolhido. A busca usa texto, arquivo declarado, data ou número da revisão. O padrão é 90 dias. O filtro de data não apaga o histórico. Ocultar vale para aquela versão. Reabrir ou corrigir a revisão atualiza a busca. Só a escolha explícita inclui a referência no rascunho, sem capturas de tela.
 - Cada tentativa de retomar um turno interrompido recebe um identificador persistente. Uma queda entre o início do envio e o resultado deixa a entrega incerta. Confira os efeitos externos antes de clicar em **Continuar**. Nenhum mecanismo local garante execução única de um comando em outro serviço.
 
+### Controle remoto no celular
+
+- O QR Code autoriza apenas os chats escolhidos. O prazo começa no pareamento. É possível prorrogar pelo computador. A retomada após reinício preserva a conversa e o vencimento. Um convite ainda não usado expira ao reiniciar.
+- No celular, o microfone grava até três minutos. Parar preenche o rascunho do terminal selecionado para revisão. A mensagem enviada mantém a indicação de ditado. Uma falha de rede não reenvia comandos.
+- O chat formata Markdown, permite copiar código e confirma a saída para links externos. Arquivos do projeto citados pelo agente podem ser consultados e baixados conforme os [limites do controle remoto](docs/security.md#temporary-phone-control).
+- Depois do build, execute `node scripts/verify-remote-phone.mjs web/dist`. Para testar WebKit, defina `WEBKIT_PATH` com o executável do Playwright. O teste usa mídia sintética e respostas locais.
+
 ### Hermes no Codex
 
 O catálogo compacto foi verificado com o Codex CLI 0.179.0. Preserva as 19 ferramentas, mantém as regras de projeto e progresso na mensagem de desenvolvedor e reúne orientações do navegador na descrição do grupo. Outras versões mantêm as descrições completas.

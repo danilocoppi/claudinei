@@ -1,3 +1,4 @@
+import { localProtocol, isWebHref, normalizeHref, linkHrefCandidates } from '../../../shared/file-references'
 import { useContext, useEffect, useMemo, useState, memo } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -686,28 +687,6 @@ function MessageContent({ item, currentLocalId, onEdit, took }: { item: ChatItem
  * links clicáveis que abrem o FileViewerModal — o resto (não confirmado, ainda
  * carregando, ou link http normal) renderiza como antes.
  */
-// href de link markdown que NÃO é web (http/mailto/âncora) é candidato a arquivo
-// local. O Codex também usa sandbox:/caminho para documentos gerados.
-// Só aceitamos sandbox com caminho absoluto e sem autoridade (host).
-const localProtocol = /^(?:file:|sandbox:(?=\/(?:\/\/)?[^/]))/i
-const isWebHref = (h: string) => /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(h) && !localProtocol.test(h)
-// Limpa o href pro resolve/modal: tira file://, ./ e sufixo de linha(:coluna) —
-// agentes linkam "arquivo.md:12", e o arquivo real não tem o :12.
-const normalizeHref = (h: string) => {
-  let p = h.replace(localProtocol, '').replace(/^\/\//, '')
-  try { p = decodeURIComponent(p) } catch { /* href malformado: usa cru */ }
-  return p.replace(/^\.\//, '').replace(/:\d+(?::\d+)?$/, '')
-}
-
-// hrefs dos links markdown do texto cru ([rótulo](href)) — o rehypeFilePaths pula
-// texto dentro de <a>, então esses paths precisam entrar no lote do resolve por aqui.
-function linkHrefCandidates(text: string): string[] {
-  return [...text.matchAll(/\]\(([^)\s]+)\)/g)]
-    .map((m) => m[1])
-    .filter((h) => !isWebHref(h))
-    .map(normalizeHref)
-}
-
 export function AssistantMarkdown({ text, currentLocalId }: { text: string; currentLocalId?: string }) {
   const projectId = useStore((s) => currentLocalId ? s.sessions[currentLocalId]?.projectId : undefined)
   const openFileMenu = useStore((s) => s.openFileMenu)

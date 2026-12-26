@@ -1530,7 +1530,7 @@ export function createSessionManager(deps: Deps) {
       await session?.stopTask?.(taskId)
     },
 
-    revive(localId: string): SessionInfo {
+    revive(localId: string, expectedConversation?: string): SessionInfo {
       const row = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
       if (!row) throw new UserError('session_not_found', `sessão ${localId} não existe`)
       const engine = (row.engine ?? DEFAULT_ENGINE_ID) as EngineId
@@ -1545,7 +1545,10 @@ export function createSessionManager(deps: Deps) {
       }
       const project = deps.db.prepare('SELECT * FROM projects WHERE id=?').get(row.project_id) as any
       if (!project) throw new UserError('session_project_gone', 'projeto da sessão não existe mais')
-      wire(localId, row.project_id, engine, makeSession(engine, resumeOptionsOf(localId, row, project.path, engine), row.project_id))
+      const options = resumeOptionsOf(localId, row, project.path, engine)
+      // A phone grant covers a single transcript. Never fall back to --continue.
+      if (expectedConversation && options.resumeSessionId !== expectedConversation) throw new Error('conversation_changed')
+      wire(localId, row.project_id, engine, makeSession(engine, options, row.project_id))
       return infoOf(localId)!
     },
 

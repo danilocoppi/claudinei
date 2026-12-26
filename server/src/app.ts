@@ -140,6 +140,8 @@ export interface AppDeps {
    * preenche aqui. index.ts também roda a subida (`boot`) depois do listen.
    */
   onRestartReady?: (restart: RestartService) => void
+  /** Restaura o pareamento só depois que os terminais da subida já estiverem disponíveis. */
+  onRemoteReady?: (restore: () => void) => void
   /**
    * Recebe o despertador da triagem assim que ele nasce. Mesmo motivo do
    * `onRestartReady`: o gancho `onNeedsOperator` do manager lê uma referência
@@ -247,7 +249,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     await registerAuth(app, { auth: deps.auth, insecure: deps.insecure, behindProxy: deps.behindProxy, secureTransport: seguro })
     registerAuthRoutes(app, { auth: deps.auth, onRevokeAll: deps.onRevokeAll, onUserInvalidated: deps.onUserInvalidated, secureTransport: seguro })
     registerRemote(app, deps.auth, deps.manager, createProjectsService(deps.db), deps.config.remoteOrigin,
-      deps.config.remoteTunnel, deps.webDist, deps.config.dbPath, deps.config.remoteOwner, createSettingsService(deps.db))
+      deps.config.remoteTunnel, deps.webDist, deps.config.dbPath, deps.config.remoteOwner, createSettingsService(deps.db),
+      deps.speech && { speech: deps.speech, uploadsDir: deps.config.uploadsDir }, deps.onRemoteReady)
   }
 
   app.get('/api/health', async () => ({ ok: true }))

@@ -347,6 +347,7 @@ if (process.argv.includes('--hermes')) {
     console.error((err as Error).message)
     process.exit(1)
   }
+  let restoreRemote: (() => void) | undefined
   const app = await buildApp({
     config, db, manager, wsHub, terminalManager, speech, usage, extraUsage: [kimiUsage, codexMetadata], engineUsage, usageIndexer, auth,
     raceUsage: {
@@ -371,6 +372,7 @@ if (process.argv.includes('--hermes')) {
     onNextSendReady: (n) => { nextSend = n },
     onQueueReady: (q) => { queue = q },
     onSchedulerReady: (s) => { scheduler = s },
+    onRemoteReady: restore => { restoreRemote = restore },
     onRestartReady: (r) => { restart = r },
     onTriageWakerReady: (w) => { triageWaker = w },
     onLimitReady: (l) => { limit = l },
@@ -401,6 +403,7 @@ if (process.argv.includes('--hermes')) {
   // O desfazer sobe antes de todos (fecha os turnos que ficaram abertos antes de
   // qualquer sessão voltar); a retenção dele roda na subida e a cada 24 h.
   void startAfterListen({ undo, restart, limit, taskWake, scheduler, isShuttingDown: () => manager.isShuttingDown() })
+    .finally(() => restoreRemote?.())
     .catch((err) => console.error('[reinício/limite] arranque depois do listen falhou', err))
   const undoRetention = setInterval(() => { void undo?.retain() }, 24 * 60 * 60 * 1000)
   undoRetention.unref()

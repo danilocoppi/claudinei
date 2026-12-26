@@ -164,11 +164,13 @@ scripts from a CDN renders without them.** Local assets are unaffected.
 ## Temporary phone control
 
 An administrator can open **⋯ → Remote control**, select active agent chats,
-choose 1, 4 or 8 hours, and scan the QR code with a personal phone. The invitation
+choose a duration from 1 hour to 30 days, and scan the QR code with a personal phone. The invitation
 expires after five minutes or first use. Keep it private. One paired browser tab
 per admin can switch chats, read recent text and send instructions. Reloading
 the tab keeps its credential in session storage. Use **Leave** to revoke it.
 Closing the tab alone leaves the grant active until it expires or is revoked.
+The administrator can extend a paired grant from the computer. The new deadline
+is measured from the time of confirmation. The phone cannot extend its own access.
 
 The QR code needs a trusted HTTPS origin serving this instance, reachable from
 the phone. Set `CLAUDINEI_REMOTE_ORIGIN` or enter it in the dialog. A loopback
@@ -182,19 +184,39 @@ before leaving. Direct pairing leaves the network configuration unchanged. For a
 Only the pairing endpoint accepts the invitation or the temporary token.
 A phone can see up to 60 recent text messages per chat plus streamed text,
 with long messages truncated to the last 16,000 characters. Tool results,
-approvals, shell and file browsing are unavailable in this view. The selected
+approvals, shell and directory browsing remain unavailable. Tapping a project
+file cited in a visible agent reply requests its contents using the paired token.
+The server checks the project root, excludes hidden paths and selected sensitive
+extensions, and caps each file at 12 MiB. A cited file may still contain private
+information. The viewer treats HTML as source and never runs scripts from a file.
+Links to external sites require confirmation.
+
+Dictation records up to three minutes of mono PCM at 16 kHz. Stopping sends the
+audio in blocks over the same POST endpoint. Each request fits the default
+64 KiB proxy limit. The computer transcribes the temporary WAV locally and
+removes it after transcription. The phone shows an editable draft. Only tapping
+Send delivers the text to the agent. A trusted VPS terminates TLS and can see
+the audio, files and messages passing through it. The selected
 agents retain their existing host, tool and delegation privileges. Limiting
 the chat list does not sandbox those agents. Use a trusted device.
 
 Remove a single chat or end access from the same menu. Replacing a live
-session, revoking the account sessions, or restarting the service invalidates
+session or revoking account sessions invalidates
 the corresponding access. Revocation prevents further requests. Instructions
 already sent continue running, and text already delivered cannot be recalled.
 
 ### Optional SSH tunnel through a VPS
 
-**Off at startup, including after a crash or upgrade.** Only the administrator's
-**Start tunnel and create QR code** button opens a tunnel. A status check, direct
+**Off by default.** Only an administrator starts a new tunnel. After a restart
+or upgrade, a previously paired tunnel can reconnect for the remaining time.
+SQLite stores a token verifier, the original deadline, account version, exact
+session and conversation identifiers, project paths and a tunnel configuration
+fingerprint. It does not store the QR secret or phone bearer. The startup check
+drops expired, revoked or changed grants and skips chats without a persistent
+conversation ID. It waits for normal terminal recovery before attempting to
+revive the exact conversations. Direct pairings stay direct. Keep the browser
+tab open during an upgrade. An unpaired invitation will not survive a restart.
+The first upgrade from an in-memory-only version needs a new pairing. A status check, direct
 pairing, or reopening the dialog never starts SSH. There is one tunnel slot per
 instance. Select all the desired chats together. To change the selection beyond
 removing chats, end the grant and start a new one.
@@ -303,6 +325,6 @@ strict known_hosts checking, no SSH config inheritance and no password prompt.
 SSH forwards to a temporary loopback-only listener serving the phone routes.
 The main UI and its API remain separate. A fresh challenge at /remote/check
 verifies the complete HTTPS path before the QR code is shown. The grant ends on
-disconnect, failed startup, revocation, expiry, service shutdown or removal of
-the last session. Idle cleanup runs every 15 seconds. Each request also checks
+SSH loss during use, failed restoration after bounded retries, revocation,
+expiry or removal of the last session. Idle cleanup runs every 15 seconds. Each request also checks
 expiry. To reconnect after SSH exits, explicitly start a new tunnel.

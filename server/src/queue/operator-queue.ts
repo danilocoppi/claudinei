@@ -1,3 +1,4 @@
+import { splitDictation } from '../../../shared/speech.js'
 import type { Db } from '../db.js'
 import type { SessionManager } from '../claude/manager.js'
 import { UserError } from '../user-error.js'
@@ -22,7 +23,7 @@ export type PauseReason = 'error' | 'interrupted' | 'dead' | 'manual'
  */
 export type QueueVia = 'alt-enter' | 'enter-busy'
 export const QUEUE_VIAS: readonly QueueVia[] = ['alt-enter', 'enter-busy']
-export interface QueueItem { id: number; text: string; createdAt: string; via: QueueVia }
+export interface QueueItem { id: number; text: string; dictated?: true; createdAt: string; via: QueueVia }
 export interface QueueDto { projectId: number; engine: string; items: QueueItem[]; paused: boolean; pauseReason: PauseReason | null }
 
 export const QUEUE_MAX = 20
@@ -232,7 +233,11 @@ export function createOperatorQueueService(deps: {
   const ownInterruptTurn = new Set<string>()
 
   const dto = (projectId: number, engine: string): QueueDto =>
-    ({ projectId, engine, items: store.list(projectId, engine), ...store.state(projectId, engine) })
+    // A fila guarda o texto pronto para entrega, inclusive ao devolver um
+    // item após falha. No editor, a origem vai separada da mensagem.
+    ({ projectId, engine, items: store.list(projectId, engine).map(item => ({
+      ...item, ...splitDictation(item.text),
+    })), ...store.state(projectId, engine) })
 
   const emit = (projectId: number, engine: string): QueueDto => {
     const queue = dto(projectId, engine)

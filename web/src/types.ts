@@ -219,7 +219,7 @@ type ChatItemBody =
   // uma linha recolhida (como o grupo de ações), não uma bolha.
   // preTokens: tamanho do contexto ANTES da compactação, herdado da fronteira
   // (compact_boundary) que antecede o resumo — só o de antes é honesto de mostrar.
-  | { kind: 'user_text'; text: string; fromSubagent?: boolean; parentId?: string; fromEngine?: boolean; instruction?: boolean; compactSummary?: boolean; preTokens?: number }
+  | { kind: 'user_text'; text: string; dictated?: true; fromSubagent?: boolean; parentId?: string; fromEngine?: boolean; instruction?: boolean; compactSummary?: boolean; preTokens?: number }
   /**
    * Fronteira de compactação (system/compact_boundary), provisória: nasce com o
    * tamanho anterior do contexto e é absorvida pelo resumo que vem logo depois.
@@ -453,7 +453,7 @@ export type QueuePauseReason = 'error' | 'interrupted' | 'dead' | 'manual'
  * OpenCode), que sai como mensagem do operador e pausa o goal.
  */
 export type QueueVia = 'alt-enter' | 'enter-busy'
-export interface QueueItem { id: number; text: string; createdAt: string; via: QueueVia }
+export interface QueueItem { id: number; text: string; dictated?: true; createdAt: string; via: QueueVia }
 export interface OperatorQueue {
   projectId: number
   engine: string

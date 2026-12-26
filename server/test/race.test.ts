@@ -1,3 +1,4 @@
+import { DICTATION_NOTE } from '../../shared/speech.js'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -277,6 +278,7 @@ it('protege todas as rotas pelo perfil de administrador', async () => {
       '/api/races/id/lanes/0/diff',
       '/api/races/id/report',
       '/api/races/id/lanes/0/archive',
+      '/api/races/id/lanes/0/messages',
     ]) {
       expect((await app.inject({ method: 'GET', url })).statusCode).toBe(403)
     }
@@ -328,6 +330,8 @@ it('repassa esforços independentes ao protocolo do Codex inclusive ao repetir o
     await expect.poll(() => races.get(id).status, { timeout: 5000 }).toBe('ready')
     expect(races.get(id).lanes[1]).toMatchObject({ status: 'completed', sessionId: result.lanes[1].sessionId })
     expect(JSON.parse(races.get(id).lanes[1].text)).toEqual({ model, effort: 'persistent' })
+    const messages = await app.inject({ method: 'GET', url: '/api/races/' + id + '/lanes/1/messages' })
+    expect(messages.json()).toEqual([{ turn: -1, text: result.lanes[1].text }])
     expect((await app.inject({ method: 'POST', url: '/api/races/' + id + '/discard' })).statusCode).toBe(200)
     expect(result.lanes.some((l) => existsSync(l.path))).toBe(false)
   } finally {
@@ -522,6 +526,40 @@ it('recupera o estouro antigo só com a árvore original e aplica até o fim de 
   expect((await archive.readArchive(r.id, 0)).diff?.endsWith('fim\n')).toBe(true)
   await service.choose(r.id, 0, digest)
   expect((await readFile(join(repo, 'grande.txt'), 'utf8')) === content).toBe(true)
+})
+
+it('conversa com A após o erro do diff antigo só se a árvore ainda for a mesma', async () => {
+  const r = await start()
+  await launched()
+  lanes.forEach(p => p.finish())
+  await ready(r)
+  const a = r.lanes[0]
+  const elapsed = laneTime(a)
+  a.sessionId = 'original-A'
+  a.archiveError = 'git diff --binary --full-index --no-color ' + r.head + ' ' + a.tree + ' -- falhou (-1): saída acima de 8388608 bytes'
+  a.status = 'failed'
+  delete a.tree
+  delete a.digest
+  raceStore(db).save(r)
+  const body = { mode: 'test', prompt: 'Explique o resultado', dictated: true }
+  await writeFile(join(a.path, 'base.txt'), 'outra versão')
+  await expect(service.interact(r.id, 0, body)).rejects.toThrow(/mudou/)
+  expect(lanes).toHaveLength(2)
+  expect(service.get(r.id).lanes[0].archiveError).toBe(a.archiveError)
+  await writeFile(join(a.path, 'base.txt'), 'base\n')
+  await service.interact(r.id, 0, body)
+  await expect.poll(() => lanes.length).toBe(3)
+  expect(lanes[2].opts.resumeSessionId).toBe('original-A')
+  expect(lanes[2].prompt).toBe(DICTATION_NOTE + '\n\n' + body.prompt)
+  lanes[2].finish()
+  await ready(r)
+  const saved = service.get(r.id).lanes[0]
+  expect(saved.status).toBe('completed')
+  expect(saved.archiveError).toBeUndefined()
+  expect(saved.turns?.[0]).toMatchObject(body)
+  expect(laneTime(saved)).toBe(elapsed)
+  expect(await service.messages(r.id, 0)).toEqual([{ turn: -1, text: 'Resolvido' }])
+  expect(await service.messages(r.id, 1)).toEqual([])
 })
 
 it('retoma cada conversa na própria pasta e separa teste, pausa e retomada inclusive após reabrir', async () => {

@@ -1,3 +1,4 @@
+import { withDictation } from '../../../shared/speech.js'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Db } from '../db.js'
 import { createProjectsService } from '../projects.js'
@@ -70,15 +71,16 @@ export function registerOperatorQueueRoutes(
   app.post(base, async (req, reply) => {
     const t = target(req, reply)
     if (!t) return
-    const interrupt = (req.body as { interrupt?: unknown })?.interrupt
+    const body = (req.body ?? {}) as { text: string; interrupt?: unknown; via?: QueueVia; dictated?: unknown }
+    const { interrupt, via } = body
+    const text = withDictation(body.text, body.dictated)
     if (interrupt !== undefined) {
       if (typeof interrupt !== 'string' || !interrupt) return reply.code(400).send({ error: 'invalid_session' })
-      return run(reply, () => deps.queue.interruptAndSend(t.projectId, t.engine, interrupt, (req.body as { text: string }).text), 201)
+      return run(reply, () => deps.queue.interruptAndSend(t.projectId, t.engine, interrupt, text), 201)
     }
-    const { text, via } = (req.body ?? {}) as { text?: unknown; via?: unknown }
     // O serviço recusa o que não é texto (queue_item_empty), como o vazio, e a
     // origem desconhecida (queue_item_via). Sem `via`: enfileirado de propósito.
-    return run(reply, () => deps.queue.add(t.projectId, t.engine, text as string, via as QueueVia | undefined), 201)
+    return run(reply, () => deps.queue.add(t.projectId, t.engine, text, via), 201)
   })
 
   app.put(`${base}/order`, async (req, reply) => {
@@ -103,8 +105,8 @@ export function registerOperatorQueueRoutes(
   app.patch(`${base}/:itemId`, async (req, reply) => {
     const itemId = itemOf(req, reply)
     if (itemId === undefined) return
-    const { text } = (req.body ?? {}) as { text?: unknown }
-    return run(reply, () => deps.queue.update(itemId, text as string))
+    const { text, dictated } = (req.body ?? {}) as { text: string; dictated?: unknown }
+    return run(reply, () => deps.queue.update(itemId, withDictation(text, dictated)))
   })
 
   app.delete(`${base}/:itemId`, async (req, reply) => {

@@ -111,7 +111,7 @@ describe('enviar enquanto dita', () => {
     await gravar()
     mic().focus()
     ctrlEnter(mic())
-    await waitFor(() => expect(enviados(send)).toEqual([{ type: 'send_message', localId: 's1', text: 'ditado final' }]))
+    await waitFor(() => expect(enviados(send)).toEqual([{ type: 'send_message', localId: 's1', text: 'ditado final', dictated: true }]))
     expect(campo().value).toBe('')
     expect(mic().textContent).toContain('🎤')
   })
@@ -132,7 +132,43 @@ describe('enviar enquanto dita', () => {
     const send = renderInput()
     await gravar()
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
-    await waitFor(() => expect(enviados(send)).toEqual([{ type: 'send_message', localId: 's1', text: 'ditado final' }]))
+    await waitFor(() => expect(enviados(send)).toEqual([{ type: 'send_message', localId: 's1', text: 'ditado final', dictated: true }]))
+  })
+
+  it('a origem acompanha a correção e o rascunho só deste terminal, sem vazar no próximo envio', async () => {
+    renderInput()
+    await gravar()
+    fireEvent.click(mic())
+    await waitFor(() => expect(campo().value).toBe('ditado final'))
+    fireEvent.change(campo(), { target: { value: 'ditado corrigido' } })
+    cleanup()
+    const send = renderInput()
+    expect(campo().value).toBe('ditado corrigido')
+    expect(screen.getByText('🎤 Ditado')).toBeTruthy()
+    ctrlEnter(campo())
+    expect(useStore.getState().chat.s1.at(-1)).toMatchObject({text:'ditado corrigido', dictated:true})
+    fireEvent.keyDown(campo(), {key:'ArrowUp'})
+    expect(screen.getByText('🎤 Ditado')).toBeTruthy()
+    fireEvent.keyDown(campo(), {key:'ArrowDown'})
+    expect(screen.queryByText('🎤 Ditado')).toBeNull()
+    fireEvent.change(campo(), { target: { value: 'agora só teclado' } })
+    ctrlEnter(campo())
+    expect(enviados(send)).toEqual([
+      {type:'send_message',localId:'s1',text:'ditado corrigido',dictated:true},
+      {type:'send_message',localId:'s1',text:'agora só teclado'},
+    ])
+  })
+
+  it('remover só o trecho falado deixa a mensagem de teclado sem indicação', async () => {
+    const send = renderInput()
+    fireEvent.change(campo(), {target:{value:'texto manual'}})
+    await gravar()
+    fireEvent.click(mic())
+    await waitFor(() => expect(campo().value).toBe('texto manual ditado final'))
+    fireEvent.change(campo(), { target: { value: 'texto manual' } })
+    expect(screen.queryByText('🎤 Ditado')).toBeNull()
+    ctrlEnter(campo())
+    expect(enviados(send)).toEqual([{type:'send_message',localId:'s1',text:'texto manual'}])
   })
 
   it('se a transcrição falhar, nada é enviado e o erro aparece', async () => {

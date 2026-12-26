@@ -1,3 +1,4 @@
+import { withDictation } from '../../../shared/speech.js'
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
 import type { SessionManager } from '../claude/manager.js'
@@ -178,7 +179,7 @@ export function createWsHub() {
                 return
               }
             }
-            if (msg.type === 'send_message') deps.manager.send(msg.localId, msg.text)
+            if (msg.type === 'send_message') deps.manager.send(msg.localId, withDictation(msg.text, msg.dictated))
             else if (msg.type === 'mark_read') deps.manager.markRead(msg.localId)
             else if (msg.type === 'interrupt') void deps.manager.interrupt(msg.localId).catch((err) => access.send(JSON.stringify({ type: 'error', localId: msg.localId, ...wsError(err) })))
             // Pergunta do agente (AskUserQuestion): responder ou dispensar. Ação de

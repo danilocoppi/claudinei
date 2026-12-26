@@ -1,3 +1,4 @@
+import { splitDictation } from '../../../shared/speech'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { progressKey, useStore } from '../store'
@@ -139,7 +140,7 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
         setError(err.message)
         // A pergunta já saiu do campo principal: volta para lá, como comando, para
         // o operador tentar de novo sem redigitar.
-        if (ask.text.trim()) requestAppend(localId, `/side ${ask.text}`)
+        if (ask.text.trim()) requestAppend(localId, `/side ${splitDictation(ask.text).text}`)
       })
   }
 

@@ -1,3 +1,4 @@
+import { editDraft, type Draft } from '../speech/dictation'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -10,7 +11,11 @@ import type { OperatorQueue, QueueItem, QueueVia } from '../types'
 
 /** O item em edição e o texto que o operador está escrevendo. */
 /** `via` do item editado: o "Pôr na fila de novo" devolve o item com a mesma origem. */
-interface Edit { id: number; text: string; via: QueueVia }
+interface Edit extends Draft { id: number; via: QueueVia }
+
+function revise(edit: Edit, el: HTMLTextAreaElement): Edit {
+  return { id: edit.id, via: edit.via, ...editDraft(edit, el.value, el.selectionStart) }
+}
 
 /** A linha do item: a primeira linha com texto (o resto aparece no title e no editor). */
 const firstLine = (text: string) => text.trim().split('\n')[0]
@@ -90,7 +95,8 @@ export function QueuePanel({ projectId, engine }: { projectId: number; engine: s
   const save = async () => {
     if (!editing) return
     const { id, text } = editing
-    if (await call(() => editQueueItem(projectId, engine, id, text))) {
+    const voice: [true] | [] = editing.spoken?.length ? [true] : []
+    if (await call(() => editQueueItem(projectId, engine, id, text, ...voice))) {
       setEditing((e) => (e?.id === id ? null : e))
     }
   }
@@ -99,7 +105,8 @@ export function QueuePanel({ projectId, engine }: { projectId: number; engine: s
   const requeue = async () => {
     if (!editing) return
     const { id, text, via } = editing
-    if (await call(() => addToQueue(projectId, engine, text, via))) {
+    const voice: [true] | [] = editing.spoken?.length ? [true] : []
+    if (await call(() => addToQueue(projectId, engine, text, via, ...voice))) {
       setEditing((e) => (e?.id === id ? null : e))
     }
   }
@@ -115,7 +122,7 @@ export function QueuePanel({ projectId, engine }: { projectId: number; engine: s
             autoFocus
             rows={3}
             value={editing.text}
-            onChange={(e) => setEditing({ id: item.id, text: e.target.value, via: item.via })}
+            onChange={(e) => setEditing(revise(editing, e.target))}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Escape') { e.preventDefault(); setEditing(null); return }
@@ -131,11 +138,12 @@ export function QueuePanel({ projectId, engine }: { projectId: number; engine: s
     }
     return (
       <li key={item.id} className="queue-panel__item">
+        {item.dictated && <span role="img" aria-label={t('mic.dictated')} title={t('mic.dictated')}>🎤</span>}
         <span className="queue-panel__text" title={item.text.slice(0, TITLE_MAX)}>{firstLine(item.text)}</span>
         <div className="queue-panel__actions">
           {/* Com o editor órfão aberto, editar outro item jogaria fora o texto dele. */}
           <button type="button" className="ghost queue-panel__icon" aria-label={t('queue.edit')} title={t('queue.edit')}
-                  disabled={orphan} onClick={() => setEditing({ id: item.id, text: item.text, via: item.via })}>✎</button>
+                  disabled={orphan} onClick={() => setEditing({ id: item.id, text: item.text, via: item.via, spoken: item.dictated ? [[0, item.text.length]] : undefined })}>✎</button>
           <button type="button" className="ghost queue-panel__icon" aria-label={t('queue.up')} title={t('queue.up')}
                   disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
           <button type="button" className="ghost queue-panel__icon" aria-label={t('queue.down')} title={t('queue.down')}
@@ -168,7 +176,7 @@ export function QueuePanel({ projectId, engine }: { projectId: number; engine: s
             aria-label={t('queue.orphanLabel')}
             rows={3}
             value={editing.text}
-            onChange={(e) => setEditing({ ...editing, text: e.target.value })}
+            onChange={(e) => setEditing(revise(editing, e.target))}
           />
           <div className="queue-panel__actions">
             <button type="button" disabled={!editing.text.trim()} onClick={() => void requeue()}>{t('queue.requeue')}</button>

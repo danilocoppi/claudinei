@@ -32,6 +32,9 @@ export function registerRaces(app: FastifyInstance, deps: RaceDeps) {
     scope.post<{ Params: Params }>(lane + '/stop', async (req) =>
       races.stop(req.params.id, Number(req.params.lane)),
     )
+    scope.get<{ Params: Params }>(lane + '/messages', async req =>
+      races.messages(req.params.id, Number(req.params.lane)),
+    )
     scope.post<{ Params: Params }>(lane + '/interact', async req =>
       races.interact(req.params.id, Number(req.params.lane), req.body),
     )

@@ -1,3 +1,4 @@
+import { splitDictation } from './speech.js'
 // Desfazer turno: textos ao agente, a chave do turno e os tipos que o servidor
 // e a web compartilham. Sem dependência de Node: a web compila este arquivo.
 
@@ -221,14 +222,15 @@ function leadingNote(text: string): { kind: NoteKind; body: string } | null {
 }
 
 /** Separa as notas do Claudinei do começo da mensagem; `body` é o texto inteiro de cada nota. */
-export function stripNotes(text: string): { notes: Array<{ kind: NoteKind; body: string }>; rest: string } {
+export function stripNotes(text: string): { notes: Array<{ kind: NoteKind; body: string }>; rest: string; dictated?: true } {
   const notes: Array<{ kind: NoteKind; body: string }> = []
   let rest = text
   for (let note = leadingNote(rest); note; note = leadingNote(rest)) {
     notes.push(note)
     rest = rest.slice(note.body.length + NOTE_SEP.length)
   }
-  return { notes, rest }
+  const message = splitDictation(rest)
+  return message.dictated ? { notes, rest: message.text, dictated: true } : { notes, rest }
 }
 
 // Um envelope no começo: `[Task from …]:`, `[Agendamento: … #n]`, `[Claudinei: goal]:`, `[WIP]`.

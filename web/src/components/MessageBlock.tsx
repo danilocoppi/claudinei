@@ -261,6 +261,7 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
       <div className="msg-col">
         {toggle}
         <div className={`msg-bubble${bubbleKind}`}>
+          {item.dictated && !injected && <small className="dictation-label">🎤 {t('mic.dictated')}</small>}
           {engineLabel && <div className="msg-from-engine__by">by {engineLabel}</div>}
           {item.fromSubagent && !item.fromEngine && (
             <div className="msg-subagent__to">

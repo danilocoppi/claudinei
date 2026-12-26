@@ -228,7 +228,7 @@ it('envia a continuação só para A, deixa o teste de B separado e resolve link
   fireEvent.click(screen.getByText('Enviar para A'))
   await waitFor(() => expect(calls).toHaveBeenCalledWith('/api/races/a/lanes/0/interact',
     expect.objectContaining({method:'POST',body:JSON.stringify({mode:'resume',prompt:'corrija o erro'})})))
-  fireEvent.click(screen.getByText('Testar com agente B'))
+  fireEvent.click(screen.getByText('Conversar e testar B'))
   fireEvent.change(screen.getByPlaceholderText('Mensagem para B'), { target: { value: 'verifique a porta' } })
   fireEvent.click(screen.getByText('Enviar para B'))
   await waitFor(() => expect(calls).toHaveBeenCalledWith('/api/races/a/lanes/1/interact',
@@ -244,7 +244,81 @@ it('oferece recuperar o diff antigo sem repetir a tarefa ou selecionar vencedora
   const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) =>
     Response.json(url === '/api/races' ? [active] : opts?.method === 'POST' ? race : active))
   render(<RaceView projectId={1} />)
-  fireEvent.click(await screen.findByText('Recuperar solução A'))
+  expect(await screen.findByLabelText('Mensagem para A')).toBeTruthy()
+  fireEvent.click(screen.getByText('Recuperar solução A'))
   expect(await screen.findByText('Revisar solução A')).toBeTruthy()
   expect(calls.mock.calls.filter(([,o]) => o?.method === 'POST').map(([url]) => url)).toEqual(['/api/races/a/lanes/0/refresh'])
+})
+
+vi.mock('../speech/recorder', () => ({
+  micSupported: () => true,
+  startMicCapture: vi.fn(async () => ({ stop: () => new Float32Array(1000).fill(.1) })),
+}))
+
+it('mostra os campos sem clicar, dita só em B e aguarda o texto final antes de enviar sem cronômetro', async () => {
+  const { startMicCapture } = await import('../speech/recorder')
+  const active = { ...race, lanes: race.lanes.map(l => ({ ...l, started: 1, ended: 2000 })) }
+  const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+    if (String(url).startsWith('/api/transcribe?')) return Response.json({ text: 'o servidor' })
+    return Response.json(url === '/api/races' ? [active] : active)
+  })
+  render(<RaceView projectId={1} />)
+  const a = await screen.findByRole('textbox', { name: 'Mensagem para A' }) as HTMLTextAreaElement
+  const b = screen.getByRole('textbox', { name: 'Mensagem para B' }) as HTMLTextAreaElement
+  fireEvent.change(a, { target: { value: 'rascunho' } })
+  fireEvent.change(b, { target: { value: 'inicie' } })
+  fireEvent.keyDown(b, {key: 'Enter', shiftKey: true})
+  fireEvent.keyDown(b, {key: 'Enter', isComposing: true})
+  const voice = {key: ' ', code: 'Space', ctrlKey: true}
+  fireEvent.keyDown(document.body, voice)
+  fireEvent.keyUp(document.body, voice)
+  expect(startMicCapture).not.toHaveBeenCalled()
+  b.focus()
+  fireEvent.keyDown(b, voice)
+  fireEvent.keyUp(b, voice)
+  await screen.findByLabelText('Parar gravação')
+  expect(startMicCapture).toHaveBeenCalledTimes(1)
+  expect((screen.getByLabelText('Gravar áudio') as HTMLButtonElement).disabled).toBe(true)
+  expect(calls.mock.calls.filter(([,o]) => o?.method === 'POST')).toHaveLength(0)
+  fireEvent.click(screen.getByText('Enviar para B'))
+  await waitFor(() => expect(b.value).toBe(''))
+  expect(a.value).toBe('rascunho')
+  const sent = calls.mock.calls.filter(([url]) => String(url).endsWith('/interact'))
+  expect(sent).toHaveLength(1)
+  expect(sent[0][0]).toBe('/api/races/a/lanes/1/interact')
+  expect(JSON.parse(String(sent[0][1]?.body))).toEqual({mode:'test',prompt:'inicie o servidor',dictated:true})
+})
+
+it('mostra o histórico localmente, mantém a mensagem rejeitada e volta ao modo de testes depois de retomar', async () => {
+  const lane = { ...race.lanes[0], archived: true, started: 1, ended: 2000, text: 'Servidor ativo',
+    turns: [{mode: 'test', prompt: 'Ligue o servidor', started: 2001, ended: 3000, status: 'completed', tools: 1}] }
+  const active = { ...race, lanes: [lane, race.lanes[1]] }
+  let refused = true
+  const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+    if (String(url).endsWith('/messages')) return Response.json([{turn: -1, text: 'Versão inicial'}])
+    if (String(url).endsWith('/interact')) {
+      if (refused) return Response.json({error:'A cópia mudou'}, {status:400})
+      return Response.json({...active, lanes: [{...lane, text: 'Corrigido', turns: [...lane.turns, {
+        ...lane.turns[0], mode: 'resume', prompt: 'Corrija', started: 4000, ended: 5000,
+      }]}, race.lanes[1]]})
+    }
+    return Response.json(url === '/api/races' ? [active] : active)
+  })
+  render(<RaceView projectId={1} />)
+  await screen.findByText('Versão inicial')
+  const field = screen.getByLabelText('Mensagem para A') as HTMLTextAreaElement
+  fireEvent.click(screen.getByText('Retomar tarefa A'))
+  fireEvent.change(field, {target: {value: 'Corrija'}})
+  fireEvent.keyDown(field, {key:'Enter'})
+  await screen.findByText(/A cópia mudou/)
+  expect(field.value).toBe('Corrija')
+  refused = false
+  fireEvent.keyDown(field, {key:'Enter'})
+  await screen.findByText('Corrigido')
+  expect(field.value).toBe('')
+  expect(screen.getByText('Conversar e testar A').getAttribute('aria-pressed')).toBe('true')
+  const chat = screen.getByRole('region', {name: 'Conversa com A'})
+  for (const text of ['Versão inicial','Ligue o servidor','Servidor ativo','Corrija','Corrigido'])
+    expect(within(chat).getByText(text)).toBeTruthy()
+  expect(calls.mock.calls.filter(([url]) => String(url).endsWith('/messages'))).toHaveLength(1)
 })

@@ -409,7 +409,7 @@ interface State {
   undo: TriageUndo | null
   /** Chave i18n do aviso de falha da última ação de triagem (no canto do `UndoToast`). */
   triageError: 'sidebar.pinSaveError' | 'sidebar.triageSaveError' | 'sidebar.pinOrderSaveError' | null
-  addLocalUserText(localId: string, text: string): void
+  addLocalUserText(localId: string, text: string, dictated?: boolean): void
   addLocalItem(localId: string, item: ChatItem): void
   requestEdit(localId: string, text: string): void
   /** Pede ao campo do terminal que cite ou envie (um pedido novo substitui o pendente). */
@@ -773,8 +773,8 @@ export const useStore = create<State>((set, get) => ({
       return { progressOpen }
     }),
 
-  addLocalUserText: (localId, text) =>
-    set((s) => ({ chat: { ...s.chat, [localId]: [...(s.chat[localId] ?? []), { kind: 'user_text', text, key: liveKey(), at: Date.now() }] } })),
+  addLocalUserText: (localId, text, dictated) =>
+    set((s) => ({ chat: { ...s.chat, [localId]: [...(s.chat[localId] ?? []), { kind: 'user_text', text, ...(dictated && { dictated: true as const }), key: liveKey(), at: Date.now() }] } })),
 
   /**
    * Item que nasce AQUI, sem passar pela engine — hoje só o `!comando`.

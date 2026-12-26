@@ -1,3 +1,4 @@
+import { validSpoken, type Draft, type Spoken } from './speech/dictation'
 /**
  * O texto digitado e ainda não enviado, por terminal.
  *
@@ -10,19 +11,20 @@
  */
 export const DRAFTS_KEY = 'claudinei:drafts'
 
-type Drafts = Record<string, string>
+type Drafts = Record<string, string | Draft>
 
 function readAll(): Drafts {
   try {
     const raw = localStorage.getItem(DRAFTS_KEY)
     if (!raw) return {}
     const v = JSON.parse(raw) as unknown
-    // Só objeto de strings: qualquer outra coisa é lixo de uma versão anterior ou
-    // de outra aba, e devolver isso viraria texto estranho no campo de alguém.
     if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
-    return Object.fromEntries(
-      Object.entries(v as Record<string, unknown>).filter(([, t]) => typeof t === 'string'),
-    ) as Drafts
+    // Formato original para texto puro. Só ditados precisam dos intervalos.
+    return Object.fromEntries(Object.entries(v).filter(([, value]) => {
+      if (typeof value === 'string') return true
+      const d = value as Draft
+      return typeof d?.text === 'string' && validSpoken(d.text, d.spoken)
+    })) as Drafts
   } catch {
     return {}
   }
@@ -32,15 +34,21 @@ const write = (d: Drafts): boolean => {
   try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(d)); return true } catch { return false }
 }
 
-export function readDraft(localId: string): string {
-  return readAll()[localId] ?? ''
+export function readDraftState(localId: string): Draft {
+  const all = readAll()
+  const value = Object.hasOwn(all, localId) ? all[localId] : ''
+  return typeof value === 'string' ? { text: value } : value
 }
 
-export function saveDraft(localId: string, text: string): void {
+export function readDraft(localId: string): string {
+  return readDraftState(localId).text
+}
+
+export function saveDraft(localId: string, text: string, spoken?: Spoken): void {
   const drafts = readAll()
   // Campo vazio é rascunho APAGADO, não rascunho em branco: é assim que enviar
   // limpa o que ficou para trás, sem o envio precisar saber que rascunho existe.
-  if (text) drafts[localId] = text
+  if (text) drafts[localId] = spoken?.length ? { text, spoken } : text
   else delete drafts[localId]
 
   if (write(drafts)) return

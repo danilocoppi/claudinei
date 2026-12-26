@@ -21,13 +21,18 @@ export function isEditableUserText(item: ChatItem): item is ChatItem & { kind: '
   return item.kind === 'user_text' && !item.fromSubagent && !item.fromEngine && !CLI_MARKER.test(item.text)
 }
 
-/** Textos das últimas n mensagens do usuário (sem subagentes/marcadores), da mais antiga p/ a mais recente. */
-export function lastUserTexts(items: ChatItem[], n = 5): string[] {
-  const texts: string[] = []
-  for (const item of items) {
-    if (isEditableUserText(item)) texts.push(item.text)
+/** Guarda também a origem para reenvio pelo histórico, mesmo com textos repetidos. */
+export function lastUserMessages(items: ChatItem[], n = 5) {
+  const messages: Extract<ChatItem, { kind: 'user_text' }>[] = []
+  for (let i = items.length - 1; i >= 0 && messages.length < n; i--) {
+    const item = items[i]
+    if (isEditableUserText(item)) messages.push(item)
   }
-  return texts.slice(-n)
+  return messages.reverse()
+}
+
+export function lastUserTexts(items: ChatItem[], n = 5): string[] {
+  return lastUserMessages(items, n).map(m => m.text)
 }
 
 /** Passo de navegação estilo histórico de shell. index null = fora do modo. */

@@ -1,3 +1,4 @@
+import { DICTATION_NOTE } from '../../shared/speech.js'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -238,6 +239,17 @@ describe('rotas da fila do operador', () => {
     expect(gone.json().code).toBe('queue_item_not_found')
     // Nada mudou no terminal dono do item.
     expect((await req('GET', url(p1.id))).json().items).toEqual([item])
+  })
+
+  it('separa o selo de ditado na tela e entrega uma única nota ao agente mesmo após editar', async () => {
+    const res = await req('POST', url(p1.id), { text: 'rode', dictated: true })
+    const item = res.json().items[0]
+    expect(item).toMatchObject({ text: 'rode', dictated: true })
+    await req('PATCH', url(p1.id, '/' + item.id), {text:'rode os testes', dictated:true})
+    expect((await req('GET', url(p1.id))).json().items[0]).toMatchObject({text:'rode os testes', dictated:true})
+    const { localId } = inst.manager.start(p1)
+    await waitUntil(() => userTexts(inst, localId).length > 0)
+    expect(userTexts(inst, localId)).toEqual([DICTATION_NOTE + '\n\nrode os testes'])
   })
 
   it('turno longo + item na fila: entrega quando o turno acaba e ecoa no chat', async () => {

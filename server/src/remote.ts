@@ -1,3 +1,4 @@
+import { splitDictation } from '../../shared/speech.js'
 import type { SettingsService } from './settings.js'
 import { isTrustedLocal } from './auth/plugin.js'
 import { remoteProfile, setupRequest } from './remote-profile.js'
@@ -38,8 +39,9 @@ function transcript(session: EngineSession, engine: string, path: string) {
     }
     if (event.kind !== 'user' && event.kind !== 'assistant') return
     const content = event.message?.content
-    const text = typeof content === 'string' ? content : Array.isArray(content)
+    const rawText = typeof content === 'string' ? content : Array.isArray(content)
       ? content.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n') : ''
+    const text = event.kind === 'user' ? splitDictation(rawText).text : rawText
     if (!text.trim() || /^\s*(?:<system-reminder>|<local-command-|<task-notification>|\[Claudinei:)/.test(text)) return
     if (event.kind === 'assistant') partial = ''
     lines.push({ role: event.kind, text: text.length > 16000 ? '…' + text.slice(-16000) : text })

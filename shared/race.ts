@@ -16,6 +16,7 @@ export type RaceStatus = 'preparing' | 'running' | 'ready' | 'applying' | 'appli
 export type LaneStatus = 'preparing' | 'running' | 'waiting' | 'finishing' | 'completed' | 'failed' | 'stopped'
 export type RaceMode = 'resume' | 'test'
 export interface RaceTurn {
+  dictated?: true
   mode: RaceMode
   prompt: string
   started: number

@@ -1,3 +1,4 @@
+import { withDictation } from '../../../shared/speech.js'
 import { realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import {
@@ -95,6 +96,20 @@ export function createRaces(deps: RaceDeps) {
     if (!Number.isInteger(i) || !r.lanes[i]) throw invalid()
     return r.lanes[i]
   }
+  // O primeiro envio pode recuperar o diff antigo. A mesma conferência de
+  // árvore vale para o botão de recuperação e para a conversa.
+  async function refreshSnapshot(race: Race, i: number, tree: string | undefined, answers: RaceAnswer[]) {
+    const lane = race.lanes[i]
+    const { summary, patch, truncated } = await snapshot(race, i)
+    if (tree && tree !== summary.tree)
+      throw new Error('A cópia mudou desde o fim da corrida. A recuperação não alterou o histórico.')
+    const previous = lane.digest
+    Object.assign(lane, summary)
+    lane.archived = true
+    lane.status = 'completed'
+    delete lane.archiveError
+    await store.archive(race, i, { answers, diff: patch.toString(), truncated }, previous)
+  }
   async function run(
     race: Race,
     i: number,
@@ -132,7 +147,8 @@ export function createRaces(deps: RaceDeps) {
         race.status = 'running'
         store.save(race)
       }
-      await runLane(session, lane, turn?.prompt ?? race.prompt, signal, deps.record, deps.usage?.observe, answers)
+      const message = turn ? withDictation(turn.prompt, turn.dictated) : race.prompt
+      await runLane(session, lane, message, signal, deps.record, deps.usage?.observe, answers)
       lane.status = 'completed'
     } catch (e) {
       lane.status = 'failed'
@@ -275,7 +291,7 @@ export function createRaces(deps: RaceDeps) {
   // os turnos de participantes diferentes podem prosseguir em paralelo.
   async function interact(id: string, i: number, body: unknown) {
     const requestedAt = Date.now()
-    const { prompt, mode } = (body ?? {}) as RaceTurn
+    const { prompt, mode, dictated } = (body ?? {}) as RaceTurn
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.includes('\0') ||
         prompt.length > MAX_RACE_PROMPT || (mode !== 'resume' && mode !== 'test')) throw invalid()
     if (closing || locks.has(id)) throw new Error('Aguarde a operação em andamento.')
@@ -286,7 +302,7 @@ export function createRaces(deps: RaceDeps) {
       if (!(race.status === 'ready' || live.get(id)?.follow) || !lane.started ||
           !['completed', 'failed', 'stopped'].includes(lane.status) || live.get(id)?.follow?.has(i))
         throw new Error('Aguarde o participante terminar.')
-      if (recoveryTree(race, lane)) throw new Error('Recupere primeiro o registro da solução.')
+      const tree = recoveryTree(race, lane)
       const project = projects.get(race.projectId)
       if (!project || await realpath(project.path) !== race.top) throw new Error('A origem do Race mudou.')
       await verifyTree(race, i)
@@ -295,6 +311,7 @@ export function createRaces(deps: RaceDeps) {
       if (!sessionId || (!deps.makeSession && engine.conversationExists?.(lane.path, sessionId) === false))
         throw new Error('Conversa original indisponível. A pasta continua acessível pelo terminal de teste.')
       const history = lane.archived ? (await store.readArchive(id, i)).answers : []
+      if (tree) await refreshSnapshot(race, i, tree, history)
       if (closing) throw new Error('Serviço em encerramento.')
       const item = live.get(id) ?? {
         race, controllers: race.lanes.map(() => new AbortController()),
@@ -304,6 +321,7 @@ export function createRaces(deps: RaceDeps) {
       item.controllers[i] = controller
       const quota: RaceQuota = { engine: lane.engine, session: {}, weekly: {} }
       const turn: RaceTurn = { mode, prompt, started: requestedAt, status: 'running', tools: 0 }
+      if (dictated === true) turn.dictated = true
       if (deps.usage) {
         markOverlap(quota)
         turn.quota = quota
@@ -431,6 +449,22 @@ export function createRaces(deps: RaceDeps) {
     },
     busy: store.busy,
     list: store.list,
+    // O chat precisa só das respostas anteriores. Não enviar patches no
+    // polling nem renderizar o arquivo inteiro de uma conversa longa.
+    async messages(id: string, i: number) {
+      const lane = laneOf(get(id), i)
+      const count = lane.turns?.length ?? 0
+      if (!count || !lane.archived) return []
+      const { answers } = await store.readArchive(id, i)
+      const start = Math.max(-1, count - 13)
+      const messages = Array<string>(count - 1 - start).fill('')
+      for (const answer of answers) {
+        const index = (answer.turn ?? -1) - start
+        if (index >= 0 && index < messages.length && answer.text)
+          messages[index] = (messages[index] + '\n' + answer.text).trimStart().slice(-32000)
+      }
+      return messages.map((text, i) => ({ turn: start + i, text }))
+    },
     async archive(id: string, i: number, revision?: string) {
       if (revision !== undefined && !/^[0-9a-f]{64}$/.test(revision)) throw invalid()
       const record = await store.readArchive(id, i, revision)
@@ -443,16 +477,8 @@ export function createRaces(deps: RaceDeps) {
         const tree = recoveryTree(race, lane)
         if (race.status !== 'ready' || (!tree && lane.status !== 'completed') || expected !== lane.digest)
           throw invalid()
-        const { summary, patch, truncated } = await snapshot(race, i)
-        if (tree && tree !== summary.tree)
-          throw new Error('A cópia mudou desde o fim da corrida. A recuperação não alterou o histórico.')
-        const record = lane.archived ? await store.readArchive(id, i) : { answers: [] }
-        const previous = lane.digest
-        Object.assign(lane, summary)
-        lane.archived = true
-        lane.status = 'completed'
-        delete lane.archiveError
-        await store.archive(race, i, { answers: record.answers, diff: patch.toString(), truncated }, previous)
+        const answers = lane.archived ? (await store.readArchive(id, i)).answers : []
+        await refreshSnapshot(race, i, tree, answers)
       }),
     async report(id: string) {
       const race = get(id)

@@ -262,3 +262,22 @@ describe('notas do desfazer no chat', () => {
     expect(container.querySelector('.msg-bubble--claudinei')).toBeNull()
   })
 })
+
+it('reabre a mensagem ditada com rótulo e texto limpo, inclusive depois de desfazer', async () => {
+  const { applyEvent } = await import('../chat/applyEvent')
+  const { withDictation } = await import('../../../shared/speech')
+  const { filesRevertedNote, withNote, turnKey } = await import('../../../shared/undo')
+  const text = '[WIP] confira o build'
+  const raw = withNote(filesRevertedNote(['app.ts']), withDictation(text, true))
+  expect(turnKey(raw)).toBe(turnKey(text))
+  for (const content of [raw, [{type:'text',text:raw}]]) {
+    const items = applyEvent([], {kind:'user', message:{role:'user',content}} as never)
+    expect(items).toHaveLength(2)
+    expect(items[1]).toMatchObject({kind:'user_text',text,dictated:true})
+    const view = render(<MessageBlock item={items[1]} />)
+    expect(screen.getByText('🎤 Ditado')).toBeTruthy()
+    expect(screen.getByText(text)).toBeTruthy()
+    expect(view.container.textContent).not.toContain('Speech-to-text')
+    view.unmount()
+  }
+})

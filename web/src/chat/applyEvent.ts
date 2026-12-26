@@ -125,10 +125,11 @@ function classifyUserText(text: string): ChatItem[] {
   // do pacote da ⇄ e do caveat: o pacote atrás da nota deixaria de começar
   // com o selo, e o caveat citado no corpo dele apagaria a mensagem inteira.
   const noted = stripNotes(text.trimStart())
-  if (noted.notes.length > 0) {
+  if (noted.notes.length > 0 || noted.dictated) {
     return [
       ...noted.notes.map((n): ChatItem => ({ kind: 'claudinei_message', reason: n.kind, text: n.body })),
-      ...classifyUserText(noted.rest),
+      ...classifyUserText(noted.rest).map((item): ChatItem =>
+        noted.dictated && item.kind === 'user_text' ? { ...item, dictated: true } : item),
     ]
   }
 

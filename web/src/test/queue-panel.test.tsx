@@ -68,6 +68,18 @@ describe('painel da fila', () => {
     expect(await screen.findByText('segundo: abra o PR')).toBeTruthy()
   })
 
+  it('identifica o ditado e preserva o aviso ao corrigir uma palavra na fila', async () => {
+    poe(fila({items:[{...B,dictated:true}]}))
+    abrir()
+    expect(screen.getByLabelText('Ditado')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', {name:'Editar'}))
+    const editor = screen.getByRole('textbox') as HTMLTextAreaElement
+    expect(editor.value).toBe(B.text)
+    fireEvent.change(editor, {target:{value:'segundo: revise o PR'}})
+    fireEvent.keyDown(editor, {key:'Enter'})
+    await waitFor(() => expect(api.editQueueItem).toHaveBeenCalledWith(1,'claude',12,'segundo: revise o PR',true))
+  })
+
   it('editar, subir, descer, remover e enviar agora chamam a API certa', async () => {
     poe(fila({ items: [A, B] }))
     abrir()

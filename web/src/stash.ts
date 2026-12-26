@@ -1,3 +1,4 @@
+import { validSpoken, type Spoken } from './speech/dictation'
 /**
  * Prompts guardados para depois (Ctrl+S no campo de mensagem), por terminal.
  *
@@ -12,7 +13,7 @@
 export const STASH_KEY = 'claudinei:stash'
 export const STASH_MAX = 10
 
-export interface StashEntry { text: string; attachments: Array<[token: string, path: string]>; savedAt: number }
+export interface StashEntry { text: string; spoken?: Spoken; attachments: Array<[token: string, path: string]>; savedAt: number }
 
 /** Mais novo no fim da lista. */
 type Stash = Record<string, StashEntry[]>
@@ -27,6 +28,7 @@ const isEntry = (v: unknown): v is StashEntry => {
   if (!v || typeof v !== 'object') return false
   const e = v as Record<string, unknown>
   return typeof e.text === 'string' && typeof e.savedAt === 'number'
+    && (e.spoken === undefined || validSpoken(e.text, e.spoken))
     && Array.isArray(e.attachments) && e.attachments.every(isPar)
 }
 

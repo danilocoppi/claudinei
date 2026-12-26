@@ -52,6 +52,9 @@ interface MicButtonProps {
   onStart?: () => void
   /** Campo do chat: o atalho do microfone funciona com o foco nele (ou fora de campos) e o leva até lá. */
   field?: { readonly current: HTMLElement | null }
+  /** Com vários chats visíveis, só o campo em foco responde ao atalho. */
+  shortcutInFieldOnly?: boolean
+  onOpening?: (opening: boolean) => void
   deps?: MicDeps
 }
 
@@ -62,6 +65,8 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
   onError,
   onStart,
   field,
+  shortcutInFieldOnly,
+  onOpening,
   deps = realDeps,
 }, ref) {
   const { t } = useTranslation()
@@ -92,6 +97,7 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
   // Antes do `return null`: hook não pode ser condicional.
   useMicShortcut({
     enabled: !disabled && micSupported(),
+    onlyInField: shortcutInFieldOnly,
     active: () => !!handleRef.current || !!startingRef.current,
     start: () => { field?.current?.focus(); void startRecording() },
     stop: () => encerrar(),
@@ -112,10 +118,12 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
       genRef.current++
       startingRef.current.abort()
       startingRef.current = null
+      onOpening?.(false)
     }
   }
 
   async function startRecording() {
+    onOpening?.(true)
     const gen = ++genRef.current
     startingRef.current?.abort()
     const opening = new AbortController()
@@ -159,10 +167,12 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
         handleRef.current = { stop: () => { restore(); return handle.stop() } }
       } else handleRef.current = handle
       setState('recording')
+      onOpening?.(false)
       onStart?.()
     } catch (err) {
       if (genRef.current !== gen) return
       startingRef.current = null
+      onOpening?.(false)
       const name = (err as { name?: string })?.name
       onError(name === 'OverconstrainedError' ? t('voice.missing')
         : name === 'NotAllowedError' || name === 'SecurityError' ? t('mic.errPermission') : t('mic.errCapture'))

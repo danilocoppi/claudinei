@@ -21,7 +21,7 @@ import { useStore } from '../store'
 import type { EngineMeta } from '../types'
 import { EngineIcon } from './EngineIcon'
 import { copyText } from '../clipboard'
-import { RaceInteraction, RaceText } from './RaceInteraction'
+import { RaceConversation, RaceInteraction, RaceText } from './RaceInteraction'
 import './race.css'
 
 const claudeLabels = {
@@ -363,7 +363,7 @@ function Setup({
   )
 }
 
-type Action = (path: string, body?: unknown) => void
+type Action = (path: string, body?: unknown) => Promise<string | undefined>
 function Question({
   question,
   answer,
@@ -406,6 +406,8 @@ function Lane({
   action,
   review,
   archive,
+  micLocked,
+  recording,
 }: {
   race: Race
   i: number
@@ -414,6 +416,8 @@ function Lane({
   action: Action
   review: () => void
   archive: () => void
+  micLocked: boolean
+  recording: (active: boolean) => void
 }) {
   const { t } = useTranslation()
   const l = race.lanes[i]
@@ -422,14 +426,10 @@ function Lane({
   const winner = race.status === 'applied' && race.winner === i
   const modelLabel = useModelLabel()
   const model = l.model ? modelLabel(engine, l.model) : l.actualModel || t('session.modelDefault')
-  const output = useRef<HTMLDivElement>(null)
+  const url = api + '/' + race.id + '/lanes/' + i
   const recovery = !!recoveryTree(race, l)
   const latest = l.turns?.at(-1)
   const interactive = race.status === 'ready' || (race.status === 'running' && race.lanes.some(x => x.turns?.length))
-  const follow = useRef(true)
-  useEffect(() => {
-    if (follow.current && output.current) output.current.scrollTop = done ? 0 : output.current.scrollHeight
-  }, [l.text, done])
   return (
     <section className={'race-box race-entry' + (winner ? ' race-winner' : '')}>
       <div className="race-row">
@@ -459,22 +459,10 @@ function Lane({
         {latest.tokens != null && <small> · {latest.tokens.toLocaleString()} tokens</small>}
         {latest.costUsd != null && <small> · US$ {latest.costUsd.toFixed(3)}</small>}
         {latest.ended && <small> · {t(`race.${latest.status}`)}</small>}
-        <pre>{latest.prompt}</pre>
         {latest.mode === 'test' && latest.error && <p role="alert">{latest.error}</p>}
         <Subscription race={race} lane={l} turn={latest} />
       </div>}
-      {l.text && (
-        <div
-          className="race-output"
-          ref={output}
-          onScroll={(e) => {
-            const el = e.currentTarget
-            follow.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 20
-          }}
-        >
-          {done ? <RaceText text={l.text} path={l.path} /> : <pre>{l.text}</pre>}
-        </div>
-      )}
+      <RaceConversation lane={l} label={letter(i)} url={url} done={done} />
       {recovery && <p className="race-warning">{t('race.recoveryHint')}</p>}
       {l.archiveError && !recovery && (
         <p role="alert">
@@ -501,6 +489,10 @@ function Lane({
           </div>
         </div>
       )}
+      {interactive && l.started != null && (done || latest || l.shellOpen) && (
+        <RaceInteraction lane={l} label={letter(i)} busy={busy} canSend={done}
+          url={url} micLocked={micLocked} recording={recording} action={action} />
+      )}
       {l.files != null && (
         <div className="race-stats">
           <span>
@@ -515,10 +507,6 @@ function Lane({
           <summary>{t('race.folder')}</summary>
           <code>{l.path}</code>
         </details>
-      )}
-      {interactive && l.started != null && (done || latest || l.shellOpen) && (
-        <RaceInteraction lane={l} label={letter(i)} busy={busy} canSend={done && !recovery}
-          url={api + '/' + race.id + '/lanes/' + i + '/terminal'} action={action} />
       )}
       <div className="race-row">
         {l.text && (
@@ -561,6 +549,7 @@ export default function RaceView({ projectId }: { projectId?: number }) {
   const [archive, display] = useState<RaceArchive & { i: number; revision?: string }>()
   const [again, reuse] = useState<Race>()
   const [busy, lock] = useState(false)
+  const [micLane, setMicLane] = useState<number>()
   const [error, fail] = useState('')
   const [offline, connection] = useState('')
   const [preview, show] = useState<Preview & { i: number }>()
@@ -601,6 +590,7 @@ export default function RaceView({ projectId }: { projectId?: number }) {
   // leituras nem deixar um resultado anterior desfazer uma ação do operador.
   const id = race?.id
   const status = race?.status
+  useEffect(() => setMicLane(undefined), [id])
   // Detectar também o encerramento por "exit" no shell, sem consultar
   // corridas em repouso que não têm nenhum terminal aberto.
   const hasShell = race?.lanes.some(l => l.shellOpen)
@@ -636,8 +626,8 @@ export default function RaceView({ projectId }: { projectId?: number }) {
   useEffect(() => {
     if (preview || removal || archive) reviewPanel.current?.scrollIntoView?.({ block: 'nearest' })
   }, [preview, removal, archive])
-  const perform = async (job: () => Promise<void>) => {
-    if (busy) return
+  const perform = async (job: () => Promise<void>, inline = false) => {
+    if (busy) return t('race.waiting')
     rev.current++
     lock(true)
     fail('')
@@ -645,7 +635,9 @@ export default function RaceView({ projectId }: { projectId?: number }) {
     try {
       await job()
     } catch (e) {
-      fail((e as Error).message)
+      const reason = (e as Error).message
+      if (!inline) fail(reason)
+      return reason
     } finally {
       lock(false)
     }
@@ -686,14 +678,14 @@ export default function RaceView({ projectId }: { projectId?: number }) {
       set(r)
     })
   const action: Action = (path, body) =>
-    void perform(async () => {
+    perform(async () => {
       const r = await req<Race>(api + '/' + id + '/' + path, {
         method: 'POST',
         body: body ? JSON.stringify(body) : undefined,
       })
       set(r)
       clear()
-    })
+    }, path.endsWith('/interact'))
   const review = (i: number) =>
     void perform(async () => {
       const data = await req<Preview>(api + '/' + id + '/lanes/' + i + '/diff')
@@ -846,6 +838,8 @@ export default function RaceView({ projectId }: { projectId?: number }) {
                   i={i}
                   busy={busy}
                   engine={engines.find((e) => e.id === l.engine)}
+                  micLocked={micLane != null && micLane !== i}
+                  recording={active => setMicLane(active ? i : undefined)}
                   review={() => review(i)}
                   archive={() => showArchive(i)}
                   action={(path, body) => action('lanes/' + i + '/' + path, body)}
@@ -877,6 +871,7 @@ export default function RaceView({ projectId }: { projectId?: number }) {
                     {turn && archive.answers[n - 1]?.turn !== answer.turn && <div className="race-turn">
                       <b>{t(turn.mode === 'test' ? 'race.test' : 'race.resume')} · {t(`race.${turn.status}`)}</b>
                       {turn.ended && ' · ' + clock(turn.ended - turn.started)}
+                      {turn.dictated && <small className="dictation-label">🎤 {t('mic.dictated')}</small>}
                       <pre>{turn.prompt}</pre>
                       <Subscription race={race} lane={lane} turn={turn} />
                     </div>}

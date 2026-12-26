@@ -1,3 +1,4 @@
+import { DICTATION_NOTE } from '../../shared/speech.js'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { WebSocket } from 'ws'
 import { buildApp } from '../src/app.js'
@@ -100,6 +101,9 @@ describe('websocket hub', () => {
     ws.send(JSON.stringify({ type: 'send_message', localId, text: 'olá' }))
     await waitUntil(() => msgs.some((m: any) => m.type === 'session_event' && m.event?.kind === 'result'))
     expect(msgs.some((m: any) => m.type === 'session_event' && m.event?.kind === 'assistant')).toBe(true)
+    expect(msgs.some((m: any) => m.event?.resultText === 'eco: olá')).toBe(true)
+    ws.send(JSON.stringify({ type: 'send_message', localId, text: 'confira o build', dictated: true }))
+    await waitUntil(() => msgs.some((m: any) => m.event?.resultText === 'eco: ' + DICTATION_NOTE + '\n\nconfira o build'))
     ws.close()
   })
 

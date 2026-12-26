@@ -206,12 +206,12 @@ const queueUrl = (projectId: number, engine: string) =>
   `/api/projects/${projectId}/terminals/${encodeURIComponent(engine)}/queue`
 export const fetchQueue = (projectId: number, engine: string) => req<OperatorQueue>(queueUrl(projectId, engine))
 /** Acrescenta ao fim. Fila vazia, sem pausa nem aviso e sessão livre: o servidor já manda na hora. */
-export const interruptAndSend = (projectId: number, engine: string, text: string, interrupt: string) =>
-  req<OperatorQueue>(queueUrl(projectId, engine), { method: 'POST', body: JSON.stringify({ text, interrupt }) })
-export const addToQueue = (projectId: number, engine: string, text: string, via: QueueVia) =>
-  req<OperatorQueue>(queueUrl(projectId, engine), { method: 'POST', body: JSON.stringify({ text, via }) })
-export const editQueueItem = (projectId: number, engine: string, itemId: number, text: string) =>
-  req<OperatorQueue>(`${queueUrl(projectId, engine)}/${itemId}`, { method: 'PATCH', body: JSON.stringify({ text }) })
+export const interruptAndSend = (projectId: number, engine: string, text: string, interrupt: string, dictated?: true) =>
+  req<OperatorQueue>(queueUrl(projectId, engine), { method: 'POST', body: JSON.stringify({ text, interrupt, dictated }) })
+export const addToQueue = (projectId: number, engine: string, text: string, via: QueueVia, dictated?: true) =>
+  req<OperatorQueue>(queueUrl(projectId, engine), { method: 'POST', body: JSON.stringify({ text, via, dictated }) })
+export const editQueueItem = (projectId: number, engine: string, itemId: number, text: string, dictated?: true) =>
+  req<OperatorQueue>(`${queueUrl(projectId, engine)}/${itemId}`, { method: 'PATCH', body: JSON.stringify({ text, dictated }) })
 /** `ids` é a fila inteira na ordem nova. */
 export const reorderQueue = (projectId: number, engine: string, ids: number[]) =>
   req<OperatorQueue>(`${queueUrl(projectId, engine)}/order`, { method: 'PUT', body: JSON.stringify({ ids }) })

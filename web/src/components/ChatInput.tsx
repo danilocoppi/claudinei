@@ -12,7 +12,7 @@ import { SessionControls } from './SessionControls'
 import { GOAL_COMMAND, filterCommands, isSlashCommand } from '../slash'
 import { parseBranchCommand, runBranchCommand } from '../branch/commands'
 import { useSideStore } from '../branch/sideStore'
-import { readDraft, saveDraft } from '../drafts'
+import { readDraft, readDraftState, saveDraft } from '../drafts'
 import { readStash, pushStash, takeStash, stashKey, type StashEntry } from '../stash'
 import { StashMenu } from './StashMenu'
 import { SlashMenu } from './SlashMenu'
@@ -23,8 +23,9 @@ import { MicButton, type MicButtonHandle, type MicDeps } from './MicButton'
 import { inShortcutScope, isSendKey, matchShortcut, useShortcutLabel } from '../shortcuts/active'
 import { modalOpen } from '../keyboard'
 import { isLargePaste, pasteFileName } from '../paste'
-import { mergeTranscript } from '../speech/insert'
-import { lastUserTexts, historyStep } from '../chat/history'
+import { dictate, editDraft, joinDrafts, useDictation, type Draft } from '../speech/dictation'
+import { withDictation } from '../../../shared/speech'
+import { lastUserMessages, historyStep } from '../chat/history'
 import { coldCacheIdleMs } from '../coldCache'
 import { ColdCacheBanner } from './ColdCacheBanner'
 import { toQuote } from '../chat/selection'
@@ -94,14 +95,15 @@ export function ChatInput({
   // Começa no que ficou escrito da última vez neste terminal. O componente é
   // remontado a cada troca (key={localId} no ChatView), então é aqui que o
   // rascunho volta.
-  const [text, setText] = useState(() => readDraft(localId))
+  const { draft, setDraft, setText, dictated } = useDictation(() => readDraftState(localId))
+  const { text, spoken } = draft
   // Etiquetas de "Conversar sobre" deste terminal: viram citações no começo da
   // próxima mensagem que sair pelo campo (ver dispatchText).
   const refChips = useRefChips((s) => s.chips[localId] ?? SEM_ETIQUETAS)
   const [uploading, setUploading] = useState(0)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [micError, setMicError] = useState<string | null>(null)
-  const micBase = useRef<{ before: string; after: string } | null>(null)
+  const micBase = useRef<{ draft: Draft; start: number; end: number } | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const areaRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => listenReview(localId, note => {
@@ -280,7 +282,7 @@ export function ChatInput({
    * Campo vazio APAGA o rascunho (ver drafts.ts), então enviar já limpa sozinho:
    * o envio zera o texto, e isto grava o zerado.
    */
-  useEffect(() => { saveDraft(localId, text) }, [localId, text])
+  useEffect(() => { saveDraft(localId, text, spoken) }, [localId, text, spoken])
 
   /**
    * Põe na fila do terminal o texto já pronto (tokens trocados pelos caminhos).
@@ -294,7 +296,7 @@ export function ChatInput({
   const enqueue = (out: string, via: QueueVia, fromField = true, refs: RefChip[] = SEM_ETIQUETAS, interrupt = false) => {
     if (!session) return
     const { projectId, engine: motor } = session
-    const antes = { text, anexos: [...attachments.current] }
+    const antes = { ...draft, anexos: [...attachments.current] }
     setQueueError(null)
     if (fromField) {
       setText('')
@@ -305,7 +307,8 @@ export function ChatInput({
     }
     // Um `operator_queue` que chegue antes da resposta é mais novo que ela: a resposta fica de fora.
     const seq = queueSeqOf(projectId, motor)
-    const result = interrupt ? interruptAndSend(projectId, motor, out, localId) : addToQueue(projectId, motor, out, via)
+    const voice: [true] | [] = fromField && dictated && !isSlashCommand(text) ? [true] : []
+    const result = interrupt ? interruptAndSend(projectId, motor, out, localId, ...voice) : addToQueue(projectId, motor, out, via, ...voice)
     result.then((q) => useStore.getState().applyQueueReply({ ...q, projectId, engine: motor }, seq))
       .catch((err) => {
         if (!fromField) {
@@ -316,11 +319,11 @@ export function ChatInput({
         useRefChips.getState().restore(localId, refs)
         // Campo desmontado no meio: o texto volta como rascunho, para não se perder.
         if (!vivo.current) {
-          if (!readDraft(localId).trim()) saveDraft(localId, antes.text)
+          if (!readDraft(localId).trim()) saveDraft(localId, antes.text, antes.spoken)
           return
         }
         for (const [tok, path] of antes.anexos) attachments.current.set(tok, path)
-        setText((atual) => (atual.trim() ? `${antes.text}\n${atual}` : antes.text))
+        setDraft(atual => joinDrafts(draft, atual))
         setQueueError((err as Error).message)
       })
   }
@@ -355,17 +358,18 @@ export function ChatInput({
     // Sem balão otimista: a conversa lateral abre na coluna; o ramo, noutro terminal.
     const branchCmd = session && trimmed ? parseBranchCommand(trimmed) : null
     if (branchCmd && session) {
-      const antes = { text, anexos: [...attachments.current] }
+      const antes = { ...draft, anexos: [...attachments.current] }
+      if (branchCmd.kind === 'side') branchCmd.text = withDictation(branchCmd.text, dictated)
       void runBranchCommand(branchCmd, { localId, projectId: session.projectId, engine: session.engine }).then((ok) => {
         if (ok) return
         // Falhou: o texto volta, só se o campo ainda estiver vazio (o que o
         // operador digitou depois fica). Campo desmontado: vira o rascunho.
         if (!vivo.current) {
-          if (!readDraft(localId).trim()) saveDraft(localId, antes.text)
+          if (!readDraft(localId).trim()) saveDraft(localId, antes.text, antes.spoken)
           return
         }
         for (const [tok, path] of antes.anexos) if (!attachments.current.has(tok)) attachments.current.set(tok, path)
-        setText((atual) => (atual.trim() ? atual : antes.text))
+        setDraft(atual => atual.text.trim() ? atual : draft)
       })
       setText('')
       histIdxRef.current = null
@@ -417,10 +421,11 @@ export function ChatInput({
     const enterNaFila = modo === 'enter' && session?.status === 'working'
       && !session.pendingQuestion && !session.pendingPermissions?.length && !GOAL_COMMAND.test(msg)
     if (enterQueues || enterNaFila) { enqueue(msg, 'enter-busy', fromField, refs); return }
-    ws?.send({ type: 'send_message', localId, text: msg })
+    const voice = fromField && dictated && !barra
+    ws?.send({ type: 'send_message', localId, text: msg, ...(voice && { dictated: true }) })
     // O `/goal` é do Claudinei: o servidor o intercepta antes do agente, e nada
     // vai à conversa. Um balão otimista aqui seria falso (e sumiria no reload).
-    if (!GOAL_COMMAND.test(msg)) addLocalUserText(localId, msg)
+    if (!GOAL_COMMAND.test(msg)) addLocalUserText(localId, msg, voice)
     if (!fromField) return
     setText('')
     histIdxRef.current = null
@@ -552,7 +557,7 @@ export function ChatInput({
     }
     // Campo com texto (escolha pelo menu, ou digitação durante a checagem): o
     // guardado entra depois, sem apagar o que já estava escrito.
-    setText((atualTxt) => (atualTxt.trim() ? `${atualTxt}\n${out}` : out))
+    setDraft(old => joinDrafts(old, editDraft({text: entry.text, spoken: entry.spoken}, out)))
     histIdxRef.current = null
     requestAnimationFrame(() => {
       const el = areaRef.current
@@ -578,7 +583,7 @@ export function ChatInput({
     const anexos = [...attachments.current].filter(([tok]) => text.includes(tok))
     // Não gravou (armazenamento cheio ou bloqueado): o campo fica como está, com
     // os anexos valendo. Limpar aqui seria perder o texto sem rastro.
-    if (!pushStash(termKey, { text, attachments: anexos, savedAt: Date.now() })) {
+    if (!pushStash(termKey, { ...draft, attachments: anexos, savedAt: Date.now() })) {
       setStashError(t('stash.saveFailed'))
       return
     }
@@ -717,7 +722,7 @@ export function ChatInput({
     const el = areaRef.current
     const val = el?.value ?? text
     const pos = el?.selectionStart ?? val.length
-    micBase.current = { before: val.slice(0, pos), after: val.slice(pos) }
+    micBase.current = { draft: editDraft(draft, val), start: pos, end: el?.selectionEnd ?? pos }
   }
   const startMic = () => { captureMicBase(); setMicError(null); setMicBusy(true) }
 
@@ -727,8 +732,8 @@ export function ChatInput({
   // endMic zera para a próxima gravação.
   const applyTranscript = (tx: string) => {
     if (!micBase.current) captureMicBase() // fallback defensivo, também do valor vivo
-    const { before, after } = micBase.current!
-    setText(mergeTranscript(before, after, tx))
+    const base = micBase.current!
+    setDraft(dictate(base.draft, base.start, base.end, tx))
     setMicError(null)
   }
   const endMic = () => { micBase.current = null; setMicBusy(false) }
@@ -783,6 +788,7 @@ export function ChatInput({
         />
       )}
       <RefChips localId={localId} />
+      {dictated && !text.startsWith('!') && !isSlashCommand(text) && <small className="dictation-label">🎤 {t('mic.dictated')}</small>}
       {session && !disabled && <ContextTools key={localId} localId={localId} projectId={session.projectId} text={text} append={v=>setText(prev=>{
         const next=acrescentar(prev,v)
         return next.startsWith('!')||isSlashCommand(next)?'> '+next:next
@@ -843,7 +849,7 @@ export function ChatInput({
           value={text}
           disabled={disabled}
           onChange={(e) => {
-            setText(e.target.value)
+            setText(e.target.value, e.target.selectionStart)
             setSlashDismissed(false); setActiveIndex(0); histIdxRef.current = null
             setStashError(null); setQueueError(null)
             // `@@` abre terminais; `@!` abre arquivos. A conferência é pela
@@ -876,10 +882,11 @@ export function ChatInput({
               const inHistory = histIdxRef.current !== null
               if ((text === '' && e.key === 'ArrowUp') || inHistory) {
                 e.preventDefault()
-                const list = lastUserTexts(useStore.getState().chat[localId] ?? [], 5)
-                const step = historyStep(list, histIdxRef.current, e.key === 'ArrowUp' ? 'up' : 'down')
+                const list = lastUserMessages(useStore.getState().chat[localId] ?? [], 5)
+                const step = historyStep(list.map(m => m.text), histIdxRef.current, e.key === 'ArrowUp' ? 'up' : 'down')
                 histIdxRef.current = step.index
-                setText(step.text)
+                const voice = step.index != null && list[step.index]?.dictated
+                setDraft({ text: step.text, spoken: voice ? [[0, step.text.length]] : undefined })
                 setStashError(null)
                 return
               }

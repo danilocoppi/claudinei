@@ -8,6 +8,7 @@ export const HOLD_MS = 400
 
 export interface MicShortcutOptions {
   enabled: boolean
+  onlyInField?: boolean
   /** Gravando ou abrindo o microfone agora. */
   active: () => boolean
   start: () => void
@@ -47,6 +48,7 @@ export function useMicShortcut(options: MicShortcutOptions): void {
       const field = o.field?.() ?? null
       // Num campo de texto alheio, a tecla continua do campo (Ctrl+Espaço é também
       // a troca de idioma do teclado): não liga, não para, não consome.
+      if (o.onlyInField && e.target !== field) return
       if (isForeignField(e.target, field)) return
       // Fora do escopo daqui para baixo só por causa de um modal (no foco ou aberto
       // na página): o atalho não liga o microfone, mas ainda PARA a gravação em

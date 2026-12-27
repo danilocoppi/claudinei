@@ -1,4 +1,5 @@
 import { citedFile, phoneSpeech, voiceRequest, voiceResult } from './remote-media.js'
+import { controlRequests, phoneControls, runPhoneControl } from './remote-controls.js'
 import type { TranscribeDeps } from './routes/transcribe.js'
 import { remoteHours } from '../../shared/remote.js'
 import { splitDictation, withDictation } from '../../shared/speech.js'
@@ -18,6 +19,7 @@ import type { ProjectsService } from './projects.js'
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const savedGrant = z.object({
+  decisions: z.boolean().optional(),
   version: z.number().int(), expires: z.number().int(), token: z.string().regex(/^[a-f0-9]{64}$/),
   tunnel: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   feeds: z.array(z.object({
@@ -37,7 +39,8 @@ function transcript(session: EngineSession, engine: string, path: string, restor
   let closed = false
   function append(event: AgentEvent) {
     const raw = 'raw' in event ? event.raw as Record<string, unknown> | null : null
-    if (raw?.parent_tool_use_id || raw?.isMeta || raw?.isSynthetic || raw?.isCompactSummary) return
+    if (raw?.parent_tool_use_id || raw?.agent_id || raw?.isMeta || raw?.isSynthetic || raw?.isCompactSummary ||
+        (event.kind === 'user' && (event.message as { isCompactSummary?: boolean })?.isCompactSummary)) return
     if (event.kind === 'user' && event.fromEngine) return
     if (event.kind === 'stream' && typeof event.text === 'string') {
       partial = (partial + event.text).slice(-16000)
@@ -98,6 +101,7 @@ function transcript(session: EngineSession, engine: string, path: string, restor
 }
 
 interface Grant {
+  decisions: boolean
   binding?: string
   tunnel?: Tunnel
   owner: number
@@ -113,12 +117,13 @@ interface Grant {
 
 const manage = z.discriminatedUnion('action', [
   z.object({ action: z.literal('status') }),
-  z.object({ action: z.literal('start'), tunnel: z.boolean().optional(), ids: z.array(z.string()).min(1).max(12), hours: z.literal(remoteHours) }),
+  z.object({ action: z.literal('start'), decisions: z.boolean().optional(), tunnel: z.boolean().optional(), ids: z.array(z.string()).min(1).max(12), hours: z.literal(remoteHours) }),
   z.object({ action: z.literal('extend'), hours: z.literal(remoteHours) }),
   z.object({ action: z.literal('remove'), id: z.string() }),
   z.object({ action: z.literal('stop') }),
 ])
 const mobile = z.discriminatedUnion('action', [
+  ...controlRequests,
   z.object({ action: z.literal('pair') }),
   z.object({ action: z.literal('read'), id: z.string(), revision: z.number().int() }),
   z.object({ action: z.literal('send'), id: z.string(), dictated: z.boolean().optional(), text: z.string().trim().min(1).max(8000) }),
@@ -149,7 +154,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
       ? [{ localId, projectId: f.projectId, path: f.path, engine: f.engine, conversation: f.id }]
       : [])
     settings.set(slot(g.owner), feeds.length ? JSON.stringify({
-      version: g.version, expires: g.expires, token: g.token, tunnel: g.binding, feeds,
+      version: g.version, expires: g.expires, token: g.token, tunnel: g.binding, decisions: g.decisions, feeds,
     }) : '')
   }
   function connection(owner: number) {
@@ -218,7 +223,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
           throw Error('expired')
         const dest = connection(owner)
         if (saved.tunnel && (saved.tunnel !== dest.binding || [...grants.values()].some(g => g.binding))) throw Error('changed')
-        const g: Grant = { owner, version: saved.version, token: saved.token, binding: saved.tunnel,
+        const g: Grant = { owner, version: saved.version, token: saved.token, binding: saved.tunnel, decisions: !!saved.decisions,
           expires: saved.expires, feeds: new Map(), voice: phoneSpeech(speech), lastSend: 0, hours: 0 }
         for (const f of saved.feeds) {
           try {
@@ -276,7 +281,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         continue
       }
       const status = s.pendingQuestion ? 'question' : s.pendingPermissions?.length ? 'permission'
-        : s.compactingSince ? 'compacting' : s.backgroundOnly ? 'background' : s.status
+        : s.compactingSince || manager.contextState?.(localId)?.compacting ? 'compacting' : s.backgroundOnly ? 'background' : s.status
       list.push({ localId, name: f.name, engine: f.engine, status,
         blocked: !!(s.pendingQuestion || s.pendingPermissions?.length) })
     }
@@ -341,7 +346,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         selected.set(id, { session, path: project.path, name: project.name, engine: info.engine, projectId: project.id })
       }
       if (g) stop(g)
-      g = { owner: user.id, version: auth.users.tokenVersion(user.id)!, feeds: new Map(), voice: phoneSpeech(speech),
+      g = { owner: user.id, decisions: !!body.decisions, version: auth.users.tokenVersion(user.id)!, feeds: new Map(), voice: phoneSpeech(speech),
         binding: body.tunnel ? dest.binding : undefined, expires: Date.now() + 300000, invite: secret(), lastSend: 0, hours: body.hours }
       for (const [id, s] of selected) {
         attach(g, id, s.session, { id: s.projectId, name: s.name, path: s.path }, s.engine)
@@ -364,7 +369,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
     else if (g && body.action === 'remove') remove(g, body.id)
     const list = g ? targets(g) : []
     return { setup, origin, tunnelAvailable, tunnelActive: !!(list.length && g?.tunnel), targets: list, expires: list.length ? g?.expires : undefined,
-      paired: !!g?.token, invite: body.action === 'start' ? g?.invite : undefined }
+      paired: !!g?.token, decisions: g?.decisions, invite: body.action === 'start' ? g?.invite : undefined }
   })
 
   registerPhone(app)
@@ -412,10 +417,22 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         return reply.header('Content-Disposition', 'attachment').header('X-File-Kind', file.kind)
           .type('application/octet-stream').send(file.data)
       }
+      if (body.action !== 'read' && body.action !== 'send') {
+        const feed = g.feeds.get(body.id)
+        if (!feed || (body.action === 'permission' && !g.decisions)) return reply.code(403).send({})
+        const controls = phoneControls(manager, body.id, feed.session, g.decisions, settings)
+        if (!controls) return reply.code(409).send({})
+        if (body.action === 'compact' && Date.now() - g.lastSend < 500) return reply.code(429).send({})
+        try {
+          if (!await runPhoneControl(manager, body, controls, feed.engine)) return reply.code(409).send({})
+          if (body.action === 'compact') g.lastSend = Date.now()
+          return { ok: true }
+        } catch { return reply.code(409).send({}) }
+      }
       if (body.action === 'send') {
         const target = list.find(t => t.localId === body.id)
         if (!target) return reply.code(403).send({})
-        if (target.blocked || body.text.startsWith('!')) return reply.code(409).send({})
+        if (target.blocked || target.status === 'compacting' || body.text.startsWith('!')) return reply.code(409).send({})
         if (Date.now() - g.lastSend < 500) return reply.code(429).send({})
         try { manager.send(body.id, withDictation(body.text, body.dictated), { echo: true }) }
         catch { return reply.code(409).send({}) }
@@ -425,6 +442,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
       const selected = g.feeds.has(body.id) ? body.id : list[0].localId
       const f = g.feeds.get(selected)!
       return { targets: list, speech: g.voice.available(), expires: g.expires, selected, revision: f.revision,
+        controls: phoneControls(manager, selected, f.session, g.decisions, settings),
         lines: body.id === selected && body.revision === f.revision ? undefined : f.snapshot() }
     })
   }

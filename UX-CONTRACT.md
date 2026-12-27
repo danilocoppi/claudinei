@@ -328,6 +328,9 @@ Verificação: `web/src/test/chat-find.test.tsx` (fatias até o começo, teto de
 
 ### Controle remoto no celular
 
+- A barra do terminal mostra o último percentual medido. Os controles mostram o limite automático global e permitem ajustar o limite do terminal, o modelo e o esforço conforme o motor. Parar exige confirmação vinculada ao turno exibido.
+- Com o terminal livre, **Compactar agora** preserva o rascunho. A confirmação vem do motor. **Continuar** envia uma nova instrução apenas ao toque. Quando a regra de compactação está ativa, um erro explícito de contexto cheio permite uma tentativa de recuperação, sem repetir a mensagem.
+- Perguntas podem ser respondidas no celular. Revisar permissões de ferramentas exige habilitar a opção ao gerar o QR Code e só permite aprovar uma vez ou negar.
 - O QR Code autoriza apenas os chats escolhidos. O prazo começa no pareamento. É possível prorrogar pelo computador. A retomada após reinício preserva a conversa e o vencimento. Um convite ainda não usado expira ao reiniciar.
 - No celular, o microfone grava até três minutos. Parar preenche o rascunho do terminal selecionado para revisão. A mensagem enviada mantém a indicação de ditado. Uma falha de rede não reenvia comandos.
 - O chat formata Markdown, permite copiar código e confirma a saída para links externos. Arquivos do projeto citados pelo agente podem ser consultados e baixados conforme os [limites do controle remoto](docs/security.md#temporary-phone-control).

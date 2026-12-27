@@ -22,10 +22,11 @@ let app: FastifyInstance, phone: FastifyInstance, db: Db, dir: string, projectId
 let shuttingDown = false, thread = 'original'
 const revive = vi.fn((id: string, conversation: string) => live.set(id, session(conversation)))
 const send = vi.fn()
+const interrupt = vi.fn(), answerPermission = vi.fn(), answerQuestion = vi.fn(), dismissQuestion = vi.fn(), setSessionOptions = vi.fn()
 const manager = {
   liveSession: (id: string) => live.get(id), isShuttingDown: () => shuttingDown,
   get: (id: string) => ({ projectId, engine: 'codex', engineSessionId: id === 'a' ? thread : 'second' }),
-  revive, send,
+  revive, send, interrupt, answerPermission, answerQuestion, dismissQuestion, setSessionOptions, turnStartedAt: () => 101,
 } as unknown as SessionManager
 const transcribe = vi.fn(async (file: string) => {
   expect(readFileSync(file).length).toBe(64044)
@@ -89,6 +90,67 @@ afterEach(async () => {
   vi.restoreAllMocks()
   vi.clearAllMocks()
   rmSync(dir, { recursive: true, force: true })
+})
+
+it('confere o terminal e o turno antes de compactar ou interromper', async () => {
+  const token = await pair(true)
+  const s = Object.assign(live.get('a')!, { compact: vi.fn() })
+  expect((await post(token, read)).json().controls.canCompact).toBe(true)
+  expect((await post(token, { action: 'compact', id: 'c' })).statusCode).toBe(403)
+  s.status = 'working'
+  expect((await post(token, { action: 'compact' })).statusCode).toBe(409)
+  expect((await post(token, { action: 'interrupt', turn: 100 })).statusCode).toBe(409)
+  expect(interrupt).not.toHaveBeenCalled()
+  expect((await post(token, { action: 'interrupt', turn: 101 })).statusCode).toBe(200)
+  expect(interrupt).toHaveBeenCalledExactlyOnceWith('a')
+  s.status = 'needs_attention'
+  expect((await post(token, { action: 'compact' })).statusCode).toBe(200)
+  expect(send).toHaveBeenCalledExactlyOnceWith('a', '/compact', { echo: true })
+  await manage('remove', { id: 'a' })
+  expect((await post(token, { action: 'interrupt', turn: 101 })).statusCode).toBe(403)
+  expect((await post(token, { action: 'compact' })).statusCode).toBe(403)
+})
+
+it('revalida a pergunta e restringe as opções ao catálogo do terminal', async () => {
+  const token = await pair()
+  const s = Object.assign(live.get('a')!, { compact: vi.fn() })
+  const controls = (await post(token, read)).json().controls
+  expect((await post(token, { action: 'model', model: '--fake' })).statusCode).toBe(409)
+  expect((await post(token, { action: 'effort', effort: 'fake' })).statusCode).toBe(409)
+  expect((await post(token, { action: 'cap', cap: 5000 })).statusCode).toBe(400)
+  expect(setSessionOptions).not.toHaveBeenCalled()
+  expect((await post(token, { action: 'model', model: controls.models[0].id })).statusCode).toBe(200)
+  expect((await post(token, { action: 'cap', cap: 64000 })).statusCode).toBe(200)
+  expect(setSessionOptions).toHaveBeenCalledWith('a', { contextCap: 64000 })
+  Object.assign(s, { pendingQuestion: { toolUseId: 'q', questions: [
+    { header: 'UI', question: 'Tema?', multiSelect: false, options: [{ label: 'Azul', description: '' }] },
+  ] } })
+  expect((await post(token, { action: 'compact' })).statusCode).toBe(409)
+  expect((await post(token, { action: 'question', toolUseId: 'old' })).statusCode).toBe(409)
+  expect(dismissQuestion).not.toHaveBeenCalled()
+  const answers = { 'Tema?': 'Azul' }
+  expect((await post(token, { action: 'question', toolUseId: 'q', answers })).statusCode).toBe(200)
+  expect(answerQuestion).toHaveBeenCalledExactlyOnceWith('a', answers)
+})
+
+it('exige autorização explícita no pareamento antes de compartilhar o pedido e aceitar uma decisão única', async () => {
+  const pendingPermissions = [{ requestId: 'p', toolName: 'Bash', input: { command: 'echo teste' }, expiresAt: Date.now() + 60000 }]
+  const decision = { action: 'permission', requestId: 'p', decision: 'once' }
+  const initial = await pair()
+  Object.assign(live.get('a')!, { pendingPermissions })
+  expect((await post(initial, read)).body).not.toContain('echo teste')
+  expect((await post(initial, decision)).statusCode).toBe(403)
+  const { invite } = (await manage('start', { decisions: true })).json()
+  const { token } = (await post(invite, { action: 'pair' })).json()
+  await boot()
+  Object.assign(live.get('a')!, { pendingPermissions })
+  expect((await post(token, read)).json().controls.permission.input).toContain('echo teste')
+  expect((await post(token, { ...decision, decision: 'always' })).statusCode).toBe(400)
+  expect((await post(token, { ...decision, requestId: 'stale' })).statusCode).toBe(409)
+  expect((await post(token, decision)).statusCode).toBe(200)
+  expect(answerPermission).toHaveBeenCalledExactlyOnceWith('a', 'p', 'once')
+  pendingPermissions[0].input.command = 'x'.repeat(17000)
+  expect((await post(token, decision)).statusCode).toBe(409)
 })
 
 it('restores the paired tunnel, not a removed chat, with the same absolute expiry and verifier', async () => {
@@ -177,7 +239,7 @@ it('transcribes ordered PCM chunks under the existing proxy limit and deletes th
   expect(readdirSync(join(dir, 'uploads'))).toEqual([])
 })
 
-it('restarts the session manager, reopens the original conversation and accepts a new phone turn', async () => {
+it.each(['codex', 'claude'] as const)('restarts the session manager, reopens the original conversation and accepts a new phone turn (%s)', async engine => {
   const { createSessionManager } = await import('../src/claude/manager.js')
   const { ClaudeSession } = await import('../src/claude/session.js')
   const { fileURLToPath } = await import('node:url')
@@ -204,7 +266,14 @@ it('restarts the session manager, reopens the original conversation and accepts 
   await app.close()
   try {
     await bind()
-    const { localId } = real.start(project, { engine: 'codex' })
+    if (engine === 'claude') {
+      createSettingsService(db).set('autoCompactPct', '60')
+      vi.stubEnv('CLAUDE_CONFIG_DIR', dir)
+      const folder = join(dir, 'projects', project.path.replace(/[^a-zA-Z0-9]/g, '-'))
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, 'fake-session-0001.jsonl'), '{"type":"user"}\n')
+    }
+    const { localId } = real.start(project, { engine })
     await vi.waitFor(() => expect(real.get(localId)?.status).toBe('idle'))
     const { invite } = (await manage('start', { ids: [localId], hours: 24 })).json()
     const { token } = (await post(invite, { action: 'pair' })).json()
@@ -215,12 +284,25 @@ it('restarts the session manager, reopens the original conversation and accepts 
     await bind()
     await vi.waitFor(() => expect(real.get(localId)?.status).toBe('idle'))
     expect(sessions).toEqual([undefined, 'fake-session-0001'])
+    if (engine === 'claude') {
+      expect((await post(token, { action: 'send', id: localId, text: 'context-overflow-success' })).statusCode).toBe(200)
+      await vi.waitFor(async () => {
+        const state = (await post(token, { ...read, id: localId })).json()
+        expect(state.controls).toMatchObject({ ready: true, canCompact: true,
+          context: { auto: 60, full: false, compacting: false, result: 'done' } })
+        expect(state.lines).toContainEqual({ role: 'assistant', text: 'Prompt is too long' })
+        expect(JSON.stringify(state.lines)).not.toContain('resumo da conversa')
+      })
+      // A proteção contra o toque duplo vale também logo após a recuperação.
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
     expect((await post(token, { action: 'send', id: localId, text: 'nova mensagem' })).statusCode).toBe(200)
     await vi.waitFor(async () => {
       const lines = (await post(token, { ...read, id: localId })).json().lines
       expect(lines).toContainEqual(expect.objectContaining({ role: 'assistant', text: expect.stringContaining('nova mensagem') }))
     })
   } finally {
+    vi.unstubAllEnvs()
     real.beginShutdown()
     await real.stopAll()
   }

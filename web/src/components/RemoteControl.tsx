@@ -1,4 +1,5 @@
 import { RemoteComposer } from './RemoteComposer'
+import { RemoteActions } from './RemoteActions'
 import { RemoteMessage, RemotePopup, type Destination } from './RemoteMessages'
 import { remoteHours } from '../../../shared/remote'
 import type { Draft } from '../speech/dictation'
@@ -54,6 +55,7 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
   const initial = options.filter(s => s.projectId === projectId)
   const [selected, select] = useState<string[]>(localId ? [localId] : initial.length === 1 ? [initial[0].localId] : [])
   const [hours, duration] = useState(4)
+  const [decisions, allowDecisions] = useState(false)
   const [state, set] = useState<RemoteAdmin>()
   const [setup, configure] = useState(false)
   const [address, edit] = useState<string>()
@@ -69,9 +71,10 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
     openingTunnel(tunnel)
     if (action !== 'status') showTunnelError('')
     try {
-      const next = await post<RemoteAdmin>({ action, id, hours, ids, tunnel })
+      const next = await post<RemoteAdmin>({ action, id, hours, ids, tunnel, decisions })
       if (seq.current !== n) return
       if (state?.tunnelActive && !next.tunnelActive && action === 'status') showTunnelError('tunnelError')
+      if (action === 'start' || !next.expires) allowDecisions(false)
       set(prev => ({ ...next, invite: next.invite ?? (!next.paired && next.expires === prev?.expires ? prev?.invite : undefined) }))
       fail(false)
       if (action !== 'status') copy(false)
@@ -100,7 +103,9 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
   const ids = selected.filter(id => options.some(s => s.localId === id))
   const picker = <header><span>{t('remote.duration')}</span>
     <select aria-label={t('remote.duration')} value={hours} onChange={e => duration(Number(e.target.value))}>
-      {remoteHours.map(n => <option key={n} value={n}>{n} h</option>)}
+      {remoteHours.map(n => <option key={n} value={n}>
+        {n > 24 && n % 24 === 0 ? t('remote.durationDays', { days: n / 24 }) : `${n} h`}
+      </option>)}
     </select></header>
   const hidden = ids.filter(id => !visible.some(s => s.localId === id))
   const link = state?.invite && httpsOrigin(origin) && httpsOrigin(origin) + '/remote#' + state.invite + '.' + i18n.language
@@ -114,6 +119,7 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
         if (changed) { edit(undefined); showTunnelError(''); set(undefined); void update('status') }
       }} /> : state?.expires ? <>
         {state.tunnelActive && <strong className="rc-online">{t('remote.tunnelOn')}</strong>}
+        {state.decisions && <small>{t('remote.decisions')}</small>}
         <p>{t(state.paired ? 'remote.connected' : 'remote.scan', { time: time(state.expires) })}</p>
         {link && <div className="rc-code">
           <QRCodeSVG value={link} size={196} marginSize={4} />
@@ -149,6 +155,9 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
           {!visible.length && <p>{t(options.length ? 'remote.noMatch' : 'remote.inactive')}</p>}
         </div>
         {picker}
+        <label className="rc-decisions"><input type="checkbox" role="switch" checked={decisions}
+          onChange={e => allowDecisions(e.target.checked)} />{t('remote.decisions')}</label>
+        <small>{t('remote.decisionHint')}</small>
         <small>{t('remote.resume')}</small>
         <strong>{t('remote.tunnelOff')}</strong>
         {state.tunnelAvailable ? <>
@@ -202,7 +211,7 @@ export function RemotePhone() {
   const scroll = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const wanted = useRef('')
-  const refresh = useRef(() => {})
+  const refresh = useRef<() => Promise<void>>(async () => {})
   function finish() {
     token.current = ''
     sessionStorage.removeItem(storageKey)
@@ -241,7 +250,7 @@ export function RemotePhone() {
         if (err === 401 || err === 403) return finish()
         disconnect(true)
       }
-      timer = setTimeout(poll, last?.targets.some(s => s.status === 'working') ? 1100 : 3000)
+      timer = setTimeout(poll, last?.targets.some(s => s.status === 'working' || s.status === 'compacting') ? 1100 : 3000)
     }
     refresh.current = poll
     const lang = location.hash.split('.')[1]
@@ -286,8 +295,26 @@ export function RemotePhone() {
   const current = state?.targets.find(s => s.localId === id)
   const value = draft[id] ?? { text: '' }
   const text = value.text
+  const disabled = switching || offline || busy
+  const compacting = !!state?.controls?.context?.compacting
+  async function perform(body: object) {
+    if (disabled || id !== wanted.current) return false
+    wait(true)
+    fail(false)
+    try {
+      await post({ ...body, id }, token.current)
+      return true
+    } catch (err) {
+      if (err === 401) finish()
+      else fail(true)
+      return false
+    } finally {
+      await refresh.current()
+      wait(false)
+    }
+  }
   async function submit(leave: boolean) {
-    if (busy || (!leave && (offline || !text.trim() || current?.blocked || id !== wanted.current))) return
+    if (busy || (!leave && (offline || !text.trim() || current?.blocked || compacting || id !== wanted.current))) return
     wait(true)
     fail(false)
     try {
@@ -324,10 +351,11 @@ export function RemotePhone() {
         {!state.lines?.length && <p>{t('remote.empty')}</p>}
       </div>
       {away && <button className="rc-bottom" aria-label={t('remote.latest')} onClick={() => { stick.current = true; bottom(); setAway(false) }}>↓</button>}
-      {current.blocked && <p>{t('remote.blocked')}</p>}
+      {state.controls && <RemoteActions key={'actions:' + id} id={id} controls={state.controls} disabled={disabled} perform={perform} />}
+      {current.blocked && !state.controls?.question && !state.controls?.permission && <p>{t('remote.blocked')}</p>}
       {error && <p role="alert">{t('remote.failed')}</p>}
-      <RemoteComposer key={id} draft={value} change={d => edit(prev => ({ ...prev, [id]: d }))}
-        disabled={switching || offline || busy || current.blocked} send={() => void submit(false)}
+      <RemoteComposer key={'composer:' + id} draft={value} change={d => edit(prev => ({ ...prev, [id]: d }))}
+        disabled={disabled || current.blocked || compacting} send={() => void submit(false)}
         speech={!!state.speech} request={(body, signal) => post({ ...body, id }, token.current, signal)}/>
       {link && <RemotePopup link={link} close={() => open(undefined)}
         load={(path, signal) => request({ action: 'file', id, path }, token.current, signal)} />}

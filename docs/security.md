@@ -183,8 +183,20 @@ before leaving. Direct pairing leaves the network configuration unchanged. For a
 
 Only the pairing endpoint accepts the invitation or the temporary token.
 A phone can see up to 60 recent text messages per chat plus streamed text,
-with long messages truncated to the last 16,000 characters. Tool results,
-approvals, shell and directory browsing remain unavailable. Tapping a project
+with long messages truncated to the last 16,000 characters. The phone can
+answer agent questions, interrupt a turn (including its background tasks),
+request context compaction and change the selected terminal's model, effort
+and context cap where supported. Session settings can outlast the pairing.
+The global auto-compaction threshold is read-only on the phone.
+
+Tool permission requests stay local by default. An admin can explicitly enable
+phone review when creating a new QR code. This exposes pending tool names and
+arguments to the paired device and to any proxy terminating HTTPS. Only enable
+it with a trusted proxy. The phone can deny a pending request or allow it once.
+Requests exceeding 16,000 characters of formatted arguments require local review.
+Existing pairings keep their original permission review setting across restarts.
+
+Tool results, direct shell access and directory browsing remain unavailable. Tapping a project
 file cited in a visible agent reply requests its contents using the paired token.
 The server checks the project root, excludes hidden paths and selected sensitive
 extensions, and caps each file at 12 MiB. A cited file may still contain private

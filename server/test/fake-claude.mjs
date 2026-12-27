@@ -150,6 +150,7 @@ const fechaCartao = (c, r) => {
 // demorada-junto: o próximo interrupt responde e fecha o turno num write só.
 let interruptJunto = false
 let autoCompactEnabled = true
+let recoverOnCompact = false
 
 // Cartão do plugin You should know, como o ui_render o devolve a uma superfície desktop.
 let aviso = null
@@ -508,12 +509,21 @@ rl.on('line', (line) => {
       subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'echo oi' }, tool_use_id: 'toolu_q_3' } })
     return
   }
+  if (text === 'context-overflow' || text === 'context-overflow-success' || text === 'context-child') {
+    recoverOnCompact = text === 'context-overflow-success'
+    out({ type: 'assistant', session_id: sid, isApiErrorMessage: true, error: 'invalid_request',
+      parent_tool_use_id: text === 'context-child' ? 'sub' : null,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Prompt is too long' }] } })
+    out({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: invalid request', session_id: sid })
+    return
+  }
   if (text === 'compact-auto' && autoCompactEnabled) {
     // A CLI tentaria compactar outra vez antes de responder à nova mensagem.
     out({ type: 'system', subtype: 'status', status: 'compacting', session_id: sid })
     return
   }
-  if (text.includes('compact-real')) {
+  if (text.includes('compact-real') || (recoverOnCompact && text === '/compact')) {
+    recoverOnCompact = false
     // Ordem EMPÍRICA (capturada da CLI real): a fronteira chega ANTES do result,
     // e o result da compactação vem com usage tudo zero — nenhuma medição nova.
     out({ type: 'system', subtype: 'status', status: 'compacting', session_id: sid })

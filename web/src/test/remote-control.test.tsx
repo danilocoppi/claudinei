@@ -22,9 +22,18 @@ it('waits for explicit VPS activation and does not restart after stop or remount
   const view = render(dialog)
   const start = await screen.findByText('Ativar túnel e gerar QR Code')
   expect(calls.map(c => c.action)).toEqual(['status'])
+  const picker = screen.getByRole('combobox', { name: 'Duração do acesso' }) as HTMLSelectElement
+  expect(Array.from(picker.options, o => o.text)).toEqual([
+    '1 h', '4 h', '8 h', '12 h', '24 h', '2 dias', '3 dias', '7 dias', '14 dias', '30 dias',
+  ])
+  fireEvent.change(picker, { target: { value: '168' } })
+  expect(picker.selectedOptions[0].text).toBe('7 dias')
+  const decisions = screen.getByRole('switch') as HTMLInputElement
+  expect(decisions.checked).toBe(false)
+  fireEvent.click(decisions)
   fireEvent.click(start)
   await screen.findByText('Túnel VPS ativo')
-  expect(calls[1]).toMatchObject({ action: 'start', tunnel: true, ids: ['a'] })
+  expect(calls[1]).toMatchObject({ action: 'start', tunnel: true, ids: ['a'], hours: 168, decisions: true })
   expect(document.querySelector('.rc-code svg')).toBeTruthy()
   fireEvent.click(screen.getByText('Encerrar acesso'))
   await screen.findByText('Túnel VPS desligado')

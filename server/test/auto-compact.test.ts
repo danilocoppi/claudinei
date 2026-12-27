@@ -41,6 +41,50 @@ const ecos = () => broadcasts.filter((b) =>
   b.type === 'session_event' && b.event?.kind === 'result' && /^eco: /.test(b.event.resultText ?? ''))
 
 describe('medidor de contexto', () => {
+  it('recupera a janela com uma fronteira real e espera o operador para continuar', async () => {
+    const mgr = createSessionManager({ db, sessionFactory: fakeFactory, autoCompactPct: () => 60, broadcast: m => broadcasts.push(m) })
+    try {
+      const { localId } = mgr.start(project, {})
+      await waitUntil(() => mgr.get(localId)?.status === 'idle')
+      mgr.send(localId, 'context-overflow-success')
+      await waitUntil(() => mgr.contextState(localId)?.result === 'done' && mgr.get(localId)?.status === 'needs_attention')
+      expect(mgr.contextState(localId)).toEqual({ full: false, compacting: false, result: 'done' })
+      expect(broadcasts.filter(m => m.event?.kind === 'result')).toHaveLength(2)
+      mgr.send(localId, 'Continuar')
+      await waitUntil(() => ecos().some(m => m.event.resultText === 'eco: Continuar'))
+      expect(mgr.contextState(localId)?.result).toBeUndefined()
+    } finally { await mgr.stopAll() }
+  })
+
+  it('recupera Prompt is too long mesmo sem uso novo e não repete a tentativa sem confirmação', async () => {
+    const mgr = createSessionManager({ db, sessionFactory: fakeFactory, autoCompactPct: () => 60, broadcast: m => broadcasts.push(m) })
+    try {
+      const { localId } = mgr.start(project, {})
+      await waitUntil(() => mgr.get(localId)?.status === 'idle')
+      mgr.send(localId, 'context-overflow')
+      await waitUntil(() => ecos().some(m => m.event.resultText === 'eco: /compact'))
+      expect(mgr.contextState(localId)?.full).toBe(true)
+      mgr.send(localId, 'context-overflow')
+      await waitUntil(() => broadcasts.filter(m => m.event?.isError).length === 2)
+      expect(broadcasts.filter(m => m.event?.kind === 'user' && JSON.stringify(m.event).includes('/compact'))).toHaveLength(1)
+      mgr.send(localId, 'compact-real')
+      await waitUntil(() => mgr.contextState(localId)?.result === 'done')
+      expect(mgr.contextState(localId)?.full).toBe(false)
+    } finally { await mgr.stopAll() }
+  })
+
+  it.each([[0, 'context-overflow'], [60, 'context-child'], [60, 'limite']] as const)(
+    'não força recuperação com %s e %s', async (pct, text) => {
+      const mgr = createSessionManager({ db, sessionFactory: fakeFactory, autoCompactPct: () => pct, broadcast: m => broadcasts.push(m) })
+      try {
+        const { localId } = mgr.start(project, {})
+        await waitUntil(() => mgr.get(localId)?.status === 'idle')
+        mgr.send(localId, text)
+        await waitUntil(() => broadcasts.some(m => m.event?.isError))
+        expect(mgr.contextState(localId)?.full).toBe(text === 'context-overflow')
+        expect(broadcasts.some(m => m.event?.kind === 'user' && JSON.stringify(m.event).includes('/compact'))).toBe(false)
+      } finally { await mgr.stopAll() }
+    })
   it('o result alimenta contextTokens no SessionInfo (input + caches do usage)', async () => {
     const mgr = createSessionManager({ db, sessionFactory: fakeFactory, broadcast: (m) => broadcasts.push(m) })
     const { localId } = mgr.start(project, {})

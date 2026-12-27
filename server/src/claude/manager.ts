@@ -32,6 +32,9 @@ import { leafForMarker, removeLeafIfEmpty } from '../cgroup/terminal-cgroups.js'
 const isHeadsUpSurface = (s: unknown): s is HeadsUpSurface =>
   !!s && typeof (s as HeadsUpSurface).uiAttach === 'function' && typeof (s as HeadsUpSurface).uiRender === 'function'
 
+const contextOverflow = (text?: string) => typeof text === 'string' &&
+  /^(?:API Error:\s*)?(?:prompt is too long\b|context_length_exceeded\b|your input exceeds the context window\b|this model's maximum context length\b)/i.test(text.trim())
+
 export interface SessionInfo {
   localId: string
   projectId: number
@@ -443,6 +446,11 @@ export function createSessionManager(deps: Deps) {
     compactPending?: boolean
     /** O turno em curso é uma compactação (a automática ou o /compact): o fim dele chega ao onTurnResult com `compaction`. */
     compactTurn?: boolean
+    /** Último erro de janela cheia, até a fronteira ou um novo turno bem-sucedido. */
+    contextFull?: boolean
+    overflowReported?: boolean
+    recoveryAttempted?: boolean
+    compactResult?: 'done' | 'failed' | 'interrupted'
     /** Quem mandou a última mensagem desta sessão: decide se o limite pode retomar sozinho. */
     origin: LimitOrigin
     /** O agente já respondeu ou começou a agir nesta sessão (isAgentReply, ou o 'agentWork' do motor): a morte dela deixa de ser "morreu ao subir". */
@@ -895,8 +903,10 @@ export function createSessionManager(deps: Deps) {
         if (status === 'working' && root) activity.start({localId,projectId,engine,root})
         else if (status === 'dead' || status === 'stopped') activity.clear(localId)
         else activity.end(localId)
-        if (status === 'working') entryT.turnStartedAt ??= sendingSince ?? Date.now()
-        else entryT.turnStartedAt = undefined
+        if (status === 'working') {
+          if (!entryT.turnStartedAt) entryT.compactResult = undefined
+          entryT.turnStartedAt ??= sendingSince ?? Date.now()
+        } else entryT.turnStartedAt = undefined
       }
       // No encerramento, a sessão que morre foi derrubada pelo próprio Claudinei.
       const stillborn = status === 'dead' && !shuttingDown && entryT?.session === session && !entryT.responded
@@ -960,6 +970,9 @@ export function createSessionManager(deps: Deps) {
           const cut = interruptedTurn.get(localId)
           if (cut !== undefined) {
             interruptedTurn.delete(localId)
+            const entry = live.get(localId)
+            if (entry?.compactTurn) entry.compactResult = 'interrupted'
+            if (entry) entry.overflowReported = false
             turnResult(projectId, engine, { isError: false, interrupted: true, limited: false, origin: cut, ...compactionOf(localId) })
             // A tarefa delegada que este turno executava também termina aqui
             // (R18), antes do "livre": o turno seguinte não é dela.
@@ -987,6 +1000,17 @@ export function createSessionManager(deps: Deps) {
     })
     session.on('event', (event) => {
       const own = live.get(localId)
+      const wasCompact = !!own?.compactTurn
+      // A CLI às vezes envia o motivo só no assistant sintético e um result
+      // genérico. Nunca dispare uma ação por uma frase da conversa ou de um filho.
+      if (own?.session === session && event.kind === 'assistant') {
+        const raw = event.raw as { isApiErrorMessage?: boolean; parent_tool_use_id?: string; agent_id?: string } | null
+        if (raw?.isApiErrorMessage && !raw.parent_tool_use_id && !raw.agent_id) {
+          const content = event.message?.content
+          own.overflowReported = typeof content === 'string' ? contextOverflow(content)
+            : Array.isArray(content) && content.some(b => b?.type === 'text' && contextOverflow(b.text))
+        }
+      }
       if (own?.session === session) {
         activity.observe(localId, event)
         if (isAgentReply(event)) answered()
@@ -1070,8 +1094,12 @@ export function createSessionManager(deps: Deps) {
       // turno seguinte. Exibi-lo seria trocar um número velho por um otimista.
       if (event.kind === 'system' && event.subtype === 'compact_boundary') {
         const entry = live.get(localId)
-        if (entry) entry.contextTokens = undefined
-        saveContext(localId, null)
+        if (entry?.session === session) {
+          entry.contextTokens = undefined
+          entry.contextFull = entry.overflowReported = entry.recoveryAttempted = false
+          entry.compactResult = 'done'
+          saveContext(localId, null)
+        }
       }
       // Quem sabe o tamanho do contexto é a mensagem `assistant`: o usage dela é o
       // que entrou naquela requisição — a conversa inteira até ali. O usage do
@@ -1097,7 +1125,18 @@ export function createSessionManager(deps: Deps) {
       }
       if (event.kind === 'result') {
         const entry = live.get(localId)
-        if (entry) {
+        if (entry && entry.session === session) {
+          const interrupted = lastResultInterrupted.get(session)
+          const overflow = event.isError && !limited && !interrupted &&
+            (entry.overflowReported || contextOverflow(event.resultText))
+          entry.overflowReported = false
+          if (overflow) entry.contextFull = true
+          if (wasCompact && (event.isError || interrupted || entry.compactResult !== 'done')) {
+            entry.compactResult = interrupted ? 'interrupted' : 'failed'
+          }
+          if (!wasCompact && !event.isError && !interrupted) {
+            entry.contextFull = entry.recoveryAttempted = false
+          }
           // A janela que a CLI informa no result manda: o nome do modelo é só o
           // palpite de arranque, e um modelo novo cairia nos 200k conservadores.
           const janelaDaCli = windowFromModelUsage((event.raw as { modelUsage?: unknown } | undefined)?.modelUsage, entry.initModel)
@@ -1109,8 +1148,12 @@ export function createSessionManager(deps: Deps) {
           const janela = entry.contextWindow ?? (engine === 'claude' ? DEFAULT_CONTEXT_WINDOW : undefined)
           const limiar = threshold(localId, janela)
           const used = entry.contextTokens
-          if (used !== undefined && used >= limiar && !entry.autoCompacting && session.compact &&
-              !event.isError && event.subtype !== 'compact' && !lastResultInterrupted.get(session)) {
+          // Turnos longos podem esgotar a janela antes da primeira checagem.
+          // Um erro explícito permite UMA recuperação, mesmo sem usage novo.
+          const recover = overflow && !entry.recoveryAttempted
+          const due = (limit: number) => Number.isFinite(limit) && (recover || (!event.isError && used !== undefined && used >= limit))
+          if (!wasCompact && !interrupted && event.subtype !== 'compact' && session.compact &&
+              (recover || !entry.autoCompacting) && due(limiar)) {
             entry.autoCompacting = true
             entry.compactPending = true
             // Microtask: deixa o status do result assentar antes de abrir o turno
@@ -1121,11 +1164,14 @@ export function createSessionManager(deps: Deps) {
               let compacted = false
               try {
                 // A decisão pode mudar entre o result e a entrega do /compact.
-                if (!['idle', 'needs_attention'].includes(entry.session.status) ||
-                    interrupting.has(localId) || used < threshold(localId, janela)) {
+                if (shuttingDown || !['idle', 'needs_attention'].includes(entry.session.status) ||
+                    entry.session.pendingQuestion || entry.session.pendingPermissions?.length ||
+                    interrupting.has(localId) || !due(threshold(localId, janela))) {
                   entry.autoCompacting = false
                   return
                 }
+                if (recover) entry.recoveryAttempted = true
+                entry.compactResult = undefined
                 entry.session.compact!()
                 entry.compactTurn = true
                 compacted = true
@@ -1136,7 +1182,7 @@ export function createSessionManager(deps: Deps) {
                 if (!compacted && ['idle', 'needs_attention'].includes(entry.session.status)) available(projectId, localId, engine)
               }
             })
-          } else if (used !== undefined && used < limiar) {
+          } else if ((used !== undefined && used < limiar) || (used === undefined && entry.compactResult === 'done')) {
             entry.autoCompacting = false
           }
         }
@@ -1348,6 +1394,12 @@ export function createSessionManager(deps: Deps) {
         if (!['idle', 'needs_attention'].includes(entry.session.status)) throw new UserError('wait_turn_to_compact', 'aguarde o turno terminar para compactar')
         entry.session.compact()
         entry.compactTurn = true
+        entry.compactResult = undefined
+        if (entry.contextFull) entry.recoveryAttempted = true
+        if (opts?.echo) {
+          entry.session.emit('operatorText', '/compact')
+          deps.broadcast({ type: 'session_event', localId, event: withTime(userEchoEvent('/compact'), Date.now()) })
+        }
       } else sendVia(entry, localId, text, 'operator', (t) => opts?.echo ? entry.session.send(t, { echoToClients: true }) : entry.session.send(t))
       entry.origin = 'operator'
       if (!opts?.echo) entry.session.emit('operatorText', text)
@@ -1395,6 +1447,16 @@ export function createSessionManager(deps: Deps) {
      */
     compactionPending(localId: string): boolean {
       return !!live.get(localId)?.compactPending
+    },
+
+    contextState(localId: string) {
+      const entry = live.get(localId)
+      if (!entry) return
+      return {
+        full: !!entry.contextFull,
+        compacting: !!(entry.compactPending || entry.compactTurn || entry.session.compactingSince),
+        result: entry.compactResult,
+      }
     },
 
     /** Início (epoch ms) do turno em curso da sessão viva; ausente fora de um turno. */

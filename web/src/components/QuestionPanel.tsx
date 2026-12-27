@@ -32,7 +32,9 @@ export function answerOf(d: Draft | undefined, multi: boolean): string {
  * some e o painel com ela). Se nada voltar em 5 s — pergunta já respondida em
  * outra aba, WS caiu —, os botões destravam para tentar de novo.
  */
-export function QuestionPanel({ localId, pending, onChat }: { localId: string; pending: PendingQuestion; onChat?: () => void }) {
+export function QuestionPanel({ localId, pending, onChat, respond }: {
+  localId: string; pending: PendingQuestion; onChat?: () => void; respond?: (answers?: Record<string, string>) => void
+}) {
   const { t } = useTranslation()
   const ws = useContext(WsContext)
   const [tab, setTab] = useState(0)
@@ -78,12 +80,14 @@ export function QuestionPanel({ localId, pending, onChat }: { localId: string; p
     const map: Record<string, string> = {}
     qs.forEach((qq, i) => { map[qq.question] = answers[i] })
     setBusy(true)
-    ws?.send({ type: 'answer_question', localId, toolUseId: pending.toolUseId, answers: map })
+    if (respond) respond(map)
+    else ws?.send({ type: 'answer_question', localId, toolUseId: pending.toolUseId, answers: map })
   }
   const dismiss = () => {
     if (busy) return
     setBusy(true)
-    ws?.send({ type: 'dismiss_question', localId, toolUseId: pending.toolUseId })
+    if (respond) respond()
+    else ws?.send({ type: 'dismiss_question', localId, toolUseId: pending.toolUseId })
     onChat?.()
   }
   // Enter no campo livre: segue para a próxima pergunta; na última, envia.

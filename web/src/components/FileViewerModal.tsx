@@ -7,6 +7,7 @@ import { createFilePreview, fileContentUrl, isHtmlPath } from '../files'
 import { useStore } from '../store'
 import { ConfirmDialog } from './ConfirmDialog'
 import { TextDocument } from './TextDocument'
+import { FileImage } from './FileImage'
 
 /** Modal de preview de arquivo (por tipo), aberto via `store.openFile`. Sem props:
  * lê `fileViewer` direto do store, então pode ser montado uma única vez (App.tsx)
@@ -110,17 +111,6 @@ export function FileBody({ kind, url, name, compact, path, projectId }: {
   }
   if (kind === 'binary') return <DownloadOnly url={url} message={t('fileViewer.noPreview')} />
   return <TextDocument key={`${projectId}:${path}`} kind={kind} url={url} name={name} path={path ?? name} projectId={projectId} />
-}
-
-function FileImage({ url, name }: { url: string; name: string }) {
-  const { t } = useTranslation()
-  const [failed, setFailed] = useState(false)
-  if (failed) return <div role="status" style={{ textAlign: 'center' }}>
-    <p>{t('fileViewer.noPreview')}</p>
-    <button type="button" className="ghost" onClick={() => setFailed(false)}>{t('fileViewer.retryImage')}</button>
-  </div>
-  return <img src={url} alt={name} onError={() => setFailed(true)}
-    style={{ maxWidth: '100%', display: 'block', margin: '0 auto' }} />
 }
 
 /** Sem prévia: o aviso e o link de download. */

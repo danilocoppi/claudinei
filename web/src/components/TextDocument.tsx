@@ -217,7 +217,7 @@ export function TextDocument({ kind, url, name, path, projectId, onSaved, html }
         ? editando && <HtmlVisualEditor value={rascunho} baseUrl={html.baseUrl} name={name} compact={html.compact} onChange={mudou} onSave={salvar} />
         : editando
         ? <CodeEditor value={rascunho} lang={editorLang(kind, name)} onChange={mudou} onSave={salvar} />
-        : <RenderedText kind={kind} text={html ? rascunho : carga.text} name={name} />}
+        : <RenderedText kind={kind} text={html ? rascunho : carga.text} name={name} path={path} projectId={projectId} />}
       {confirmando && <ConfirmDialog title={t('fileViewer.discardTitle')} message={t('fileViewer.discardBody')}
         confirmLabel={t('fileViewer.discard')} onConfirm={concluir} onClose={() => setConfirmando(false)} />}
     </div>

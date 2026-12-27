@@ -47,6 +47,14 @@ describe('FileOpenMenu — escolha popup × inline', () => {
 })
 
 describe('InlineFileView — painel dockado', () => {
+  it('carrega imagens relativas à pasta do Markdown na sessão dona', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('![HUD](capturas/HUD-DEF.png)'))
+    useStore.setState({ inlineFile: { localId: 's1', path: 'docs/HUD.md', kind: 'markdown', projectId: 7 } })
+    render(<InlineFileView localId="s1" />)
+    const image = await screen.findByRole('img', { name: 'HUD' })
+    expect(image.getAttribute('src')).toBe('/api/files/content?path=docs%2Fcapturas%2FHUD-DEF.png&projectId=7')
+  })
+
   it('mostra o conteúdo do arquivo e fecha no ✕', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('conteúdo do arquivo', { status: 200 }))
     useStore.setState({ inlineFile: { localId: 's1', path: '/tmp/proj/nota.txt', kind: 'text', projectId: 7 } })

@@ -69,6 +69,51 @@ describe('FileViewerModal', () => {
     await waitFor(() => expect(screen.getByText('Título')).toBeTruthy())
   })
 
+  it('resolve imagens pela pasta do Markdown no projeto do popup e permite recarregar', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      '![Superfície](capturas/HUD-J-Superficie.png)\n\n![Mergulho](./capturas/HUD-J-Mergulho.png)',
+    ))
+    open('markdown', 'docs/HUD.md', 7)
+    render(<FileViewerModal />)
+    const image = await screen.findByRole('img', { name: 'Superfície' })
+    const url = fileContentUrl('docs/capturas/HUD-J-Superficie.png', 7)
+    expect(image.getAttribute('src')).toBe(url)
+    expect(image.getAttribute('loading')).toBe('lazy')
+    expect(screen.getByAltText('Mergulho').getAttribute('src')).toBe(fileContentUrl('docs/capturas/HUD-J-Mergulho.png', 7))
+    fireEvent.error(image)
+    expect(screen.getByRole('status').textContent).toContain('Superfície')
+    fireEvent.click(screen.getByRole('button', { name: 'Recarregar imagem' }))
+    expect(screen.getByAltText('Superfície').getAttribute('src')).toBe(url)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['README.md', 'capa.png', 'capa.png'],
+    ['/p/docs/Manual.md', '../arte/caf%C3%A9%20%231.png?v=2#x', '/p/docs/../arte/café #1.png'],
+    ['docs/guia.md', '/p/banner.png', '/p/banner.png'],
+    ['docs/guia.md', 'file:///p/banner.png', '/p/banner.png'],
+    ['docs/guia.md', 'sandbox:/p/banner.png', '/p/banner.png'],
+  ])('imagem de %s com destino %s passa pela API de arquivos', async (doc, src, expected) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(`![Capa][ref]\n\n[ref]: ${src} "Detalhe"`))
+    open('markdown', doc, 2)
+    render(<FileViewerModal />)
+    const img = await screen.findByRole('img', { name: 'Capa' })
+    expect(img.getAttribute('src')).toBe(fileContentUrl(expected, 2))
+    expect(img.getAttribute('title')).toBe('Detalhe')
+  })
+
+  it('não dispara requisições externas nem transforma URLs bloqueadas em imagens locais', async () => {
+    const targets = ['https://example.org/a.png', '//example.org/a.png', 'sandbox://host/a.png',
+      'file://host/a.png', 'javascript:a.png', 'data:image/png;base64,AAAA', '/api/auth/me', 'a.txt']
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      targets.map((src, i) => `![Foto ${i}](${src})`).join('\n\n'),
+    ))
+    open('markdown', 'docs/HUD.md', 7)
+    render(<FileViewerModal />)
+    await screen.findByText('Foto 0')
+    expect(document.querySelector('.markdown img')).toBeNull()
+  })
+
   it('kind text → busca o texto e renderiza em <pre>', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       new Response('linha 1\nlinha 2', { status: 200 }),

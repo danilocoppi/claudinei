@@ -190,6 +190,77 @@ describe('MessageBlock — paths de arquivo clicáveis', () => {
   })
 })
 
+describe('imagens Markdown no chat', () => {
+  const path = 'docs/capturas/HUD-Conceitos.png'
+  const text = `![Conceitos de HUD](${path})`
+  const show = (markdown = text) =>
+    render(<><MessageBlock item={{ kind: 'assistant_text', text: markdown }} currentLocalId="s1" /><FileOpenMenu /></>)
+
+  beforeEach(() => {
+    useStore.setState({
+      sessions: { s1: { localId: 's1', projectId: 7, status: 'idle', engineSessionId: 'c', updatedAt: 'x', engine: 'codex' } },
+    })
+  })
+
+  it('usa a rota de conteúdo no projeto correto e oferece o menu ao clicar', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(okJson([{ path, exists: true, inScope: true, kind: 'image' }]))
+    show()
+    expect(screen.queryByRole('img')).toBeNull()
+    const img = await screen.findByRole('img', { name: 'Conceitos de HUD' })
+    expect(img.getAttribute('src')).toBe('/api/files/content?path=docs%2Fcapturas%2FHUD-Conceitos.png&projectId=7')
+    expect(img.getAttribute('loading')).toBe('lazy')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fireEvent.click(img)
+    expect(useStore.getState().fileMenu).toMatchObject({ path, kind: 'image', projectId: 7, localId: 's1' })
+    expect(screen.getByRole('menuitem', { name: 'Baixar' })).toBeTruthy()
+  })
+
+  it.each([
+    ['![Foto](sandbox:/tmp/foto%201.png)', '/tmp/foto 1.png'],
+    ['![Foto](file:///tmp/foto.png)', '/tmp/foto.png'],
+    ['![Foto](./foto.png?v=2#x)', 'foto.png'],
+    ['![Foto][ref]\n\n[ref]: <foto nova.png>', 'foto nova.png'],
+  ])('resolve %s sem navegar para a origem do aplicativo', async (markdown, target) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => okJson(
+      JSON.parse(String(init?.body)).paths.map((p: string) => ({ path: p, exists: p === target, inScope: true, kind: 'image' })),
+    ))
+    show(markdown)
+    const img = await screen.findByRole('img', { name: 'Foto' })
+    expect(img.getAttribute('src')).toBe(`/api/files/content?path=${encodeURIComponent(target)}&projectId=7`)
+    fireEvent.click(img)
+    expect(useStore.getState().fileMenu?.path).toBe(target)
+  })
+
+  it('preserva o destino de uma miniatura com link, mesmo se a imagem falhar', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(okJson([{ path, exists: true, inScope: true, kind: 'image' }]))
+    show(`[${text}](proposta.pdf)`)
+    const img = await screen.findByRole('img')
+    expect(document.querySelectorAll('.markdown a')).toHaveLength(1)
+    fireEvent.error(img)
+    expect(screen.queryByRole('img')).toBeNull()
+    fireEvent.click(screen.getByText(/Sem prévia disponível/))
+    expect(useStore.getState().fileMenu?.path).toBe('proposta.pdf')
+  })
+
+  it.each([[false, false, undefined], [true, false, 'image'], [true, true, 'text']])(
+    'recusa prévia inválida (existe %s, escopo %s, tipo %s)', async (exists, inScope, kind) => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(okJson([{ path, exists, inScope, kind }]))
+      show()
+      expect(await screen.findByText(/Sem prévia disponível/)).toBeTruthy()
+      expect(document.querySelector('img')).toBeNull()
+    })
+
+  it('não solicita imagens externas, mantém a confirmação e bloqueia protocolos inválidos', () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(okJson([]))
+    show('![Externa](https://example.org/a.png) ![Inválida](javascript:foo) ![Outra](sandbox://host/a.png)')
+    expect(document.querySelector('img')).toBeNull()
+    expect(document.querySelectorAll('.markdown a')).toHaveLength(1)
+    fireEvent.click(screen.getByText('Externa'))
+    expect(useStore.getState().externalLink).toBe('https://example.org/a.png')
+    useStore.setState({ externalLink: null })
+  })
+})
+
 describe('link local SEMPRE abre o popup (nunca navega)', () => {
   const sess1 = () => useStore.setState({
     sessions: { s1: { localId: 's1', projectId: 7, status: 'idle', engineSessionId: 'c', updatedAt: 'x', engine: 'claude' } as never },

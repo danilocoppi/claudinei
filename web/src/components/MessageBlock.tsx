@@ -19,10 +19,10 @@ import { fullLabel, isTime } from '../chat/times'
 import { useStore } from '../store'
 import { COLLAPSE_LINES, useFold } from '../chat/folds'
 import { WsContext } from '../wsContext'
-import { extractCandidatePaths, kindOfPath, resolveFiles, resolvedKey, splitCandidatePaths, type ScopeResult } from '../files'
+import { extractCandidatePaths, fileContentUrl, kindOfPath, resolveFiles, resolvedKey, splitCandidatePaths, type ScopeResult } from '../files'
 import { isInterruptMarker, isToolUseInterrupt } from '../chat/history'
 import { COPY_NOTICE_PREFIX } from '../chat/applyEvent'
-import rehypeFilePaths from '../rehypeFilePaths'
+import rehypeFilePaths, { rehypeImageLinks } from '../rehypeFilePaths'
 import { reviewDraft } from '../reviewDraft'
 import { fileCitations, remarkFileCitations } from '../chat/fileCitations'
 import { MarkdownPre } from './MarkdownPre'
@@ -680,6 +680,27 @@ function MessageContent({ item, currentLocalId, onEdit, took }: { item: ChatItem
   }
 }
 
+// O destino de uma imagem Markdown é um arquivo do projeto, nunca uma rota
+// da SPA. Imagens externas ficam como links, sem disparar requisições.
+function ChatImage({ src, alt, title, projectId, candidates }: {
+  src?: string; alt?: string; title?: string; projectId?: number; candidates: string[]
+}) {
+  const { t } = useTranslation()
+  const path = src && !isWebHref(src) ? normalizeHref(src) : ''
+  // Referências Markdown e nomes com espaços podem escapar do lote do texto cru.
+  useResolveFileCandidates(path && !candidates.includes(path) ? [path] : [], projectId)
+  const resolved = useStore(s => path ? s.fileResolved[resolvedKey(path, projectId)] : undefined)
+  const [failed, setFailed] = useState(false)
+  const label = alt || title || path.split('/').pop() || src
+  if (!path) return <>{label || t('fileViewer.noPreview')}</>
+  if (failed || (resolved && (!resolved.exists || !resolved.inScope || resolved.kind !== 'image'))) {
+    return <span>{label} · {t('fileViewer.noPreview')}</span>
+  }
+  if (!resolved) return <>{label}</>
+  return <img className="chat-image" alt={label} title={title} src={fileContentUrl(path, projectId)}
+    loading="lazy" decoding="async" onError={() => setFailed(true)} />
+}
+
 /**
  * Markdown do assistant + detecção de paths de arquivo: extrai candidatos do texto,
  * resolve em lote contra o escopo do projeto da sessão (cache no store, por path) e,
@@ -703,6 +724,8 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
   const fileResolved = useResolvedFor(candidates, projectId)
 
   const components: Components = {
+    img: ({ src, alt, title }) =>
+      <ChatImage src={src} alt={alt} title={title} projectId={projectId} candidates={candidates} />,
     // Blocos de código (sugestões de comandos etc.) ganham o botão de copiar.
     pre: MarkdownPre,
     a: ({ href, children, ...props }) => {
@@ -763,10 +786,10 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
   return (
     <ReactMarkdown
       remarkPlugins={citations?.size ? [remarkGfm, [remarkFileCitations, citations]] : [remarkGfm]}
-      rehypePlugins={[rehypeHighlight, rehypeFilePaths]}
+      rehypePlugins={text.includes('![') ? [rehypeHighlight, rehypeFilePaths, rehypeImageLinks] : [rehypeHighlight, rehypeFilePaths]}
       components={components}
-      // Apenas links interceptados pelo menu podem preservar protocolos locais.
-      urlTransform={(url, key) => key === 'href' && localProtocol.test(url) ? url : defaultUrlTransform(url)}
+      // Ambos os componentes interceptam caminhos locais antes de chegar ao DOM.
+      urlTransform={(url, key) => (key === 'href' || key === 'src') && localProtocol.test(url) ? url : defaultUrlTransform(url)}
     >
       {text}
     </ReactMarkdown>

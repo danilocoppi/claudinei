@@ -98,9 +98,7 @@ export function FileBody({ kind, url, name, compact, path, projectId }: {
     return <HtmlBody key={`${projectId}:${path}`} url={url} name={name} path={path} projectId={projectId} compact={compact} />
   }
 
-  if (kind === 'image') {
-    return <img src={url} alt={name} style={{ maxWidth: '100%', display: 'block', margin: '0 auto' }} />
-  }
+  if (kind === 'image') return <FileImage key={url} url={url} name={name} />
   if (kind === 'pdf') {
     // No painel inline quem dá a altura é o painel (que o operador redimensiona);
     // no popup, o PDF garante uma área de leitura mínima.
@@ -112,6 +110,17 @@ export function FileBody({ kind, url, name, compact, path, projectId }: {
   }
   if (kind === 'binary') return <DownloadOnly url={url} message={t('fileViewer.noPreview')} />
   return <TextDocument key={`${projectId}:${path}`} kind={kind} url={url} name={name} path={path ?? name} projectId={projectId} />
+}
+
+function FileImage({ url, name }: { url: string; name: string }) {
+  const { t } = useTranslation()
+  const [failed, setFailed] = useState(false)
+  if (failed) return <div role="status" style={{ textAlign: 'center' }}>
+    <p>{t('fileViewer.noPreview')}</p>
+    <button type="button" className="ghost" onClick={() => setFailed(false)}>{t('fileViewer.retryImage')}</button>
+  </div>
+  return <img src={url} alt={name} onError={() => setFailed(true)}
+    style={{ maxWidth: '100%', display: 'block', margin: '0 auto' }} />
 }
 
 /** Sem prévia: o aviso e o link de download. */

@@ -5,6 +5,7 @@
 import type { ElementContent, Parents, Root, Text } from 'hast'
 import { visitParents } from 'unist-util-visit-parents'
 import { candidateRanges } from './files'
+import { isWebHref } from '../../shared/file-references'
 
 // Não mexe em BLOCO de código (<pre>, com os spans do rehype-highlight por dentro)
 // nem dentro de <a> já existente — evita mascarar código e aninhar links.
@@ -14,6 +15,25 @@ import { candidateRanges } from './files'
 // justamente esses sem link. O <a> vira filho do <code>; se o path não resolver, o
 // components.a do MessageBlock devolve o texto puro — code que não é arquivo fica igual.
 const SKIP_TAGS = new Set(['pre', 'a'])
+
+// Aproveita o mesmo menu dos links de arquivo e a confirmação de URLs externas.
+// Uma miniatura que já aponta para outro destino conserva o link original.
+export function rehypeImageLinks() {
+  return (tree: Root) => {
+    visitParents(tree, 'element', (node, ancestors) => {
+      if (node.tagName !== 'img' || typeof node.properties.src !== 'string') return
+      const src = node.properties.src
+      // Separa a versão/âncora antes de decodificar nomes com %23 ou %3F.
+      if (!isWebHref(src)) node.properties.src = src.split(/[?#]/, 1)[0]
+      if (!node.properties.src) return
+      if (ancestors.some(a => a.type === 'element' && SKIP_TAGS.has(a.tagName))) return
+      const image = { ...node }
+      node.tagName = 'a'
+      node.properties = { href: image.properties.src, title: image.properties.title }
+      node.children = [image]
+    })
+  }
+}
 
 export default function rehypeFilePaths() {
   return (tree: Root) => {

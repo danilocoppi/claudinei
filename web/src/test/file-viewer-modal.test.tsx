@@ -32,6 +32,15 @@ describe('FileViewerModal', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
+  it('substitui a imagem quebrada pelo aviso e permite recarregar o mesmo arquivo', () => {
+    open('image', '/p/logo.png', 1)
+    render(<FileViewerModal />)
+    fireEvent.error(screen.getByRole('img'))
+    expect(screen.queryByRole('img')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Recarregar imagem' }))
+    expect(screen.getByRole('img').getAttribute('src')).toBe(fileContentUrl('/p/logo.png', 1))
+  })
+
   it('kind pdf → <iframe> apontando pro content URL', () => {
     open('pdf', '/p/doc.pdf', 1)
     render(<FileViewerModal />)

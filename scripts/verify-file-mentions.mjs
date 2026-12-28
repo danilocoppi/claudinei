@@ -42,10 +42,14 @@ const bundle = await esbuild.build({
     await i18n.changeLanguage('pt-BR')
     applyAppearance()
     useStore.setState({ projects: [
-      { id: 42, name: 'Projeto local', path: '/fixture', color: '#fff', icon: '📁' },
+      { id: 42, engines: ['codex', 'claude'], name: 'Projeto local', path: '/fixture', color: '#fff', icon: '📁' },
       { id: 43, name: 'Outro terminal', path: '/other', color: '#fff', icon: '📁' }
     ], sessions: { s1: { localId: 's1', projectId: 42, engine: 'codex', status: 'idle', engineSessionId: 'c', updatedAt: 'x' } },
-      chat: {}, engines: [{ id: 'codex', label: 'Codex', icon: 'openai', models: [''], efforts: [], permissions: [], slashSource: 'curated', slashCommands: [] }] })
+      chat: {}, engines: [{ id: 'claude', label: 'Claude Code', icon: 'claude' }, { id: 'codex', label: 'Codex', icon: 'openai', models: [''], efforts: [], permissions: [], slashSource: 'curated', slashCommands: [] }] })
+    window.withBoth = () => useStore.setState(({sessions}) => ({ sessions: {
+      ...sessions, s2: { ...sessions.s1, projectId: 43, localId: 's2', engine: 'claude' },
+      s3: { ...sessions.s1, projectId: 43, localId: 's3', status: 'working' },
+    } }))
     window.sent = []
     window.changeLocale = (locale) => i18n.changeLanguage(locale)
     window.appearance = applyAppearance
@@ -61,6 +65,12 @@ const bundle = await esbuild.build({
         <button type="button">Ação existente</button>
       </ViewportPopover>)
   ` }, bundle: true, jsx: 'automatic', format: 'esm', write: false,
+  // The composer also imports the audio recorder. This fixture never opens the microphone.
+  external: ['fs', 'path'], loader: { '.css': 'empty' },
+  plugins: [{ name: 'worklet-url', setup(build) {
+    build.onResolve({ filter: /pcm-worklet[.]js[?]url/ }, () => ({ path: 'pcm-worklet', namespace: 'url' }))
+    build.onLoad({ filter: /.*/, namespace: 'url' }, () => ({ contents: 'export default "/pcm-worklet.js"' }))
+  } }],
 })
 const css = await readFile(join(repo, 'web/src/styles.css'), 'utf8')
 let failure = false
@@ -170,6 +180,20 @@ try {
   assert.ok((await composer.inputValue()).includes('Outro terminal'))
   await page.waitForFunction(() => document.activeElement === document.querySelector('textarea'))
 
+  await page.evaluate(() => window.withBoth())
+  await composer.fill('peça @#')
+  await page.getByTestId('mention-item').filter({ hasText: 'Claude Code' }).click()
+  assert.equal(await composer.inputValue(), 'peça @[Projeto local]#claude ')
+  await page.setViewportSize({ width: 320, height: 480 })
+  await composer.fill('@@')
+  await page.getByTestId('mention-search').waitFor()
+  assert.equal(await page.getByTestId('mention-item').count(), 2)
+  assert.ok(await page.getByTestId('mention-menu').evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth))
+  await page.screenshot({ path: join(output, 'engines.png') })
+  await page.getByTestId('mention-search').fill('outro codex')
+  await page.getByTestId('mention-search').press('Enter')
+  assert.equal(await composer.inputValue(), '@[Outro terminal]#codex ')
+
   for (const viewport of [{ width: 1280, height: 800 }, { width: 393, height: 852 }, { width: 393, height: 360 }, { width: 320, height: 480 }]) {
     await page.setViewportSize(viewport)
     await open(); await file('src').click(); await file(longName).waitFor()
@@ -191,7 +215,7 @@ try {
   await page.getByRole('button', { name: 'Ação existente' }).waitFor()
   await bounds()
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ passed: true, screenshots: output, viewports: 4, states: ['success', 'pagination', 'empty', 'no-results', 'error/retry', 'loading', 'offline/retry', 'keyboard', '@@', 'light/es', 'reduced-motion', 'legacy-popover'] }, null, 2))
+  console.log(JSON.stringify({ passed: true, screenshots: output, viewports: 4, states: ['success', 'pagination', 'empty', 'no-results', 'error/retry', 'loading', 'offline/retry', 'keyboard', '@@', '@#', 'light/es', 'reduced-motion', 'legacy-popover'] }, null, 2))
 } finally {
   await browser.close()
   await new Promise(resolve => server.close(resolve))

@@ -271,3 +271,11 @@ describe('lastUsedLabel', () => {
     expect(lastUsedLabel('2026-12-19 12:00:00', 'es', now)).toBe('hace 3 días')
   })
 })
+
+it('indica o motor de origem como padrão e separa a escolha explícita do mesmo destino', () => {
+  put(cardOf({ suggested: 'claude' }), cardOf({ requestedEngine: 'codex', engines: [engineOf('codex')] }))
+  show()
+  expect(screen.getByText('Mesmo motor da origem · Claude Code')).toBeTruthy()
+  expect(select().value).toBe('claude')
+  expect(screen.getByText('Agencia-IA · Codex está offline. Posso acordar?')).toBeTruthy()
+})

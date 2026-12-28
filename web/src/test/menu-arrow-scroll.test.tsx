@@ -84,7 +84,7 @@ describe('menu de comandos (/) com a seta', () => {
 describe('menu de menções (@@) com a seta', () => {
   it('rola a lista até o item ativo', () => {
     const projects = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, name: `Projeto ${i}` })) as unknown as Project[]
-    const { getByTestId, getAllByTestId, container } = render(<MentionMenu projects={projects} onPick={() => {}} onClose={() => {}} />)
+    const { getByTestId, getAllByTestId, container } = render(<MentionMenu trigger="@@" engine="claude" projects={projects} onPick={() => {}} onClose={() => {}} />)
     const lista = container.querySelector('.mention-menu__list') as HTMLElement
     layout(lista, getAllByTestId('mention-item'))
     const busca = getByTestId('mention-search')

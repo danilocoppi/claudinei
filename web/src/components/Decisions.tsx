@@ -58,7 +58,7 @@ function useDecisions() {
     for (const { projectId, engine, wakeRequests } of waking) {
       if (!names.has(projectId)) continue
       for (const card of wakeRequests) {
-        rows.push({ type: 'wake', id: progressKey(projectId, engine) + ':wake:' + card.projectId, localId: sessionForEngine(projectId, engine, sessions)?.localId,
+        rows.push({ type: 'wake', id: progressKey(projectId, engine) + ':wake:' + card.projectId + ':' + (card.restricted ? card.requests[0]?.id : card.requestedEngine ?? 'any'), localId: sessionForEngine(projectId, engine, sessions)?.localId,
           project: names.get(projectId)!, engine: engines.find(e => e.id === engine)?.label ?? engine,
           wake: { from: { projectId, engine }, card } })
       }

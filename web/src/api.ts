@@ -312,6 +312,7 @@ export interface Task {
   /** Engine que despachou / que executou (null: operador, desconhecida ou ainda não entregue). */
   fromEngine?: string | null
   toEngine?: string | null
+  requestedEngine?: string | null
   description: string
   status: string
   result: string | null

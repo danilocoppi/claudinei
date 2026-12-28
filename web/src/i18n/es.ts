@@ -659,6 +659,9 @@ export const es: typeof en = {
     placeholderQuestion: 'Responde arriba — o escribe aquí para orientar al agente',
     placeholderPermission: 'El agente espera tu permiso arriba',
     mentionSearch: 'buscar terminal…',
+    mentionEngineSearch: 'buscar otro motor en este terminal…',
+    mentionEngineEmpty: 'ningún otro motor disponible',
+    mentionOffline: 'detenido',
     mentionEmpty: 'ningún terminal con ese nombre',
     fileMentionTitle: 'Referenciar archivo',
     fileMentionSearch: 'Buscar en esta carpeta…',
@@ -1091,6 +1094,7 @@ export const es: typeof en = {
   },
   wakeRequest: {
     title: '{{project}} está sin conexión. ¿Puedo despertarlo?',
+    sourceEngine: 'Mismo motor del origen · {{engine}}',
     lastEngine: 'Último motor: {{engine}}, usado {{when}}',
     neverUsed: 'Motor: {{engine}} (sin uso reciente)',
     noEngine: 'Ningún motor de este terminal está instalado.',

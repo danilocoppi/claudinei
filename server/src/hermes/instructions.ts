@@ -27,9 +27,9 @@ export interface HermesProject {
 const OTHERS_LINE = 'Other projects: when a message may be about another project, call list_projects to check before acting.'
 
 const RULE = `## Messages that belong to another project
-The operator runs one terminal per project and sometimes sends a message to the wrong one.
-Messages that start with [Task from …] or [Question from agent of …] come from another project's agent, and those that start with [Claudinei: …] come from Claudinei itself; all were routed here on purpose: do not apply this check to them.
-Before acting on a message, check whether the request itself is work for another project: it is about another project's code, product or task, and nothing ties it to this one. Mentioning another project in passing (a comparison, a reference, asking you to consult its agent) does not count; when in doubt, it belongs here.
+For requests addressed to @[Project]#engine, pass that entire reference as project to dispatch_task or ask_agent, even within this project.
+Messages that start with [Task from …] or [Question from agent of …] come from another agent, and those that start with [Claudinei: …] come from Claudinei itself; all were routed here on purpose: do not apply this check to them.
+Check whether the request concerns another project's code, product or task with no link to this one. Mentioning another project in passing (a comparison, a reference, asking you to consult its agent) does not count; when in doubt, it belongs here.
 When it looks like another project's work, do not act on it yet. Ask the operator one question, in the operator's language, with these options:
 1. Forward it to <project> and drop the subject here
 2. Forward it to <project> and keep working on it here too

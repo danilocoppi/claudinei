@@ -2,7 +2,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { Overlap } from './WorkSignals'
 import { ContextTools } from './ContextMap'
 import { listenReview } from '../reviewDraft'
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WsContext } from '../wsContext'
 import { queueSeqOf, useStore, useEngineFor, useSessionSlashCommands, type FileMenuAction } from '../store'
@@ -233,22 +233,22 @@ export function ChatInput({
   useEffect(() => { if (session?.status !== 'working' || !text.trim()) confirm(false) }, [session?.status, text])
   const enterQueues = session?.status === 'working' && !engine?.midTurnInput
   const [activeIndex, setActiveIndex] = useState(0)
-  /** Aberta pelo `@@`: com quem este terminal vai falar. */
-  const [mencaoAberta, setMencaoAberta] = useState(false)
+  /** Aberta pelo `@@` ou `@#`: com quem este terminal vai falar. */
+  const [mencaoAberta, setMencaoAberta] = useState<{ trigger: '@@' | '@#'; cursor: number } | null>(null)
   const [fileCursor, setFileCursor] = useState<number | null>(null)
-  const fileSelection = useRef<number | null>(null)
+  const referenceSelection = useRef<number | null>(null)
   // Ctrl+Shift+V: até este instante (Date.now), o próximo paste entra como
   // texto, por maior que seja. O evento paste não diz que tecla o disparou,
   // então o keydown marca e o paste consome.
   const colarComoTexto = useRef(0)
   useLayoutEffect(() => {
-    if (fileSelection.current === null || fileCursor !== null) return
-    const cursor = fileSelection.current
-    fileSelection.current = null
+    if (referenceSelection.current === null || fileCursor !== null || mencaoAberta) return
+    const cursor = referenceSelection.current
+    referenceSelection.current = null
     const el = areaRef.current
     // Restaura após o commit, antes de outra digitação poder mudar a seleção.
     el?.focus({ preventScroll: true }); el?.setSelectionRange(cursor, cursor)
-  }, [text, fileCursor])
+  }, [text, fileCursor, mencaoAberta])
   const [slashDismissed, setSlashDismissed] = useState(false)
 
   const addLocalItem = useStore((s) => s.addLocalItem)
@@ -649,28 +649,15 @@ export function ChatInput({
    * Mandar tarefa para si mesmo não é colaboração — é uma volta ao próprio
    * terminal, e o servidor a entregaria à sessão que a pediu.
    */
-  // Os dois valores vêm CRUS do store e o filtro acontece aqui. Filtrar dentro do
-  // seletor devolveria um array novo a cada leitura, e o zustand — que compara por
-  // identidade — entenderia "mudou" para sempre: render infinito.
   const todosProjetos = useStore((s) => s.projects)
-  const meuProjeto = useStore((s) => (localId ? s.sessions[localId]?.projectId : undefined))
-  const projetosParaMencao = useMemo(
-    () => todosProjetos.filter((p) => p.id !== meuProjeto),
-    [todosProjetos, meuProjeto],
-  )
+  const meuProjeto = session?.projectId
 
-  const escolheMencao = (nome: string) => {
-    const el = areaRef.current
-    const cursor = el?.selectionStart ?? text.length
-    const r = applyMention(el?.value ?? text, cursor, nome)
-    setText(r.text)
-    setMencaoAberta(false)
-    // O cursor tem de ir para depois da referência: sem isto ele volta ao fim do
-    // texto, e quem estava escrevendo no meio da frase perde o lugar.
-    requestAnimationFrame(() => {
-      el?.focus()
-      el?.setSelectionRange(r.cursor, r.cursor)
-    })
+  const escolheMencao = (nome: string, motor?: string, projectId?: number) => {
+    if (!mencaoAberta) return
+    const next = applyMention(areaRef.current?.value ?? text, mencaoAberta.cursor, nome, motor, projectId)
+    referenceSelection.current = next.cursor
+    setText(next.text)
+    setMencaoAberta(null)
   }
 
   const closeFiles = (restoreFocus: boolean) => {
@@ -681,7 +668,7 @@ export function ChatInput({
     if (fileCursor === null) return
     const el = areaRef.current
     const next = applyFileMention(el?.value ?? text, fileCursor, path)
-    fileSelection.current = next.cursor
+    referenceSelection.current = next.cursor
     setText(next.text)
     setFileCursor(null)
   }
@@ -691,15 +678,17 @@ export function ChatInput({
     const el = areaRef.current
     const next = dropFileMention(el?.value ?? text, fileCursor)
     // O popup leva o foco; nos outros casos o cursor volta para onde estava o `@!`.
-    if (action !== 'popup') fileSelection.current = next.cursor
+    if (action !== 'popup') referenceSelection.current = next.cursor
     setText(next.text)
     setFileCursor(null)
   }
   const openReference = (value: string, cursor: number) => {
     if (mentionAt(value, cursor, '@!') !== null && meuProjeto !== undefined) {
-      setMencaoAberta(false); setFileCursor(cursor)
+      setMencaoAberta(null); setFileCursor(cursor)
     } else if (mentionAt(value, cursor) !== null) {
-      setFileCursor(null); setMencaoAberta(true)
+      setFileCursor(null); setMencaoAberta({ trigger: '@@', cursor })
+    } else if (meuProjeto !== undefined && mentionAt(value, cursor, '@#') !== null) {
+      setFileCursor(null); setMencaoAberta({ trigger: '@#', cursor })
     }
   }
 
@@ -812,11 +801,14 @@ export function ChatInput({
         {slashOpen && (
           <SlashMenu items={slashMatches} activeIndex={Math.min(activeIndex, slashMatches.length - 1)} onPick={pickSlash} />
         )}
-        {mencaoAberta && (
+        {mencaoAberta && !disabled && (
           <MentionMenu
-            projects={projetosParaMencao}
+            projects={todosProjetos}
+            projectId={meuProjeto}
+            engine={session?.engine ?? 'claude'}
+            trigger={mencaoAberta.trigger}
             onPick={escolheMencao}
-            onClose={() => { setMencaoAberta(false); areaRef.current?.focus() }}
+            onClose={() => { setMencaoAberta(null); areaRef.current?.focus() }}
           />
         )}
         {fileCursor !== null && meuProjeto !== undefined && !disabled && (
@@ -852,7 +844,7 @@ export function ChatInput({
             setText(e.target.value, e.target.selectionStart)
             setSlashDismissed(false); setActiveIndex(0); histIdxRef.current = null
             setStashError(null); setQueueError(null)
-            // `@@` abre terminais; `@!` abre arquivos. A conferência é pela
+            // `@@` abre terminais, `@#` motores locais e `@!` arquivos. A conferência é pela
             // POSIÇÃO DO CURSOR, não pelo texto inteiro: um gatilho mais atrás
             // na frase já foi resolvido ou foi descartado, e reabrir a lista por
             // causa dele atrapalharia quem só está escrevendo.

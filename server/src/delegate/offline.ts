@@ -5,13 +5,17 @@ import { binAvailableCached } from '../engine/available.js'
 import { enginesOf } from '../terminal-engines.js'
 
 /**
- * Offline = nenhuma sessão viva em motor nenhum (Codex em repouso conta como
- * viva) e nenhuma aberta no terminal embutido, que não aparece como ativa no
+ * Offline = nenhuma sessão viva no destino. Codex em repouso conta como
+ * sessão viva. Também não pode haver sessão aberta no terminal embutido, que não aparece como ativa no
  * manager mas tem alguém usando.
  */
-export function isOffline(db: Db, manager: Pick<SessionManager, 'hasActiveSession'>, projectId: number): boolean {
-  if (manager.hasActiveSession(projectId)) return false
-  return !db.prepare(`SELECT 1 FROM sessions WHERE project_id=? AND status='in_terminal' LIMIT 1`).get(projectId)
+export function isOffline(db: Db, manager: Pick<SessionManager, 'hasActiveSession'>, projectId: number, engine?: string | null): boolean {
+  return !manager.hasActiveSession(projectId, engine ?? undefined) && !inTerminal(db, projectId, engine)
+}
+
+export function inTerminal(db: Db, projectId: number, engine?: string | null): boolean {
+  return !!db.prepare(`SELECT 1 FROM sessions WHERE project_id=? AND status='in_terminal' AND (? IS NULL OR engine=?) LIMIT 1`)
+    .get(projectId, engine ?? null, engine ?? null)
 }
 
 /** `lastUsedAt`: fim do último turno no motor, em UTC do SQLite (`YYYY-MM-DD HH:MM:SS`); null = sem uso registrado. */

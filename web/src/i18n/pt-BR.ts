@@ -660,6 +660,9 @@ export const ptBR: typeof en = {
     placeholderQuestion: 'Responda acima — ou escreva aqui para orientar o agente',
     placeholderPermission: 'O agente está esperando a sua licença acima',
     mentionSearch: 'buscar terminal…',
+    mentionEngineSearch: 'buscar outro motor neste terminal…',
+    mentionEngineEmpty: 'nenhum outro motor disponível',
+    mentionOffline: 'parado',
     mentionEmpty: 'nenhum terminal com esse nome',
     fileMentionTitle: 'Referenciar arquivo',
     fileMentionSearch: 'Buscar nesta pasta…',
@@ -1092,6 +1095,7 @@ export const ptBR: typeof en = {
   },
   wakeRequest: {
     title: '{{project}} está offline. Posso acordar?',
+    sourceEngine: 'Mesmo motor da origem · {{engine}}',
     lastEngine: 'Último motor: {{engine}}, usado {{when}}',
     neverUsed: 'Motor: {{engine}} (sem uso recente)',
     noEngine: 'Nenhum motor deste terminal está instalado.',

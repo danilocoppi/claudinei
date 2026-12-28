@@ -458,6 +458,7 @@ export function openDb(path: string): Db {
     declared TEXT NOT NULL DEFAULT '[]', summary TEXT, rewound_at TEXT,
     started_at TEXT DEFAULT (datetime('now')), ended_at TEXT)`)
   for (const [table, column, type] of [['terminal_state', 'resume_pending', 'TEXT'],
+    ['tasks', 'requested_engine', 'TEXT'],
     ['terminal_state', 'resume_id', 'TEXT'], ['terminal_state', 'resume_stage', 'TEXT'],
     ['sessions', 'context_cap', 'INTEGER'], ['projects', 'worktree_base', 'TEXT'], ['projects', 'worktree_target', 'TEXT'], ['undo_turns', 'usage_json', 'TEXT'], ['tasks', 'usage_json', 'TEXT'],
     ['tasks', 'origin_turn', 'INTEGER'], ['tasks', 'budget', 'INTEGER'], ['tasks', 'started_at', 'TEXT']]) {

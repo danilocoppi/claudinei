@@ -657,6 +657,9 @@ export const en = {
     placeholderQuestion: 'Answer above — or write here to steer the agent',
     placeholderPermission: 'The agent is waiting for your permission above',
     mentionSearch: 'search terminal…',
+    mentionEngineSearch: 'search other engines in this terminal…',
+    mentionEngineEmpty: 'no other engine available',
+    mentionOffline: 'offline',
     mentionEmpty: 'no terminal with that name',
     fileMentionTitle: 'Reference a file',
     fileMentionSearch: 'Search this folder…',
@@ -1089,6 +1092,7 @@ export const en = {
   },
   wakeRequest: {
     title: '{{project}} is offline. Can I wake it?',
+    sourceEngine: 'Same engine as the sender · {{engine}}',
     lastEngine: 'Last engine: {{engine}}, used {{when}}',
     neverUsed: 'Engine: {{engine}} (no recent use)',
     noEngine: 'None of this terminal’s engines is installed.',

@@ -5,6 +5,7 @@ import { createProjectsService, type Project } from '../projects.js'
 import { createTasksService, type Task, type TaskKind } from '../tasks.js'
 import { requireAdmin, canAccessProject, requireProjectAccess } from '../auth/guards.js'
 import { hasEngine } from '../engine/index.js'
+import { destination, destinationError } from '../delegate/destination.js'
 import { RESTART_FAIL_TEXT } from '../restart/terminal-state.js'
 import { ancestorWalkStart, decideDispatch, type ChainFrom } from '../delegate/chain.js'
 import { offlineTaskNote, TASK_CONTRACT, wakeErrorText } from '../delegate/texts.js'
@@ -18,6 +19,7 @@ export interface AgentRequest {
   fromProjectId: number | null
   fromEngine: string | null
   target: Project
+  requestedEngine?: string
   text: string
   kind: TaskKind
   /** Nível da pergunta na cadeia de perguntas. */
@@ -178,13 +180,13 @@ export function registerOrchestratorRoutes(
   // aviso sair, e o árbitro cutuca quando ele sai. A escolha vai inteira ao
   // manager, antes de marcar a tarefa: sem sessão que sirva, ela segue queued.
   const drain = (projectId: number, localId?: string): boolean => {
-    const target = {
-      localId,
-      accept: deps.canTake ? (engine: string) => deps.canTake!(projectId, engine) : undefined,
-    }
-    if (!deps.manager.hasFreeSession(projectId, target)) return false
-    const next = tasks.nextQueued(projectId)
+    const available = deps.manager.freeTaskEngines(projectId, {
+      localId, accept: deps.canTake ? engine => deps.canTake!(projectId, engine) : undefined,
+    })
+    const next = tasks.nextQueued(projectId, available)
     if (!next) return false
+    const chosen = next.requestedEngine ?? available[0]
+    const target = { localId, accept: (engine: string) => engine === chosen }
     tasks.markInProgress(next.id)
     // A pergunta marca quem a recebe: a mesma escolha do dispatchTask, sem await no meio.
     const release = markAnswering(next, localId ?? deps.manager.askTarget(projectId, target)?.localId)
@@ -224,7 +226,7 @@ export function registerOrchestratorRoutes(
     return { kind: 'root' }
   }
 
-  const enqueue = ({ fromProjectId, fromEngine, target, text, kind, askLevel }: AgentRequest): EnqueueResult => {
+  const enqueue = ({ fromProjectId, fromEngine, target, requestedEngine, text, kind, askLevel }: AgentRequest): EnqueueResult => {
     // Os freios, antes de criar o pedido.
     const from = chainFrom(fromProjectId, fromEngine)
     const walkStart = ancestorWalkStart(from)
@@ -241,8 +243,8 @@ export function registerOrchestratorRoutes(
     if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
     if (fromProjectId && fromEngine) {
       const active = deps.db.prepare(`SELECT id FROM tasks WHERE from_project_id=? AND from_engine=? AND to_project_id=?
-        AND status IN ('queued','in_progress') AND kind=? AND description=? AND (? IS NULL OR root_task_id=?) LIMIT 1`)
-        .get(fromProjectId, fromEngine, target.id, kind, text, root, root) as { id: number } | undefined
+        AND requested_engine IS ? AND status IN ('queued','in_progress') AND kind=? AND description=? AND (? IS NULL OR root_task_id=?) LIMIT 1`)
+        .get(fromProjectId, fromEngine, target.id, requestedEngine ?? null, kind, text, root, root) as { id: number } | undefined
       if (active) {
         return {
           refused: true, reason: 'duplicate',
@@ -261,7 +263,7 @@ export function registerOrchestratorRoutes(
     const origin = from.kind === 'root' && fromProjectId && fromEngine ? deps.originTurn?.(fromProjectId, fromEngine) : undefined
     // Sempre nasce queued; drain entrega na hora se o alvo já estiver livre
     // (cobrindo também a janela entre o check de disponibilidade e o insert).
-    const { id } = tasks.create(fromProjectId, target.id, text, 'queued', fromEngine, decision.chain, { kind, askLevel })
+    const { id } = tasks.create(fromProjectId, target.id, text, 'queued', fromEngine, decision.chain, { kind, askLevel, requestedEngine })
     if (origin) deps.db.prepare('UPDATE tasks SET origin_turn=? WHERE id=?').run(origin, id)
     broadcastTask(id)
     queueChanged(target.id)
@@ -295,7 +297,7 @@ export function registerOrchestratorRoutes(
   })
 
   app.post('/api/orchestrator/dispatch', async (req, reply) => {
-    const body = req.body as { fromProjectId?: number; toProjectName?: string; description?: string; fromEngine?: string }
+    const body = req.body as { fromProjectId?: number; toProjectName?: string; description?: string; fromEngine?: string; toEngine?: unknown }
     if (typeof body?.toProjectName !== 'string' || !body.toProjectName.trim() || typeof body.description !== 'string' || !body.description.trim()) {
       return reply.code(400).send({ error: 'toProjectName and description are required' })
     }
@@ -303,8 +305,9 @@ export function registerOrchestratorRoutes(
     if (body.description.length > 50_000) {
       return reply.code(400).send({ error: 'description must be at most 50000 chars' })
     }
-    const target = projects.list().find((p) => p.name.toLowerCase() === body.toProjectName!.toLowerCase())
-    if (!target) return reply.code(404).send({ error: `project "${body.toProjectName}" does not exist` })
+    const dest = destination(projects.list(), body.toProjectName, body.toEngine)
+    if (!dest.target) return reply.code(dest.status).send({ error: dest.error })
+    const { target, requested } = dest
     if (!requireProjectAccess(req, reply, target.id)) return
 
     const fromProject = body.fromProjectId ? projects.get(Number(body.fromProjectId)) : undefined
@@ -314,11 +317,13 @@ export function registerOrchestratorRoutes(
     const fromProjectId = fromProject?.id ?? null
     if (fromProjectId != null && !requireProjectAccess(req, reply, fromProjectId)) return
 
-    const r = enqueue({ fromProjectId, fromEngine, target, text: body.description, kind: 'task' })
+    const error = destinationError(deps.manager, target, requested, fromProject?.id, fromEngine)
+    if (error) return reply.code(400).send({ error })
+    const r = enqueue({ fromProjectId, fromEngine, target, requestedEngine: requested, text: body.description, kind: 'task' })
     // A recusa volta como resposta normal (200), para o hermes entregá-la ao agente
     // como texto, sem quebrar o turno.
     if (r.refused) return r
-    return deps.hasCard?.(r.id) ? { id: r.id, note: offlineTaskNote(target.name) } : { id: r.id }
+    return deps.hasCard?.(r.id) ? { id: r.id, note: offlineTaskNote(requested ? `${target.name} (${requested})` : target.name) } : { id: r.id }
   })
 
   const reattach = (taskId: number, localId: string): boolean => {

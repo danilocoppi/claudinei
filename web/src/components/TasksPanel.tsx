@@ -44,7 +44,7 @@ export function TasksPanel() {
   const [filter,search] = useState('')
   const [pair,compare] = useState<number[]>([])
   const selected = pair.flatMap(id=>tasks.filter(x=>x.id===id))
-  const filtered = tasks.filter(task=>[task.toProjectName,task.fromProjectName,task.description,task.fromEngine,task.toEngine,'#'+task.id]
+  const filtered = tasks.filter(task=>[task.toProjectName,task.fromProjectName,task.description,task.fromEngine,task.toEngine ?? task.requestedEngine,'#'+task.id]
     .join(' ').toLowerCase().includes(filter.toLowerCase().trim()))
   const [expanded, expand] = useState<number>()
   const [loading, setLoading] = useState(true)
@@ -71,7 +71,7 @@ export function TasksPanel() {
         </div>
         {selected.length===2 && <div className="pair">{selected.map(task=>
           <section className="studio studio-box" key={task.id}>
-            <b>#{task.id} · {task.toProjectName} · {task.toEngine} · {statusLabel(t,task.status)}</b>
+            <b>#{task.id} · {task.toProjectName} · {task.toEngine ?? task.requestedEngine} · {statusLabel(t,task.status)}</b>
             <small>{task.spentTokens?.toLocaleString()??'—'} tokens</small>
             <p>{task.description}</p><p>{task.result??'—'}</p>
           </section>)}</div>}
@@ -106,7 +106,7 @@ export function TasksPanel() {
               <EngineTag id={task.fromEngine} />
               <span>→</span>
               <span>{task.toProjectName}</span>
-              <EngineTag id={task.toEngine} />
+              <EngineTag id={task.toEngine ?? task.requestedEngine} />
               {task.spentTokens != null && <span className="task-spent">{task.spentTokens.toLocaleString()} tokens</span>}
             </div>
             <div className="task-description">{task.description}</div>

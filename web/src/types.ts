@@ -356,7 +356,8 @@ export interface WakeCard {
   /** O terminal de destino, o que está offline. */
   projectId: number
   projectName: string
-  /** O motor com que ele sobe por padrão (o último usado); null = nenhum da lista dele está instalado. */
+  requestedEngine?: string
+  /** Motor escolhido, ou o da origem quando disponível, ou o último usado. */
   suggested: string | null
   /**
    * `blocked`: aviso aberto no motor, que seguraria o pedido. O resto é o que mais
@@ -365,7 +366,7 @@ export interface WakeCard {
    */
   engines: {
     id: string; lastUsedAt: string | null; blocked: 'interrupted' | 'usage_limit' | null
-    operatorMessages: number; taskResults: number; goal: boolean
+    operatorMessages: number; taskResults: number; goal: boolean; otherRequests?: number
   }[]
   requests: { id: number; kind: 'task' | 'question'; excerpt: string }[]
   /** Os demais pedidos na fila do destino, fora deste cartão. */

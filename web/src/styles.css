@@ -1871,7 +1871,7 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
    autocomplete que leia o texto corrido — daí a busca ser um campo à parte. */
 .mention-menu {
   position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 21;
-  min-width: 300px; max-width: 460px;
+  min-width: min(300px, 100%); max-width: min(460px, 100%);
   border-radius: var(--radius-lg); padding: 6px;
   display: flex; flex-direction: column; gap: 4px;
 }
@@ -1886,7 +1886,13 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
   padding: 7px 10px; border-radius: var(--radius-sm); cursor: pointer;
 }
 .mention-item:hover, .mention-item.active { background: var(--surface-strong); }
-.mention-item__name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-item__engine {
+  margin-left: auto; display: grid; grid-template-columns: auto auto;
+  align-items: center; gap: 2px 6px; font-size: 12px; flex: none; max-width: 60%;
+}
+.mention-item__engine small { grid-column: 1 / -1; text-align: right; color: var(--text-dim); font-size: 11px; }
+.mention-item__engine > span, .mention-item__engine small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-item__name { min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* @!: mesmo vocabulário dos menus de referência, com navegação por diretórios.
    ViewportPopover é dono dos limites, inclusive com teclado virtual aberto. */

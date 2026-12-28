@@ -8,11 +8,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
+import { duplicateTerminalNames, terminalMention } from '../../../shared/terminal-mentions.js'
 import { loadInstructions } from './instructions.js'
 
 interface Project {
+  id: number
   name: string
   hasActiveSession: boolean
+  activeEngines?: string[]
   /** O último motor de um terminal offline (rótulo); ausente se está aberto ou nunca foi usado. */
   lastEngine?: string
 }
@@ -36,6 +39,7 @@ interface OrchestratorTask {
   status: string
   toProjectName: string
   toEngine?: string | null
+  requestedEngine?: string | null
   description: string
   result?: string
   /** A tarefa-mãe na cadeia; nula na raiz e nas tarefas de antes dos freios. */
@@ -92,6 +96,10 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
     ? 'Project coordination, progress, pages and browser. ' + browserRules.join(' ')
     : await loadInstructions({ api: API, projectId: PROJECT_ID, token: currentToken() })
 
+  const address = {
+    project: z.string().describe('Exact project name or complete @[Project]#engine reference, preserving :id for duplicate names'),
+    engine: z.string().optional().describe('Destination engine id from #engine. Required for the same project when passing a bare name.'),
+  }
   const server = new McpServer({ name: 'hermes', version: '1.0.0' }, { instructions })
 
   server.registerTool(
@@ -99,16 +107,22 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
     {
       description:
         'Lists the Claudinei projects you can reach and whether each one has an agent session running right now. '
-        + 'Call it before ask_agent or dispatch_task: the names it prints are the routing key those tools expect, so copy them verbatim. '
-        + 'Returns one line per project, with "(active)" marking the ones with a live session and "(offline, last engine: …)" the ones that are off, with the engine they last used; your own project is in the list too, so skip your own name. '
+        + 'Call it before ask_agent or dispatch_task: use the exact name and preserve any #engine requested by the operator. '
+        + 'Returns one line per project, with active engine ids for live sessions and "(offline, last engine: …)" for previously used offline projects; your own project is in the list too, use it only to reach a different engine. '
         + "A bare name has no engine on record or is open in the operator's own terminal; in the latter case ask_agent fails, and dispatch_task waits in the queue. "
         + 'An offline project can still receive dispatch_task and ask_agent: the request is saved and Claudinei itself asks the operator for permission to wake that terminal, so do not ask the operator yourself.',
       inputSchema: {},
     },
     async () => {
       const projs = (await call('/api/hermes/projects')) as Project[]
-      const mark = (p: Project) => p.hasActiveSession ? ' (active)' : p.lastEngine ? ` (offline, last engine: ${p.lastEngine})` : ''
-      return text(projs.map((p) => `${p.name}${mark(p)}`).join('\n') || 'no projects')
+      const mark = (p: Project) => {
+        if (p.activeEngines?.length) return ` (active: ${p.activeEngines.join(', ')})`
+        if (p.hasActiveSession) return ' (active)'
+        return p.lastEngine ? ` (offline, last engine: ${p.lastEngine})` : ''
+      }
+      const duplicates = duplicateTerminalNames(projs)
+      const label = (p: Project) => duplicates.has(p.name.toLowerCase()) ? terminalMention(p.name, undefined, p.id) : p.name
+      return text(projs.map((p) => `${label(p)}${mark(p)}`).join('\n') || 'no projects')
     },
   )
 
@@ -116,21 +130,21 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
     'ask_agent',
     {
       description:
-        "Asks the agent of another project a question and waits for its answer, which comes back as this tool's result. "
+        "Asks another agent a question and waits for its answer, which comes back as this tool's result. "
         + 'Use it when you cannot continue without the answer; when you just want work done, use dispatch_task instead. '
         + 'The call blocks for up to 120 seconds. '
         + 'When the target project is offline, the call returns at once without the answer: the question is saved, Claudinei itself asks the operator for permission to wake that terminal (do not ask the operator yourself), and the answer reaches you later in a Claudinei message. '
         + 'When the target is in the middle of a turn, a read-only copy of its conversation answers instead, and the original is told afterwards. '
         + "Except when the target is offline, what comes back is the other agent's own reply text, not a delivery status.",
       inputSchema: {
-        project: z.string().describe('exact project name, as list_projects prints it'),
+        ...address,
         question: z.string().describe('the question, self-contained: the other agent cannot see your conversation'),
       },
     },
-    async ({ project, question }) => {
+    async ({ project, engine, question }) => {
       const r = (await call('/api/hermes/ask', {
         method: 'POST',
-        body: JSON.stringify({ fromProjectId: PROJECT_ID, toProjectName: project, question, ...(ENGINE ? { fromEngine: ENGINE } : {}) }),
+        body: JSON.stringify({ fromProjectId: PROJECT_ID, toProjectName: project, toEngine: engine, question, ...(ENGINE ? { fromEngine: ENGINE } : {}) }),
       })) as AskResponse
       return text(r.refused ? r.message : r.answer)
     },
@@ -179,23 +193,23 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
     'dispatch_task',
     {
       description:
-        "Delegates a task to another project's agent and returns immediately, without waiting for the work to be done. "
+        "Delegates a task to another agent and returns immediately, without waiting for the work to be done. "
         + 'Use it to run work in parallel; when you cannot continue without the answer, use ask_agent instead. '
-        + 'The task is queued even when the target has no session running, so it does not fail for unavailability — it starts once that project has an agent. '
+        + 'The task waits for the requested engine, or any free engine if unspecified. '
         + 'When the target is offline, Claudinei itself asks the operator for permission to wake that terminal; do not ask the operator yourself. '
         + 'There is no time limit: the task runs as long as the other agent needs to finish its turn. '
         + 'Refused when it would loop, go deeper than 4 levels, exceed 20 tasks in one chain, or follow 3 recent failures; the refusal explains what to do. '
         + 'What comes back is a task id. '
         + 'You will be woken with the result in a Claudinei message when the task ends; you do not need to poll list_tasks.',
       inputSchema: {
-        project: z.string().describe('exact project name, as list_projects prints it'),
+        ...address,
         task: z.string().describe('what to do, self-contained: the other agent cannot see your conversation'),
       },
     },
-    async ({ project, task }) => {
+    async ({ project, engine, task }) => {
       const r = (await call('/api/orchestrator/dispatch', {
         method: 'POST',
-        body: JSON.stringify({ fromProjectId: PROJECT_ID, toProjectName: project, description: task, ...(ENGINE ? { fromEngine: ENGINE } : {}) }),
+        body: JSON.stringify({ fromProjectId: PROJECT_ID, toProjectName: project, toEngine: engine, description: task, ...(ENGINE ? { fromEngine: ENGINE } : {}) }),
       })) as DispatchResponse
       // A recusa é texto normal (sem isError): o turno segue e o agente lê o que fazer.
       if (r.refused) return text(r.message)
@@ -218,7 +232,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
       const clip = (s: string) => id || s.length <= 350 ? s : s.slice(0, 350) + '…'
       return text(
         tasks.slice(0, 10)
-          .map((t) => `#${t.id}${t.parentTaskId != null ? ` ← #${t.parentTaskId}` : ''} [${t.status}] ${t.toProjectName}${t.toEngine ? ` (${t.toEngine})` : ''}: ${clip(t.description)}${t.result ? ` → ${clip(t.result)}` : ''}`)
+          .map((t) => `#${t.id}${t.parentTaskId != null ? ` ← #${t.parentTaskId}` : ''} [${t.status}] ${t.toProjectName}${(t.toEngine ?? t.requestedEngine) ? ` (${t.toEngine ?? t.requestedEngine})` : ''}: ${clip(t.description)}${t.result ? ` → ${clip(t.result)}` : ''}`)
           .join('\n') || 'no tasks',
       )
     },

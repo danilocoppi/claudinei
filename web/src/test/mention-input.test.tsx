@@ -125,3 +125,71 @@ describe('referenciar outro terminal com @@', () => {
     expect(campo().value).toBe('avise @[Vaexa - Admin] e também @[Sessão de Testes] ')
   })
 })
+
+describe('escolha de motor no chat', () => {
+  const codex = { ...CLAUDE, id: 'codex', label: 'Codex', icon: 'openai' }
+  beforeEach(() => {
+    useStore.setState(s => ({
+      engines: [CLAUDE, codex, { ...CLAUDE, id: 'kimi', label: 'Kimi', available: false }],
+      projects: s.projects.map(p => ({ ...p, engines: ['claude', 'codex', 'kimi'] })),
+      sessions: { s1: { ...sess('s1', 1), engine: 'codex' }, s2: sess('s2', 2) },
+    }))
+  })
+
+  it('@# oferece apenas o outro motor instalado deste terminal e preserva o cursor', () => {
+    abrir()
+    const el = campo()
+    fireEvent.change(el, { target: { value: 'peça @#agora', selectionStart: 7, selectionEnd: 7 } })
+    const [item, ...rest] = screen.getAllByTestId('mention-item')
+    expect(rest).toHaveLength(0)
+    expect(item.textContent).toContain('Alpha')
+    expect(item.textContent).toContain('Claude Code')
+    expect(item.textContent).toContain('parado')
+    fireEvent.keyDown(screen.getByTestId('mention-search'), { key: 'Tab' })
+    expect(el.value).toBe('peça @[Alpha]#claude agora')
+    expect(el.selectionStart).toBe('peça @[Alpha]#claude '.length)
+    expect(document.activeElement).toBe(el)
+  })
+
+  it('diferencia o próprio terminal de outro com o mesmo nome', () => {
+    useStore.setState(s => ({ projects: s.projects.map(p => p.id === 2 ? { ...p, name: 'Alpha' } : p) }))
+    abrir()
+    digitar('@#')
+    fireEvent.mouseDown(screen.getByTestId('mention-item'))
+    expect(campo().value).toBe('@[Alpha]:1#claude ')
+    digitar('@@')
+    fireEvent.mouseDown(screen.getAllByTestId('mention-item')[0])
+    expect(campo().value).toBe('@[Alpha]:2 ')
+  })
+
+  it('@# identifica o motor ativo e não aceita Enter durante a composição', () => {
+    useStore.setState(s => ({ sessions: { ...s.sessions, s3: sess('s3', 1) } }))
+    abrir()
+    digitar('@#')
+    const search = screen.getByTestId('mention-search')
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    const item = screen.getByTestId('mention-item')
+    expect(item.textContent).toContain('ociosa')
+    fireEvent.mouseDown(item)
+    expect(campo().value).toBe('@[Alpha]#claude ')
+  })
+
+  it('@@ filtra pelo nome e pelo motor e fixa o escolhido mesmo ocupado', () => {
+    useStore.setState(s => ({ sessions: { ...s.sessions, s3: { ...sess('s3', 2), engine: 'codex', status: 'working' } } }))
+    abrir()
+    digitar('avise @@')
+    expect(screen.getAllByTestId('mention-item')).toHaveLength(3)
+    const search = screen.getByTestId('mention-search')
+    fireEvent.change(search, { target: { value: 'codex admin' } })
+    expect(screen.getByTestId('mention-item').textContent).toContain('trabalhando')
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(campo().value).toBe('avise @[Vaexa - Admin]#codex ')
+  })
+
+  it('@@ com um motor ativo mantém uma referência simples', () => {
+    abrir()
+    digitar('@@')
+    fireEvent.mouseDown(screen.getAllByTestId('mention-item')[0])
+    expect(campo().value).toBe('@[Vaexa - Admin] ')
+  })
+})

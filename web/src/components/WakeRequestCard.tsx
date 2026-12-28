@@ -9,13 +9,13 @@ type Action = 'wake' | 'leave' | 'cancel'
 
 /**
  * Os cartões "B está offline. Posso acordar?" do terminal da aba (projeto +
- * motor), logo acima do campo do chat: um por terminal de destino.
+ * motor), logo acima do campo do chat: um por destino e motor solicitado.
  */
 export function WakeRequestCards({ projectId, engine }: { projectId: number; engine: string }) {
   const key = progressKey(projectId, engine)
   const cards = useStore((s) => s.terminalStates[key]?.wakeRequests)
   // A key leva quem pediu: ao trocar de aba, a escolha de motor não passa ao cartão de outro terminal.
-  return <>{cards?.map((card) => <WakeRequestCard key={`${key}:${card.projectId}`} from={{ projectId, engine }} card={card} />)}</>
+  return <>{cards?.map((card) => <WakeRequestCard key={`${key}:${card.projectId}:${card.restricted ? card.requests[0]?.id : card.requestedEngine ?? 'any'}`} from={{ projectId, engine }} card={card} />)}</>
 }
 
 /**
@@ -46,12 +46,14 @@ export function WakeRequestCard({ from, card }: { from: { projectId: number; eng
     t(blocked === 'usage_limit' ? 'wakeRequest.blockedLimit' : 'wakeRequest.blockedInterrupted')
 
   const ids = card.requests.map((r) => r.id)
-  const title = t('wakeRequest.title', { project: card.projectName })
+  const project = card.requestedEngine ? `${card.projectName} · ${labelOf(card.requestedEngine)}` : card.projectName
+  const title = t('wakeRequest.title', { project })
+  const otherRequests = chosen?.otherRequests ?? card.otherRequests
   // Na ordem em que o servidor entrega ao subir.
   const also = [
     ...(chosen?.operatorMessages ? [t('wakeRequest.alsoMessages', { count: chosen.operatorMessages })] : []),
     ...(chosen?.taskResults ? [t('wakeRequest.alsoResults', { count: chosen.taskResults })] : []),
-    ...(card.otherRequests > 0 ? [t('wakeRequest.alsoRequests', { count: card.otherRequests })] : []),
+    ...(otherRequests > 0 ? [t('wakeRequest.alsoRequests', { count: otherRequests })] : []),
     ...(chosen?.goal ? [t('wakeRequest.alsoGoal')] : []),
   ].join(', ')
 
@@ -74,8 +76,9 @@ export function WakeRequestCard({ from, card }: { from: { projectId: number; eng
   return (
     <div className="restart-notice wake-card" role="status">
       <div className="wake-card__title">{title}</div>
-      {canAct && <div className="wake-card__engine-line">
+      {canAct && (!card.requestedEngine || !suggested) && <div className="wake-card__engine-line">
         {!suggested ? t('wakeRequest.noEngine')
+          : suggested.id === from.engine ? t('wakeRequest.sourceEngine', { engine: labelOf(suggested.id) })
           : suggested.lastUsedAt
             ? t('wakeRequest.lastEngine', { engine: labelOf(suggested.id), when: lastUsedLabel(suggested.lastUsedAt, i18n.language) })
             : t('wakeRequest.neverUsed', { engine: labelOf(suggested.id) })}

@@ -4,6 +4,15 @@ import { hermesCall, fakeApi } from './helpers/hermes.js'
 // dispatch_task e list_tasks diante dos freios da delegação: a recusa vira texto
 // normal da ferramenta, e a lista mostra a mãe de cada tarefa.
 describe('hermes: freios da delegação', () => {
+  it.each(['dispatch_task', 'ask_agent'])('%s transmite os dois motores', async name => {
+    const task = name === 'dispatch_task'
+    const api = await fakeApi(() => [200, task ? { id: 1 } : { answer: 'ok' }], task ? '/api/orchestrator/dispatch' : '/api/hermes/ask')
+    await hermesCall(api.url, { CLAUDINEI_ENGINE: 'codex' }, [{
+      method: 'tools/call', params: { name, arguments: { project: 'Beta', engine: 'claude', [task ? 'task' : 'question']: 'teste' } },
+    }])
+    api.close()
+    expect(api.got).toMatchObject([{ fromEngine: 'codex', toProjectName: 'Beta', toEngine: 'claude' }])
+  }, 30000)
   it('dispatch_task diante de { refused: true } devolve a message como texto, sem isError', async () => {
     const message = 'Refused: this chain of tasks already created 20 tasks. Stop delegating and report back to whoever asked.'
     const api = await fakeApi(() => [200, { refused: true, reason: 'cap', message }], '/api/orchestrator/dispatch')
@@ -36,13 +45,13 @@ describe('hermes: freios da delegação', () => {
 
   it('list_projects mostra o último motor só dos offline que já foram usados', async () => {
     const api = await fakeApi(() => [200, [
-      { name: 'Alfa', hasActiveSession: true },
+      { name: 'Alfa', hasActiveSession: true, activeEngines: ['claude', 'codex'] },
       { name: 'Beta', hasActiveSession: false, lastEngine: 'Codex' },
       { name: 'Gama', hasActiveSession: false },
     ]], '/api/hermes/projects')
     const [r] = await hermesCall(api.url, {}, [{ method: 'tools/call', params: { name: 'list_projects', arguments: {} } }])
     api.close()
-    expect(r.result.content[0].text).toBe('Alfa (active)\nBeta (offline, last engine: Codex)\nGama')
+    expect(r.result.content[0].text).toBe('Alfa (active: claude, codex)\nBeta (offline, last engine: Codex)\nGama')
   }, 30000)
 
   it('as descrições dizem que o Claudinei consulta o operador, e que o agente não deve pedir', async () => {

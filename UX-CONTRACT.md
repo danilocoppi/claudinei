@@ -13,6 +13,13 @@ Registro incremental dos fluxos verificados, não uma certificação de toda a i
 | Reinício e indicadores | `AGENTS.md` | Não reiniciar sem nova confirmação; preservar desenho, animações e otimizações |
 | Billing, exclusão e texto legal | Não envolvidos neste fluxo | Nenhuma política nova introduzida |
 
+## Referenciar motores com `@#` e `@@`
+
+- `@#` lista os outros motores disponíveis no próprio terminal, inclusive os configurados que estão parados. As sessões em modo terminal externo não recebem pedidos do Hermes.
+- `@@` lista os outros terminais. Com vários motores ativos, cada motor aparece em uma linha. A busca aceita nome do projeto e motor. Com um só ou nenhum, continua inserindo `@[Projeto]`.
+- Escolher um motor insere `@[Projeto]#motor` no cursor. Se houver nomes repetidos, o identificador distingue os terminais, como em `@[Projeto]:42#codex`. O envio da mensagem continua manual. Ao delegar ou perguntar, o agente passa a referência completa ao Hermes. Um motor ocupado mantém a tarefa na fila dele.
+- Se o destino estiver parado, o operador confirma antes de acordá-lo. Uma escolha explícita nunca troca de motor. Sem escolha, o padrão é o da origem, se disponível no destino. Caso contrário, vale o motor mais recente disponível ou o primeiro configurado e instalado.
+
 ## Referenciar um arquivo com `@!`
 
 1. O gatilho imediatamente antes do cursor abre o popup, como `@@`, com busca própria e foco nela. Não abre dentro de uma palavra nem durante composição IME.

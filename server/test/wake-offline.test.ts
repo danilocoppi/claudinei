@@ -131,7 +131,7 @@ function build(): void {
     db, sessionFactory: fakeFactory, broadcast: () => {},
     onSessionAvailable: (projectId, ctx) => { if (ctx) arbiter?.onSessionAvailable({ projectId, ...ctx }) },
     onPresenceChanged: (projectId) => card?.refresh(projectId),
-    onAgentAnswered: (projectId) => card?.onAgentAnswered(projectId),
+    onAgentAnswered: (projectId, engine) => card?.onAgentAnswered(projectId, engine),
     onTurnResult: (projectId, engine, info) => queue.onTurnResult(projectId, engine, info),
     onSessionDied: (projectId, engine) => queue.onSessionDied(projectId, engine),
     terminalLauncher: (opts) => { closeTui = opts.onExit; return 'token' },
@@ -204,6 +204,86 @@ async function up(p: Project, engine = 'claude'): Promise<string> {
 }
 
 describe('o cartão', () => {
+  it('o motor parado do próprio projeto pede confirmação e só ele recebe a tarefa', async () => {
+    await up(b, 'codex')
+    const source = { projectId: b.id, engine: 'codex' }
+    const { id } = (await app.inject({ method: 'POST', url: '/api/orchestrator/dispatch',
+      payload: { fromProjectId: b.id, fromEngine: 'codex', toProjectName: '@[B]#claude', description: 'revisar' } })).json()
+    const [card] = cards(source)
+    expect(card).toMatchObject({ suggested: 'claude', requestedEngine: 'claude', engines: [{ id: 'claude' }], requests: [{ id }] })
+    expect(tasks().get(id)).toMatchObject({ status: 'queued', requestedEngine: 'claude', toEngine: null })
+    expect(codeOf(() => wake.wake(source, b.id, [id], 'codex', card.revision))).toBe('wake_gone')
+    expect(starts(b)).toBe(1)
+    wake.wake(source, b.id, [id], undefined, card.revision)
+    await waitUntil(() => tasks().get(id)?.status === 'completed')
+    expect(tasks().get(id)?.toEngine).toBe('claude')
+    expect(cards(source)).toEqual([])
+  })
+
+  it('separa cartões por motor, recusa misturar pedidos e preserva o destino na fila', async () => {
+    const request = (toEngine: string) => app.inject({ method: 'POST', url: '/api/orchestrator/dispatch',
+      payload: { fromProjectId: a.id, fromEngine: 'claude', toProjectName: 'B', toEngine, description: 'revisar' } })
+    const first = (await request('claude')).json().id
+    const second = (await request('codex')).json().id
+    expect((await request('codex')).json()).toMatchObject({ reason: 'duplicate' })
+    const [one, two] = cards()
+    expect(one).toMatchObject({ requestedEngine: 'claude', requests: [{ id: first }], otherRequests: 0 })
+    expect(two).toMatchObject({ requestedEngine: 'codex', requests: [{ id: second }], otherRequests: 0 })
+    expect(codeOf(() => wake.leave(A(), b.id, [first, second]))).toBe('wake_gone')
+    wake.leave(A(), b.id, [first], one.revision)
+    wake.wake(A(), b.id, [second], 'codex', two.revision)
+    await waitUntil(() => tasks().get(second)?.status === 'completed')
+    expect(tasks().get(second)?.toEngine).toBe('codex')
+    expect(tasks().get(first)).toMatchObject({ status: 'queued', parked: 1 })
+    mgr.start(b, { engine: 'claude' })
+    await waitUntil(() => tasks().get(first)?.status === 'completed')
+    expect(tasks().get(first)?.toEngine).toBe('claude')
+  })
+
+  it('a confirmação inclui os outros pedidos compatíveis com cada escolha', async () => {
+    const id = ask('pedido geral')
+    const [before] = cards()
+    await app.inject({ method: 'POST', url: '/api/orchestrator/dispatch',
+      payload: { fromProjectId: a.id, fromEngine: 'claude', toProjectName: '@[B]#codex', description: 'pedido fixo' } })
+    const [general, pinned] = cards()
+    expect(general.otherRequests).toBe(0)
+    expect(general.engines.find(e => e.id === 'codex')?.otherRequests).toBe(1)
+    expect(pinned.otherRequests).toBe(1)
+    expect(codeOf(() => wake.wake(A(), b.id, [id], 'codex', before.revision))).toBe('wake_gone')
+  })
+
+  it('sugere o motor da origem, com alternativa quando ele não está instalado', () => {
+    const id = ask('revisar', { engine: 'codex' })
+    const from = { projectId: a.id, engine: 'codex' }
+    expect(cards(from)[0].suggested).toBe('codex')
+    installed = e => e === 'claude'
+    const [card] = cards(from)
+    expect(card.suggested).toBe('claude')
+    wake.wake(from, b.id, [id], undefined, card.revision)
+    expect(liveOf(b)[0].engine).toBe('claude')
+  })
+
+  it('um pedido fixado no motor ocupado espera sem prender a fila do outro', async () => {
+    const first = await up(b, 'claude')
+    await up(b, 'codex')
+    mgr.send(first, 'demorada')
+    const send = (text: string, requestedEngine?: string) => {
+      const result = orch.enqueue({
+        target: b, fromProjectId: a.id, fromEngine: 'claude', text, requestedEngine, kind: 'task',
+      })
+      if (result.refused) throw new Error(result.message)
+      return result.id
+    }
+    const held = send('uma', 'claude')
+    const free = send('outra')
+    await waitUntil(() => tasks().get(free)?.status === 'completed')
+    expect(tasks().get(free)?.toEngine).toBe('codex')
+    expect(tasks().get(held)?.status).toBe('queued')
+    expect(cards()).toEqual([])
+    await mgr.interrupt(first)
+    await waitUntil(() => tasks().get(held)?.status === 'completed')
+    expect(tasks().get(held)?.toEngine).toBe('claude')
+  })
   it('uma consulta de motores por destino no lote e nenhuma decisão em cache entre listas', () => {
     const c = project('C')
     const first = ask('um')
@@ -222,14 +302,14 @@ describe('o cartão', () => {
     expect(wake.terminals()).toEqual([])
   })
 
-  it('tarefa a um B offline: cartão no terminal de origem, com o último motor', async () => {
+  it('tarefa a um B offline: cartão no terminal de origem, com o motor da origem mesmo que outro tenha sido usado por último', async () => {
     used(b, 'claude', '2026-12-01 10:00:00', '2026-12-22 10:00:00')
     used(b, 'codex', '2026-12-19 10:00:00')
     const id = ask('Revise o contrato')
     const outra = ask('de ninguém', { from: null })
     const card = {
       revision: expect.any(String),
-      projectId: b.id, projectName: 'B', suggested: 'codex',
+      projectId: b.id, projectName: 'B', suggested: 'claude',
       engines: [
         { id: 'claude', lastUsedAt: '2026-12-01 10:00:00', blocked: null, operatorMessages: 0, goal: false, taskResults: 0 },
         { id: 'codex', lastUsedAt: '2026-12-19 10:00:00', blocked: null, operatorMessages: 0, goal: false, taskResults: 0 },
@@ -456,11 +536,11 @@ describe('acordar', () => {
     await waitUntil(() => tasks().get(id)?.status === 'completed')
   })
 
-  it('sem motor informado, vale o sugerido', () => {
+  it('sem motor informado, usa o da origem quando disponível', () => {
     used(b, 'codex', '2026-12-20 10:00:00')
     const id = ask('trabalho')
     wake.wake(A(), b.id, [id])
-    expect(liveOf(b).map((s) => s.engine)).toEqual(['codex'])
+    expect(liveOf(b).map((s) => s.engine)).toEqual(['claude'])
   })
 
   it('bringUp que lança: o cartão fica com o motivo e nada foi entregue', async () => {
@@ -508,7 +588,7 @@ describe('acordar', () => {
     wake.wake(A(), b.id, [id], 'claude')
     await waitUntil(() => liveOf(b).length === 0)
     await flushed()
-    expect(shown(a.id)).toMatchObject([{ suggested: 'codex', engines: antes, error: expect.stringContaining('/nao/existe/cli') }])
+    expect(shown(a.id)).toMatchObject([{ suggested: 'claude', engines: antes, error: expect.stringContaining('/nao/existe/cli') }])
     // O motor que responde e depois morre foi usado.
     cli = 'ok'
     wake.wake(A(), b.id, [id], 'claude')

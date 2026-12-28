@@ -90,3 +90,10 @@ describe('a busca da lista', () => {
     expect(filterTerminals(terminais, 'inexistente')).toEqual([])
   })
 })
+
+it('@# exige começo de palavra e uma escolha de motor', () => {
+  expect(mentionAt('a@#', 3, '@#')).toBeNull()
+  expect(mentionAt('(@#)', 3, '@#')).toBe(1)
+  expect(applyMention('@#', 2, 'App')).toEqual({ text: '@#', cursor: 2 })
+  expect(applyMention('@#', 2, 'App', 'codex').text).toBe('@[App]#codex ')
+})

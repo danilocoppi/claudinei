@@ -24,6 +24,8 @@ export interface Task {
   /** Engine que despachou (null: operador/desconhecida) e engine que executou (null: ainda não entregue). */
   fromEngine: string | null
   toEngine: string | null
+  /** Destino explícito, inclusive antes da entrega e ao voltar para a fila. */
+  requestedEngine: string | null
   description: string
   status: TaskStatus
   result: string | null
@@ -47,7 +49,7 @@ export interface Task {
 const SELECT_TASK = `SELECT t.id as id,
        t.from_project_id as fromProjectId, fp.name as fromProjectName,
        t.to_project_id as toProjectId, tp.name as toProjectName,
-       t.from_engine as fromEngine, t.to_engine as toEngine,
+       t.from_engine as fromEngine, t.to_engine as toEngine, t.requested_engine as requestedEngine,
        t.description as description, t.status as status, t.result as result,
        t.notify as notify, t.spent_tokens as spentTokens,
        t.parent_task_id as parentTaskId, t.root_task_id as rootTaskId, t.depth as depth,
@@ -66,12 +68,12 @@ export function createTasksService(db: Db) {
     create(
       fromProjectId: number | null, toProjectId: number, description: string, status: TaskStatus = 'queued', fromEngine: string | null = null,
       chain?: { parentTaskId: number | null; rootTaskId: number | null; depth: number },
-      opts?: { kind?: TaskKind; askLevel?: number },
+      opts?: { kind?: TaskKind; askLevel?: number; requestedEngine?: string },
     ): { id: number } {
       const info = db
-        .prepare(`INSERT INTO tasks (from_project_id, to_project_id, description, status, from_engine, parent_task_id, root_task_id, depth, kind, ask_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .prepare(`INSERT INTO tasks (from_project_id, to_project_id, description, status, from_engine, parent_task_id, root_task_id, depth, kind, ask_level, requested_engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(fromProjectId, toProjectId, description, status, fromEngine, chain?.parentTaskId ?? null, chain?.rootTaskId ?? null, chain?.depth ?? 0,
-          opts?.kind ?? 'task', opts?.askLevel ?? null)
+          opts?.kind ?? 'task', opts?.askLevel ?? null, opts?.requestedEngine ?? null)
       const id = Number(info.lastInsertRowid)
       if (chain?.rootTaskId == null) db.prepare(`UPDATE tasks SET root_task_id=? WHERE id=?`).run(id, id)
       return { id }
@@ -127,16 +129,18 @@ export function createTasksService(db: Db) {
       ).run(id)
     },
 
-    /** A tarefa `queued` mais antiga (FIFO) para o projeto alvo, ou undefined se a fila está vazia. */
-    nextQueued(toProjectId: number): Task | undefined {
+    /** FIFO entre pedidos compatíveis. O motor ocupado não bloqueia o restante da fila. */
+    nextQueued(toProjectId: number, engines?: string[]): Task | undefined {
+      if (engines?.length === 0) return
+      const compatible = engines ? `AND (t.requested_engine IS NULL OR t.requested_engine IN (${engines.map(() => '?').join(',')}))` : ''
       return db
         .prepare(
           `${SELECT_TASK}
-           WHERE t.to_project_id = ? AND t.status = 'queued'
+           WHERE t.to_project_id = ? AND t.status = 'queued' ${compatible}
            ORDER BY t.id ASC
            LIMIT 1`,
         )
-        .get(toProjectId) as Task | undefined
+        .get(toProjectId, ...(engines ?? [])) as Task | undefined
     },
 
     /** Pedidos na fila que podem ter cartão: com projeto de origem e sem a marca de "deixar na fila". */
@@ -174,8 +178,9 @@ export function createTasksService(db: Db) {
     },
 
     /** O destino respondeu: o motivo da falha de antes sai de tudo o que ainda espera por ele. */
-    clearWakeErrors(toProjectId: number): void {
-      db.prepare(`UPDATE tasks SET wake_error=NULL WHERE to_project_id=? AND status='queued' AND wake_error IS NOT NULL`).run(toProjectId)
+    clearWakeErrors(toProjectId: number, engine?: string): void {
+      db.prepare(`UPDATE tasks SET wake_error=NULL WHERE to_project_id=? AND status='queued' AND wake_error IS NOT NULL
+        AND (? IS NULL OR requested_engine IS NULL OR requested_engine=?)`).run(toProjectId, engine ?? null, engine ?? null)
     },
 
     /**

@@ -172,7 +172,7 @@ interface Deps {
    * O agente respondeu ou começou a agir pela primeira vez desde que a sessão
    * subiu: o motor está de pé de verdade, e não só o processo.
    */
-  onAgentAnswered?: (projectId: number) => void
+  onAgentAnswered?: (projectId: number, engine: string) => void
   /**
    * O turno bateu no limite de uso do Claude. Chamado no result, ANTES do
    * onTurnResult. `resetsAt` em epoch SEGUNDOS (null = desconhecido); `origin` é
@@ -246,7 +246,7 @@ const deathReason = (session: EngineSession): string => session.lastStderr || 't
 
 const ACTIVE = new Set<SessionStatus>(['starting', 'idle', 'working', 'needs_attention'])
 
-/** Restrição da sessão que recebe uma tarefa de outro agente (veja pickTaskTarget). */
+/** Restrição da sessão que recebe uma tarefa de outro agente (veja freeTargets). */
 export interface TaskTarget { localId?: string; accept?: (engine: EngineId) => boolean }
 
 /**
@@ -808,7 +808,7 @@ export function createSessionManager(deps: Deps) {
       if (own?.session !== session || own.responded) return
       own.responded = true
       // Roda dentro do stdout da engine: nunca lança daqui.
-      try { deps.onAgentAnswered?.(projectId) } catch (err) { console.error('[manager] onAgentAnswered falhou', err) }
+      try { deps.onAgentAnswered?.(projectId, engine) } catch (err) { console.error('[manager] onAgentAnswered falhou', err) }
     }
     session.on('agentWork', answered)
     const saved = deps.db.prepare('SELECT turn_ended_at FROM sessions WHERE local_id=?').get(localId) as { turn_ended_at: string | null } | undefined
@@ -1201,22 +1201,26 @@ export function createSessionManager(deps: Deps) {
     presenceChanged(projectId)
   }
 
+  function hasActiveSession(projectId: number, engine?: string): boolean {
+    for (const entry of live.values()) {
+      if (entry.projectId === projectId && (!engine || entry.engine === engine) && ACTIVE.has(entry.session.status)) return true
+    }
+    return false
+  }
+
   /**
    * A sessão do projeto que recebe uma tarefa de outro agente: a primeira ativa
    * e não-working (como sempre), restrita por `opts` quando o árbitro escolhe a
    * sessão (`localId`) ou quando um terminal está com aviso aberto (`accept`).
    */
-  const pickTaskTarget = (projectId: number, opts?: TaskTarget) => {
-    let anyActive = false
+  function* freeTargets(projectId: number, opts?: TaskTarget) {
     for (const [id, entry] of live) {
       if (entry.projectId !== projectId || !ACTIVE.has(entry.session.status)) continue
       if (opts?.localId !== undefined && id !== opts.localId) continue
-      anyActive = true
       if (entry.session.status === 'working') continue
       if (opts?.accept && !opts.accept(entry.engine)) continue
-      return { target: entry, anyActive }
+      yield entry
     }
-    return { target: undefined, anyActive }
   }
 
   /** Lista vazia vira ausente: o SessionInfo nunca carrega `pendingPermissions: []`. */
@@ -1951,11 +1955,16 @@ export function createSessionManager(deps: Deps) {
       })
     },
 
-    hasActiveSession(projectId: number): boolean {
-      for (const [, entry] of live) {
-        if (entry.projectId === projectId && ACTIVE.has(entry.session.status)) return true
+    hasActiveSession,
+    /** Snapshot do catálogo do Hermes, sem varrer as sessões de novo para cada projeto. */
+    activeEnginesByProject() {
+      const byProject = new Map<number, Set<string>>()
+      for (const { projectId, engine, session } of live.values()) {
+        if (!ACTIVE.has(session.status)) continue
+        if (!byProject.has(projectId)) byProject.set(projectId, new Set())
+        byProject.get(projectId)!.add(engine)
       }
-      return false
+      return byProject
     },
 
     /**
@@ -1963,7 +1972,11 @@ export function createSessionManager(deps: Deps) {
      * `opts` restringe a escolha: `localId`, só aquela sessão; `accept`, só os motores aceitos.
      */
     hasFreeSession(projectId: number, opts?: TaskTarget): boolean {
-      return !!pickTaskTarget(projectId, opts).target
+      return !freeTargets(projectId, opts).next().done
+    },
+
+    freeTaskEngines(projectId: number, opts?: TaskTarget): string[] {
+      return Array.from(freeTargets(projectId, opts), entry => entry.engine)
     },
 
     /**
@@ -2075,9 +2088,9 @@ export function createSessionManager(deps: Deps) {
       timeoutMs?: number,
       opts?: TaskTarget & { kind?: 'task' | 'question'; onStillborn?: (reason: string) => void },
     ): EngineId | null {
-      const { target, anyActive } = pickTaskTarget(toProjectId, opts)
+      const target = freeTargets(toProjectId, opts).next().value
       if (!target) {
-        onComplete('failed', anyActive ? 'target agent is busy' : 'target project has no active session')
+        onComplete('failed', hasActiveSession(toProjectId) ? 'target agent is busy' : 'target project has no active session')
         return null
       }
       const session = target.session

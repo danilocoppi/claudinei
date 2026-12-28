@@ -73,21 +73,27 @@ export function createWakeOffline(deps: {
 
   /** Os pedidos que têm cartão agora, com o terminal que o mostra, do mais antigo para o mais novo. */
   const carded = (): { task: Task; origin: Terminal }[] => {
-    const offline = new Map<number, boolean>()
+    const offline = new Map<string, boolean>()
     const out: { task: Task; origin: Terminal }[] = []
     for (const task of tasks.queuedWithOrigin()) {
       const to = task.toProjectId
-      if (!offline.has(to)) offline.set(to, isOffline(db, manager, to))
-      const origin = offline.get(to) ? originOf(task, true) : null
+      const key = destinationKey(task)
+      if (!offline.has(key)) offline.set(key, isOffline(db, manager, to, task.requestedEngine))
+      const origin = offline.get(key) ? originOf(task, true) : null
       if (origin) out.push({ task, origin })
     }
     return out
   }
 
+  const destinationKey = (task: Task) => `${task.toProjectId}:${task.requestedEngine ?? ''}`
   const destination = (toProjectId: number) => {
     const { engines, suggested } = engineUses(db, toProjectId, deps.installed)
+    const counts = new Map<string | null, number>()
+    for (const { requestedEngine } of tasks.queuedTo(toProjectId)) {
+      counts.set(requestedEngine, (counts.get(requestedEngine) ?? 0) + 1)
+    }
     return {
-      total: tasks.queuedTo(toProjectId).length, suggested,
+      counts, suggested,
       engines: engines.map((e) => {
         const row = store.get(toProjectId, e.id)
         const goal = row.goalStatus
@@ -102,11 +108,22 @@ export function createWakeOffline(deps: {
   }
 
   const cardOf = (toProjectId: number, requests: Task[], target = destination(toProjectId)): WakeCard => {
+    const { requestedEngine, fromEngine } = requests[0]
+    const generic = target.counts.get(null) ?? 0
+    const others = (engine: string | null) =>
+      generic + (engine ? target.counts.get(engine) ?? 0 : 0) - requests.length
+    // Ao acordar um destino genérico, ele também recebe pedidos fixados no motor escolhido.
+    const engines = target.engines.filter(e => !requestedEngine || e.id === requestedEngine).map(e => {
+      if (requestedEngine || !target.counts.has(e.id)) return e
+      return { ...e, otherRequests: others(e.id) }
+    })
+    const suggested = requestedEngine ? engines[0]?.id ?? null
+      : engines.find(e => e.id === fromEngine)?.id ?? target.suggested
     const card: WakeCard = {
-      projectId: toProjectId, projectName: requests[0].toProjectName, suggested: target.suggested,
-      engines: target.engines,
+      projectId: toProjectId, projectName: requests[0].toProjectName, suggested, engines,
+      ...(requestedEngine ? { requestedEngine } : {}),
       requests: requests.map((t) => ({ id: t.id, kind: t.kind, excerpt: excerptOf(t.description) })),
-      otherRequests: target.total - requests.length,
+      otherRequests: others(requestedEngine),
       error: latestError(requests),
     }
     // O clique aprova também o que sairá junto (fila, resultados e objetivo).
@@ -131,15 +148,18 @@ export function createWakeOffline(deps: {
 
   // Revalida antes de qualquer escrita, inclusive em cliques de outra aba.
   // Clientes antigos não mandam revisão, mas um pedido guardado nunca vale.
-  const queuedOf = (from: Terminal, to: number, ids: number[], revision?: string): number[] => {
+  const queuedOf = (from: Terminal, to: number, ids: number[], revision?: string) => {
     const selected = new Set(ids)
     const mine = tasks.queuedTo(to).filter((t) => isFrom(t, from, to))
     if (mine.some((t) => t.parked && selected.has(t.id))) throw stale()
-    const current = mine.filter((t) => !t.parked)
-    if (revision !== undefined && (!current.length || !isOffline(db, manager, to)
+    const requested = mine.find(t => selected.has(t.id))?.requestedEngine ?? null
+    if (mine.some(t => selected.has(t.id) && t.requestedEngine !== requested)) throw stale()
+    const current = mine.filter((t) => !t.parked && t.requestedEngine === requested)
+    const offline = isOffline(db, manager, to, requested)
+    if (revision !== undefined && (!current.length || !offline
       || current.length !== selected.size || current.some((t) => !selected.has(t.id))
       || cardOf(to, current).revision !== revision)) throw stale()
-    return current.filter((t) => selected.has(t.id)).map((t) => t.id)
+    return { requested, offline, mine: current.filter((t) => selected.has(t.id)).map((t) => t.id) }
   }
 
   /**
@@ -178,13 +198,13 @@ export function createWakeOffline(deps: {
   // Índice restrito à montagem síncrona de uma lista ou publicação. Nunca
   // reutiliza um estado antigo no próximo clique, nem após uma exceção.
   const groupCards = (rows: ReturnType<typeof carded>) => {
-    const origins = new Map<string, { origin: Terminal; groups: Map<number, Task[]> }>()
+    const origins = new Map<string, { origin: Terminal; groups: Map<string, Task[]> }>()
     const targets = new Map<number, ReturnType<typeof destination>>()
     for (const { task, origin } of rows) {
       const key = keyOf(origin)
       let entry = origins.get(key)
       if (!entry) origins.set(key, entry = { origin, groups: new Map() })
-      const to = task.toProjectId
+      const to = destinationKey(task)
       const group = entry.groups.get(to)
       if (group) group.push(task)
       else entry.groups.set(to, [task])
@@ -194,7 +214,8 @@ export function createWakeOffline(deps: {
       cardsFor: (origin: Terminal) => {
         const entry = origins.get(keyOf(origin))
         if (!entry) return []
-        return Array.from(entry.groups, ([to, requests]) => {
+        return Array.from(entry.groups.values(), requests => {
+          const to = requests[0].toProjectId
           let info = targets.get(to)
           if (!info) targets.set(to, info = destination(to))
           return cardOf(to, requests, info)
@@ -289,8 +310,8 @@ export function createWakeOffline(deps: {
      * não na subida: o processo que sobe ainda pode morrer sem responder. Ligado,
      * o destino não tem cartão a republicar.
      */
-    onAgentAnswered(toProjectId: number): void {
-      tasks.clearWakeErrors(toProjectId)
+    onAgentAnswered(toProjectId: number, engine?: string): void {
+      tasks.clearWakeErrors(toProjectId, engine)
     },
 
     /**
@@ -300,10 +321,11 @@ export function createWakeOffline(deps: {
      */
     wake(from: Terminal, toProjectId: number, ids: number[], engine?: string, revision?: string): void {
       refuseWhileShuttingDown()
-      const mine = queuedOf(from, toProjectId, ids, revision)
-      if (!isOffline(db, manager, toProjectId)) {
+      const { mine, requested, offline } = queuedOf(from, toProjectId, ids, revision)
+      if (requested && engine && engine !== requested) throw stale()
+      if (!offline) {
         if (!mine.length) return
-        const live = manager.list().filter((s) => s.projectId === toProjectId && ACTIVE.has(s.status))
+        const live = manager.list().filter((s) => s.projectId === toProjectId && (!requested || s.engine === requested) && ACTIVE.has(s.status))
         for (const s of live) {
           watchWake(s.localId, toProjectId, mine)
           deps.nextSend()?.poke(toProjectId, s.engine)
@@ -312,7 +334,7 @@ export function createWakeOffline(deps: {
       }
       if (!mine.length || mine.length !== new Set(ids).size) throw stale()
       const uses = engineUses(db, toProjectId, deps.installed)
-      const chosen = engine ?? uses.suggested
+      const chosen = requested ?? engine ?? uses.engines.find(e => e.id === from.engine)?.id ?? uses.suggested
       if (chosen == null || !uses.engines.some((e) => e.id === chosen)) {
         throw new UserError('wake_engine_unavailable', 'este motor não está na lista do terminal ou não está instalado')
       }
@@ -333,8 +355,8 @@ export function createWakeOffline(deps: {
     /** O cartão some, e os pedidos esperam até o destino subir por qualquer motivo. */
     leave(from: Terminal, toProjectId: number, ids: number[], revision?: string): void {
       refuseWhileShuttingDown()
-      const mine = queuedOf(from, toProjectId, ids, revision)
-      if (!mine.length || !isOffline(db, manager, toProjectId)) throw stale()
+      const { mine, offline } = queuedOf(from, toProjectId, ids, revision)
+      if (!mine.length || !offline) throw stale()
       tasks.park(mine)
       refresh(toProjectId)
     },

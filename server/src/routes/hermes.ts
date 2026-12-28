@@ -14,7 +14,8 @@ import { COPY_CLOSED_MESSAGE, COPY_EMPTY_MESSAGE, COPY_TIMEOUT_MESSAGE, copySupp
 import type { CopyNotices } from '../delegate/copy-notice.js'
 import { createAnswering, type Answering } from '../delegate/answering.js'
 import { decideAsk } from '../delegate/chain.js'
-import { engineUses, isOffline } from '../delegate/offline.js'
+import { engineUses, inTerminal, isOffline } from '../delegate/offline.js'
+import { destination, destinationError } from '../delegate/destination.js'
 import { createOrigins } from '../delegate/origin.js'
 import { copyAnswerText, offlineQuestionText } from '../delegate/texts.js'
 import { readTurnPacket } from '../delegate/turn-packet.js'
@@ -65,7 +66,7 @@ export function registerHermesRoutes(
 
   /** O rótulo do último motor de um terminal offline; ausente se ele está aberto ou nunca foi usado. */
   const lastEngineOf = (projectId: number): string | undefined => {
-    if (!isOffline(deps.db, deps.manager, projectId)) return undefined
+    if (inTerminal(deps.db, projectId)) return undefined
     const { suggested, used } = engineUses(deps.db, projectId)
     return used && suggested ? getEngine(suggested).capabilities().label : undefined
   }
@@ -74,6 +75,7 @@ export function registerHermesRoutes(
   // saber a que projeto (e a que área) o terminal pertence. O setor de um
   // projeto dentro de grupo é o do grupo.
   app.get('/api/hermes/projects', async (req) => {
+    const live = deps.manager.activeEnginesByProject()
     const groupList = groups.list()
     const groupById = new Map(groupList.map((g) => [g.id, g]))
     const sectorName = new Map(groups.listSectors().map((s) => [s.id, s.name]))
@@ -83,11 +85,13 @@ export function registerHermesRoutes(
         const group = p.groupId != null ? groupById.get(p.groupId) : undefined
         const sectorId = p.sectorId ?? group?.sectorId ?? null
         const sector = sectorId != null ? sectorName.get(sectorId) : undefined
-        const lastEngine = lastEngineOf(p.id)
+        const activeEngines = [...(live.get(p.id) ?? [])]
+        const lastEngine = activeEngines.length ? undefined : lastEngineOf(p.id)
         return {
           id: p.id,
           name: p.name,
-          hasActiveSession: deps.manager.hasActiveSession(p.id),
+          hasActiveSession: activeEngines.length > 0,
+          ...(activeEngines.length ? { activeEngines } : {}),
           ...(group ? { group: group.name } : {}),
           ...(sector ? { sector } : {}),
           ...(lastEngine ? { lastEngine } : {}),
@@ -152,18 +156,20 @@ export function registerHermesRoutes(
   }
 
   app.post('/api/hermes/ask', async (req, reply) => {
-    const body = req.body as { fromProjectId?: number; toProjectName?: string; question?: string; fromEngine?: unknown }
-    if (!body?.toProjectName || !body?.question) {
+    const body = req.body as { fromProjectId?: number; toProjectName?: string; question?: string; fromEngine?: unknown; toEngine?: unknown }
+    if (typeof body?.toProjectName !== 'string' || !body.toProjectName.trim() || typeof body.question !== 'string' || !body.question.trim()) {
       return reply.code(400).send({ error: 'toProjectName and question are required' })
     }
     if (body.question.length > MAX_TEXT_CHARS) {
       return reply.code(400).send({ error: `question must be at most ${MAX_TEXT_CHARS} chars` })
     }
-    const target = projects.list().find((p) => p.name.toLowerCase() === body.toProjectName!.toLowerCase())
-    if (!target) return reply.code(404).send({ error: `project "${body.toProjectName}" does not exist` })
+    const dest = destination(projects.list(), body.toProjectName, body.toEngine)
+    if (!dest.target) return reply.code(dest.status).send({ error: dest.error })
+    const { target, requested } = dest
     if (!requireProjectAccess(req, reply, target.id)) return
 
     const fromProject = body.fromProjectId ? projects.get(Number(body.fromProjectId)) : undefined
+    if (fromProject && !requireProjectAccess(req, reply, fromProject.id)) return
     const fromLabel = fromProject?.name ?? 'unknown'
 
     // Encerrando (reinício do serviço): o motivo é este, e não o aviso do terminal.
@@ -175,12 +181,14 @@ export function registerHermesRoutes(
     }
     // Motor desconhecido vale como ausente: a profundidade usa o maior nível do projeto.
     const fromEngine = typeof body.fromEngine === 'string' && hasEngine(body.fromEngine) ? body.fromEngine : undefined
+    const error = destinationError(deps.manager, target, requested, fromProject?.id, fromEngine)
+    if (error) return reply.code(400).send({ error })
     const decision = decideAsk(answering.levelOf(fromProject?.id, fromEngine))
     // Recusa em texto, nunca como erro: o turno de quem pergunta segue.
     if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
 
     const question = body.question
-    const accept = deps.canTake ? (engine: string) => deps.canTake!(target.id, engine) : undefined
+    const accept = (engine: string) => (!requested || engine === requested) && (deps.canTake?.(target.id, engine) ?? true)
     // Sem await entre a escolha e o askAgent: a sessão livre escolhida aqui é a que recebe a pergunta.
     const pick = deps.manager.askTarget(target.id, { accept })
     const branch = deps.branch?.()
@@ -241,13 +249,12 @@ export function registerHermesRoutes(
     // alvo e a resposta chega depois, pelo aviso de resultado. Sem o terminal de
     // quem pergunta não há onde mostrar o cartão nem a quem responder: o erro de sempre.
     const enqueue = deps.enqueue?.()
-    const origin = !pick && fromProject && isOffline(deps.db, deps.manager, target.id)
+    const origin = !pick && fromProject && isOffline(deps.db, deps.manager, target.id, requested)
       ? originOf({ fromProjectId: fromProject.id, fromEngine: fromEngine ?? null }, true) : null
     if (enqueue && origin) {
-      if (!requireProjectAccess(req, reply, origin.projectId)) return
       // O motor achado vai gravado: sem ele, a resposta que chega com o A fechado não teria a quem ir.
-      const r = enqueue({ fromProjectId: origin.projectId, fromEngine: origin.engine, target, text: question, kind: 'question', askLevel: decision.level })
-      return r.refused ? r : { answer: offlineQuestionText(target.name, r.id) }
+      const r = enqueue({ fromProjectId: origin.projectId, fromEngine: origin.engine, target, requestedEngine: requested, text: question, kind: 'question', askLevel: decision.level })
+      return r.refused ? r : { answer: offlineQuestionText(requested ? `${target.name} (${requested})` : target.name, r.id) }
     }
 
     // Livre (ou sem sessão aceita, e o askAgent dá o erro de sempre): como sempre.

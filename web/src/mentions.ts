@@ -1,16 +1,5 @@
-/**
- * Referência a outro terminal no meio do texto: `@@` abre a lista, e o que fica
- * escrito é o NOME exato dele.
- *
- * O nome, e não um id, porque é o nome que as ferramentas de colaboração recebem:
- * `dispatch_task` e `ask_agent` pedem `project: string`, e o servidor resolve com
- * comparação exata (ignorando maiúsculas) contra a lista de projetos. Uma
- * referência que não fosse o nome exato viraria
- * `project "..." does not exist` na mão do agente.
- */
-
-/** Como a referência aparece no texto: delimitada, porque nome tem espaço. */
-export const marcaDe = (nome: string) => `@[${nome}]`
+import { terminalMention as marcaDe } from '../../shared/terminal-mentions'
+export { marcaDe }
 
 /**
  * O gatilho está logo antes do cursor?
@@ -18,7 +7,7 @@ export const marcaDe = (nome: string) => `@[${nome}]`
  * Exige que o `@@` comece palavra — sem isso, colar um e-mail com `@@` ou digitar
  * dentro de uma palavra abriria a lista no meio da frase, sem ninguém pedir.
  */
-export function mentionAt(text: string, cursor: number, trigger: '@@' | '@!' = '@@'): number | null {
+export function mentionAt(text: string, cursor: number, trigger: '@@' | '@!' | '@#' = '@@'): number | null {
   const ate = text.slice(0, cursor)
   if (!ate.endsWith(trigger)) return null
   const inicio = cursor - 2
@@ -41,15 +30,15 @@ export function dropFileMention(text: string, cursor: number): { text: string; c
   return { text: text.slice(0, start) + text.slice(cursor), cursor: start }
 }
 
-/** Troca o `@@` pela referência, e devolve onde o cursor deve ficar. */
+/** Troca o `@@` ou `@#` pela referência, e devolve onde o cursor deve ficar. */
 export function applyMention(
-  text: string, cursor: number, nome: string,
+  text: string, cursor: number, nome: string, engine?: string, projectId?: number,
 ): { text: string; cursor: number } {
-  const inicio = mentionAt(text, cursor)
+  const inicio = mentionAt(text, cursor) ?? (engine ? mentionAt(text, cursor, '@#') : null)
   if (inicio === null) return { text, cursor }
   // Espaço no fim: quem escolheu um terminal vai continuar a frase, e ter de
   // digitar o espaço à mão seria uma cerimônia por escolha.
-  const marca = `${marcaDe(nome)} `
+  const marca = `${marcaDe(nome, engine, projectId)} `
   return {
     text: text.slice(0, inicio) + marca + text.slice(cursor),
     cursor: inicio + marca.length,

@@ -74,6 +74,7 @@ describe('rotas hermes', () => {
     const res2 = await app.inject({ method: 'GET', url: '/api/hermes/projects' })
     const destino = res2.json().find((p: any) => p.id === toId)
     expect(destino.hasActiveSession).toBe(true)
+    expect(destino.activeEngines).toEqual(['claude'])
     await app.inject({ method: 'POST', url: `/api/sessions/${localId}/stop` })
   })
 
@@ -488,6 +489,7 @@ describe('terminal offline: a pergunta guardada e o último motor', () => {
   let envAntes: Record<string, string | undefined>
   let tmp: string
   let mgr: SessionManager
+  const answers = new Map<string, string>()
   let sent: Array<{ localId: string; text: string }>
   let a: Project, b: Project
 
@@ -516,12 +518,14 @@ describe('terminal offline: a pergunta guardada e o último motor', () => {
     process.env.CLAUDINEI_CODEX_BIN = process.execPath
     db = openDb(':memory:')
     sent = []
+    answers.clear()
     let nextSend: NextSend | undefined
     let taskWake: TaskWake | undefined
     mgr = createSessionManager({
       db, sessionFactory: fakeFactory,
       broadcast: (m: any) => {
         const text = m.type === 'session_event' && m.event?.kind === 'user' ? m.event.message?.content?.[0]?.text : undefined
+        if (m.type === 'session_event' && m.event?.kind === 'assistant') answers.set(m.localId, m.event.message.content[0].text)
         if (text) sent.push({ localId: m.localId, text })
       },
       onSessionAvailable: (projectId, ctx) => { if (ctx && nextSend) nextSend.onSessionAvailable({ projectId, ...ctx }) },
@@ -546,6 +550,38 @@ describe('terminal offline: a pergunta guardada e o último motor', () => {
       else process.env[k] = envAntes[k]
     }
     rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('pergunta entre motores do mesmo projeto aguarda o indicado, mesmo com a origem livre', async () => {
+    const source = mgr.start(b, { engine: 'codex' }).localId
+    await waitUntil(() => mgr.get(source)?.status === 'idle')
+    const extra = { fromProjectId: b.id, fromEngine: 'codex', toEngine: 'claude' }
+    const res = await ask('pode revisar?', extra)
+    expect(res.json().answer).toContain('Destino (claude) is offline')
+    const [q] = tasks().list()
+    expect(q).toMatchObject({ requestedEngine: 'claude', status: 'queued', kind: 'question' })
+    const other = mgr.start(b, { engine: 'claude' }).localId
+    await waitUntil(() => tasks().get(q.id)?.status === 'completed')
+    expect(tasks().get(q.id)?.toEngine).toBe('claude')
+    expect((await ask('qual versão?', extra)).json().answer).toContain('qual versão?')
+    expect(answers.get(other)).toContain('qual versão?')
+  })
+
+  it('um nome repetido exige o id e não aceita destino renomeado', async () => {
+    const other = createProjectsService(db).create({ name: 'Destino', path: pasta('c') })
+    expect((await ask('oi?', { toProjectName: '@[Destino]#claude' })).statusCode).toBe(400)
+    expect((await ask('oi?', { toProjectName: `@[Origem]:${other.id}#claude` })).statusCode).toBe(404)
+    expect((await ask('oi?', { toProjectName: `@[Destino]:${other.id}#claude` })).statusCode).toBe(200)
+    expect(tasks().list()).toMatchObject([{ toProjectId: other.id, requestedEngine: 'claude' }])
+  })
+
+  it('recusa destino desconhecido, conflitante ou igual à origem, sem tentar a primeira sessão livre', async () => {
+    for (const extra of [{ toEngine: 'inventado' }, { toEngine: 'kimi' },
+      { toProjectName: '@[Destino]#claude', toEngine: 'codex' },
+      { fromProjectId: b.id, toEngine: 'claude' }]) {
+      expect((await ask('oi?', extra)).statusCode).toBe(400)
+    }
+    expect(tasks().list()).toEqual([])
   })
 
   it('ask a um B offline guarda a pergunta e responde na hora', async () => {

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useStore } from '../store'
+import { progressKey, useStore } from '../store'
+import { asideState, sendAside } from '../branch/aside'
+import { useSideStore } from '../branch/sideStore'
 import { useMarks } from '../marks/useMarks'
 import { clearDoneMarks, createMark, deleteMark, patchMark } from '../marks/api'
 import { QUOTE_LIMIT, actionMessage, actionMode, approveAllMessage } from '../chat/selection'
@@ -60,12 +62,11 @@ const AWAIT_STORE_MS = 5_000
 /** A coluna cobre o chat: tela estreita (`.progress` em tela cheia no celular) ou a coluna em tela cheia. */
 const narrowScreen = () => typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)')?.matches
 
-/** Leva à mensagem; antes, tira a coluna da frente do chat, para a rolagem aparecer. */
-function goToMessage(localId: string, pos: number): void {
+/** Mostra o chat quando a coluna ocupa a tela inteira. */
+function revealChat(): void {
   const column = useColumnStore.getState()
   if (narrowScreen()) column.closeColumn()
   else if (column.fullscreen) column.toggleFullscreen()
-  gotoMessage(localId, pos)
 }
 
 export function WaitingCard({ projectId, engine, localId, agentItems }: {
@@ -85,7 +86,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   /** A lista de marcas de quando a última mudança saiu: enquanto o store tem esta, a mudança ainda não chegou. */
   const [awaiting, setAwaiting] = useState<OperatorMark[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  /** O item do agente cuja caixinha pergunta "Feito", "Feito e avisar" ou "Aprovar", a caixinha e onde. */
+  /** A pendência selecionada, a caixinha que abriu o menu e sua posição. */
   const [ask, setAsk] = useState<{ text: string; opener: HTMLElement; x: number; y: number } | null>(null)
   /**
    * Os itens do último "Aprovar todos": a primeira marca que chega ao store já
@@ -95,6 +96,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   const [settling, setSettling] = useState<string[] | null>(null)
   const { open, done } = useMemo(() => waitingEntries(marks, agentItems), [marks, agentItems])
   const openAgent = open.filter((e) => e.kind === 'agent').map((e) => e.text)
+  const aside = useSideStore((s) => ask ? asideState(s.sides[progressKey(projectId, engine)]) : 'none')
   const settlingOpen = settling !== null && settling.some((text) => openAgent.includes(text))
   const busy = pending || (awaiting !== null && awaiting === marks) || settlingOpen
 
@@ -114,6 +116,11 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
     const id = setTimeout(() => setSettling(null), AWAIT_STORE_MS)
     return () => clearTimeout(id)
   }, [settling, settlingOpen, pending])
+
+  // Uma atualização do agente pode retirar a pendência enquanto o menu está aberto.
+  useEffect(() => {
+    if (ask && !open.some(e => e.kind === 'agent' && e.text === ask.text)) setAsk(null)
+  }, [ask, open])
 
   if (open.length === 0 && done.length === 0) return null
 
@@ -167,6 +174,34 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
     }
     useStore.getState().requestField(localId, { kind: 'send', text: message, mode })
   }
+
+  // Explicar mantém o item aberto. A lateral não passa pelo campo nem pela fila da principal.
+  const explain = async (item: string, channel: 'main' | 'side') => {
+    if (!localId || pendingRef.current || busy || notifyOff(item)) return
+    const text = actionMessage('explainItem', item, t)
+    setAsk(null)
+    setError(null)
+    if (channel === 'main') {
+      useStore.getState().requestField(localId, { kind: 'send', text, mode: actionMode('explainItem') })
+      revealChat()
+      return
+    }
+
+    pendingRef.current = true
+    setPending(true)
+    try {
+      await sendAside(projectId, engine, text)
+    } catch (err) {
+      const e = err as Error & { code?: string }
+      setError(e.code === 'side_busy' ? t('selection.reason.asideBusy') : t('selection.asideFailed', { detail: e.message }))
+    } finally {
+      pendingRef.current = false
+      setPending(false)
+    }
+  }
+
+  const asideOff = aside === 'busy' ? t('selection.reason.asideBusy')
+    : aside === 'none' && !engineSessionId ? t('serverErrors.no_conversation') : null
 
   const doneBody = (text: string) => ({
     engine, engineSessionId: null, pos: null, quote: text, prefix: '', suffix: '', origin: 'agent_waiting', state: 'done',
@@ -247,7 +282,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
                onChange={(ev) => toggle(e, ev.currentTarget)} />
         {pos !== null && localId ? (
           <button type="button" className="waiting__text waiting__link" title={t('progress.goTo')}
-                  onClick={() => goToMessage(localId, pos)}>{e.text}</button>
+                  onClick={() => { revealChat(); gotoMessage(localId, pos) }}>{e.text}</button>
         ) : <span className="waiting__text">{e.text}</span>}
         {e.kind === 'mine' && <span className="waiting__mine">{t('progress.mine')}</span>}
       </li>
@@ -284,14 +319,19 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       )}
       {error && <p className="waiting__error" role="alert">{error}</p>}
       {/* `key`: a pergunta de outro item é outro menu — o `opener` do ActionPopup é o de quando abriu. */}
-      {ask && (
-        <ActionPopup key={ask.text} x={ask.x} y={ask.y} minWidth={160} label={t('progress.doneMenu')} opener={ask.opener}
+      {ask && openAgent.includes(ask.text) && (
+        <ActionPopup key={ask.text} x={ask.x} y={ask.y} minWidth={160} label={t('progress.waitingMenu')} opener={ask.opener}
                      onClose={() => setAsk(null)} groups={[[
                        { key: 'done', label: t('selection.menu.markDone'), run: () => markAgentDone(ask.text, 'none') },
                        { key: 'notify', label: t('selection.menu.markDoneNotify'), off: notifyOff(ask.text),
                          run: () => markAgentDone(ask.text, 'notify') },
                        { key: 'approve', label: t('selection.menu.approveItem'), off: notifyOff(ask.text),
                          run: () => markAgentDone(ask.text, 'approve') },
+                     ], [
+                       { key: 'explain', label: t('progress.explainMain'), off: notifyOff(ask.text),
+                         run: () => void explain(ask.text, 'main') },
+                       { key: 'explainAside', label: t('progress.explainSide'), off: notifyOff(ask.text) ?? asideOff,
+                         run: () => void explain(ask.text, 'side') },
                      ]]} />
       )}
     </section>

@@ -183,7 +183,7 @@ export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Pr
         <p className="progress__empty">{t('progress.empty')}</p>
       ) : !progress ? (
         <div className="progress__body">
-          <WaitingCard projectId={projectId} engine={engine} localId={localId} agentItems={agentItems} />
+          <WaitingCard key={localId ?? progressKey(projectId, engine)} projectId={projectId} engine={engine} localId={localId} agentItems={agentItems} />
         </div>
       ) : (
         <div className="progress__body">
@@ -222,7 +222,7 @@ export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Pr
               </ul>
             </section>
           )}
-          <WaitingCard projectId={projectId} engine={engine} localId={localId} agentItems={agentItems} />
+          <WaitingCard key={localId ?? progressKey(projectId, engine)} projectId={projectId} engine={engine} localId={localId} agentItems={agentItems} />
           <footer className="progress__foot">
             <span className={`progress__updated${old ? ' progress__updated--old' : ''}`}>
               {t('progress.updated', { when: ago(t, progress.updatedAt) })}

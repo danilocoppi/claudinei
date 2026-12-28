@@ -80,6 +80,16 @@ describe('sendAside', () => {
     expect(tab()).toBeNull()
   })
 
+  it('se o operador mudou de terminal, registra a lateral sem tomar a coluna do novo terminal', async () => {
+    useStore.setState({ activeLocalId: 'antes' })
+    vi.mocked(openSide).mockResolvedValue(info('starting'))
+    const received = sendAside(1, 'claude', 'explique')
+    useStore.setState({ activeLocalId: 'depois' })
+    await received
+    expect(useSideStore.getState().sides[progressKey(1, 'claude')]?.info.id).toBe('s1')
+    expect(tab()).toBeNull()
+  })
+
   it('lateral parada: manda nela, sem abrir outra', async () => {
     withSide('idle')
     vi.mocked(sendSide).mockResolvedValue(undefined)

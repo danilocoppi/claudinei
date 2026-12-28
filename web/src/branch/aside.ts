@@ -1,5 +1,5 @@
 import { useColumnStore } from '../browser/columnStore'
-import { progressKey } from '../store'
+import { progressKey, useStore } from '../store'
 import { openSide, sendSide } from './api'
 import { setOpenedSide, useSideStore, type SideView } from './sideStore'
 
@@ -24,11 +24,14 @@ export function asideState(view: SideView | undefined): AsideState {
  * chegar aqui). As falhas da rota saem como erro, para quem chamou mostrar.
  */
 export async function sendAside(projectId: number, engine: string, text: string): Promise<void> {
+  // A resposta pode chegar depois de o operador trocar de terminal.
+  const localId = useStore.getState().activeLocalId
+  const stillHere = () => useStore.getState().activeLocalId === localId
   const state = asideState(useSideStore.getState().sides[progressKey(projectId, engine)])
   if (state === 'busy') throw Object.assign(new Error('A conversa lateral está trabalhando.'), { code: 'side_busy' })
   if (state === 'idle') {
     await sendSide(projectId, engine, text)
-    useColumnStore.getState().selectView('side')
+    if (stillHere()) useColumnStore.getState().selectView('side')
     return
   }
   try {
@@ -39,12 +42,12 @@ export async function sendAside(projectId: number, engine: string, text: string)
     // pergunta vai para ela, que a leitura e o WebSocket trazem à coluna.
     if ((err as { code?: string }).code !== 'side_exists') throw err
     await sendSide(projectId, engine, text)
-    useColumnStore.getState().selectView('side')
+    if (stillHere()) useColumnStore.getState().selectView('side')
     return
   }
   // A lateral nasceu: `sideBorn` toma a coluna como o `/side` faz e lembra o que
   // havia antes, para o fechar da lateral voltar a ele. O `selectView` não
   // guardaria esse "antes", e o `sideBorn` que a coluna dispara ao ver a lateral
   // nova já a encontraria à vista, sem nada a fazer.
-  useColumnStore.getState().sideBorn()
+  if (stillHere()) useColumnStore.getState().sideBorn()
 }

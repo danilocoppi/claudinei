@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, screen, fireEvent, waitFor, act } from '@testing-library/react'
 
+vi.mock('../branch/api', async (orig) => ({
+  ...(await orig<typeof import('../branch/api')>()),
+  openSide: vi.fn(), sendSide: vi.fn(),
+}))
 vi.mock('../marks/api', () => ({
   fetchMarks: vi.fn(),
   createMark: vi.fn(),
@@ -15,6 +19,8 @@ vi.mock('../api', async (importOriginal) => ({
   clearProgress: vi.fn(),
 }))
 
+import { openSide, sendSide, type SideInfo } from '../branch/api'
+import { useSideStore } from '../branch/sideStore'
 import { ProgressColumn } from '../components/ProgressColumn'
 import { useStore, progressKey } from '../store'
 import { useColumnStore } from '../browser/columnStore'
@@ -60,8 +66,10 @@ async function abre(progress: Progress | null, marks: OperatorMark[] = []) {
 
 beforeEach(() => {
   localStorage.clear()
-  useStore.setState({ progress: {}, marks: {}, sessions: { c1: sess() }, activeLocalId: 'c1', fieldRequests: {} })
-  for (const fn of [fetchProgress, clearProgress, createMark, patchMark, deleteMark, clearDoneMarks, gotoMessage]) vi.mocked(fn).mockReset()
+  useSideStore.setState({ sides: {} })
+  useColumnStore.setState({ view: 'progress', previous: null, fullscreen: false })
+  useStore.setState({ progressOpen: true, progress: {}, marks: {}, sessions: { c1: sess() }, activeLocalId: 'c1', fieldRequests: {} })
+  for (const fn of [openSide, sendSide, fetchProgress, clearProgress, createMark, patchMark, deleteMark, clearDoneMarks, gotoMessage]) vi.mocked(fn).mockReset()
   vi.mocked(createMark).mockResolvedValue(feitoDoAgente())
   vi.mocked(patchMark).mockResolvedValue(null)
   vi.mocked(deleteMark).mockResolvedValue(undefined)
@@ -132,7 +140,7 @@ describe('cartão Esperando você: itens do agente', () => {
     fireEvent.click(caixa)
     expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Feito' }))
     fireEvent.keyDown(document.activeElement!, { key: 'End' })
-    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Aprovar' }))
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Explicar na lateral (/btw)' }))
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
     expect(document.activeElement).toBe(caixa)
@@ -203,14 +211,116 @@ function envios() {
   return { vistos, fim }
 }
 
+describe('explicar uma pendência do agente', () => {
+  const main = () => screen.getByRole('menuitem', { name: 'Explicar no chat principal' })
+  const side = () => screen.getByRole('menuitem', { name: 'Explicar na lateral (/btw)' })
+  const box = () => screen.getByRole('checkbox', { name: ITEM }) as HTMLInputElement
+  const info: SideInfo = {
+    id: 's1', projectId: 1, engine: 'claude', status: 'idle', mode: 'native', cutAt: null,
+    files: 'no_edit_tools', question: null, openedAt: '2026-12-28T17:36:00Z',
+  }
+  const withSide = (status: SideInfo['status']) =>
+    useSideStore.setState({ sides: { [progressKey(1, 'claude')]: { info: { ...info, status }, items: [] } } })
+
+  it('no chat principal, cita só a pendência escolhida e usa a fila, mesmo durante o turno', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    useStore.setState({ sessions: { c1: sess({ status: 'working' }) } })
+    const chosen = 'Autorizar a publicação?\nInclui o site'
+    await abre(andamento({ waiting: [ITEM, chosen] }))
+    const checkbox = screen.getByRole('checkbox', { name: chosen }) as HTMLInputElement
+    fireEvent.click(checkbox)
+    fireEvent.click(main())
+    const req = useStore.getState().fieldRequests.c1
+    expect(req).toMatchObject({ kind: 'send', mode: 'queue', text: expect.stringContaining('> Autorizar a publicação?\n> Inclui o site\n\nExplique') })
+    expect(req?.text).not.toContain(ITEM)
+    expect(req?.text).toContain('Não execute')
+    expect(createMark).not.toHaveBeenCalled()
+    expect(openSide).not.toHaveBeenCalled()
+    expect(sendSide).not.toHaveBeenCalled()
+    expect(checkbox.checked).toBe(false)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(useStore.getState().progressOpen).toBe(false)
+  })
+
+  it('abre a lateral com o item citado, sem tocar na principal ou marcar como feito', async () => {
+    useStore.setState({ sessions: { c1: sess({ status: 'working' }) } })
+    vi.mocked(openSide).mockResolvedValue(info)
+    await abre(andamento())
+    fireEvent.click(box())
+    fireEvent.keyDown(side(), { key: 'Enter' })
+    await waitFor(() => expect(useColumnStore.getState().view).toBe('side'))
+    expect(vi.mocked(openSide).mock.calls).toEqual([[1, 'claude', expect.stringContaining(`> ${ITEM}\n\nExplique`)]])
+    expect(sendSide).not.toHaveBeenCalled()
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    expect(createMark).not.toHaveBeenCalled()
+    expect(box().checked).toBe(false)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('reutiliza a lateral, evita duplicação e nunca envia para o chat principal em caso de erro', async () => {
+    withSide('idle')
+    let reject!: (e: Error) => void
+    vi.mocked(sendSide).mockReturnValue(new Promise((_, fail) => { reject = fail }))
+    await abre(andamento())
+    fireEvent.click(box())
+    fireEvent.click(side())
+    expect(box().disabled).toBe(true)
+    fireEvent.click(box())
+    expect(screen.queryByRole('menu')).toBeNull()
+    await act(async () => reject(new Error('sem conexão')))
+    expect(screen.getByRole('alert').textContent).toContain('sem conexão')
+    expect(box().disabled).toBe(false)
+    expect(box().checked).toBe(false)
+    expect(sendSide).toHaveBeenCalledTimes(1)
+    expect(openSide).not.toHaveBeenCalled()
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    expect(createMark).not.toHaveBeenCalled()
+    vi.mocked(sendSide).mockResolvedValue(undefined)
+    fireEvent.click(box())
+    fireEvent.click(side())
+    await waitFor(() => expect(useColumnStore.getState().view).toBe('side'))
+    expect(sendSide).toHaveBeenLastCalledWith(1, 'claude', expect.stringContaining(ITEM))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('bloqueia somente a lateral quando ocupada e ambos os envios com a sessão parada', async () => {
+    await abre(andamento())
+    fireEvent.click(box())
+    act(() => { withSide('working') })
+    expect(side().getAttribute('title')).toBe('A conversa lateral está respondendo')
+    expect(main().hasAttribute('aria-disabled')).toBe(false)
+    fireEvent.click(side())
+    act(() => useStore.setState({ sessions: { c1: sess({ status: 'stopped' }) } }))
+    for (const entry of [main(), side()]) {
+      expect(entry.getAttribute('aria-disabled')).toBe('true')
+      fireEvent.click(entry)
+    }
+    expect(openSide).not.toHaveBeenCalled()
+    expect(sendSide).not.toHaveBeenCalled()
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    expect(createMark).not.toHaveBeenCalled()
+  })
+
+  it('fecha o menu quando uma atualização remove a pendência selecionada', async () => {
+    await abre(andamento())
+    fireEvent.click(box())
+    act(() => useStore.getState().setProgress(1, 'claude', andamento({ waiting: ['Outra'], updatedAt: new Date(Date.now() + 1000).toISOString() })))
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(createMark).not.toHaveBeenCalled()
+  })
+})
+
 describe('cartão Esperando você: Aprovar e Aprovar todos', () => {
   const OUTRO = 'Publicar as notas'
   const TERCEIRO = 'Rodar os testes.'
 
-  it('a pergunta da caixinha tem Feito, Feito e avisar e Aprovar, nesta ordem', async () => {
+  it('a caixinha separa as ações que concluem dos pedidos de explicação', async () => {
     await abre(andamento())
     fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
-    expect(screen.getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['Feito', 'Feito e avisar', 'Aprovar'])
+    expect(screen.getByRole('separator')).toBeTruthy()
+    expect(screen.getAllByRole('menuitem').map((b) => b.textContent)).toEqual([
+      'Feito', 'Feito e avisar', 'Aprovar', 'Explicar no chat principal', 'Explicar na lateral (/btw)',
+    ])
   })
 
   it('"Aprovar" marca o item e depois manda "Aprovado: <item>. Pode executar." pelo Enter', async () => {

@@ -37,6 +37,29 @@ const renderWithWs = (session: SessionInfo, send = vi.fn()) => {
 }
 
 describe('SessionControls', () => {
+  it('abre a ajuda de cada configuração separadamente, sem mudar os seletores', async () => {
+    vi.mocked(globalThis.fetch).mockImplementation(async () => Response.json({ minutes: 30, pct: 60 }))
+    renderWithWs(sess({ engine: 'codex' }))
+    fireEvent.click(screen.getByTestId('session-controls-pill'))
+    const select = await screen.findByTestId('auto-compact-select') as HTMLSelectElement
+    const rest = screen.getByRole('button', { name: 'Ajuda sobre Repouso automático do Codex' })
+    const compact = screen.getByRole('button', { name: 'Ajuda sobre Auto-compactar em' })
+    const hint = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-controls')!)!
+    expect(hint(rest).hidden).toBe(true)
+    expect(hint(compact).hidden).toBe(true)
+    fireEvent.click(rest)
+    expect(hint(rest).hidden).toBe(false)
+    expect(hint(compact).hidden).toBe(true)
+    fireEvent.click(compact)
+    expect(hint(compact).hidden).toBe(false)
+    expect(compact.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(rest)
+    expect(hint(rest).hidden).toBe(true)
+    expect(select.value).toBe('60')
+    expect(select.closest('label')?.hasAttribute('title')).toBe(false)
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false)
+  })
+
   it('admin altera o tempo de repouso de todos os terminais Codex', async () => {
     vi.mocked(globalThis.fetch).mockImplementation(async (url, options) => {
       if (String(url).endsWith('/codex-auto-rest')) {

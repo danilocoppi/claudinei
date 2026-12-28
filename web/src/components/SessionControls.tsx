@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { SessionInfo } from '../types'
@@ -16,6 +16,24 @@ import { effortsForModel, modelDisplayName } from '../../../shared/engine-option
  * sem entrada aqui usam o nome retornado pela engine, ou o id como fallback. */
 const MODEL_KEY: Record<string, string> = { '': 'session.modelDefault', fable: 'session.modelFable', opus: 'session.modelOpus', sonnet: 'session.modelSonnet', haiku: 'session.modelHaiku' }
 
+function GlobalSetting({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+  const { t } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
+  const id = useId()
+  return <>
+    <div className="sess-pop__item sess-pop__item--row">
+      <label className="sess-pop__setting">{label}{children}</label>
+      <button type="button" className="sess-pop__info" aria-expanded={expanded} aria-controls={id}
+              aria-label={t('controls.settingHelp', { label })} onClick={() => setExpanded(!expanded)}>
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+          <circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6v1" strokeLinecap="round"/>
+        </svg>
+      </button>
+    </div>
+    <div id={id} hidden={!expanded} className="sess-pop__hint">{hint}</div>
+  </>
+}
+
 function CodexAutoRest() {
   const { t } = useTranslation()
   const [minutes, setMinutes] = useState<number>()
@@ -30,8 +48,7 @@ function CodexAutoRest() {
     return () => { active = false }
   }, [])
   return <>
-    <label className="sess-pop__item sess-pop__item--row">
-      <span style={{ flex: 1 }}>{t('studio.autoRest')}</span>
+    <GlobalSetting label={t('studio.autoRest')} hint={t('studio.autoRestHint')}>
       <select className="sess-pop__select" disabled={saving || minutes === undefined}
         value={minutes ?? ''} onChange={async e => {
           const next = Number(e.target.value)
@@ -46,8 +63,7 @@ function CodexAutoRest() {
         <option value="0">{t('studio.autoRestOff')}</option>
         {[15, 30, 60, 120].map(min => <option value={min} key={min}>{min} min</option>)}
       </select>
-    </label>
-    <p className="sess-pop__hint">{t('studio.autoRestHint')}</p>
+    </GlobalSetting>
     {failed && <p className="sess-pop__error" role="alert">{t('studio.autoRestError')}</p>}
   </>
 }
@@ -216,10 +232,9 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
       </button>
       {open && createPortal(
         <div className="sess-pop__overlay" onClick={() => setOpen(false)}>
-          <div className="sess-pop glass" style={{
-            bottom: pos.bottom, right: Math.min(pos.right, Math.max(8, window.innerWidth - 328)), maxWidth: 'calc(100vw - 16px)',
-            maxHeight: `calc(100dvh - ${pos.bottom + 8}px)`, overflowY: 'auto',
-          }} onClick={(e) => e.stopPropagation()}>
+          <div className="sess-pop sess-pop--controls glass" style={{
+            '--pill-bottom': `${pos.bottom}px`, '--pill-right': `${pos.right}px`,
+          } as CSSProperties} onClick={(e) => e.stopPropagation()}>
             {session.engine === 'codex' && session.engineSessionId && (
               session.resting ? <p className="sess-pop__hint">{t('studio.resting')}</p> :
               <button className="sess-pop__item ghost" type="button" disabled={parking || session.status !== 'idle' || !!session.compactingSince}
@@ -290,8 +305,7 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
                 </div>
                 {isAdmin && autoCompact !== null && (
                   <>
-                    <label className="sess-pop__item sess-pop__item--row" title={t('controls.autoCompactHint')}>
-                      <span style={{ flex: 1 }}>{t('controls.autoCompact')}</span>
+                    <GlobalSetting label={t('controls.autoCompact')} hint={t('controls.autoCompactHint')}>
                       <select className="sess-pop__select" data-testid="auto-compact-select"
                               disabled={savingCompact} aria-busy={savingCompact}
                               value={autoCompact.native ? 'native' : autoCompact.pct}
@@ -301,11 +315,11 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
                         {[...new Set([60, 70, 80, 90, autoCompact.pct])].filter(Boolean).sort((a, b) => a - b)
                           .map((p) => <option key={p} value={p}>{p}%</option>)}
                       </select>
-                    </label>
-                    <div className="sess-pop__hint" role="status">
-                      {savingCompact ? t('controls.autoCompactSaving') : t('controls.autoCompactHint')}
+                    </GlobalSetting>
+                    {(savingCompact || session.compactingSince != null) && <div className="sess-pop__hint" role="status">
+                      {savingCompact && t('controls.autoCompactSaving')}
                       {session.compactingSince != null && <> {t('controls.autoCompactRunning')}</>}
-                    </div>
+                    </div>}
                     {compactError && <div className="sess-pop__error" role="alert">{compactError}</div>}
                     {!!autoCompact.failed && <div className="sess-pop__warn" role="alert">
                       {t('controls.autoCompactFailed', { count: autoCompact.failed })}

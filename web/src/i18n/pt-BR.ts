@@ -794,6 +794,7 @@ export const ptBR: typeof en = {
     expiresIn: 'nega sozinho em {{n}} min', expiresSoon: 'nega sozinho em menos de 1 min',
   },
   controls: {
+    settingHelp: 'Ajuda sobre {{label}}',
     headsUp: 'Avisos "You should know"', headsUpHint: 'Avisos do Claude acima do campo, sobre algo importante que pode ter passado batido. Desligar economiza o agente paralelo que procura esses avisos (vale para este terminal).',
     model: 'Modelo', effort: 'Esforço', permission: 'Permissão', applied: 'aplicado',
     workingHint: 'aguarde o turno atual terminar', title: 'Controles da sessão',

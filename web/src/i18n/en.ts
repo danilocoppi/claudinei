@@ -791,6 +791,7 @@ export const en = {
     expiresIn: 'auto-denies in {{n}} min', expiresSoon: 'auto-denies in under 1 min',
   },
   controls: {
+    settingHelp: 'Help for {{label}}',
     headsUp: 'Heads-ups "You should know"', headsUpHint: 'Claude heads-ups above the input, about something important you may have missed. Turning off saves the parallel agent that looks for them (this terminal only).',
     model: 'Model', effort: 'Effort', permission: 'Permission', applied: 'applied',
     workingHint: 'wait for the current turn to finish', title: 'Session controls',

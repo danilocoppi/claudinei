@@ -30,9 +30,14 @@ function checkNewMark(projectId: number, body: Record<string, unknown>): Checked
   if (typeof suffix !== 'string' || suffix.length > MARK_CONTEXT_MAX) return { ok: false, error: `suffix com até ${MARK_CONTEXT_MAX} caracteres` }
   if (!MARK_ORIGINS.includes(origin as never)) return { ok: false, error: 'origin inválido' }
   if (!isState(state)) return { ok: false, error: 'state inválido' }
+  const { decision } = body
+  if (body.delegatedTaskId !== undefined || (decision !== undefined && (origin !== 'agent_waiting' || state !== 'done'
+      || (decision !== 'denied' && decision !== 'conditional' && decision !== 'skipped')))) {
+    return { ok: false, error: 'decision inválida' }
+  }
   return {
     ok: true,
-    value: { projectId, engine, engineSessionId, pos, quote, prefix, suffix, origin: origin as NewOperatorMark['origin'], state },
+    value: { projectId, engine, engineSessionId, pos, quote, prefix, suffix, origin: origin as MarkOrigin, state, decision },
   }
 }
 
@@ -78,6 +83,11 @@ export function registerOperatorMarksRoutes(
     if (projectId === null) return
     const checked = checkNewMark(projectId, (req.body ?? {}) as Record<string, unknown>)
     if (!checked.ok) return reply.code(400).send({ error: checked.error })
+    // Outra tela pode ter negado o item enquanto este menu (ou "Aprovar todos") estava aberto.
+    const { origin, state, engine, quote } = checked.value
+    if (origin === 'agent_waiting' && state === 'done' && marks.doneWaiting(projectId, engine).includes(quote)) {
+      return reply.code(409).send({ code: 'waiting_resolved', error: 'Esta pendência já foi resolvida.' })
+    }
     const mark = marks.create(checked.value)
     send(projectId, mark.engine)
     return mark

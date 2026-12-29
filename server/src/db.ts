@@ -501,6 +501,13 @@ export function openDb(path: string): Db {
     ever_open INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL, done_at TEXT)`)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_operator_marks_terminal ON operator_marks(project_id, engine)`)
+  // Decidir ou delegar encerra a pendência na fila, sem declarar a ação executada.
+  for (const [column, type] of [['decision', 'TEXT'], ['delegated_task_id', 'INTEGER REFERENCES tasks(id) ON DELETE CASCADE']]) {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('operator_marks') WHERE name=?").get(column)) {
+      db.exec(`ALTER TABLE operator_marks ADD COLUMN ${column} ${type}`)
+    }
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_operator_marks_task ON operator_marks(delegated_task_id) WHERE delegated_task_id IS NOT NULL')
 
   // Substitui o índice que vinha de brinde com o UNIQUE removido: a busca por
   // caminho continua existindo (é como se sabe que a pasta é compartilhada).

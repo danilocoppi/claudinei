@@ -4803,3 +4803,56 @@ button.ghost.race-shortcut, button.ghost.race-menu {
 }
 button.ghost.race-shortcut { justify-content: center; margin: 2px 0; font-size: 13px; }
 button.ghost.race-shortcut:is(:hover, .active), button.ghost.race-menu:hover { background: var(--surface-strong); }
+
+/* Decisões do cartão de acompanhamento. O diálogo só existe enquanto estiver aberto. */
+.waiting-overlay {
+  position: fixed; inset: 0; z-index: 1000; background: var(--scrim);
+  display: grid; place-items: center; padding: 12px;
+}
+.waiting-dialog {
+  display: flex; flex-direction: column; gap: 12px; width: min(460px, 100%); min-width: 0;
+  max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain;
+  background: var(--surface-solid); color: var(--text); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 18px; outline: none; font-size: 14px;
+}
+.waiting-dialog > * { flex: none; min-width: 0; }
+.waiting-dialog h3 { margin: 0; font-size: 17px; }
+.waiting-dialog blockquote {
+  margin: 0; padding: 4px 10px; border-left: 2px solid var(--warn); font-size: 13px;
+  max-height: 16dvh; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.waiting-dialog footer {
+  display: flex; justify-content: end; gap: 8px; flex-wrap: wrap;
+  position: sticky; bottom: -18px; background: var(--surface-solid);
+  margin: -4px -6px -12px; padding: 8px 6px 12px;
+}
+.waiting-dialog label { display: grid; gap: 6px; font-size: 13px; }
+.waiting-dialog :is(input,textarea) { width: 100%; min-width: 0; resize: vertical; }
+@media (max-width: 768px) { .waiting-dialog :is(input,textarea) { font-size: 16px; } }
+.waiting__resolved { margin-top: 8px; font-size: 12px; }
+.waiting__resolved summary { color: var(--text-dim); cursor: pointer; font-weight: 600; }
+.waiting__resolved ul { margin-top: 6px; }
+.waiting__resolved .waiting__item { grid-template-columns: minmax(0, 1fr) auto; }
+.waiting-targets {
+  max-height: clamp(110px, 26dvh, 260px); overflow-y: auto;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.waiting-dialog small { font-size: 12px; color: var(--text-dim); }
+.waiting-targets > small { display: block; padding: 12px; }
+.waiting-targets label {
+  cursor: pointer; padding: 10px; grid-template-columns: auto minmax(0,1fr) auto auto;
+  align-items: center; overflow-wrap: anywhere; gap: 8px;
+}
+.waiting-targets label:hover { background: var(--surface-strong); }
+.waiting-targets label.selected { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.waiting-targets input[type=radio] { width: 15px; margin: 0; accent-color: var(--accent); }
+.waiting-targets label > span:last-of-type { display: flex; align-items: center; gap: 5px; }
+.waiting-targets svg { width: 15px; height: 15px; }
+.waiting-target { display: grid; gap: 4px; overflow-wrap: anywhere; font-size: 13px; }
+.waiting__resolved .waiting__item:has(.waiting-task) { display: flex; flex-direction: column; gap: 2px; }
+.waiting-task { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .waiting-targets label { grid-template-columns: auto minmax(0,1fr) auto; gap: 3px 7px; }
+  .waiting-targets input[type=radio] { grid-row: span 2; }
+  .waiting-targets label > span:first-of-type { grid-column: 2 / -1; }
+}

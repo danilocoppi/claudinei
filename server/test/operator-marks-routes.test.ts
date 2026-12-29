@@ -75,6 +75,21 @@ describe('rotas das marcas do operador', () => {
     expect(res.json()).toMatchObject({ engineSessionId: null, pos: null, prefix: '', suffix: '', origin: 'agent_waiting', state: 'done' })
   })
 
+  it('recusa vai às demais telas e impede uma aprovação concorrente até reabrir', async () => {
+    const item = { engine: 'claude', quote: 'Publicar?', origin: 'agent_waiting', state: 'done', engineSessionId: null, pos: null }
+    const negado = (await criar({ ...item, decision: 'denied' as const })).json()
+    expect(negado.decision).toBe('denied')
+    expect(difusoes().at(-1).marks).toEqual([negado])
+    const conflito = await criar(item)
+    expect(conflito.statusCode).toBe(409)
+    expect(conflito.json().code).toBe('waiting_resolved')
+    expect(await listar()).toEqual([negado])
+    expect((await criar({ ...item, engine: 'codex' })).statusCode).toBe(200)
+    expect((await criar({ ...item, origin: 'message' })).statusCode).toBe(200)
+    await req('DELETE', `/api/projects/${p1}/marks/${negado.id}`)
+    expect((await criar(item)).statusCode).toBe(200)
+  })
+
   it('GET lista por terminal', async () => {
     await criar()
     await criar({ engine: 'codex', quote: 'do codex' })
@@ -89,6 +104,9 @@ describe('rotas das marcas do operador', () => {
       { prefix: 'p'.repeat(33) }, { suffix: 's'.repeat(33) },
       { engine: '' }, { engine: undefined },
       { origin: 'outro' }, { state: 'talvez' },
+      { decision: 'denied' as const, state: 'done' }, { origin: 'agent_waiting', decision: 'denied' as const },
+      { origin: 'agent_waiting', state: 'done', decision: 'bad' },
+      { origin: 'agent_waiting', state: 'done', delegatedTaskId: 7 },
       { pos: -1 }, { pos: 1.5 }, { pos: '3' }, { engineSessionId: 7 },
     ]) {
       const res = await criar(over)

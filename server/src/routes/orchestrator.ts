@@ -4,7 +4,11 @@ import type { SessionManager } from '../claude/manager.js'
 import { createProjectsService, type Project } from '../projects.js'
 import { createTasksService, type Task, type TaskKind } from '../tasks.js'
 import { requireAdmin, canAccessProject, requireProjectAccess } from '../auth/guards.js'
-import { hasEngine } from '../engine/index.js'
+import { getEngine, hasEngine } from '../engine/index.js'
+import { binAvailableCached } from '../engine/available.js'
+import { inTerminal } from '../delegate/offline.js'
+import type { MarksService } from '../operator-marks.js'
+import type { ProgressStore } from '../progress.js'
 import { destination, destinationError } from '../delegate/destination.js'
 import { RESTART_FAIL_TEXT } from '../restart/terminal-state.js'
 import { ancestorWalkStart, decideDispatch, type ChainFrom } from '../delegate/chain.js'
@@ -58,6 +62,7 @@ export function registerOrchestratorRoutes(
   app: FastifyInstance,
   deps: {
     db: Db; manager: SessionManager; broadcast?: (msg: object) => void
+    waiting?: { store: ProgressStore; marks: MarksService }
     /**
      * O terminal (projeto + motor) pode receber uma tarefa agora? Falso com
      * aviso aberto esperando o operador: a tarefa espera, como a fila do
@@ -226,7 +231,8 @@ export function registerOrchestratorRoutes(
     return { kind: 'root' }
   }
 
-  const enqueue = ({ fromProjectId, fromEngine, target, requestedEngine, text, kind, askLevel }: AgentRequest): EnqueueResult => {
+  const enqueue = ({ fromProjectId, fromEngine, target, requestedEngine, text, kind, askLevel }: AgentRequest,
+    link?: (id: number) => void): EnqueueResult => {
     // Os freios, antes de criar o pedido.
     const from = chainFrom(fromProjectId, fromEngine)
     const walkStart = ancestorWalkStart(from)
@@ -263,8 +269,14 @@ export function registerOrchestratorRoutes(
     const origin = from.kind === 'root' && fromProjectId && fromEngine ? deps.originTurn?.(fromProjectId, fromEngine) : undefined
     // Sempre nasce queued; drain entrega na hora se o alvo já estiver livre
     // (cobrindo também a janela entre o check de disponibilidade e o insert).
-    const { id } = tasks.create(fromProjectId, target.id, text, 'queued', fromEngine, decision.chain, { kind, askLevel, requestedEngine })
-    if (origin) deps.db.prepare('UPDATE tasks SET origin_turn=? WHERE id=?').run(origin, id)
+    // A tarefa e o vínculo com a pendência precisam existir antes da entrega,
+    // inclusive quando o destino termina o turno de forma síncrona.
+    const id = deps.db.transaction(() => {
+      const task = tasks.create(fromProjectId, target.id, text, 'queued', fromEngine, decision.chain, { kind, askLevel, requestedEngine })
+      if (origin) deps.db.prepare('UPDATE tasks SET origin_turn=? WHERE id=?').run(origin, task.id)
+      link?.(task.id)
+      return task.id
+    })()
     broadcastTask(id)
     queueChanged(target.id)
     drain(target.id)
@@ -297,7 +309,7 @@ export function registerOrchestratorRoutes(
   })
 
   app.post('/api/orchestrator/dispatch', async (req, reply) => {
-    const body = req.body as { fromProjectId?: number; toProjectName?: string; description?: string; fromEngine?: string; toEngine?: unknown }
+    const body = req.body as { fromProjectId?: number; toProjectName?: string; description?: string; fromEngine?: string; toEngine?: unknown; waitingItem?: unknown }
     if (typeof body?.toProjectName !== 'string' || !body.toProjectName.trim() || typeof body.description !== 'string' || !body.description.trim()) {
       return reply.code(400).send({ error: 'toProjectName and description are required' })
     }
@@ -319,10 +331,33 @@ export function registerOrchestratorRoutes(
 
     const error = destinationError(deps.manager, target, requested, fromProject?.id, fromEngine)
     if (error) return reply.code(400).send({ error })
-    const r = enqueue({ fromProjectId, fromEngine, target, requestedEngine: requested, text: body.description, kind: 'task' })
+    let link: ((id: number) => void) | undefined
+    const { waiting } = deps
+    const quote = body.waitingItem
+    if (quote !== undefined) {
+      if (!waiting || !fromProjectId || !fromEngine || !requested || typeof quote !== 'string' || !quote.trim()) {
+        return reply.code(400).send({ error: 'invalid waiting item or missing source or target engine' })
+      }
+      if (!waiting.store.get(fromProjectId, fromEngine)?.waiting.includes(quote)
+          || waiting.marks.doneWaiting(fromProjectId, fromEngine).includes(quote)) {
+        return reply.code(409).send({ code: 'waiting_resolved', error: 'Esta pendência já foi resolvida.' })
+      }
+      if (inTerminal(deps.db, target.id, requested)
+          || (!deps.manager.hasActiveSession(target.id, requested) && !binAvailableCached(getEngine(requested).bin()))) {
+        return reply.code(409).send({ code: 'handoff_engine_unavailable', error: 'Engine indisponível neste terminal.' })
+      }
+      link = id => {
+        waiting.marks.create({ projectId: fromProjectId, engine: fromEngine, engineSessionId: null, pos: null,
+          origin: 'agent_waiting', state: 'done', quote, prefix: '', suffix: '', delegatedTaskId: id })
+      }
+    }
+    const r = enqueue({ fromProjectId, fromEngine, target, requestedEngine: requested, text: body.description, kind: 'task' }, link)
     // A recusa volta como resposta normal (200), para o hermes entregá-la ao agente
     // como texto, sem quebrar o turno.
     if (r.refused) return r
+    if (link && waiting && fromProjectId && fromEngine) {
+      deps.broadcast?.({ type: 'operator_marks', projectId: fromProjectId, engine: fromEngine, marks: waiting.marks.list(fromProjectId, fromEngine) })
+    }
     return deps.hasCard?.(r.id) ? { id: r.id, note: offlineTaskNote(requested ? `${target.name} (${requested})` : target.name) } : { id: r.id }
   })
 

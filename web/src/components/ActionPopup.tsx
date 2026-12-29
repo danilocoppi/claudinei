@@ -6,6 +6,7 @@ import { ViewportPopover } from './ViewportPopover'
 export interface PopupItem {
   key: string
   label: string
+  danger?: boolean
   off?: string | null
   run: () => void
 }
@@ -88,7 +89,7 @@ export function ActionPopup({ x, y, minWidth, label, groups, error, opener, onCl
             {gi > 0 && <div className="sess-pop__sep" role="separator" />}
             {group.map((item) => (
               <div key={item.key} role="menuitem" tabIndex={-1}
-                   className={`sess-pop__item${item.off ? ' sess-pop__item--off' : ''}`}
+                   className={`sess-pop__item${item.off ? ' sess-pop__item--off' : item.danger ? ' sess-pop__item--danger' : ''}`}
                    aria-disabled={item.off ? true : undefined} title={item.off ?? undefined}
                    onClick={() => act(item)} onKeyDown={(e) => onItemKey(e, item)}>
                 {item.label}

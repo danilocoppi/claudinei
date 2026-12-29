@@ -46,6 +46,15 @@ describe('serviço das marcas do operador', () => {
     expect(m.doneAt).toEqual(expect.any(String))
   })
 
+  it('a recusa sai das decisões em aberto e é esquecida quando o item sai do progresso', () => {
+    const m = nova({ state: 'done', origin: 'agent_waiting', decision: 'denied' as const })
+    expect(marks.doneWaiting(projectId, 'claude')).toEqual([m.quote])
+    expect(marks.forgetAgentWaiting(projectId, 'claude', [m.quote])).toBe(0)
+    expect(marks.get(m.id)?.decision).toBe('denied')
+    expect(marks.forgetAgentWaiting(projectId, 'claude')).toBe(1)
+    expect(marks.doneWaiting(projectId, 'claude')).toEqual([])
+  })
+
   it("setState('done') preenche doneAt; voltar a open limpa", () => {
     const m = nova()
     const feita = marks.setState(m.id, 'done')

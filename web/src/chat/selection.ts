@@ -155,7 +155,8 @@ export function isQuestion(text: string): boolean {
  * item do cartão "Esperando você" (com o texto do item, sem citação).
  */
 export type SendActionId =
-  | 'explain' | 'explainItem' | 'detail' | 'example' | 'why' | 'choose' | 'yes' | 'no' | 'doneNotify' | 'approve' | 'approveItem'
+  | 'explain' | 'explainItem' | 'detail' | 'example' | 'why' | 'choose' | 'yes' | 'no' | 'doneNotify' | 'approve'
+  | 'approveItem' | 'denyItem' | 'alternativeItem' | 'verifyItem' | 'skipItem' | 'impactItem'
 
 /** A mensagem que a ação envia para o agente, na língua da interface. */
 export function actionMessage(id: SendActionId, text: string, t: TFunction): string {
@@ -197,7 +198,7 @@ export function approveAllMessage(items: string[], t: TFunction): string {
  */
 export function actionMode(id: SendActionId): 'enter' | 'queue' {
   switch (id) {
-    case 'yes': case 'no': case 'choose': case 'doneNotify': case 'approve': case 'approveItem':
+    case 'yes': case 'no': case 'choose': case 'doneNotify': case 'approve': case 'approveItem': case 'denyItem': case 'skipItem':
       return 'enter'
     default:
       return 'queue'

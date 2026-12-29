@@ -478,6 +478,10 @@ export interface OperatorMark {
   engineSessionId: string | null; pos: number | null
   quote: string; prefix: string; suffix: string
   origin: MarkOrigin; state: MarkState
+  decision?: 'denied' | 'conditional' | 'skipped'
+  delegatedTaskId?: number
+  delegatedProjectId?: number
+  delegatedEngine?: string
   /** Já foi pendência aberta: o Reabrir a devolve a `open` em vez de apagá-la. */
   everOpen: boolean
   createdAt: string; doneAt: string | null

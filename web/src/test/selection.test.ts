@@ -95,6 +95,7 @@ describe('actionMessage', () => {
   it('tem os textos nas 3 línguas', async () => {
     const ids: SendActionId[] = [
       'explain', 'explainItem', 'detail', 'example', 'why', 'choose', 'yes', 'no', 'doneNotify', 'approve', 'approveItem',
+      'denyItem', 'alternativeItem', 'skipItem', 'verifyItem', 'impactItem',
     ]
     for (const lng of ['en', 'es', 'pt-BR'] as const) {
       await i18n.changeLanguage(lng)
@@ -127,10 +128,10 @@ describe('approveAllMessage', () => {
 
 describe('actionMode', () => {
   it('Sim, Não, Escolher, Feito e Aprovar seguem o Enter; os pedidos de explicação vão para a fila', () => {
-    for (const id of ['yes', 'no', 'choose', 'doneNotify', 'approve', 'approveItem'] as const) {
+    for (const id of ['yes', 'no', 'choose', 'doneNotify', 'approve', 'approveItem', 'denyItem'] as const) {
       expect(actionMode(id), id).toBe('enter')
     }
-    for (const id of ['explain', 'explainItem', 'detail', 'example', 'why'] as const) expect(actionMode(id)).toBe('queue')
+    for (const id of ['explain', 'explainItem', 'detail', 'example', 'why', 'alternativeItem'] as const) expect(actionMode(id)).toBe('queue')
   })
 })
 

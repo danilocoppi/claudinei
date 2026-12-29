@@ -327,6 +327,12 @@ export interface Task {
 export const fetchTasks = (limit?: number) =>
   req<Task[]>(`/api/orchestrator/tasks${limit ? `?limit=${limit}` : ''}`)
 
+export const delegateWaiting = (body: {
+  fromProjectId: number; fromEngine: string; toProjectName: string; toEngine: string
+  description: string; waitingItem: string
+}) => req<{ id: number; note?: string; refused?: false } | { refused: true; message: string }>(
+  '/api/orchestrator/dispatch', { method: 'POST', body: JSON.stringify(body) })
+
 /** Envia o WAV do microfone para transcrição no backend. Devolve o texto completo. */
 export async function transcribeAudio(wav: Blob, options?: SpeechOptions): Promise<SpeechResult> {
   const query = options ? '?' + new URLSearchParams({

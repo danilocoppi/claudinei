@@ -341,6 +341,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   })
   const progressStore = createProgressStore({ dir: deps.config.progressDir })
   const marks = createMarksService(deps.db)
+  const onTaskEnded = (taskId: number) => {
+    const reopened = marks.reopenFailedDelegation(taskId)
+    if (reopened) {
+      const { projectId, engine } = reopened
+      deps.wsHub?.broadcast({ type: 'operator_marks', projectId, engine, marks: marks.list(projectId, engine) })
+    }
+    taskWake?.onTaskEnded(taskId)
+  }
   registerProgressRoutes(app, { db: deps.db, store: progressStore, marks, broadcast: deps.wsHub?.broadcast })
   registerOperatorMarksRoutes(app, { db: deps.db, broadcast: deps.wsHub?.broadcast })
   const orchestrator = registerOrchestratorRoutes(app, {
@@ -350,7 +358,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const localId = liveLocalId(projectId, engine)
       return localId ? undo.tracker.openSegment(localId) : undefined
     },
-    onTaskEnded: (taskId) => taskWake?.onTaskEnded(taskId),
+    waiting: { store: progressStore, marks },
+    onTaskEnded,
     onQueueChanged: (projectId) => wakeOffline?.refresh(projectId),
     hasCard: (taskId) => wakeOffline?.hasCard(taskId) ?? false,
     // O aviso nasce depois: a cadeia do terminal acordado é lida pela referência.
@@ -512,7 +521,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   taskWake = wake
   const offlineCards = createWakeOffline({
     db: deps.db, manager: deps.manager, store: terminalState, restart, nextSend: () => nextSend,
-    onTaskEnded: (taskId) => wake.onTaskEnded(taskId),
+    onTaskEnded,
     resultsOnStart: (projectId, engine) => wake.resultsOnStart(projectId, engine),
     broadcast: (m) => deps.wsHub?.broadcast(m),
     triageWaker,

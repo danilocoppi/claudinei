@@ -111,6 +111,60 @@ const bearer = () => ({ authorization: `Bearer ${auth.tokens.signService(auth.us
 const post = (payload: object, cookies = admin, engine = 'claude') =>
   app.inject({ method: 'POST', url: `/api/projects/${a.id}/terminals/${engine}/wake-request`, cookies, payload })
 
+describe('delegação pelo cartão de pendências', () => {
+  const quote = 'Verificar a entrega'
+  const publish = (engine = 'claude', projectId = a.id) => app.inject({
+    method: 'POST', url: '/api/hermes/progress', headers: bearer(),
+    payload: { projectId, engine, state: { title: 'Entrega', now: { title: 'Esperando' }, tasks: [], waiting: [quote] } },
+  })
+  const delegate = (over: object = {}, cookies = bia) => app.inject({
+    method: 'POST', url: '/api/orchestrator/dispatch', cookies,
+    payload: { fromProjectId: a.id, fromEngine: 'claude', toProjectName: `@[B]:${b.id}#claude`, toEngine: 'claude',
+      description: 'Verifique a entrega sem publicar', waitingItem: quote, ...over },
+  })
+  const marks = async () => (await app.inject({ method: 'GET', url: `/api/projects/${a.id}/marks?engine=claude`, cookies: bia })).json().marks
+
+  it('fixa o destino, não acorda sozinho, bloqueia decisões concorrentes e reabre se cancelar', async () => {
+    expect((await publish()).statusCode).toBe(200)
+    const res = await delegate()
+    expect(res.statusCode).toBe(200)
+    const { id } = res.json()
+    expect(started).toBe(0)
+    expect(tasks().get(id)).toMatchObject({ fromProjectId: a.id, fromEngine: 'claude', toProjectId: b.id, requestedEngine: 'claude', status: 'queued' })
+    expect(await marks()).toMatchObject([{ quote, delegatedTaskId: id, delegatedProjectId: b.id, delegatedEngine: 'claude' }])
+    expect((await delegate({ description: 'outro texto' })).statusCode).toBe(409)
+    expect(tasks().list()).toHaveLength(1)
+    expect((await post({ projectId: b.id, action: 'cancel', ids: [id] })).statusCode).toBe(200)
+    expect(await marks()).toEqual([])
+    expect(broadcasts.filter(m => m.type === 'operator_marks').at(-1).marks).toEqual([])
+  })
+
+  it('rejeita item ausente, outra permissão, motor de origem e motor indisponível', async () => {
+    expect((await delegate()).statusCode).toBe(409)
+    await publish()
+    expect((await delegate({}, ana)).statusCode).toBe(403)
+    expect((await delegate({ toProjectName: 'A' })).statusCode).toBe(400)
+    expect((await delegate({ toProjectName: 'B', toEngine: 'codex' })).statusCode).toBe(409)
+    expect(tasks().list()).toEqual([])
+    expect(await marks()).toEqual([])
+  })
+
+  it('a outra engine do próprio terminal é um destino válido', async () => {
+    await publish('codex', b.id)
+    const res = await delegate({ fromProjectId: b.id, fromEngine: 'codex' })
+    expect(res.statusCode).toBe(200)
+    expect(tasks().get(res.json().id)).toMatchObject({ fromProjectId: b.id, fromEngine: 'codex', toProjectId: b.id, requestedEngine: 'claude' })
+  })
+
+  it('se gravar a marca falhar, não enfileira nem divulga a tarefa', async () => {
+    await publish()
+    db.exec("CREATE TRIGGER fail_mark BEFORE INSERT ON operator_marks BEGIN SELECT RAISE(ABORT, 'falhou'); END")
+    expect((await delegate()).statusCode).toBe(500)
+    expect(tasks().list()).toEqual([])
+    expect(broadcasts.some(m => m.type === 'task_update')).toBe(false)
+  })
+})
+
 describe('rota de acordar o terminal offline', () => {
   it('o cartão chega à tela pelo estado de A e pela lista; o clique sobe o B', async () => {
     const id = await dispatch()

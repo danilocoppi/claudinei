@@ -17,6 +17,7 @@ vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
   fetchProgress: vi.fn(),
   clearProgress: vi.fn(),
+  delegateWaiting: vi.fn(),
 }))
 
 import { openSide, sendSide, type SideInfo } from '../branch/api'
@@ -26,7 +27,7 @@ import { useStore, progressKey } from '../store'
 import { useColumnStore } from '../browser/columnStore'
 import { clearDoneMarks, createMark, deleteMark, patchMark } from '../marks/api'
 import { gotoMessage } from '../chat/findRun'
-import { clearProgress, fetchProgress } from '../api'
+import { clearProgress, delegateWaiting, fetchProgress } from '../api'
 import type { OperatorMark, Progress, SessionInfo } from '../types'
 
 /**
@@ -66,6 +67,8 @@ async function abre(progress: Progress | null, marks: OperatorMark[] = []) {
 
 beforeEach(() => {
   localStorage.clear()
+  vi.mocked(delegateWaiting).mockReset()
+  useStore.setState({ projects: [], engines: [], tasks: [] })
   useSideStore.setState({ sides: {} })
   useColumnStore.setState({ view: 'progress', previous: null, fullscreen: false })
   useStore.setState({ progressOpen: true, progress: {}, marks: {}, sessions: { c1: sess() }, activeLocalId: 'c1', fieldRequests: {} })
@@ -310,16 +313,227 @@ describe('explicar uma pendência do agente', () => {
   })
 })
 
+describe('decidir sobre uma pendência', () => {
+  const choose = (name: string, item = ITEM) => {
+    fireEvent.click(screen.getByRole('checkbox', { name: item }))
+    fireEvent.click(screen.getByRole('menuitem', { name }))
+  }
+
+  it('Negar grava a decisão antes de citar apenas o item recusado e avisar o agente', async () => {
+    const item = 'Publicar?\nInclui as notas.'
+    let grava!: (m: OperatorMark) => void
+    vi.mocked(createMark).mockReturnValue(new Promise(r => { grava = r }))
+    await abre(andamento({ waiting: [ITEM, item] }))
+    choose('Negar', item)
+    expect(createMark).toHaveBeenCalledWith(1, expect.objectContaining({
+      origin: 'agent_waiting', state: 'done', quote: item, decision: 'denied' as const, engine: 'claude',
+    }))
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    await act(async () => grava({ ...feitoDoAgente(item), decision: 'denied' as const }))
+    const req = useStore.getState().fieldRequests.c1
+    expect(req).toMatchObject({ kind: 'send', mode: 'enter', text: expect.stringContaining('> Publicar?\n> Inclui as notas.\n\nNegado. Não execute') })
+    expect(req?.text).not.toContain(ITEM)
+    expect(openSide).not.toHaveBeenCalled()
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('Negados fica separado de Feitos e de Aprovar todos', async () => {
+    const mark = { ...feitoDoAgente(), decision: 'denied' as const }
+    await abre(andamento({ waiting: [ITEM, 'Testar', 'Empacotar'] }), [mark])
+    expect(screen.queryByRole('button', { name: /Feitos/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Negados (1)' }))
+    expect(screen.getByText(ITEM)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar todos' }))
+    await waitFor(() => expect(useStore.getState().fieldRequests.c1?.text).toBe('Aprovado, pode executar:\n- Testar\n- Empacotar'))
+  })
+
+  it('pode reabrir a única recusa sem enviar uma nova decisão', async () => {
+    const mark = { ...feitoDoAgente(), decision: 'denied' as const }
+    await abre(andamento(), [mark])
+    fireEvent.click(screen.getByRole('button', { name: 'Negados (1)' }))
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Reabrir' }))
+    await waitFor(() => expect(deleteMark).toHaveBeenCalledWith(1, mark.id))
+    act(() => useStore.getState().setMarks(1, 'claude', []))
+    expect(screen.getByRole('checkbox', { name: ITEM })).toBeTruthy()
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+  })
+
+  it('não envia recusa se a gravação falhar ou outra tela já tiver respondido', async () => {
+    vi.mocked(createMark).mockRejectedValue(new Error('já resolvida'))
+    await abre(andamento())
+    choose('Negar')
+    expect((await screen.findByRole('alert')).textContent).toContain('já resolvida')
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+  })
+
+  it('avisa se a sessão desaparecer ao registrar a recusa', async () => {
+    let grava!: (m: OperatorMark) => void
+    vi.mocked(createMark).mockReturnValue(new Promise(r => { grava = r }))
+    await abre(andamento())
+    choose('Negar')
+    await act(async () => {
+      useStore.setState({ sessions: {} })
+      grava({ ...feitoDoAgente(), decision: 'denied' as const })
+    })
+    expect(screen.getByRole('alert').textContent).toContain('o agente não foi avisado')
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+  })
+
+  it('Responder abre o campo com a citação sem enviar ou concluir', async () => {
+    useColumnStore.setState({ fullscreen: true })
+    await abre(andamento())
+    choose('Responder…')
+    expect(useStore.getState().fieldRequests.c1).toMatchObject({ kind: 'quote', text: ITEM })
+    expect(useColumnStore.getState().fullscreen).toBe(false)
+    expect(createMark).not.toHaveBeenCalled()
+  })
+
+  it('Pedir alternativa consulta na fila principal sem decidir', async () => {
+    await abre(andamento())
+    choose('Pedir alternativa')
+    const req = useStore.getState().fieldRequests.c1
+    expect(req).toMatchObject({ kind: 'send', mode: 'queue', text: expect.stringContaining(`> ${ITEM}\n\nProponha uma alternativa`) })
+    expect(req?.text).toContain('sem executar')
+    expect(createMark).not.toHaveBeenCalled()
+  })
+
+  it('aprova só com condições preenchidas, sem trocar o rascunho por uma aprovação irrestrita', async () => {
+    await abre(andamento())
+    choose('Aprovar com condições…')
+    const input = screen.getByRole('textbox')
+    const submit = screen.getByRole('button', { name: 'Enviar aprovação' }) as HTMLButtonElement
+    fireEvent.change(input, { target: { value: '  ' } })
+    expect(submit.disabled).toBe(true)
+    expect(createMark).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: 'Só em staging.\nSem publicar.' } })
+    fireEvent.click(submit)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(createMark).toHaveBeenCalledWith(1, expect.objectContaining({ decision: 'conditional', quote: ITEM }))
+    const req = useStore.getState().fieldRequests.c1
+    expect(req).toMatchObject({ mode: 'enter', text: expect.stringContaining('Aprovo somente se') })
+    expect(req?.text).toContain('Só em staging.\nSem publicar.')
+    expect(req?.text).not.toContain('Pode executar.')
+  })
+
+  it('Esc e retirada do item descartam o formulário sem enviar', async () => {
+    await abre(andamento())
+    choose('Aprovar com condições…')
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    choose('Delegar…')
+    act(() => useStore.getState().setProgress(1, 'claude', andamento({ waiting: ['Outra'] })))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(createMark).not.toHaveBeenCalled()
+    expect(delegateWaiting).not.toHaveBeenCalled()
+  })
+
+  it('verifica em modo de leitura na fila, sem dar baixa', async () => {
+    await abre(andamento())
+    choose('Verificar automaticamente')
+    expect(useStore.getState().fieldRequests.c1).toMatchObject({ mode: 'queue', text: expect.stringContaining('somente leitura') })
+    expect(createMark).not.toHaveBeenCalled()
+  })
+
+  it('continuar sem isso registra a decisão e pede apenas o trabalho independente', async () => {
+    await abre(andamento())
+    choose('Continuar sem isso')
+    await waitFor(() => expect(useStore.getState().fieldRequests.c1).toMatchObject({ mode: 'enter', text: expect.stringContaining('Não o execute') }))
+    expect(createMark).toHaveBeenCalledWith(1, expect.objectContaining({ quote: ITEM, decision: 'skipped' }))
+  })
+
+  it('avalia impacto exclusivamente na lateral e respeita a lateral ocupada', async () => {
+    vi.mocked(openSide).mockRejectedValue(Object.assign(new Error('ocupada'), { code: 'side_busy' }))
+    await abre(andamento())
+    choose('Avaliar impacto (/btw)')
+    await screen.findByRole('alert')
+    expect(openSide).toHaveBeenCalledWith(1, 'claude', expect.stringContaining(`> ${ITEM}\n\nAvalie o impacto`))
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    expect(createMark).not.toHaveBeenCalled()
+  })
+
+  it('terminal parado desativa as novas ações', async () => {
+    useStore.setState({ sessions: { c1: sess({ status: 'stopped' }) } })
+    await abre(andamento())
+    fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
+    for (const name of ['Negar', 'Responder…', 'Pedir alternativa', 'Aprovar com condições…', 'Verificar automaticamente',
+      'Continuar sem isso', 'Avaliar impacto (/btw)', 'Delegar…']) {
+      const button = screen.getByRole('menuitem', { name })
+      expect(button.getAttribute('aria-disabled')).toBe('true')
+      fireEvent.click(button)
+    }
+    expect(createMark).not.toHaveBeenCalled()
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+  })
+})
+
+describe('delegar pendência', () => {
+  beforeEach(async () => {
+    const meta = { icon: '', models: [''], efforts: ['auto'], permissions: [], slashSource: 'protocol' as const, slashCommands: [] }
+    useStore.setState({
+      engines: [{ ...meta, id: 'claude', label: 'Claude Code' }, { ...meta, id: 'codex', label: 'Codex' },
+        { ...meta, id: 'kimi', label: 'Kimi', available: false }],
+      projects: [1, 2, 3].map(id => ({ id, name: id === 1 ? 'Origem' : 'Aplicação', path: '/tmp/' + id,
+        icon: '', color: '', engines: ['claude', 'codex', 'kimi'] })),
+      sessions: { c1: sess(), c2: sess({ projectId: 2, localId: 'c2', status: 'working' }),
+        c3: sess({ projectId: 3, localId: 'c3', status: 'in_terminal' }) },
+    })
+    await abre(andamento())
+    fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delegar…' }))
+  })
+
+  it('filtra terminal e engine, desambigua homônimos e exige destino explícito', async () => {
+    const send = screen.getByRole('button', { name: 'Delegar' }) as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+    expect(screen.getAllByRole('radio')).toHaveLength(4)
+    expect(screen.queryByRole('radio', { name: /Origem.*Claude/ })).toBeNull()
+    expect(screen.queryByRole('radio', { name: /#3.*Claude/ })).toBeNull()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'aplicacao codex' } })
+    expect(screen.getAllByRole('radio')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('radio', { name: /#3.*Codex/ }))
+    expect(screen.getByRole('status').textContent).toContain('fila')
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Verifique a pasta dist.' } })
+    vi.mocked(delegateWaiting).mockResolvedValue({ id: 81, note: 'offline' })
+    fireEvent.click(send)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(delegateWaiting).toHaveBeenCalledWith({
+      fromProjectId: 1, fromEngine: 'claude', toProjectName: '@[Aplicação]:3#codex', toEngine: 'codex',
+      waitingItem: ITEM, description: expect.stringContaining('Verifique a pasta dist.'),
+    })
+    expect(vi.mocked(delegateWaiting).mock.calls[0][0].description).toContain('> ' + ITEM)
+    expect(createMark).not.toHaveBeenCalled()
+    expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+    act(() => useStore.getState().setMarks(1, 'claude', [{ ...feitoDoAgente(), delegatedTaskId: 81,
+      delegatedProjectId: 3, delegatedEngine: 'codex' }]))
+    expect(screen.getByText('Tarefa #81 · Aplicação #3 · Codex')).toBeTruthy()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+
+  it('permite outra engine local e preserva a escolha se o orquestrador recusar', async () => {
+    vi.mocked(delegateWaiting).mockResolvedValue({ refused: true, message: 'limite' })
+    const radio = screen.getByRole('radio', { name: /Origem.*Codex/ }) as HTMLInputElement
+    fireEvent.click(radio)
+    fireEvent.click(screen.getByRole('button', { name: 'Delegar' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('limite')
+    expect(delegateWaiting).toHaveBeenCalledWith(expect.objectContaining({ toProjectName: '@[Origem]:1#codex' }))
+    expect(radio.checked).toBe(true)
+    expect(createMark).not.toHaveBeenCalled()
+  })
+})
+
 describe('cartão Esperando você: Aprovar e Aprovar todos', () => {
   const OUTRO = 'Publicar as notas'
   const TERCEIRO = 'Rodar os testes.'
 
-  it('a caixinha separa as ações que concluem dos pedidos de explicação', async () => {
+  it('a caixinha agrupa conclusão, decisão e consultas', async () => {
     await abre(andamento())
     fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
-    expect(screen.getByRole('separator')).toBeTruthy()
+    expect(screen.getAllByRole('separator')).toHaveLength(3)
     expect(screen.getAllByRole('menuitem').map((b) => b.textContent)).toEqual([
-      'Feito', 'Feito e avisar', 'Aprovar', 'Explicar no chat principal', 'Explicar na lateral (/btw)',
+      'Feito', 'Feito e avisar', 'Aprovar', 'Aprovar com condições…', 'Negar', 'Responder…',
+      'Verificar automaticamente', 'Continuar sem isso', 'Delegar…', 'Pedir alternativa',
+      'Explicar no chat principal', 'Avaliar impacto (/btw)', 'Explicar na lateral (/btw)',
     ])
   })
 

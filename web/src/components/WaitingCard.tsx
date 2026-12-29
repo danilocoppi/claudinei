@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { progressKey, useStore } from '../store'
+import { delegateWaiting } from '../api'
+import { marcaDe } from '../mentions'
 import { asideState, sendAside } from '../branch/aside'
 import { useSideStore } from '../branch/sideStore'
 import { useMarks } from '../marks/useMarks'
 import { clearDoneMarks, createMark, deleteMark, patchMark } from '../marks/api'
-import { QUOTE_LIMIT, actionMessage, actionMode, approveAllMessage } from '../chat/selection'
+import { QUOTE_LIMIT, toQuote, actionMessage, actionMode, approveAllMessage } from '../chat/selection'
 import { gotoMessage } from '../chat/findRun'
 import type { OperatorMark } from '../types'
 import { useColumnStore } from '../browser/columnStore'
 import { actionsCanSend } from './SelectionMenu'
+import { WaitingDialog, type WaitingSubmission } from './WaitingDialog'
 import { ActionPopup } from './ActionPopup'
 
 /**
@@ -21,9 +24,8 @@ import { ActionPopup } from './ActionPopup'
  * do item: o mesmo texto num `update_progress` novo continua marcado, e a marca
  * de um item que o agente tirou não aparece. Estático (sem GPU).
  *
- * "Aprovar" (na pergunta da caixinha) e "Aprovar todos" (com dois ou mais itens
- * do agente abertos) gravam o feito primeiro e depois mandam a aprovação ao
- * agente, como o "Feito e avisar".
+ * Aprovar e negar gravam a decisão antes de avisar o agente. A recusa sai da
+ * fila de decisões, mas fica separada dos feitos enquanto o agente listar o item.
  */
 
 /** Um item do cartão: do agente (com a marca de feito, se há) ou do operador. */
@@ -33,19 +35,29 @@ type Entry =
 
 const isDone = (e: Entry) => (e.kind === 'agent' ? !!e.mark : e.mark.state === 'done')
 
-/** Os itens do cartão: abertos (do agente, depois do operador) e feitos, na mesma ordem. */
-export function waitingEntries(marks: OperatorMark[], agentItems: string[]): { open: Entry[]; done: Entry[] } {
+/** Agrupa itens abertos, feitos e negados, respeitando a ordem do cartão. */
+export function waitingEntries(marks: OperatorMark[], agentItems: string[]) {
   const doneByText = new Map<string, OperatorMark>()
   for (const m of marks) if (m.origin === 'agent_waiting' && m.state === 'done') doneByText.set(m.quote, m)
   const all: Entry[] = [
-    ...agentItems.map((text): Entry => ({ kind: 'agent', text, mark: doneByText.get(text) })),
+    ...Array.from(new Set(agentItems), (text): Entry => ({ kind: 'agent', text, mark: doneByText.get(text) })),
     ...marks.filter((m) => m.origin === 'message').map((m): Entry => ({ kind: 'mine', text: m.quote, mark: m })),
   ]
-  return { open: all.filter((e) => !isDone(e)), done: all.filter(isDone) }
+  return {
+    open: all.filter((e) => !isDone(e)),
+    done: all.filter(e => isDone(e) && !e.mark?.decision && !e.mark?.delegatedTaskId),
+    resolved: all.filter(e => e.mark?.decision || e.mark?.delegatedTaskId),
+  }
 }
 
 /** O que sai para o agente depois de gravar o feito de um item. */
-type AfterDone = 'none' | 'notify' | 'approve'
+const decisions = {
+  notify: ['doneNotify', 'progress.notifyFailed'],
+  approve: ['approveItem', 'progress.approveFailed'],
+  deny: ['denyItem', 'progress.denyFailed'],
+  skip: ['skipItem', 'progress.decisionFailed'],
+} as const
+type AfterDone = 'none' | keyof typeof decisions
 
 /** O cartão tem o que mostrar: itens do agente ou pendências do operador (abertas ou feitas). */
 export function hasWaitingItems(marks: OperatorMark[], agentItems: string[]): boolean {
@@ -69,6 +81,19 @@ function revealChat(): void {
   else if (column.fullscreen) column.toggleFullscreen()
 }
 
+function DelegatedTask({ mark }: { mark: OperatorMark }) {
+  const { t } = useTranslation()
+  const name = useStore(s => s.projects.find(p => p.id === mark.delegatedProjectId)?.name)
+  const label = useStore(s => s.engines.find(e => e.id === mark.delegatedEngine)?.label)
+  const status = useStore(s => s.tasks.find(task => task.id === mark.delegatedTaskId)?.status)
+  return <span className="waiting-task">
+    {t('progress.taskNumber', { id: mark.delegatedTaskId })}
+    {name && ` · ${name} #${mark.delegatedProjectId} · ${label ?? mark.delegatedEngine}`}
+    {status && ' · ' + t(status === 'queued' ? 'tasks.queued' : status === 'in_progress' ? 'tasks.inProgress'
+      : status === 'completed' ? 'tasks.completed' : 'tasks.failed')}
+  </span>
+}
+
 export function WaitingCard({ projectId, engine, localId, agentItems }: {
   projectId: number
   engine: string
@@ -81,6 +106,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   const status = useStore((s) => (localId ? s.sessions[localId]?.status : undefined))
   const engineSessionId = useStore((s) => (localId ? s.sessions[localId]?.engineSessionId ?? null : null))
   const [showDone, setShowDone] = useState(false)
+  const [dialog, setDialog] = useState<{ item: string; kind: 'conditional' | 'delegate' } | null>(null)
   const [pending, setPending] = useState(false)
   const pendingRef = useRef(false)
   /** A lista de marcas de quando a última mudança saiu: enquanto o store tem esta, a mudança ainda não chegou. */
@@ -94,7 +120,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
    * aberto (ou o mesmo prazo), para um clique novo não aprovar de novo.
    */
   const [settling, setSettling] = useState<string[] | null>(null)
-  const { open, done } = useMemo(() => waitingEntries(marks, agentItems), [marks, agentItems])
+  const { open, done, resolved } = useMemo(() => waitingEntries(marks, agentItems), [marks, agentItems])
   const openAgent = open.filter((e) => e.kind === 'agent').map((e) => e.text)
   const aside = useSideStore((s) => ask ? asideState(s.sides[progressKey(projectId, engine)]) : 'none')
   const settlingOpen = settling !== null && settling.some((text) => openAgent.includes(text))
@@ -120,9 +146,10 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   // Uma atualização do agente pode retirar a pendência enquanto o menu está aberto.
   useEffect(() => {
     if (ask && !open.some(e => e.kind === 'agent' && e.text === ask.text)) setAsk(null)
-  }, [ask, open])
+    if (dialog && !open.some(e => e.kind === 'agent' && e.text === dialog.item)) setDialog(null)
+  }, [ask, dialog, open])
 
-  if (open.length === 0 && done.length === 0) return null
+  if (!open.length && !done.length && !resolved.length) return null
 
   /**
    * Uma mudança por vez: o cartão fica ocupado da ida ao servidor até o store
@@ -150,39 +177,37 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       })
   }
 
-  /** Por que mandar `text` ao agente não vale com a sessão em `st`; null quando vale. */
-  const notifyOff = (text: string, st = status): string | null => {
+  /** Depois de uma gravação assíncrona, consultar a sessão de novo, inclusive se ela já sumiu. */
+  const notifyOff = (text: string, live = false): string | null => {
+    const st = live && localId ? useStore.getState().sessions[localId]?.status : status
     if (!localId || !actionsCanSend(st)) return t('selection.reason.inputOff')
     if (text.length > QUOTE_LIMIT) return t('selection.reason.tooLong', { limit: QUOTE_LIMIT.toLocaleString(i18n.language) })
     return null
   }
 
-  /**
-   * Manda `message` depois de gravar o feito, só se o terminal ainda recebe
-   * mensagens (e `checked` cabe) quando a marca foi gravada; senão, o motivo
-   * em `failedKey`.
-   */
-  const sendAfterDone = (
-    checked: string, message: string, mode: 'enter' | 'queue',
-    failedKey: 'progress.notifyFailed' | 'progress.approveFailed',
-  ) => {
+  /** A mensagem já vem pronta, inclusive na aprovação condicional e em lote. */
+  const sendAfterDone = (checked: string, text: string, after: keyof typeof decisions | 'conditional') => {
     if (!localId) return
-    const off = notifyOff(checked, useStore.getState().sessions[localId]?.status)
+    const off = notifyOff(checked, true)
     if (off) {
+      const failedKey = after === 'conditional' ? 'progress.decisionFailed' : decisions[after][1]
       setError(t(failedKey, { reason: off }))
       return
     }
-    useStore.getState().requestField(localId, { kind: 'send', text: message, mode })
+    const mode = after === 'conditional' ? 'enter' : actionMode(decisions[after][0])
+    useStore.getState().requestField(localId, { kind: 'send', text, mode })
+    if (after !== 'approve' && after !== 'notify' && useStore.getState().activeLocalId === localId) revealChat()
   }
 
-  // Explicar mantém o item aberto. A lateral não passa pelo campo nem pela fila da principal.
-  const explain = async (item: string, channel: 'main' | 'side') => {
+  // Consultar ou preparar uma resposta mantém a pendência em aberto.
+  const discuss = async (item: string, action: 'reply' | 'alternativeItem' | 'explainItem' | 'aside' | 'impactItem' | 'verifyItem') => {
     if (!localId || pendingRef.current || busy || notifyOff(item)) return
-    const text = actionMessage('explainItem', item, t)
     setAsk(null)
     setError(null)
-    if (channel === 'main') {
-      useStore.getState().requestField(localId, { kind: 'send', text, mode: actionMode('explainItem') })
+    if (action !== 'aside' && action !== 'impactItem') {
+      useStore.getState().requestField(localId, action === 'reply'
+        ? { kind: 'quote', text: item }
+        : { kind: 'send', text: actionMessage(action, item, t), mode: actionMode(action) })
       revealChat()
       return
     }
@@ -190,7 +215,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
     pendingRef.current = true
     setPending(true)
     try {
-      await sendAside(projectId, engine, text)
+      await sendAside(projectId, engine, actionMessage(action === 'aside' ? 'explainItem' : action, item, t))
     } catch (err) {
       const e = err as Error & { code?: string }
       setError(e.code === 'side_busy' ? t('selection.reason.asideBusy') : t('selection.asideFailed', { detail: e.message }))
@@ -209,14 +234,53 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
 
   const markAgentDone = (text: string, after: AfterDone) => {
     setAsk(null)
-    run(
-      () => createMark(projectId, doneBody(text)).then(() => undefined),
-      after === 'notify'
-        ? () => sendAfterDone(text, actionMessage('doneNotify', text, t), actionMode('doneNotify'), 'progress.notifyFailed')
-        : after === 'approve'
-          ? () => sendAfterDone(text, actionMessage('approveItem', text, t), actionMode('approveItem'), 'progress.approveFailed')
-          : undefined,
-    )
+    run(async () => {
+      const decision = after === 'deny' ? 'denied' : after === 'skip' ? 'skipped' : undefined
+      await createMark(projectId, { ...doneBody(text), ...(decision && { decision }) })
+    }, () => {
+      if (after !== 'none') sendAfterDone(text, actionMessage(decisions[after][0], text, t), after)
+    })
+  }
+
+  const openDialog = (kind: 'conditional' | 'delegate', item: string) => {
+    setAsk(null)
+    setError(null)
+    setDialog({ kind, item })
+  }
+
+  const delegate = (item: string, data: Extract<WaitingSubmission, { kind: 'delegate' }>) => {
+    const target = useStore.getState().projects.find(p => p.id === data.targetId)
+    if (!target || (target.id === projectId && data.targetEngine === engine)) return
+    const description = t('selection.msg.delegateItem', { quote: toQuote(item) }) + (data.note ? '\n\n' + data.note : '')
+    run(async () => {
+      const result = await delegateWaiting({
+        fromProjectId: projectId, fromEngine: engine, waitingItem: item, description,
+        toProjectName: marcaDe(target.name, data.targetEngine, target.id), toEngine: data.targetEngine,
+      })
+      if (result.refused) throw new Error(result.message)
+      if (!Number.isSafeInteger(result.id)) throw new Error(t('progress.delegateFailure'))
+      setDialog(null)
+      if (result.note && useStore.getState().activeLocalId === localId) revealChat()
+    })
+  }
+
+  const submit = (data: WaitingSubmission) => {
+    if (!dialog || data.kind !== dialog.kind || busy || pendingRef.current) return
+    const { item } = dialog
+    if (notifyOff(item, true) || !openAgent.includes(item)) return
+    if (data.kind === 'conditional') {
+      const conditions = data.conditions.trim()
+      if (!conditions) return
+      const message = t('selection.msg.conditionalItem', { quote: toQuote(item), conditions })
+      run(async () => {
+        await createMark(projectId, { ...doneBody(item), decision: 'conditional' })
+      }, () => {
+        setDialog(null)
+        sendAfterDone(item, message, 'conditional')
+      })
+      return
+    }
+    delegate(item, data)
   }
 
   /** A mensagem do "Aprovar todos" com os itens do agente abertos, na ordem do cartão. */
@@ -251,7 +315,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       }
     }, () => {
       setSettling(items)
-      sendAfterDone(message, message, actionMode('approveItem'), 'progress.approveFailed')
+      sendAfterDone(message, message, 'approve')
     })
   }
 
@@ -300,6 +364,26 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
           {t('progress.approveAll')}
         </button>
       )}
+      {(['denied', 'conditional', 'skipped', 'delegated'] as const).map(kind => {
+        const entries = resolved.filter(e => e.mark?.decision === kind || (kind === 'delegated' && e.mark?.delegatedTaskId))
+        if (!entries.length) return null
+        return (
+          <details key={kind} className="waiting__resolved" open={kind === 'delegated'}>
+            <summary role="button">{t(`progress.${kind}Count`, { n: entries.length })}</summary>
+            <ul>{entries.map(e => (
+              <li key={e.text} className="waiting__item">
+                <span className="waiting__text">{e.text}</span>
+                {e.mark?.delegatedTaskId
+                  ? <DelegatedTask mark={e.mark} />
+                  : <button type="button" className="waiting__done-toggle" disabled={busy}
+                            title={t('progress.reopenDenied')} onClick={ev => toggle(e, ev.currentTarget)}>
+                      {t('selection.menu.markReopen')}
+                    </button>}
+              </li>
+            ))}</ul>
+          </details>
+        )
+      })}
       {done.length > 0 && (
         <div className="waiting__done">
           <button type="button" className="waiting__done-toggle" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)}>
@@ -317,7 +401,12 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
           )}
         </div>
       )}
-      {error && <p className="waiting__error" role="alert">{error}</p>}
+      {dialog && openAgent.includes(dialog.item) && (
+        <WaitingDialog {...dialog} projectId={projectId} engine={engine} pending={pending}
+                       error={error || notifyOff(dialog.item)} disabled={busy || !!notifyOff(dialog.item)}
+                       onClose={() => { if (!pending) { setDialog(null); setError(null) } }} onSubmit={submit} />
+      )}
+      {error && !dialog && <p className="waiting__error" role="alert">{error}</p>}
       {/* `key`: a pergunta de outro item é outro menu — o `opener` do ActionPopup é o de quando abriu. */}
       {ask && openAgent.includes(ask.text) && (
         <ActionPopup key={ask.text} x={ask.x} y={ask.y} minWidth={160} label={t('progress.waitingMenu')} opener={ask.opener}
@@ -325,13 +414,31 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
                        { key: 'done', label: t('selection.menu.markDone'), run: () => markAgentDone(ask.text, 'none') },
                        { key: 'notify', label: t('selection.menu.markDoneNotify'), off: notifyOff(ask.text),
                          run: () => markAgentDone(ask.text, 'notify') },
+                     ], [
                        { key: 'approve', label: t('selection.menu.approveItem'), off: notifyOff(ask.text),
                          run: () => markAgentDone(ask.text, 'approve') },
+                       { key: 'conditional', label: t('progress.conditionalLabel'), off: notifyOff(ask.text),
+                         run: () => openDialog('conditional', ask.text) },
+                       { key: 'deny', label: t('perm.deny'), danger: true, off: notifyOff(ask.text),
+                         run: () => markAgentDone(ask.text, 'deny') },
+                       { key: 'reply', label: t('progress.replyItem'), off: notifyOff(ask.text),
+                         run: () => void discuss(ask.text, 'reply') },
                      ], [
+                       { key: 'verify', label: t('progress.verifyLabel'), off: notifyOff(ask.text),
+                         run: () => void discuss(ask.text, 'verifyItem') },
+                       { key: 'skip', label: t('progress.skipLabel'), off: notifyOff(ask.text),
+                         run: () => markAgentDone(ask.text, 'skip') },
+                       { key: 'delegate', label: t('progress.delegateLabel'), off: notifyOff(ask.text),
+                         run: () => openDialog('delegate', ask.text) },
+                     ], [
+                       { key: 'alternative', label: t('progress.alternativeItem'), off: notifyOff(ask.text),
+                         run: () => void discuss(ask.text, 'alternativeItem') },
                        { key: 'explain', label: t('progress.explainMain'), off: notifyOff(ask.text),
-                         run: () => void explain(ask.text, 'main') },
+                         run: () => void discuss(ask.text, 'explainItem') },
+                       { key: 'impact', label: t('progress.impactLabel'), off: notifyOff(ask.text) ?? asideOff,
+                         run: () => void discuss(ask.text, 'impactItem') },
                        { key: 'explainAside', label: t('progress.explainSide'), off: notifyOff(ask.text) ?? asideOff,
-                         run: () => void explain(ask.text, 'side') },
+                         run: () => void discuss(ask.text, 'aside') },
                      ]]} />
       )}
     </section>

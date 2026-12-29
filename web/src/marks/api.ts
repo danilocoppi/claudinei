@@ -17,6 +17,7 @@ export interface NewMarkBody {
   suffix: string
   origin: MarkOrigin
   state: MarkState
+  decision?: 'denied' | 'conditional' | 'skipped'
 }
 
 export type MarkPatch = { state: MarkState } | { reopen: true } | { pos: number }

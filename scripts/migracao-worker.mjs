@@ -1,7 +1,9 @@
 // Executado exclusivamente na caixa isolada de ensaiar-migracao.mjs.
 import Database from 'better-sqlite3'
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { join } from 'node:path'
+import { createReadStream, realpathSync, mkdirSync, writeFileSync } from 'node:fs'
 import { Server } from 'node:http'
 import { setTimeout as wait } from 'node:timers/promises'
 
@@ -31,7 +33,97 @@ function disable(db,tables) {
   })()
 }
 
-function inspect() {
+// Uma cópia pode ganhar a deduplicação na segunda leitura. Se apenas um
+// dono é estável, descontar dele só as mensagens comprovadamente transferidas.
+// Chaves de hora e detalhe são independentes e têm 64 bits no SQLite.
+async function moves(db,tables) {
+  db.exec(`CREATE TEMP TABLE adjustments(side, detail, hour, model, kind, cold, input, output, rd, wr, long)`)
+  if(!tables.has('usage_index_keys') || !tables.has('usage_v2_keys')) return 0
+  db.exec(`CREATE TEMP TABLE moved AS
+    SELECT a.key, o.path AS src, n.path AS dst, s.old IS NOT NULL AS oldStable, t.live IS NOT NULL AS newStable
+    FROM usage_index_keys a JOIN usage_v2_keys b USING(key)
+    JOIN usage_index_files o ON o.id=a.file JOIN usage_live_files n ON n.id=b.file
+    LEFT JOIN stable s ON s.old=a.file LEFT JOIN stable t ON t.live=b.file
+    WHERE o.path<>n.path`)
+  const count=get(db,'SELECT count(*) FROM (SELECT src FROM moved UNION SELECT dst FROM moved)')
+  if(!count || !process.env.CLAUDE_CONFIG_DIR) return count
+  const files=new Map()
+  for(const m of db.prepare('SELECT CAST(key AS TEXT) AS id,* FROM moved WHERE oldStable<>newStable').iterate()) {
+    const path=m.oldStable?m.src:m.dst
+    if(!files.has(path)) files.set(path,new Map())
+    files.get(path).set(m.id,m.oldStable?'old':'live')
+  }
+  if(!files.size) return count
+  const {readClaudeLine}=await import('./server/src/usage-index/readers.ts')
+  const {usageKeyHash}=await import('./server/src/usage-index/store.ts')
+  const save=db.prepare('INSERT INTO adjustments VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+  const root=join(process.env.CLAUDE_CONFIG_DIR,'projects')+'/'
+  for(const [path,keys] of files) {
+    if(!path.startsWith(root) || !path.endsWith('.jsonl') || realpathSync(path)!==path) throw Error()
+    let seen=false
+    const input=createReadStream(path)
+    try {
+      for await(const line of createInterface({input,crlfDelay:Infinity})) {
+        const hit=readClaudeLine(line)
+        if(!hit) continue
+        const r=hit.row
+        for(const detail of [0,1]) {
+          const key=String(usageKeyHash(detail?'claude:'+hit.key:hit.key))
+          const side=keys.get(key)
+          if(!side) continue
+          keys.delete(key)
+          const kind=side==='old'?(path.includes('/subagents/')?'sub':'main'):r.origin
+          const cold=Number(kind==='main' && seen && r.cacheWrite>=30000 && r.cacheWrite>r.cacheRead)
+          save.run(side,detail,r.hour,r.model,kind,cold,-r.input,-r.output,-r.cacheRead,-r.cacheWrite,-hit.write1h)
+        }
+        if(!keys.size) break
+        seen=true
+      }
+    } finally { input.destroy() }
+  }
+  return count
+}
+
+// As tabelas antigas permanecem na cópia. Comparar por caminho, jamais por
+// id (cada geração os numera de novo). Um arquivo ausente também é verificável.
+async function compareUsage(db,tables) {
+  const empty={arquivosComTroca:0,arquivosAlterados:0,arquivosComparados:0,arquivosRelidos:0,divergenciasOrigem:0,divergenciasConsumo:0}
+  if(!tables.has('usage_index_files') || !tables.has('usage_v2_files')) return empty
+  db.exec(`
+    CREATE TEMP TABLE stable(old INTEGER PRIMARY KEY, live INTEGER UNIQUE);
+    INSERT INTO stable
+    SELECT o.id,n.id FROM usage_index_files o JOIN usage_live_files n USING(path)
+    WHERE n.identity='archive' OR (n.size=o.size AND CAST(n.mtime_ms AS INTEGER)=CAST(o.mtime_ms AS INTEGER));
+  `)
+  const arquivosComparados=get(db,'SELECT count(*) FROM stable')
+  const arquivosAlterados=get(db,'SELECT count(*) FROM usage_live_files')-arquivosComparados
+  const arquivosRelidos=get(db,"SELECT count(*) FROM usage_live_files WHERE identity<>'archive' AND complete=1")
+  const diff=(old,live)=>get(db,`WITH a AS (${old}), b AS (${live})
+    SELECT (SELECT count(*) FROM (SELECT * FROM a EXCEPT SELECT * FROM b)) +
+           (SELECT count(*) FROM (SELECT * FROM b EXCEPT SELECT * FROM a))`)
+  // O Codex anterior incluía a escrita no input. O raciocínio do Claude
+  // passou a ser descrito à parte, mas já estava incluído na saída.
+  const arquivosComTroca=await moves(db,tables)
+  const hourly=side=>`SELECT engine,hour,model,sum(i),sum(o),sum(rd),sum(wr),sum(thinking) FROM (
+      SELECT engine,hour,model,${side==='old'?"iif(engine='codex',max(0,input-cache_write),input)":'input'} AS i,
+        output AS o,cache_read AS rd,cache_write AS wr,iif(engine='codex',reasoning,0) AS thinking
+      FROM usage_${side==='old'?'index':'live'}_hourly JOIN stable ON file=${side}
+      UNION ALL SELECT 'claude',hour,model,input,output,rd,wr,0 FROM adjustments WHERE side='${side}' AND detail=0)
+    GROUP BY engine,hour,model HAVING sum(i) OR sum(o) OR sum(rd) OR sum(wr) OR sum(thinking)`
+  const divergenciasConsumo=diff(hourly('old'),hourly('live'))
+    +get(db,'SELECT count(*) FROM usage_index_files o LEFT JOIN usage_live_files n USING(path) WHERE n.id IS NULL')
+  // A validade antes presumida em 5 min agora pode ser desconhecida.
+  const details=side=>`SELECT hour,model,origin,cold,sum(i),sum(o),sum(rd),sum(short),sum(long) FROM (
+      SELECT hour,model,${side==='old'?"CASE WHEN kind IN ('main','sub') THEN kind ELSE 'unknown' END":'kind'} AS origin,
+        cold,input AS i,output AS o,cache_read AS rd,write_5m${side==='old'?'':'+write_unknown'} AS short,write_1h AS long
+      FROM usage_${side==='old'?'index':'live'}_claude JOIN stable ON file=${side}
+      UNION ALL SELECT hour,model,kind,cold,input,output,rd,wr-long,long FROM adjustments WHERE side='${side}' AND detail=1)
+    GROUP BY hour,model,origin,cold HAVING sum(i) OR sum(o) OR sum(rd) OR sum(short) OR sum(long)`
+  const divergenciasOrigem=tables.has('usage_index_claude') ? diff(details('old'),details('live')) : 0
+  return {arquivosComTroca,arquivosComparados,arquivosAlterados,arquivosRelidos,divergenciasConsumo,divergenciasOrigem}
+}
+
+async function inspect() {
   const db=open()
   const tables=new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").pluck().all())
   if(db.pragma('integrity_check',{simple:true})!=='ok') throw Error()
@@ -81,8 +173,8 @@ function inspect() {
     ? db.prepare(`SELECT coalesce(sum(${migrated?'input':"CASE WHEN engine='codex' THEN max(0,input-cache_write) ELSE input END"}),0),
         coalesce(sum(output),0),coalesce(sum(cache_read),0),coalesce(sum(cache_write),0),coalesce(sum(reasoning),0) FROM ${source}`).raw().get()
     : [0,0,0,0,0]
-  hash.update(JSON.stringify(consumption))
-  const result={count,orfas,jsonInvalido,abasErradas,migrado:migrated, digest:hash.digest('hex'),
+  const comparison=await compareUsage(db,tables)
+  const result={...comparison,count,orfas,jsonInvalido,abasErradas,migrado:migrated, digest:hash.digest('hex'),
     consumo:consumption.slice(0,4).reduce((a,b)=>a+b),conversas:count.project_threads,
     extras:migrated?get(db,"SELECT count(*) FROM terminal_tabs WHERE is_default=0 AND state!='removed'"):0,
     extrasThreads:migrated?get(db,'SELECT count(*) FROM project_threads_v2 JOIN terminal_tabs USING(tab_id) WHERE is_default=0'):0}
@@ -91,7 +183,18 @@ function inspect() {
   return result
 }
 
-if(action==='leituraAntiga') {
+if(action==='relatorio') {
+  const {buildUsageReport}=await import('./server/src/usage-index/report.ts')
+  const {ensureUsageSchema}=await import('./server/src/usage-index/store.ts')
+  const db=open()
+  ensureUsageSchema(db)
+  const projects=db.prepare('SELECT id,name,path FROM projects ORDER BY sort_order,id').all()
+  const start=performance.now()
+  buildUsageReport(db,{now:new Date(),period:'90d',tzOffsetMin:0,projects})
+  const ms=+(performance.now()-start).toFixed(3)
+  db.close()
+  emit(JSON.stringify({ms}))
+} else if(action==='leituraAntiga') {
   // Use os leitores da própria versão de volta, sem devolvê-los pela saída.
   const {ownLatestThread}=await import('./server/src/project-threads.ts')
   const {createOperatorQueueStore}=await import('./server/src/queue/operator-queue.ts')
@@ -127,18 +230,18 @@ if(action==='leituraAntiga') {
   Server.prototype.listen=function(...args) {
     this.once('listening',async()=>{
       const ms=Math.round(process.uptime()*1000)
-      if(this.address().port!==9196) process.exit(1)
-      const res=await fetch('http://127.0.0.1:9196/api/projects')
+      if(this.address().port!==9198) process.exit(1)
+      const res=await fetch('http://127.0.0.1:9198/api/projects')
       if(![200,401,403].includes(res.status)) process.exit(1)
       await res.body.cancel()
       const db=open()
       while(get(db,"SELECT count(*) FROM sqlite_master WHERE name='usage_v2_pending'")) await wait(100)
       db.close()
-      emit(JSON.stringify({ms}))
+      emit(JSON.stringify({ms,publicacaoMs:Math.round(process.uptime()*1000)}))
       process.kill(process.pid,'SIGTERM')
     })
     return listen.apply(this,args)
   }
   process.argv.length=2
   await import('./server/src/index.ts')
-} else emit(JSON.stringify(inspect()))
+} else emit(JSON.stringify(await inspect()))

@@ -1,9 +1,10 @@
 import type { Db } from '../db.js'
-import type { UsageRow, ClaudeDetail } from './store.js'
+import { ensureAttemptTables, ensureSplits, readSplits, partsFor, type Attempt } from './attempt-parts.js'
+import { ensurePortions, type Portion } from './portion-store.js'
+export { portionWriter } from './portion-store.js'
 import type { UsagePart, TabConsumption } from '../../../shared/usage-tabs.js'
 import type { Catalog } from './prices.js'
 import { createPricing, emptyCoverage, addCoverage } from './pricing.js'
-import type { UsageEngine, UsageOrigin } from '../../../shared/usage-tokens.js'
 import { migrated } from '../tabs/store.js'
 
 const exists=(db:Db,name:string)=>!!db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(name)
@@ -12,16 +13,9 @@ const exists=(db:Db,name:string)=>!!db.prepare('SELECT 1 FROM sqlite_master WHER
 // A identidade nativa é interna. O relatório nunca expõe conversa, arquivo,
 // credenciais ou identificador de conta.
 export function ensureAttribution(db:Db) {
-  db.exec(`CREATE TABLE IF NOT EXISTS usage_portions (
-    file INTEGER NOT NULL, hour TEXT NOT NULL, engine TEXT NOT NULL, native TEXT NOT NULL,
-    anchor TEXT NOT NULL, model TEXT NOT NULL, flags INTEGER NOT NULL, kind TEXT NOT NULL,
-    input INTEGER NOT NULL, output INTEGER NOT NULL, read INTEGER NOT NULL, short INTEGER NOT NULL,
-    long INTEGER NOT NULL, extra INTEGER NOT NULL, reasoning INTEGER NOT NULL,
-    PRIMARY KEY(file,hour,engine,native,anchor,model,flags,kind)) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS portions_hour ON usage_portions(hour);
-    CREATE TRIGGER IF NOT EXISTS portions_reset AFTER DELETE ON usage_v2_files
-      BEGIN DELETE FROM usage_portions WHERE file=OLD.id; END;`)
-  if(!migrated(db)) return
+  ensurePortions(db)
+  if(!migrated(db) && !exists(db,'usage_side_owner')) return
+  ensureSplits(db)
   db.exec(`CREATE TABLE IF NOT EXISTS usage_side_owner(engine TEXT,native TEXT,tab TEXT,
       PRIMARY KEY(engine,native,tab)) WITHOUT ROWID;
     CREATE TRIGGER IF NOT EXISTS usage_side_deleted BEFORE DELETE ON side_threads
@@ -30,30 +24,11 @@ export function ensureAttribution(db:Db) {
       END;`)
 }
 
-export function portionWriter(db:Db) {
-  if(process.env.CLAUDINEI_TAB_COST==='0') return ()=>{}
-  const save=db.prepare(`INSERT INTO usage_portions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-    ON CONFLICT DO UPDATE SET input=input+excluded.input,output=output+excluded.output,
-      read=read+excluded.read,short=short+excluded.short,long=long+excluded.long,
-      extra=extra+excluded.extra,reasoning=reasoning+excluded.reasoning`)
-  return (file:number,row:UsageRow|ClaudeDetail)=>{
-    if(!row.native?.trim() || row.native.length>200) return
-    const codex='engine' in row
-    if(codex && row.engine!=='codex') return // no Claude a unidade é o detalhe, não o espelho horário
-    save.run(file,row.hour,codex?'codex':'claude',row.native,row.anchor?.length && row.anchor.length<=200?row.anchor:'',
-      row.model,row.flags??0,codex?row.origin??'unknown':row.kind,row.input,row.output,row.cacheRead,
-      codex?0:row.write5m,codex?0:row.write1h,codex?row.cacheWrite:row.writeUnknown??0,row.reasoning??0)
-  }
-}
-
 // O vínculo da tarefa é substituível. Congelar a tentativa no início do
 // turno e ligá-la apenas a IDs declarados pela CLI, nunca por proximidade de horário.
 export function attemptWriter(db:Db) {
   if(!migrated(db) || process.env.CLAUDINEI_TAB_COST==='0') return
-  db.exec(`CREATE TABLE IF NOT EXISTS usage_attempts(
-    turn INTEGER PRIMARY KEY, tab TEXT, engine TEXT, task INTEGER, chain INTEGER, attempt TEXT);
-    CREATE TABLE IF NOT EXISTS usage_anchors(
-    turn INTEGER, native TEXT, anchor TEXT, PRIMARY KEY(turn,native,anchor)) WITHOUT ROWID;`)
+  ensureAttemptTables(db)
   const tracked=new Set<number>()
   const save=db.prepare(`INSERT OR IGNORE INTO usage_anchors
     SELECT a.turn,coalesce(u.conversation_id,t.engine_session_id,u.born_session_id),?
@@ -80,9 +55,6 @@ export function attemptWriter(db:Db) {
 
 type Counts=TabConsumption['totals']
 type Identity={tabId:string|null;name?:string;project?:string;engine?:string;removed?:boolean}
-type Attempt=Pick<UsagePart,'task'|'attempt'|'chain'>
-type Portion={engine:UsageEngine;native:string;anchor:string;model:string;hour:string;kind:UsageOrigin;flags:number;
-  input:number;output:number;cacheRead:number;write5m:number;write1h:number;writeUnknown:number;reasoning:number}
 const zero=():Counts=>({input:0,output:0,cacheRead:0,cacheWrite:0,reasoning:0,spent:0})
 const fields=Object.keys(zero()) as (keyof Counts)[]
 
@@ -92,7 +64,7 @@ export function portions(db:Db,start:string,all:Counts,catalog:Catalog,totalUsd:
   const remaining={...all}
   const {knownUsd,estimatedUsd,knownTokens,estimatedTokens,unpricedTokens,zeroTokens,incompleteCounters,rateIds}=totalCoverage
   const balance={...emptyCoverage(),knownUsd,estimatedUsd,knownTokens,estimatedTokens,unpricedTokens,zeroTokens,incompleteCounters,rateIds}
-  const pricing=createPricing(catalog)
+  const pricing=createPricing(catalog,false)
   let left=totalUsd
   function merge(identity:Identity,kind:UsagePart['kind'],counts:Counts,usd:number,coverage:typeof balance,job?:Attempt){
     const key=identity.tabId
@@ -104,7 +76,7 @@ export function portions(db:Db,start:string,all:Counts,catalog:Catalog,totalUsd:
     for(const field of fields)tab.totals[field]+=counts[field]
     tab.usd+=usd
     addCoverage(tab.coverage,coverage)
-    const id=JSON.stringify([key,kind,job?.task,job?.attempt])
+    const id=job ? JSON.stringify([key,kind,job.task,job.attempt]) : key+'/'+kind
     let part=parts.get(id)
     if(!part){
       part={kind,...job,spent:0,usd:0,unpriced:0}
@@ -120,7 +92,7 @@ export function portions(db:Db,start:string,all:Counts,catalog:Catalog,totalUsd:
   // ainda em construção. Só publicar os vínculos junto da vista nova.
   if(exists(db,'usage_side_owner') && exists(db,'terminal_tabs') && !exists(db,'usage_v2_pending')){
     const owners=new Map<string,{identity:Identity;side:boolean}|null>()
-    const index=(engine:string,native:string)=>JSON.stringify([engine,native])
+    const index=(engine:string,native:string)=>engine+'\0'+native
     for(const r of db.prepare(`WITH refs(engine,native,tab,side) AS (
       SELECT engine,thread_id,tab_id,0 FROM project_threads_v2
       UNION ALL SELECT engine,claude_session_id,tab_id,0 FROM sessions
@@ -142,32 +114,42 @@ export function portions(db:Db,start:string,all:Counts,catalog:Catalog,totalUsd:
         FROM races,json_each(races.data,'$.lanes') j WHERE json_valid(races.data) AND j.value->>'sessionId' IS NOT NULL`).iterate() as Iterable<{engine:string;native:string}>)
         races.add(index(r.engine,r.native))
     }
-    const jobs=new Map<string,Attempt|null>()
-    if(exists(db,'usage_anchors')){
-      for(const r of db.prepare(`SELECT a.tab,h.native,h.anchor,a.task,a.attempt,a.chain FROM usage_anchors h
-        JOIN usage_attempts a ON a.turn=h.turn`).iterate() as Iterable<Attempt&{tab:string;native:string;anchor:string}>){
-        const key=JSON.stringify([r.tab,r.native,r.anchor])
-        jobs.set(key,jobs.has(key)?null:{task:r.task,attempt:r.attempt,chain:r.chain})
-      }
-    }
-    for(const r of db.prepare(`SELECT engine,native,anchor,model,hour,kind,flags,input,output,read AS cacheRead,
-      short AS write5m,long AS write1h,extra AS writeUnknown,reasoning FROM usage_portions WHERE hour>=?`).iterate(start) as Iterable<Portion>){
-      const key=index(r.engine,r.native)
+    const splits=readSplits(db,start)
+    const rows=db.prepare(`SELECT id,first_anchor,file,engine,native,model,hour,kind,flags,0 AS cold,input,output,read AS cacheRead,
+      short AS write5m,long AS write1h,extra AS writeUnknown,reasoning FROM usage_portions INDEXED BY portions_hour WHERE hour>=?`).iterate(start) as IterableIterator<Portion>
+    // Só as conversas com tentativa exigem recompor a ordem das âncoras
+    // entre faixas, modelos e origens da mesma hora e do mesmo arquivo.
+    let next=rows.next()
+    while(!next.done) {
+      const group=next.value
+      next=rows.next()
+      const key=index(group.engine,group.native)
       const race=races.has(key)
       const owner=owners.get(key)
       if(!race && !owner) continue
       const identity=race?{tabId:null}:owner!.identity
-      const job=jobs.get(JSON.stringify([identity.tabId,r.native,r.anchor])) ?? undefined
-      const {input,output,cacheRead,reasoning}=r
-      const cacheWrite=r.write5m+r.write1h+r.writeUnknown
-      const counts={input,output,cacheRead,reasoning,cacheWrite,spent:input+output+cacheWrite}
-      const {dollars,coverage}=pricing.charge({...r,cold:0},Date.parse(r.hour+':00:00Z'))
-      const kind=race?'race':owner?.side?'side':job?'task':r.kind==='auxiliary'?'auxiliary':r.kind==='task'?'unknown':'conversation'
-      merge(identity,kind,counts,dollars.total,coverage,job)
-      for(const field of fields)remaining[field]-=counts[field]
-      left-=dollars.total
-      for(const k of ['knownUsd','estimatedUsd','knownTokens','estimatedTokens','unpricedTokens','zeroTokens'] as const)
-        balance[k]=Math.max(0,balance[k]-coverage[k])
+      if(identity.tabId && splits.size) {
+        const groups=[group]
+        while(!next.done && next.value.hour===group.hour && next.value.file===group.file &&
+              next.value.engine===group.engine && next.value.native===group.native) {
+          groups.push(next.value)
+          next=rows.next()
+        }
+        if(groups.length===1 && !splits.has(group.id)) consume(group)
+        else for(const item of partsFor(groups,splits,identity.tabId)) consume(item.row,item.job)
+      } else consume(group)
+      function consume(r:Portion, job?:Attempt) {
+        const {input,output,cacheRead,reasoning}=r
+        const cacheWrite=r.write5m+r.write1h+r.writeUnknown
+        const counts={input,output,cacheRead,reasoning,cacheWrite,spent:input+output+cacheWrite}
+        const {dollars,coverage}=pricing.charge(r,Date.parse(r.hour+':00:00Z'))
+        const kind=race?'race':owner?.side?'side':job?'task':r.kind==='auxiliary'?'auxiliary':r.kind==='task'?'unknown':'conversation'
+        merge(identity,kind,counts,dollars.total,coverage,job)
+        for(const field of fields)remaining[field]-=counts[field]
+        left-=dollars.total
+        for(const k of ['knownUsd','estimatedUsd','knownTokens','estimatedTokens','unpricedTokens','zeroTokens'] as const)
+          balance[k]=Math.max(0,balance[k]-coverage[k])
+      }
     }
   }
   if(fields.some(f=>remaining[f]<0) || left < -1e-7){

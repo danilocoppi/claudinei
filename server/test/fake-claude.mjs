@@ -91,7 +91,7 @@
 // sessão segue viva, o turno é abortado com erro).
 import readline from 'node:readline'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, watchFile, unwatchFile, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 // --session-id <id> escolhe o id da conversa, como a CLI real (vale também com --fork-session).
@@ -621,10 +621,12 @@ rl.on('line', (line) => {
   if (text.includes('devagar') && release) {
     const check = () => {
       if (!existsSync(release)) return
-      unwatchFile(release, check)
+      clearInterval(timer)
       respond()
     }
-    watchFile(release, { interval: 10 }, check)
+    // O arquivo pode surgir entre check() e a primeira leitura de watchFile,
+    // sem gerar evento de mudança. Confira a existência até a liberação.
+    const timer = setInterval(check, 10)
     check()
   } else if (text.includes('devagar')) setTimeout(respond, 300)
   else respond()

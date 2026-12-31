@@ -125,6 +125,21 @@ describe('createUsageIndexStore', () => {
     expect(store.fileCount()).toBe(2)
   })
 
+  it('aceita o esquema experimental de porções com mais de um lote e limpa os blocos no reset', () => {
+    db.exec(`
+      CREATE TABLE usage_portions(file,hour,engine,native,anchor,model,flags,kind,input,output,read,short,long,extra,reasoning,
+        PRIMARY KEY(file,hour,engine,native,anchor,model,flags,kind)) WITHOUT ROWID;
+      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4200)
+        INSERT INTO usage_portions SELECT 1,'2026-11-20T10','claude','id',printf('%05d',i),'m',128,'main',5,1,1,0,0,0,0 FROM n;
+    `)
+    const store=createUsageIndexStore(db)
+    store.commitSlice(state('a', 100), [])
+    ensureUsageSchema(db)
+    expect(db.prepare('SELECT input FROM usage_portions').all()).toEqual([{input:21000}])
+    store.resetFile('a')
+    expect(db.prepare('SELECT count(*) FROM usage_portion_blocks').pluck().get()).toBe(0)
+  })
+
   it('ensureUsageSchema cria as tabelas e pode rodar de novo', () => {
     ensureUsageSchema(db)
     ensureUsageSchema(db)

@@ -1,3 +1,5 @@
+import Database from 'better-sqlite3'
+import { dirty, refreshSplits } from '../src/usage-index/attempt-parts.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createProjectsService } from '../src/projects.js'
 import { recordThread } from '../src/project-threads.js'
@@ -166,6 +168,115 @@ describe('consumo no índice e relatório', () => {
     expect(db.prepare('SELECT 1 FROM usage_attempts WHERE turn=?').get(late)).toBeUndefined()
   })
 
+  it('preserva a ordem das tentativas quando as âncoras alternam entre faixas na mesma hora', async () => {
+    const p = createProjectsService(db).create({name:'Projeto',path:dir,engines:['claude']})
+    const tab = tabsFor(db,p.id)[0]
+    recordThread(db,p.id,'claude','chat',tab.tabId)
+    createUndoStore(db)
+    writeFileSync(join(cc,'p','x.jsonl'), ['a','b','c'].map(id =>
+      claude(id, {input_tokens:id==='b'?200000:100}, {sessionId:'chat'})).join(''))
+    await index()
+    for(const [i,id] of ['a','b','c'].entries()) {
+      db.prepare("INSERT INTO usage_attempts VALUES(?,?,'claude',?,1,?)").run(i+1,tab.tabId,i+1,id)
+      db.prepare("INSERT INTO usage_anchors VALUES(?,'chat',?)").run(i+1,id)
+    }
+    expect(report().byTab[0].parts.map(part=>part.task)).toEqual([1,2,3])
+  })
+
+  const taskSpent = (conn: Db) => buildUsageReport(conn, {period:'24h', projects:[], tzOffsetMin:0, now})
+    .byTab[0].parts.find(part => part.kind === 'task')?.spent
+
+  async function pendingAttempt() {
+    const project = createProjectsService(db).create({name:'Projeto', path:dir, engines:['claude']})
+    const tab = tabsFor(db, project.id)[0]
+    recordThread(db, project.id, 'claude', 'chat', tab.tabId)
+    writeFileSync(join(cc,'p','x.jsonl'), ['a','b','c'].map((id, i) =>
+      claude(id, {input_tokens:100*(i+1)}, {sessionId:'chat'})).join(''))
+    await index()
+    db.prepare("INSERT INTO usage_attempts VALUES(1,?,'claude',1,1,'um')").run(tab.tabId)
+    db.exec("INSERT INTO usage_anchors VALUES(1,'chat','a')")
+    expect(taskSpent(db)).toBe(130)
+    expect(dirty(db)).toBe(false)
+    db.exec("UPDATE usage_anchors SET anchor='b'")
+  }
+
+  it('resolve a pendência no instantâneo do leitor somente leitura sem publicar parcelas', async () => {
+    await pendingAttempt()
+    const reader = new Database(db.name, {readonly:true})
+    try {
+      reader.transaction(() => {
+        // Fixa o instantâneo em b. A parcela publicada ainda é a de a.
+        expect(dirty(reader)).toBe(true)
+        db.exec("UPDATE usage_anchors SET anchor='c'")
+        expect(taskSpent(reader)).toBe(230)
+      })()
+      expect(taskSpent(reader)).toBe(330)
+      expect(dirty(db)).toBe(true)
+    } finally { reader.close() }
+  })
+
+  it('preserva a pendência e as parcelas publicadas se outra conexão grava entre cálculo e publicação', async () => {
+    await pendingAttempt()
+    const published = () => db.prepare('SELECT * FROM usage_portion_parts').all()
+    const before = published()
+    expect(before).toHaveLength(1)
+    let writes = 0
+    const worker = new Database(db.name, {
+      // SQLite chama o observador antes de executar o BEGIN, ainda sem a trava.
+      verbose(sql) {
+        if (typeof sql === 'string' && /^BEGIN IMMEDIATE/i.test(sql)) {
+          db.exec("UPDATE usage_anchors SET anchor='c'")
+          writes++
+        }
+      },
+    })
+    try {
+      refreshSplits(worker)
+      expect(writes).toBe(1)
+      expect(published()).toEqual(before)
+      expect(dirty(db)).toBe(true)
+      expect(taskSpent(db)).toBe(330)
+      expect(dirty(db)).toBe(false)
+    } finally { worker.close() }
+  })
+
+  it('liga a âncora tardia mesmo em cache, após renomear, regravar e apagar o arquivo', async () => {
+    const p = createProjectsService(db).create({name:'Projeto',path:dir,engines:['claude']})
+    const tab = tabsFor(db,p.id)[0]
+    recordThread(db,p.id,'claude','chat',tab.tabId)
+    createUndoStore(db)
+    const x = join(cc,'p','x.jsonl'), y = join(cc,'p','y.jsonl')
+    const lines = ['início','meio','fim'].map(id => claude(id,{}, {sessionId:'chat'}))
+    writeFileSync(x,lines.join(''))
+    await index()
+    expect(db.prepare('SELECT COUNT(*) FROM usage_portions').pluck().get()).toBe(1)
+    const reader = createReportReader(db)
+    try {
+      const spent = async () => (await reader.read('24h',0,now)).byTab[0].parts.find(p => p.kind==='task')?.spent
+      expect(await spent()).toBeUndefined()
+      db.prepare("INSERT INTO usage_attempts VALUES(1,?,'claude',1,1,'um')").run(tab.tabId)
+      db.exec("INSERT INTO usage_anchors VALUES(1,'chat','início')")
+      expect(await spent()).toBe(130)
+      // Mesma quantidade de âncoras, outro vínculo, inclusive no leitor externo.
+      expect(await spent()).toBe(130)
+      db.exec("UPDATE usage_anchors SET anchor='ausente'")
+      expect(await spent()).toBeUndefined()
+      db.exec("UPDATE usage_anchors SET anchor='início'")
+      expect(await spent()).toBe(130)
+      renameSync(x,y)
+      await index()
+      expect(await spent()).toBe(130)
+      writeFileSync(y,claude('início',{input_tokens:324}, {sessionId:'chat'})+lines[1])
+      await index()
+      rmSync(y)
+      expect(await spent()).toBe(354)
+      db.exec("INSERT INTO usage_anchors VALUES(1,'chat','meio')")
+      expect(await spent()).toBe(484)
+      db.exec("INSERT INTO usage_anchors VALUES(1,'chat','fim')")
+      expect(await spent()).toBe(484)
+    } finally { reader.close() }
+  })
+
   it('não duplica a mesma mensagem entre arquivos, invalida o nome no cache e não publica parcela negativa ou em reconstrução',async()=>{
     const p=createProjectsService(db).create({name:'Loja',path:dir,engines:['claude']})
     const tab=tabsFor(db,p.id)[0]
@@ -327,6 +438,37 @@ describe('consumo no índice e relatório', () => {
     expect(report().totals.output).toBe(600)
   })
 
+  it('mantém agentes, frio e quedas de cache antes, durante e depois de publicar arquivos ausentes', () => {
+    db.exec(`
+      CREATE TABLE usage_index_files(id INTEGER PRIMARY KEY, path, engine, plugin_v);
+      INSERT INTO usage_index_files VALUES(1,'/gone','claude',2);
+      CREATE TABLE usage_index_hourly(file, hour, engine, model, cwd, input, output, cache_read, cache_write, reasoning);
+      CREATE TABLE usage_index_claude(file, hour, cwd, model, kind, cold, input, output, cache_read, write_5m, write_1h);
+      INSERT INTO usage_index_claude VALUES
+        (1,'2026-12-28T07','/x','claude-opus-5-5','main',0,50,5,9000,0,0),
+        (1,'2026-12-28T08','/x','claude-opus-5-5','main',1,5000,5,100,30000,5),
+        (1,'2026-12-28T08','/x','claude-opus-5-5','sub',0,80,10,100,0,0),
+        (1,'2026-12-28T08','/x','claude-opus-5-5','?',0,10,10,0,0,0),
+        (1,'2026-12-28T08','/x','claude-opus-5-5','other',0,10,10,0,0,0);
+    `)
+    const store = createUsageIndexStore(db)
+    const slice = () => {
+      const { agents, topAgents, cacheDrops, cost, normalized } = report()
+      expect(agents.map(a => a.role)).toEqual(['main', 'sub', 'unknown'])
+      expect(topAgents).toMatchObject([{ spent: 90 }])
+      expect(cacheDrops).toHaveLength(1)
+      expect(cost.cold).toBeGreaterThan(0)
+      expect(normalized.every(r => r.quality.counting === 'estimated')).toBe(true)
+      // A escrita de 5 min vira de validade estimada. Só a ordem das somas muda.
+      return { agents, topAgents, cacheDrops, cold: cost.cold, sub: cost.sub, main: cost.main, total: cost.total }
+    }
+    const before = slice()
+    store.preserveMissing(1, '/gone')
+    expect(slice()).toEqual(before)
+    store.publishCompletePass()
+    expect(slice()).toEqual({ ...before, main: expect.closeTo(before.main, 12), total: expect.closeTo(before.total, 12) })
+  })
+
   it('migra um banco legado sem histórico em disco uma vez, sem zerar nem duplicar', async () => {
     db.exec(`
       CREATE TABLE usage_index_files(id INTEGER PRIMARY KEY, path, engine, plugin_v);
@@ -348,8 +490,11 @@ describe('consumo no índice e relatório', () => {
       expect(db.prepare('SELECT write_5m FROM usage_index_claude').pluck().get()).toBe(24)
       const r = report()
       expect(r.totals).toMatchObject({ input: 222, output: 206, cacheWrite: 135, cacheRead: 720 })
-      expect(r.normalized.find(x => x.engine === 'claude')?.details).toMatchObject({ writeUnknown: 29, write1h: 6, write5m: 0 })
-      expect(r.agents.every(a => a.role === 'unknown')).toBe(true)
+      // O arquivo 3 tem só o total horário, sem detalhe que prove a origem.
+      expect(r.normalized.find(x => x.origin === 'main')?.details).toMatchObject({ writeUnknown: 24, write1h: 6, write5m: 0 })
+      expect(r.agents.filter(a => a.engine === 'claude')).toMatchObject([
+        { role: 'main', spent: 55 }, { role: 'unknown', spent: 8 },
+      ])
     }
   })
 })

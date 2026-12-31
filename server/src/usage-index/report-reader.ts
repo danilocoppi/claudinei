@@ -1,3 +1,4 @@
+import { splitRevision } from './attempt-parts.js'
 import { readTariffs } from './prices.js'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
@@ -81,7 +82,8 @@ export function createReportReader(db: Db) {
       const refs = projects.all() as Options['projects']
       const hour = (ms: number) => Math.floor(ms / 3_600_000)
       const key = JSON.stringify([period, tzOffsetMin, hour(+now), hour(+now - tzOffsetMin * 60_000),
-        tariffs.revision, usageRevision(db), db.pragma('data_version', { simple: true }), refs,tabs?.all()])
+        tariffs.revision, usageRevision(db),
+        splitRevision(db), db.pragma('data_version', { simple: true }), refs,tabs?.all()])
       const hit = cache.get(key)
       if (hit) return hit
       const response = request({ tariffs, period, tzOffsetMin, now, projects: refs })

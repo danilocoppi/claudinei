@@ -1,16 +1,18 @@
 // Node 24, Linux, bwrap e Python 3. node scripts/ensaiar-migracao.mjs BANCO
-// [--guardar=DIRETÓRIO_NOVO] [--interromper] [--simular-sem-espaco]
+// [--conversas=PASTA_CLAUDE,PASTA_CODEX] [--guardar=DIRETÓRIO_NOVO] [--interromper] [--simular-sem-espaco]
 // Saída 0 = conferido, 2 = anomalias, 1 = ensaio incompleto. Ordem das colunas
 // de cada tabela: antes, nova, nova de novo, 499b9db. Nunca informe um destino
 // compartilhado. A cópia retida contém dados privados mesmo após a neutralização.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname,'..')
 const args = process.argv.slice(2)
 const save = args.find(x=>x.startsWith('--guardar='))?.slice('--guardar='.length)
+const logs = args.filter(x=>x.startsWith('--conversas='))
+const roots = []
 const out = {subidas:0, interrupcoes:0, divergencias:0, chamadas:0, tabelas:Object.create(null)}
 const elapsed = start => Math.round(performance.now()-start)
 const size = file => statSync(file,{throwIfNoEntry:false})?.size ?? 0
@@ -20,7 +22,7 @@ const box = ['--unshare-all','--die-with-parent','--new-session','--clearenv',
   '--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64',
   '--proc','/proc','--dev','/dev','--tmpfs','/tmp']
 function sandbox(args) {
-  const result = spawnSync('/usr/bin/bwrap',[...box,...args],{env,encoding:'utf8',timeout:180000,
+  const result = spawnSync('/usr/bin/bwrap',[...box,...args],{env,encoding:'utf8',timeout:roots.length?1200000:180000,
     killSignal:'SIGKILL',maxBuffer:1024*1024})
   if(result.status!==0) throw Error()
   return result.stdout
@@ -57,9 +59,14 @@ function run(dir,src,action) {
     binds.push('--ro-bind',join(src,part),'/app/'+part)
   for(const part of ['node_modules','server/node_modules'])
     binds.push('--ro-bind',realpathSync(join(root,part)),'/app/'+part)
+  // Só as pastas de JSONL. Nunca montar a pasta de configuração ou de login.
+  if (roots.length && src===root) {
+    for (const path of roots) binds.push('--ro-bind',path,path)
+    binds.push('--setenv','CLAUDE_CONFIG_DIR',dirname(roots[0]),'--setenv','CODEX_HOME',dirname(roots[1]))
+  }
   const result=sandbox([...binds,'--chdir','/app','--setenv','HOME','/ensaio/home',
     '--setenv','PATH','/ensaio/bin:/bin','--setenv','CLAUDINEI_DB','/ensaio/copia.db',
-    '--setenv','CLAUDINEI_PORT','9196','--setenv','CLAUDINEI_HOST','127.0.0.1',
+    '--setenv','CLAUDINEI_PORT','9198','--setenv','CLAUDINEI_HOST','127.0.0.1',
     '--setenv','CLAUDINEI_HERMES_COMMAND','/ensaio/bin/hermes',
     '--setenv','NO_COLOR','1','/bin/node','--import','tsx','worker.mjs',action])
   return JSON.parse(result)
@@ -67,7 +74,19 @@ function run(dir,src,action) {
 
 function rehearse() {
   if (!args[0] || args[0].startsWith('-') || args.slice(1).some(x=>
-      !['--interromper','--simular-sem-espaco','--guardar='+save].includes(x))) throw Error()
+      !['--interromper','--simular-sem-espaco','--guardar='+save,...logs].includes(x))) throw Error()
+  if(logs.length) {
+    const paths=logs[0].slice('--conversas='.length).split(',')
+    if(logs.length!==1 || paths.length!==2 || paths.some(p=>!p)) throw Error()
+    for(const [i,name] of ['projects','sessions'].entries()) {
+      const base=resolve(paths[i])
+      const path=basename(base)===name ? base : join(base,name)
+      if(realpathSync(path)!==path || !statSync(path).isDirectory() ||
+          /^\/(app|ensaio|bin|dev|proc|usr|lib(?:64)?)(\/|$)/.test(path)) throw Error()
+      roots.push(path)
+    }
+  }
+  out.releituraEnsaiada=0
   const file=realpathSync(args[0])
   out.bytesOrigem=size(file)+size(file+'-wal')
   const fs=statfsSync(save?resolve(save,'..'):tmpdir())
@@ -91,6 +110,11 @@ function rehearse() {
     execFileSync('tar',['-xf','-'],{cwd:old,env,input,stdio:['pipe','ignore','ignore']})
     const before=run(dir,root,'preparar')
     const phases=[before]
+    out.relatorio90AnteriorMs=run(dir,old,'relatorio').ms
+    out.arquivosAlterados=0
+    out.arquivosComTroca=0
+    out.divergenciasOrigem=0
+    out.divergenciasConsumo=0
     const {orfas,jsonInvalido,conversas,consumo}=before
     Object.assign(out,{orfas,jsonInvalido,conversas,consumo})
     if(args.includes('--interromper')) {
@@ -104,17 +128,28 @@ function rehearse() {
       const boot=run(dir,src,'subir')
       out[key+'Ms']=boot.ms
       out[key+'ComIndiceMs']=elapsed(start)
+      if(key==='primeira') {
+        out.publicacaoMs=boot.publicacaoMs
+        out.relatorio90NovoMs=run(dir,root,'relatorio').ms
+      }
       out.subidas++
       const data=run(dir,root,'medir')
       phases.push(data)
+      out.arquivosComparados=data.arquivosComparados
+      out.arquivosAlterados=Math.max(out.arquivosAlterados,data.arquivosAlterados)
+      out.arquivosComTroca=Math.max(out.arquivosComTroca,data.arquivosComTroca)
+      out.arquivosRelidos=data.arquivosRelidos
+      out.releituraEnsaiada=Number(roots.length>0 && data.arquivosRelidos>0)
+      out.divergenciasConsumo=Math.max(out.divergenciasConsumo,data.divergenciasConsumo)
+      out.divergenciasOrigem=Math.max(out.divergenciasOrigem,data.divergenciasOrigem)
       if(data.digest!==before.digest || data.orfas!==orfas || data.jsonInvalido!==jsonInvalido ||
-          data.consumo!==consumo || data.abasErradas || !data.migrado) out.divergencias++
+          data.divergenciasOrigem || data.divergenciasConsumo || (!data.arquivosAlterados && data.consumo!==consumo) || data.abasErradas || !data.migrado) out.divergencias++
     }
     const tables = new Set(phases.flatMap(x=>Object.keys(x.count)))
     for(const table of tables) {
       const totals=phases.map(x=>x.count[table]??0)
       out.tabelas[table]=totals
-      if(totals[1]!==totals[2]) out.divergencias++
+      if(totals[1]!==totals[2] && !(out.arquivosAlterados && /^usage_(v2_|portion)/.test(table))) out.divergencias++
     }
     out.leituraAntiga=run(dir,old,'leituraAntiga')
     out.integridadesConferidas=phases.length
@@ -122,6 +157,8 @@ function rehearse() {
     out.abasExtrasInvisiveisNaVolta=phases[2].extras
     out.conversasExtrasInvisiveisNaVolta=phases[2].extrasThreads
     out.tabelasPreservadasSemLeituraAntiga=[...tables].filter(k=>!(k in before.count) && k in phases[3].count).length
+    out.bytesCopiaAbas=readdirSync(dir).filter(n=>/^copia\.db\.tabs-v1-[a-f0-9-]{36}$/.test(n))
+      .reduce((sum,n)=>sum+size(join(dir,n)),0)
     out.bytesDepois=size(join(dir,'copia.db'))
     out.chamadas=size(join(dir,'chamadas'))
     if(out.divergencias || orfas || jsonInvalido || out.chamadas) process.exitCode=2

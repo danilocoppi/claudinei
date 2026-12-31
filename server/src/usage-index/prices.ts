@@ -158,14 +158,21 @@ function modelId(engine: UsageEngine, model: string) {
 
 export function tariffResolver(catalog: Catalog) {
   const index = indexRates(catalog.rates)
+  const from = new Map(catalog.rates.map(t => [t, Date.parse(t.effectiveFrom)]))
+  const names = new Map<string, { exact?: Rate[]; canonical?: Rate[] }>()
   return (engine: UsageEngine, model: string, utcHour: number) => {
     if (engine !== 'claude' && engine !== 'codex') return { reason: 'missingModel' as const }
     const prefix = engine === 'claude' ? 'anthropic/' : 'openai/'
-    const exact = index.get(prefix + model.trim().toLowerCase())
-    const canonical = index.get(prefix + modelId(engine, model))
+    const key = prefix + model
+    let lists = names.get(key)
+    if (!lists) {
+      lists = { exact: index.get(prefix + model.trim().toLowerCase()), canonical: index.get(prefix + modelId(engine, model)) }
+      names.set(key, lists)
+    }
+    const { exact, canonical } = lists
     if (!exact && !canonical) return { reason: 'missingModel' as const }
     const at = (ms: number) => {
-      const valid = (t: Rate) => Date.parse(t.effectiveFrom) <= ms
+      const valid = (t: Rate) => from.get(t)! <= ms
       return exact?.find(valid) ?? (canonical !== exact ? canonical?.find(valid) : undefined)
     }
     const rate = at(utcHour)

@@ -89,7 +89,7 @@ interface AggRow {
 function normalizedUsage(rows: AggRow[]): NormalizedUsage[] {
   const parts = new Map<string, { usage: NormalizedUsage; flags: number }>()
   for (const r of rows) {
-    const key = JSON.stringify([r.engine, r.model, r.kind])
+    const key = r.engine + '/' + r.kind + '/' + r.model
     let part = parts.get(key)
     if (!part) {
       part = { flags: 0, usage: {
@@ -101,8 +101,14 @@ function normalizedUsage(rows: AggRow[]): NormalizedUsage[] {
       parts.set(key, part)
     }
     const { tokens, details } = part.usage
-    for (const field of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) tokens[field] += r[field]
-    for (const field of ['reasoning', 'write5m', 'write1h', 'writeUnknown'] as const) details[field] += r[field]
+    tokens.input += r.input
+    tokens.output += r.output
+    tokens.cacheRead += r.cacheRead
+    tokens.cacheWrite += r.cacheWrite
+    details.reasoning += r.reasoning
+    details.write5m += r.write5m
+    details.write1h += r.write1h
+    details.writeUnknown += r.writeUnknown
     part.flags |= r.flags
   }
   return Array.from(parts.values(), ({ usage, flags }) => ({ ...usage, quality: quality(flags, usage.details.writeUnknown) }))
@@ -209,10 +215,17 @@ export function buildUsageReport(
   const models = new Map<string, UsageReport['models'][number]>()
   const matchCache = new Map<string, ProjectRef[]>()
 
+  let lastHour = '', ms = NaN
+  let point: UsageReport['series'][number] | undefined
   for (const r of rows) {
+    if (r.hour !== lastHour) {
+      lastHour = r.hour
+      ms = hourMs(lastHour)
+      point = seriesAt.get(label(ms - tzMs, hourly))
+    }
     add(totals, r)
 
-    const { dollars: c, coverage } = pricing.charge(r, hourMs(r.hour))
+    const { dollars: c, coverage } = pricing.charge(r, ms)
     if (coverage.unpricedTokens) {
       unpricedTokens += coverage.unpricedTokens
       unpricedModels.add(r.model)
@@ -255,7 +268,6 @@ export function buildUsageReport(
     if (part) model.cost = (model.cost ?? 0) + part.total
 
     // Linhas além de agora (relógio adiantado) ficam fora da série, mas contam nos totais.
-    const point = seriesAt.get(label(hourMs(r.hour) - tzMs, hourly))
     if (point) {
       addCoverage(point.coverage, coverage)
       point.spent += r.input + r.output + r.cacheWrite

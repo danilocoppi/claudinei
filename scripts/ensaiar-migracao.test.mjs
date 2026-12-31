@@ -1,8 +1,8 @@
 // node --test scripts/ensaiar-migracao.test.mjs  (GRANDE=1 inclui o banco de 1 GB)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync, execFileSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
+import { existsSync, chmodSync, mkdirSync, writeFileSync, appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -101,4 +101,119 @@ test('WAL confirmado aberto, destino privado e recusa por falta de espaço ou de
   assert.deepEqual(result.tabelas.projects,[1,1,1,1])
   assert.equal(db.prepare('SELECT path FROM projects').pluck().get(),'/proibido')
   assert.ok(readFileSync(join(out,'copia.db')).length)
+})
+
+function logs(t,duplicate=false) {
+  const file=fixture(t,'vazio')
+  const cc=join(file,'..','c','projects'), cx=join(file,'..','x','sessions')
+  mkdirSync(join(cc,'p'),{recursive:true})
+  mkdirSync(cx,{recursive:true})
+  const line=(id,cold)=>JSON.stringify({timestamp:new Date(Date.now()-(cold?7200000:0)).toISOString(),type:'assistant',isSidechain:false,
+    sessionId:'s',message:{id,model:'claude-opus-5-5',usage:{input_tokens:11,output_tokens:4,
+      cache_read_input_tokens:1,cache_creation_input_tokens:cold?40000:0}}})+'\n'
+  const log=join(cc,'p','s.jsonl')
+  writeFileSync(log,line('a',false)+line('b',true))
+  const copy=join(cc,'p','z.jsonl')
+  if(duplicate) writeFileSync(copy,readFileSync(log))
+  const rollout=join(cx,'turn.jsonl')
+  writeFileSync(rollout,JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),
+    payload:{type:'token_count',info:{last_token_usage:{input_tokens:100,cached_input_tokens:10,output_tokens:5}}}})+'\n')
+  execFileSync(process.execPath,['--import','tsx','--input-type=module','-e',`
+    import {openDb} from './server/src/db.ts'
+    import {createUsageIndexStore} from './server/src/usage-index/store.ts'
+    import {createUsageIndexer} from './server/src/usage-index/indexer.ts'
+    const db=openDb('sintetico.db')
+    await createUsageIndexer({store:createUsageIndexStore(db),claudeProjectsDir:process.argv[1],codexSessionsDir:process.argv[2]}).runPass()
+    db.close()
+  `,cc,cx],{cwd:join(file,'..'),env:{HOME:join(file,'..'),PATH:process.env.PATH}})
+  return {file,log,copy,rollout,option:'--conversas='+cc+','+cx}
+}
+
+test('sem pastas mede cópia, publicação e relatórios e declara que não releu', t=>{
+  const {file}=logs(t)
+  const report=run(file)
+  assert.equal(report.code,0)
+  assert.equal(report.releituraEnsaiada,0)
+  assert.equal(report.arquivosComparados,2)
+  assert.ok(report.bytesCopiaAbas>0 && report.bytesDepois>0)
+  assert.ok(report.publicacaoMs>=report.primeiraMs)
+  assert.ok(report.relatorio90AnteriorMs>0 && report.relatorio90NovoMs>0)
+})
+
+test('dois históricos montados no caminho de origem, com e sem crescimento',async t=>{
+  const {file,option,log,rollout}=logs(t)
+  const before=[log,rollout].map(f=>statSync(f).mtimeMs)
+  const r=run(file,option)
+  assert.equal(r.code,0)
+  assert.equal(r.arquivosRelidos,2)
+  assert.equal(r.arquivosAlterados,0)
+  assert.equal(r.arquivosComparados,2)
+  assert.equal(r.chamadas,0)
+  assert.deepEqual([log,rollout].map(f=>statSync(f).mtimeMs),before)
+  const changed=await grow(file,option,log)
+  assert.equal(changed.code,0)
+  assert.equal(changed.arquivosAlterados,1)
+  assert.equal(changed.arquivosComparados,1)
+})
+
+async function grow(file,option,log) {
+  // Cresce enquanto a cópia privada já existe, antes da releitura.
+  const dir=join(file,'..','copia')
+  const child=spawn(process.execPath,[script,file,option,'--guardar='+dir],{timeout:240000})
+  let output='', appended=false
+  child.stdout.on('data',chunk=>{output+=chunk})
+  const timer=setInterval(()=>{
+    if(!appended && existsSync(join(dir,'copia.db'))) {
+      appendFileSync(log,readFileSync(log,'utf8').replaceAll('"id":"','"id":"outro'))
+      appended=true
+    }
+  },20)
+  const code=await new Promise(resolve=>child.once('close',resolve)).finally(()=>clearInterval(timer))
+  assert.ok(appended)
+  return {code,...JSON.parse(output)}
+}
+
+test('trocar só a origem ou o frio acusa divergência mesmo se outro arquivo cresceu',t=>{
+  const {file,option,rollout}=logs(t)
+  appendFileSync(rollout,'{}\n')
+  for(const col of ["kind='sub'", "cold=0, kind='main'"]){
+    const db=new Database(file)
+    db.exec("UPDATE usage_index_claude SET "+col+" WHERE write_5m>0")
+    db.close()
+    const report=run(file,option)
+    assert.equal(report.code,2)
+    assert.equal(report.arquivosAlterados,1)
+    assert.ok(report.divergenciasOrigem>0)
+    assert.ok(report.divergencias>0)
+  }
+})
+
+// A ordem de descoberta do disco não é garantida. Os dois índices leem os
+// mesmos arquivos. Inverter só o dono na versão antiga simula a ordem inversa.
+for(const caso of ['troca','perda','duplicação','crescimento','crescimento inverso','hora','modelo']) test('cópia deduplicada com '+caso,async t=>{
+  const {file,option}=logs(t,true)
+  const grows=caso.startsWith('crescimento')
+  const db=new Database(file)
+  const old=db.prepare("SELECT file FROM usage_index_claude LIMIT 1").pluck().get()
+  const other=db.prepare("SELECT id,path FROM usage_index_files WHERE engine='claude' AND id<>?").get(old)
+  for(const table of ['usage_index_claude','usage_index_hourly','usage_index_keys'])
+    db.prepare('UPDATE '+table+' SET file=? WHERE file=?').run(other.id,old)
+  const changed=caso==='crescimento inverso'?db.prepare('SELECT path FROM usage_index_files WHERE id=?').pluck().get(old):other.path
+  if(caso==='hora'||caso==='modelo') {
+    const col=caso==='hora'?'hour':'model'
+    db.prepare("UPDATE usage_index_hourly SET "+col+"='outro' WHERE file=? AND cache_write=0").run(other.id)
+  }
+  // Uma mensagem inteira a mais ou a menos na origem, mesmo com troca.
+  if(caso==='perda'||caso==='duplicação') {
+    const factor=caso==='perda'?2:0
+    for(const table of ['usage_index_claude','usage_index_hourly'])
+      db.exec('UPDATE '+table+' SET input=input*'+factor+',output=output*'+factor+',cache_read=cache_read*'+factor+' WHERE file='+other.id+(table==='usage_index_hourly'?' AND cache_write=0':' AND cold=0'))
+  }
+  db.close()
+  const report=grows?await grow(file,option,changed):run(file,option)
+  const error=!grows && caso!=='troca'
+  assert.equal(report.code,error?2:0)
+  assert.equal(report.arquivosComTroca,2)
+  assert.equal(report.divergenciasConsumo>0,error)
+  if(grows)assert.equal(report.arquivosAlterados,1)
 })

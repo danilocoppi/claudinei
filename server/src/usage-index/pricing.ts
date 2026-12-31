@@ -35,10 +35,14 @@ export function addCoverage(to: CostCoverage, from: CostCoverage) {
 
 /** A mesma conta alimenta o total legado, a cobertura e a comparação de cache.
  * A saída já traz o raciocínio. A escrita entra somente pelas suas três parcelas. */
-export function createPricing(catalog: Catalog) {
+export function createPricing(catalog: Catalog, collectParts = true) {
   const resolve = tariffResolver(catalog)
+  const longStart = new Map(catalog.rates.map(t => [t, t.longFrom ? Date.parse(t.longFrom) : -Infinity]))
   const summary = emptyCoverage()
-  const parts = new Map<string, PricePart>()
+  const parts: PricePart[] = []
+  // ID interno por modelo (inclusive aliases), sem serializar a chave a cada categoria.
+  const models = new Map<string, number>()
+  const breakdown = new Map<string, PricePart>()
   let gross = 0, write = 0, premium = 0
   let readComplete = true, writeComplete = true, baselineComplete = true
 
@@ -54,10 +58,16 @@ export function createPricing(catalog: Catalog) {
       row.flags & gap.short ? undefined : row.flags & gap.above ? 'contextAbove' : 'contextUnknown'
     // flags é parte da chave do agregado e foi medida antes da soma.
     const long = context === 'contextAbove' && rate?.longPrices &&
-      (!rate.longFrom || utcHour >= Date.parse(rate.longFrom)) ? rate.longPrices : undefined
+      utcHour >= longStart.get(rate)! ? rate.longPrices : undefined
     const prices = long ?? rate?.prices
     const band = rate?.maxInput == null ? undefined : long ? 'long' : 'short'
     if (rate) coverage.rateIds.push(rate.id)
+    let prefix = ''
+    if (collectParts) {
+      let model = models.get(row.model)
+      if (model === undefined) models.set(row.model, model = models.size)
+      prefix = `${row.engine}/${model}/${row.kind}/${row.cold}/${rate?.id}/${band}/`
+    }
     for (const category of categories) {
       const tokens = row[category]
       if (!tokens) continue
@@ -73,15 +83,19 @@ export function createPricing(catalog: Catalog) {
         row.flags & gap.estimated ? 'estimatedCount' : undefined)
       const status = missing ? 'unpriced' : why ? 'estimated' : 'known'
       const usd = missing ? null : tokens * amount / 1e6
-      const index = JSON.stringify([row.engine, row.model, row.kind, row.cold, category, rate?.id, band, why])
-      const prior = parts.get(index)
-      if (prior) {
-        prior.tokens += tokens
-        if (prior.usd !== null && usd !== null) prior.usd += usd
-      } else {
-        parts.set(index, { engine: row.engine, model: row.model, origin: row.kind, cold: !!row.cold,
-          category, rateId: rate?.id ?? null, status, tokens, usd,
-          ...(!missing && {usdPerMillion:amount, band}), ...(why && { reason: why }) })
+      if (collectParts) {
+        const index = prefix + category + '/' + why
+        const prior = breakdown.get(index)
+        if (prior) {
+          prior.tokens += tokens
+          if (prior.usd !== null && usd !== null) prior.usd += usd
+        } else {
+          const part: PricePart = { engine: row.engine, model: row.model, origin: row.kind, cold: !!row.cold,
+            category, rateId: rate?.id ?? null, status, tokens, usd,
+            ...(!missing && {usdPerMillion:amount, band}), ...(why && { reason: why }) }
+          breakdown.set(index, part)
+          parts.push(part)
+        }
       }
       const inputPrice = prices?.input
       if (category === 'cacheRead') {
@@ -121,7 +135,7 @@ export function createPricing(catalog: Catalog) {
     const comparable = hasTokens && !summary.partial && !summary.estimatedTokens && readComplete && writeComplete && baselineComplete
     return {
       ...summary, revision: catalog.revision, rates: catalog.rates.filter(t => summary.rateIds.includes(t.id)),
-      parts: Array.from(parts.values()), hypothesis: 'all-input-fresh-same-output',
+      parts, hypothesis: 'all-input-fresh-same-output',
       grossReadUsd: hasTokens && readComplete ? gross : null,
       writeUsd: hasTokens && writeComplete ? write : null,
       netUsd: comparable ? gross - premium : null,

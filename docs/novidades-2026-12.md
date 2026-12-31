@@ -1,5 +1,13 @@
 # Novidades do Claudinei · Dezembro de 2026
 
+## Na primeira abertura depois da atualização
+
+O Claudinei relê as conversas em segundo plano para refazer o índice de consumo. Até terminar, **Uso** continua mostrando o índice anterior. Em históricos de dezenas de gigabytes, a releitura pode levar alguns minutos, dependendo do disco. Ela usa um núcleo do processador e o Claudinei continua respondendo.
+
+O banco cresce. Antes de migrar as abas, o Claudinei guarda ao lado dele uma cópia com o final `.tabs-v1-<identificador>`. Ela contém dados privados da versão anterior. Você pode apagá-la depois de conferir as conversas, as filas e o consumo atualizado, ter outro backup verificado e decidir que não precisa mais restaurar o estado anterior. Apague só essa cópia. Os arquivos `-wal` e `-shm` fazem parte do banco em uso.
+
+O custo estimado pode subir mesmo sem novas mensagens porque **Uso** passou a incluir o preço do Codex. Essa mudança no cálculo não gera uma cobrança.
+
 ## Quando uma tela não abre
 
 Uma única faixa no alto da página avisa se o Claudinei mudou de versão. Você pode continuar escrevendo e recarregar depois. Antes de recarregar, copie os textos que a faixa indicar. Se faltar conexão, a tela que você pediu tenta abrir sozinha quando a rede voltar. **Agora não** cancela essa tentativa.

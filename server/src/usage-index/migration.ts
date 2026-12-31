@@ -5,6 +5,8 @@ const exists = (db: Db, name: string) => !!db.prepare('SELECT 1 FROM sqlite_mast
 const estimated = gap.legacy | gap.estimated
 const claudeFlags = estimated | gap.reasoning
 
+const legacyKind = "CASE WHEN kind IN ('main','sub') THEN kind ELSE 'unknown' END"
+
 // As consultas, inclusive as do processo de relatórios, veem a mesma geração.
 // A troca das vistas e a retirada do marcador ficam na mesma transação SQLite.
 function publish(db: Db, legacy: boolean) {
@@ -21,8 +23,9 @@ function publish(db: Db, legacy: boolean) {
     CREATE VIEW usage_live_plugins AS SELECT * FROM ${hasPlugins ? source + '_plugins' : 'usage_v2_plugins WHERE 0'};
     CREATE VIEW usage_live_hourly AS SELECT * ${legacy ? `, 'unknown' AS kind, ${estimated} AS flags` : ''}
       FROM ${source}_hourly;
-    CREATE VIEW usage_live_claude AS SELECT * ${legacy && hasDetails
-      ? `, 0 AS write_unknown, 0 AS reasoning, ${claudeFlags} AS flags` : ''}
+    CREATE VIEW usage_live_claude AS SELECT ${legacy && hasDetails
+      ? `file, hour, cwd, model, ${legacyKind} AS kind, cold, input, output, cache_read,
+         write_5m, write_1h, 0 AS write_unknown, 0 AS reasoning, ${claudeFlags} AS flags` : '*'}
       FROM ${hasDetails ? source + '_claude' : 'usage_v2_claude WHERE 0'};
     CREATE VIEW usage_live_normalized AS
       SELECT file, hour, 'claude' AS engine, cwd, model, kind, cold, input, output, cache_read,
@@ -64,9 +67,9 @@ export function createUsageMigration(db: Db) {
     FROM usage_index_hourly WHERE file=?`)
   const details = exists(db, 'usage_index_claude') && db.prepare(`
     INSERT INTO usage_v2_claude
-    SELECT ?, hour, cwd, model, 'unknown', 0, SUM(input), SUM(output), SUM(cache_read),
+    SELECT ?, hour, cwd, model, ${legacyKind}, cold, SUM(input), SUM(output), SUM(cache_read),
       0, SUM(write_1h), SUM(write_5m), 0, ${claudeFlags}
-    FROM usage_index_claude WHERE file=? GROUP BY hour, cwd, model`)
+    FROM usage_index_claude WHERE file=? GROUP BY hour, cwd, model, ${legacyKind}, cold`)
   const plugins = exists(db, 'usage_index_plugins') && db.prepare(`
     INSERT INTO usage_v2_plugins SELECT ?, day, cwd, session, plugin, origin, uses, last_at
       FROM usage_index_plugins WHERE file=?`)

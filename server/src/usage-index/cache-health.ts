@@ -8,10 +8,16 @@ type Row = Omit<CacheDrop, 'folder' | 'before' | 'after'> & { cwd: string; flags
 // task mix can lower reuse too, so never infer a cache eviction or dollar loss.
 export function cacheDrops(rows: Row[], now: number): CacheDrop[] {
   const hours = new Map<string, Row>()
-  const key = (r: Row, hour: string) => JSON.stringify([r.cwd, r.engine, r.model, hour])
+  const times = new Map<string, number>()
+  const time = (hour: string) => {
+    let ms = times.get(hour)
+    if (ms === undefined) times.set(hour, ms = Date.parse(hour + ':00:00Z'))
+    return ms
+  }
+  const key = (r: Row, ms: number) => ms + '/' + r.engine + '/' + r.cwd.length + '/' + r.cwd + r.model
   for (const row of rows) {
-    if (!row.cwd || !row.model || !(Date.parse(row.hour + ':00:00Z') <= now)) continue
-    const k = key(row, row.hour)
+    if (!row.cwd || !row.model || !(time(row.hour) <= now)) continue
+    const k = key(row, time(row.hour))
     const old = hours.get(k)
     if (!old) hours.set(k, { ...row })
     else {
@@ -26,7 +32,7 @@ export function cacheDrops(rows: Row[], now: number): CacheDrop[] {
   }
   const drops: CacheDrop[] = []
   for (const r of hours.values()) {
-    const prevHour = new Date(Date.parse(r.hour + ':00:00Z') - 3600000).toISOString().slice(0, 13)
+    const prevHour = time(r.hour) - 3600000
     const previous = hours.get(key(r, prevHour))
     if (!previous) continue
     const before = pct(previous),

@@ -140,7 +140,7 @@ interface FileRow {
 export function createUsageIndexStore(db: Db) {
   ensureUsageSchema(db)
 
-  const portion=portionWriter(db)
+  const portion = process.env.CLAUDINEI_TAB_COST === '0' ? null : portionWriter(db)
   let migration = createUsageMigration(db)
   const selectFile = db.prepare('SELECT * FROM usage_v2_files WHERE path = ?')
   const byIdentity = db.prepare('SELECT path FROM usage_v2_files WHERE identity=?')
@@ -203,9 +203,10 @@ export function createUsageIndexStore(db: Db) {
       if (markSeen.run(usageKeyHash(`plugin:${u.key}`), id).changes !== 1) continue
       addPlugin.run({ file: id, day: u.day, cwd: u.cwd, session: u.session, plugin: u.plugin, origin: u.origin, at: u.at })
     }
+    portion?.reset()
     for (const d of details) {
       if (markSeen.run(usageKeyHash(`claude:${d.key}`), id).changes !== 1) continue
-      portion(id,d)
+      portion?.(id,d)
       addClaude.run({ file: id, hour: d.hour, cwd: d.cwd, model: d.model, kind: d.kind, cold: d.cold ? 1 : 0,
         input: d.input, output: d.output, cacheRead: d.cacheRead, write5m: d.write5m, write1h: d.write1h,
         writeUnknown: d.writeUnknown ?? 0, reasoning: d.reasoning ?? 0, flags: d.flags ?? 0 })
@@ -214,7 +215,7 @@ export function createUsageIndexStore(db: Db) {
     for (const { key, row } of hits) {
       // A chave vale entre arquivos: se outro arquivo já a contou, o hit é descartado.
       if (key !== undefined && markSeen.run(usageKeyHash(key), id).changes !== 1) continue
-      portion(id,row)
+      portion?.(id,row)
       addHourly.run({
         file: id,
         hour: row.hour,
@@ -229,6 +230,7 @@ export function createUsageIndexStore(db: Db) {
       })
       counted++
     }
+    portion?.flush()
     return counted
   })
 

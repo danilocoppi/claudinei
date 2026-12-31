@@ -15,7 +15,7 @@
 .rc-options span { flex: 1; }
 .rc-options input { width: 18px; height: 18px; accent-color: var(--accent); }
 .rc-code { display: grid; justify-items: center; gap: 8px; }
-.rc-phone { position: fixed; inset: 0 0 auto; width: 100%; gap: 8px; max-width: 740px; margin: auto; height: 100dvh; font-size: 16px; padding: max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left)); }
+.rc-phone { position: fixed; inset: calc(var(--phone-top, 0px) + var(--notice-height, 0px)) 0 auto; width: 100%; gap: 8px; max-width: 740px; margin: auto; height: calc(var(--phone-height, 100dvh) - var(--notice-height, 0px)); font-size: 16px; padding: max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left)); }
 .rc-chat { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .rc-chat article { overflow-wrap: anywhere; line-height: 1.55; margin-bottom: 12px; padding: 12px 14px; border-radius: 15px 15px 15px 3px; background: var(--surface); max-width: 96%; width: fit-content; }
 .rc-chat .rc-user { margin-left: auto; border-radius: 15px 15px 3px; background: color-mix(in srgb, var(--accent) 25%, var(--surface-solid)); }
@@ -90,3 +90,90 @@
   .rc-phone { gap: 4px; }
   .rc-phone > header small { display: none; }
 }
+
+/* A revisão fica acima da linha de digitação, mesmo com o teclado aberto. */
+.rc-compose form:has(.paste-review) { flex-wrap: wrap; }
+.rc-compose form .paste-review {
+  order: -1; flex: 1 0 100%; min-width: 0; max-height: min(48dvh, 300px);
+  overflow: auto; margin-bottom: 0;
+}
+.rc-compose form .paste-review [role=alert] { color: var(--text); }
+.rc-compose form .paste-review button {
+  width: auto; height: auto; min-height: 44px; flex-shrink: 1; font-size: 14px;
+  border-radius: var(--radius-md); padding: 8px 10px; white-space: normal;
+}
+
+/* O2 · fila do aparelho */
+.rc-phone { overflow-y:auto; }
+.rc-phone > :not(.rc-chat) { flex-shrink:0; }
+.rc-outbox { margin-bottom:5px; border-radius:12px; background:var(--surface); }
+.rc-outbox summary { cursor:pointer; min-height:44px; padding:10px 12px; font-weight:600; }
+.rc-outbox summary strong { color:var(--accent); }
+.rc-outbox-body { max-height:min(44dvh,360px); overflow:auto; padding:0 12px 10px; font-size:14px; }
+.rc-outbox-body label { display:flex; align-items:center; gap:9px; min-height:44px; }
+.rc-outbox-body input { height:19px; width:19px; accent-color:var(--accent); }
+.rc-outbox-body ol { padding:0; margin:0; list-style:none; }
+.rc-outbox-body li { padding:8px 0; border-top:1px solid var(--border); margin-top:6px; }
+.rc-outbox-body button { margin:5px 4px 0 0; min-width:44px; white-space:normal; }
+.rc-outbox-body b, .rc-outbox-body textarea { display:block; width:100%; }
+.rc-outbox-body p.rc-outbox-text { color:var(--text); white-space:pre-wrap; max-height:100px; overflow:auto; }
+.rc-outbox :focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.rc-outbox-status { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+
+/* Mídia guardada no aparelho */
+/* O teclado reduz o visualViewport mesmo onde dvh continua igual.
+   Só as listas cedem espaço. A linha de envio fica fora da rolagem. */
+.rc-phone > .rc-compose { display:flex; flex-direction:column; flex:0 1 auto; min-height:min-content; }
+.rc-compose > :not(.rc-local) { flex-shrink:0; }
+.rc-compose .rc-local { flex:0 1 auto; min-height:0; overflow-y:auto; }
+.rc-phone > .rc-compose:has(.rc-outbox) { min-height:112px; }
+.rc-phone:has(.rc-local details[open]) .rc-chat { flex-basis:0; }
+.rc-phone:has(.rc-local details[open]) { gap:5px; }
+.rc-phone[data-short-viewport]:has(.rc-local details[open]) { gap:3px; padding-block:6px; }
+.rc-phone[data-short-viewport]:has(.rc-local details[open]) > .rc-chat { display:none; }
+.rc-phone[data-short-viewport] > p { font-size:14px; }
+.rc-phone[data-short-viewport] .rc-outbox summary { font-size:15px; }
+.rc-phone:has(.rc-local details[open]) form textarea { max-height:min(112px,18dvh); }
+.rc-phone:has(.rc-actions) .rc-outbox:not(.rc-media) .rc-outbox-body { max-height:min(29dvh,300px); }
+.rc-media button { max-width:calc(100% - 5px); }
+.rc-media .rc-outbox-body { max-height:min(38dvh,320px); }
+.rc-media [role=status]:empty { margin:0; }
+
+.rc-phone header:has(.rc-media-exit) { flex-wrap:wrap; row-gap:4px; }
+.rc-media-exit { order:1; width:100%; font-size:12px; color:var(--text); }
+.rc-media li:has(img) { display:grid; column-gap:10px; grid-template-columns:76px minmax(0,1fr); align-items:center; }
+.rc-media li:has(img) img { grid-column:1; grid-row:1 / 4; }
+.rc-media li:has(img) > :not(img) { grid-column:2; }
+.rc-media li:has(img) > div:last-child { grid-column:1 / -1; }
+.rc-media li:has(img) a + div:last-child { grid-column:2; }
+.rc-media li:has(img) > div button { margin-left:0; }
+.rc-media .rc-outbox-body img { display:block; object-fit:contain; border-radius:6px; margin:6px 0; }
+.rc-media li > small { display:block; }
+.rc-media .rc-outbox-body a[download] {
+  display:inline-flex; align-items:center; justify-content:center; min-height:44px;
+  margin:5px 4px 0 0; padding:9px 12px; max-width:calc(100% - 5px); font:inherit;
+  border:1px solid var(--border); border-radius:10px; color:var(--accent);
+}
+.rc-media [role=status] + button { margin-left:8px; }
+.rc-media h3 { font-size:15px; margin:14px 0 6px; }
+
+/* O2 · Em landscape e com o teclado, a lista rola acima do campo fixo.
+   Durante a edição curta só a linha em edição ocupa o espaço da lista. */
+.rc-phone[data-keyboard] { gap:3px; padding-block:4px; }
+.rc-phone[data-keyboard] .rc-chat { padding-block:0; }
+.rc-phone[data-keyboard] > .rc-compose {
+  position:sticky; bottom:0; min-height:98px;
+}
+.rc-phone[data-keyboard]:has(.rc-local) form textarea { max-height:48px; }
+.rc-phone[data-keyboard]:has(.rc-outbox:not(.rc-media)[open]) > .rc-actions { display:none; }
+.rc-phone[data-keyboard] .rc-outbox summary { padding-block:6px; }
+.rc-phone[data-keyboard]:has(.rc-outbox[open] .rc-editing) > :is(header,.rc-actions,.rc-bottom),
+.rc-phone[data-keyboard] .rc-outbox[open]:has(.rc-editing) > summary,
+.rc-phone[data-keyboard] .rc-outbox-body:has(.rc-editing) > :not(ol,[role=alert]),
+.rc-phone[data-keyboard] .rc-outbox-body li.rc-editing > :is(b,small),
+.rc-phone[data-keyboard] .rc-outbox-body:has(.rc-editing) li:not(.rc-editing),
+.rc-phone[data-keyboard] .rc-local:has(.rc-outbox[open] .rc-editing) .rc-media { display:none; }
+.rc-phone[data-keyboard] .rc-outbox:not(.rc-media) .rc-outbox-body:has(.rc-editing) { max-height:none; padding:0 5px 4px; }
+.rc-phone[data-keyboard] .rc-outbox-body li.rc-editing { margin:0; padding:0; border:0; }
+.rc-phone[data-keyboard] .rc-editing textarea { height:54px; margin-top:4px; }
+.rc-phone[data-keyboard] .rc-editing button { padding-inline:8px; }

@@ -1,6 +1,5 @@
 import type { SessionInfo, SessionManager } from '../claude/manager.js'
 import type { createRepoResolver } from '../checkpoint/repo.js'
-import type { NextSend } from '../queue/next-send.js'
 import { UserError } from '../user-error.js'
 import { errText } from './scope.js'
 import type { UndoService } from './service.js'
@@ -64,7 +63,7 @@ export interface RewindDeps {
   projects: { get(id: number): { id: number; name: string; path: string } | undefined }
   /** A pasta tem git (sem git, a volta dos arquivos fica desligada com `no_git`). */
   resolver: Pick<ReturnType<typeof createRepoResolver>, 'get'>
-  nextSend: () => Pick<NextSend, 'poke'> | undefined
+  nextSend: () => { poke(projectId:number,engine:string,tabId?:string):void } | undefined
   /**
    * O ramo (`/fork`) ainda sem a cópia própria (`pending`), e o fim do
    * `fork_source` depois de uma volta da conversa (`settled`). Ausente: nenhum
@@ -151,7 +150,7 @@ export function createRewindService(deps: RewindDeps) {
     pendingLabel.delete(localId)
     if (!label.written.length) return
     try {
-      store.addNote(label.projectId, label.engine, label.written)
+      store.addNote(label.projectId, label.engine, label.written,store.extraFor(localId))
     } catch (e) {
       log(`nota dos arquivos desfeitos em ${localId}: ${errText(e)}`)
     }
@@ -185,13 +184,15 @@ export function createRewindService(deps: RewindDeps) {
 
   /** Os turnos da conversa atual do terminal (R2), por id. */
   function currentTurns(info: SessionInfo): TurnRow[] {
-    return store.terminalTurns(info.projectId, info.engine).filter(t =>
+    return store.terminalTurns(info.projectId, info.engine,info.tabId).filter(t =>
       t.origin !== 'interactive' && t.rewoundAt === null && (t.conversationId === null || t.conversationId === info.engineSessionId))
   }
 
   function checkTarget(target: unknown): RewindTarget {
     const t = target as Partial<RewindTarget> | null | undefined
-    const ok = !!t && typeof t.text === 'string' && turnKey(t.text) !== ''
+    // Coordenadas de visita não identificam um turno, mesmo com texto anexado.
+    const ok = !!t && Object.keys(t).every(k => k === 'text' || k === 'occurrence' || k === 'turnId')
+      && typeof t.text === 'string' && turnKey(t.text) !== ''
       && Number.isSafeInteger(t.occurrence) && t.occurrence! >= 0
       && (t.turnId === undefined || (Number.isSafeInteger(t.turnId) && t.turnId > 0))
     if (!ok) throw new UserError('rewind_bad_request', 'mensagem a editar inválida (target)')
@@ -261,7 +262,7 @@ export function createRewindService(deps: RewindDeps) {
     // não virou turno; a ocorrência do R22 sairia curta e o corte cairia na
     // mensagem errada.
     if (turn && info.engine === 'claude'
-      && store.terminalTurns(info.projectId, info.engine).some(t => t.origin === 'interactive' && t.id > turn.id)) {
+      && store.terminalTurns(info.projectId, info.engine,info.tabId).some(t => t.origin === 'interactive' && t.id > turn.id)) {
       return both(off('anchor_not_found'))
     }
     let cut: ConversationCut | null = null
@@ -310,7 +311,7 @@ export function createRewindService(deps: RewindDeps) {
   async function settle(localId: string, projectId: number, engine: string): Promise<void> {
     const deadline = Date.now() + waitFreeMs
     const busy = () => manager.get(localId)?.status === 'working'
-      || store.terminalTurns(projectId, engine).some(t => t.localId === localId && t.endedAt === null && t.origin !== 'interactive')
+      || store.terminalTurns(projectId, engine,store.extraFor(localId)).some(t => t.localId === localId && t.endedAt === null && t.origin !== 'interactive')
     while (busy()) {
       if (Date.now() >= deadline) throw new UserError('rewind_turn_stuck', 'o turno do agente não terminou a tempo; tente de novo')
       await sleep(25)
@@ -400,7 +401,7 @@ export function createRewindService(deps: RewindDeps) {
           if (run) {
             try {
               const files = writtenPaths(run)
-              if (files.length) store.addNote(first.projectId, first.engine, files)
+              if (files.length) store.addNote(first.projectId, first.engine, files,first.tabId)
             } catch (err) {
               log(`nota dos arquivos desfeitos em ${localId}: ${errText(err)}`)
             }
@@ -424,7 +425,7 @@ export function createRewindService(deps: RewindDeps) {
         const previous = pendingLabel.get(localId)
         if (previous) dropPending(localId, previous)
         if (plan.info.engine === 'claude') {
-          const after = store.terminalTurns(first.projectId, first.engine).reduce((m, t) => Math.max(m, t.id), 0)
+          const after = store.terminalTurns(first.projectId, first.engine,first.tabId).reduce((m, t) => Math.max(m, t.id), 0)
           let written: string[] = []
           try { written = writtenPaths(run) } catch (e) { log(`caminhos desfeitos em ${localId}: ${errText(e)}`) }
           pendingLabel.set(localId, {
@@ -452,7 +453,7 @@ export function createRewindService(deps: RewindDeps) {
       } finally {
         // 7. Solta o terminal e cutuca o árbitro (a fila do operador segue de onde estava).
         rewinding.delete(term)
-        try { deps.nextSend()?.poke(first.projectId, first.engine) } catch (e) { log(`cutucar ${localId}: ${errText(e)}`) }
+        try { deps.nextSend()?.poke(first.projectId, first.engine, first.extraTab ? first.tabId : undefined) } catch (e) { log(`cutucar ${localId}: ${errText(e)}`) }
       }
     },
 

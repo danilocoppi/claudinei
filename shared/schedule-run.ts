@@ -5,6 +5,8 @@
  * (erro do motor, de rede…) aparece como veio.
  */
 export const SCHEDULE_RUN_TEXTS = {
+  codexLogin: 'O Codex recusou o login.',
+  invalidSelection: 'Agenda pausada. Confira a instalação, a conta, o modelo e o esforço.',
   previousRunning: 'execução anterior ainda rodando',
   sessionBusy: 'a sessão está ocupada',
   noticeHeld: 'aviso aberto esperando o operador',

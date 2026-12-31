@@ -1,3 +1,4 @@
+import { localStamp } from '../../chat/times'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -43,11 +44,6 @@ function fmtSize(bytes: number): string {
   return `${Math.max(1, Math.ceil(bytes / 1024))} KB`
 }
 
-function fmtTime(iso: string, lng: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  try { return d.toLocaleString(lng, { dateStyle: 'short', timeStyle: 'short' }) } catch { return d.toLocaleString() }
-}
 
 /** A resposta como a tela espera: o painel mora dentro do chat, e um corpo torto não pode derrubá-lo. */
 const normalize = (d: Partial<ChangedFilesDto> | null | undefined): ChangedFilesDto => ({
@@ -371,7 +367,7 @@ export function ChangesPanel({ localId, focus, onClose, onUndo }: {
   const pickDeclared = useCallback((change: DeclaredChange) => { seq.current++; setDiff(null); setPicked({ kind: 'declared', change }) }, [])
 
   const lng = i18n.language
-  const turnLabel = (turn: TurnDto) => t('undo.panel.turnEntry', { id: turn.id, at: fmtTime(turn.endedAt ?? turn.startedAt, lng) })
+  const turnLabel = (turn: TurnDto) => t('undo.panel.turnEntry', { id: turn.id, at: localStamp(turn.endedAt ?? turn.startedAt, lng) })
   const turnEntries = (turns: TurnDto[]) => turns.map((turn) => (
     <Entry key={turn.id} label={turnLabel(turn)} action={onUndo && <TurnAction turn={turn} onUndo={onUndo} />}>
       {() => <SourceFiles localId={localId} source={{ kind: 'turn', turnId: turn.id }} picked={picked} onPick={pickFile} />}
@@ -401,7 +397,7 @@ export function ChangesPanel({ localId, focus, onClose, onUndo }: {
     const between = intervals.filter((iv) => iv.kind === 'between')
     const undone = intervals.filter((iv) => iv.kind === 'undo')
     const intervalEntries = (list: typeof intervals) => list.map((iv) => (
-      <Entry key={`${iv.from}-${iv.to}`} label={t('undo.panel.intervalEntry', { at: fmtTime(iv.at, lng) })}>
+      <Entry key={`${iv.from}-${iv.to}`} label={t('undo.panel.intervalEntry', { at: localStamp(iv.at, lng) })}>
         {() => <SourceFiles localId={localId} source={{ kind: 'interval', from: iv.from, to: iv.to }} picked={picked} onPick={pickFile} />}
       </Entry>
     ))

@@ -1,4 +1,6 @@
-import { forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { deferred } from '../deferred'
+import {sameAccess} from '../sameAccess'
+import { Fragment, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Virtuoso, type Components, type ContextProp, type ListProps } from 'react-virtuoso'
 import { isBackgroundOnly } from '../../../shared/background-tasks'
@@ -7,7 +9,7 @@ import { stopSubagentTask } from '../api'
 import { loadHistoryTail } from '../chat/loadTail'
 import { EngineTabs } from './EngineTabs'
 import { MessageBlock } from './MessageBlock'
-import { DayLine } from './MessageTime'
+import { DayLine, MessageTime } from './MessageTime'
 import { ChatInput } from './ChatInput'
 import { SelectionMenu, chatInputDisabled } from './SelectionMenu'
 import { SelectionBar } from './SelectionBar'
@@ -17,6 +19,8 @@ import type { ChatItem, SessionInfo, SessionStatus } from '../types'
 import { WsContext } from '../wsContext'
 import { isEditableUserText } from '../chat/history'
 import { parseStamp } from '../coldCache'
+import { DelegatedTasks } from './ExecutorPanel'
+import { IdleGuidance } from './Guidance'
 import { RunningSubagents } from './RunningSubagents'
 import { BackgroundProcesses } from './BackgroundProcesses'
 import { CompactingIndicator } from './CompactingIndicator'
@@ -30,11 +34,17 @@ import { GoalNotice } from './GoalNotice'
 import { QuestionPanel } from './QuestionPanel'
 import { ContextAlertBanner } from './ContextAlertBanner'
 import { PermissionCard } from './PermissionCard'
-import { groupActions, type ChatNode } from '../chat/grouping'
+import { currentRows, type ChatRow as ChatNode } from '../chat/rows'
+import { useChatRows } from '../chat/useChatRows'
+import { StepHeader } from './StepHeader'
 import { nodeKey, useFirstItemIndex } from '../chat/nodes'
 import { timeline } from '../chat/times'
-import { chatFollow, chatListRef, chatUserScroll } from '../chat/listHandle'
+import { anchor, anchorTarget, settleScroll } from '../chat/scrollTarget'
+import { chatFollow, chatListRef, chatScroller, chatUserScroll, onConfirmed } from '../chat/listHandle'
 import { loadOlderPage, isLoadingOlder, useLoadingOlder, markOlderWaiting, isOlderWaiting, useOlderWaiting } from '../chat/olderPages'
+import { HistoryVisit, VisitNotice } from './HistoryVisit'
+import { closeVisit, useVisit } from '../chat/historyVisit'
+import { modalOpen } from '../keyboard'
 import { closeFind } from '../chat/findRun'
 import { useFindHighlight } from '../chat/findHighlight'
 import { anchorMark, useMarks, useMarksSync } from '../marks/useMarks'
@@ -57,14 +67,17 @@ import { BrowserButton } from '../browser/BrowserButton'
 import { useChatLayoutClass } from '../browser/columnStore'
 import { useUndoStore } from '../undo/undoStore'
 import { followupPreview } from '../chat/fileCitations'
-import { attachTurns, type TurnPlacement } from '../undo/attachTurns'
+import { attachTurns, editTargetOf, type TurnPlacement } from '../undo/attachTurns'
 import { TurnLine } from './undo/TurnLine'
-import { ChangesPanel, type PanelFocus } from './undo/ChangesPanel'
-import { UndoDialog, type UndoRequest } from './undo/UndoDialog'
-import { EditFromHereDialog, editTargetOf } from './undo/EditFromHereDialog'
+import { type PanelFocus } from './undo/ChangesPanel'
+import { type UndoRequest } from './undo/UndoDialog'
 import { useChatPages } from '../pages/useChatPages'
 import { PageFullscreenHost } from './PageFullscreen'
 import type { RewindTarget, TurnDto } from '../../../shared/undo'
+
+const UndoDialog = deferred(() => import('./undo/UndoDialog').then(m => m.UndoDialog))
+const ChangesPanel = deferred(() => import('./undo/ChangesPanel').then(m => m.ChangesPanel))
+const EditFromHereDialog = deferred(() => import('./undo/EditFromHereDialog').then(m => m.EditFromHereDialog))
 
 const EMPTY_ITEMS: ChatItem[] = []
 const NO_LINES = new Map<number, TurnPlacement[]>()
@@ -78,7 +91,7 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 
 /** Só este trecho acompanha cada delta; o histórico e os controles não mudaram. */
 function StreamingPreview({ localId }: { localId: string }) {
-  const text = useStore((s) => s.streaming[localId] ?? '')
+  const text = useStore((s) => s.hiddenChatId===localId ? '' : s.streaming[localId] ?? '')
   if (!text) return null
   return (
     <div data-testid="streaming-preview" style={{ margin: '8px 0', opacity: 0.75 }}>
@@ -101,7 +114,7 @@ function StreamingPreview({ localId }: { localId: string }) {
 export const OLDER_CHAIN_LIMIT = 5
 
 /** O que o topo e o rodapé da lista recebem do ChatView (via `context` da lista virtual). */
-interface ListContext {
+export interface ListContext {
   localId: string
   status: SessionStatus
   items: ChatItem[]
@@ -109,6 +122,7 @@ interface ListContext {
   backgroundOnly: boolean
   compactingSince?: number
   hasStreaming: boolean
+  space: number
   /**
    * Topo da lista: começo da conversa, página anterior chegando, convite a
    * carregar a anterior (o pedido falhou ou a sequência parou no teto), ou nada.
@@ -169,18 +183,18 @@ function ListFooter({ context }: { context: ListContext }) {
   const { localId, status, items, backgroundTasks, compactingSince, hasStreaming } = context
   return (
     <div className="chat-scroll__foot">
-      <div ref={ref} className="chat-scroll__inner chat-scroll__inner--bottom">
+      <div ref={ref} className="chat-scroll__inner chat-scroll__inner--bottom" style={context.space ? { minHeight: context.space } : undefined}>
         <StreamingPreview localId={localId} />
         {/* Só o turno ativo pode ter chamadas Agent pendentes. Threads filhas
             do Codex têm sinal próprio e podem continuar após o turno do pai. */}
-        {(status === 'working' || !!reports?.some(p => p.engine === 'codex')) && <RunningSubagents
-            key={localId}
+        {(status === 'working' || !!reports?.some(p => p.engine === 'codex')) ? <RunningSubagents
+            key={localId} localId={localId}
             items={status === 'working' && !context.backgroundOnly ? items : EMPTY_ITEMS}
             progress={reports}
             backgroundTasks={backgroundTasks}
             onStopTask={(taskId) => { void stopSubagentTask(localId, taskId).catch(() => {}) }}
-          />}
-        <BackgroundProcesses tasks={backgroundTasks}
+          /> : <IdleGuidance localId={localId}/>}
+        <BackgroundProcesses localId={localId} tasks={backgroundTasks}
           onStopTask={(taskId) => stopSubagentTask(localId, taskId)} />
         {/* Compactando, os pontinhos não dizem nada: é uma espera longa e com
             nome — a linha mostra o que está acontecendo e há quanto tempo. */}
@@ -206,13 +220,86 @@ const SheetList = forwardRef<HTMLDivElement, ListProps & ContextProp<ListContext
 )
 
 /** Fora do componente: objetos novos a cada render remontariam topo e rodapé. */
-const LIST_COMPONENTS: Components<ChatNode, ListContext> = { Header: ListHeader, Footer: ListFooter, List: SheetList }
+export const LIST_COMPONENTS: Components<ChatNode, ListContext> = { Header: ListHeader, Footer: ListFooter, List: SheetList }
 const computeNodeKey = (_index: number, node: ChatNode) => nodeKey(node)
-const firstItemOf = (node: ChatNode) => (node.kind === 'group' ? node.items[0].item : node.item)
+const firstItemOf = (node: ChatNode) => (node.kind !== 'item' ? node.items[0].item : node.item)
+
+const tabPositions=new Map<string,NonNullable<ReturnType<typeof anchor>>>()
+
+export function RawButton({session,parallel=false}:{session:SessionInfo;parallel?:boolean}){
+  const { t } = useTranslation()
+  const ws = useContext(WsContext)
+  const openTerminal=useStore(s=>s.openTerminal)
+  function current(){
+    const s=useStore.getState()
+    return s.view==='chat'&&(parallel?s.beside:s.activeLocalId)===session.localId&&
+      !!s.sessions[session.localId]&&s.sessions[session.localId].generation===session.generation&&
+      s.sessions[session.localId].engineSessionId===session.engineSessionId
+  }
+  const [handoffDialog, setHandoffDialog] = useState(false)
+  const [pending, setPending] = useState(false)
+  // A chave do botão muda junto com sessão e geração. Um interrupt
+  // atrasado não pode abrir o Raw de outra execução.
+  useEffect(() => {
+    if (!pending) return
+    if (!current()) {setPending(false);return}
+    if (session.status==='working') {
+      const timer=setTimeout(()=>setPending(false),5000)
+      return ()=>clearTimeout(timer)
+    }
+    setPending(false)
+    if (session.status==='idle'||session.status==='needs_attention'||session.status==='starting')
+      openTerminal(session.localId)
+  }, [pending,session.status,session.localId])
+
+  // A aba pode estar aguardando a primeira mensagem, ainda sem conversa nativa.
+  const canOpenTerminal =
+    session?.status === 'idle' || session?.status === 'needs_attention' ||
+    session?.status === 'working' || session?.status === 'starting'
+
+  const handleOpenTerminal = () => {
+    if (!current()) return
+    if (session.status === 'working') { setHandoffDialog(true); return }
+    openTerminal(session.localId)
+  }
+
+  return <>
+        <button className="ghost hdr-btn"
+                aria-label={t('chat.openInTerminal')} disabled={!canOpenTerminal||pending}
+                title={!canOpenTerminal ? t('chat.handoffUnavailable') : t('chat.openInTerminal')}
+                onClick={handleOpenTerminal}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 10 3 2-3 2" /><path d="M13 15h4" />
+          </svg>
+          <span className="btn-label">{t('chat.openInTerminal')}</span>
+        </button>
+      {handoffDialog && (
+        <ConfirmDialog
+          title={t('chat.handoffTitle')}
+          message={t('chat.handoffWorking')}
+          onConfirm={() => {
+            setHandoffDialog(false)
+            if (!current()) return
+            ws?.send({ type: 'interrupt', localId: session.localId })
+            setPending(true)
+          }}
+          onClose={() => setHandoffDialog(false)}
+        />
+      )}
+  </>
+}
+
+export function useVisibleItems(id?:string){
+  const previous=useRef<{id?:string;items:ChatItem[]}>()
+  const items=useStore(s=>id&&id===s.hiddenChatId&&previous.current?.id===id
+    ?previous.current.items:(id&&s.chat[id])||EMPTY_ITEMS)
+  useLayoutEffect(()=>{previous.current={id,items}},[id,items])
+  return items
+}
 
 export function ChatView() {
   const { t } = useTranslation()
-  const ws = useContext(WsContext)
   const activeLocalId = useStore((s) => s.activeLocalId)
   const session = useStore((s) => activeLocalId ? s.sessions[activeLocalId] : undefined)
   const project = useStore((s) => s.projects.find((p) => p.id === session?.projectId))
@@ -221,9 +308,10 @@ export function ChatView() {
   const pastaCompartilhada = useStore((s) => s.projects.filter((p) => p.path === project?.path).length > 1)
   // Ramo (`/fork`): o nome do original, só enquanto ele está na lista (apagado, o servidor zera o `forkedFrom`).
   const ramoDe = useStore((s) => (project?.forkedFrom != null ? s.projects.find((p) => p.id === project.forkedFrom)?.name : undefined))
-  const items = useStore((s) => (activeLocalId ? s.chat[activeLocalId] : undefined) ?? EMPTY_ITEMS)
-  const hasStreaming = useStore((s) => !!(activeLocalId && s.streaming[activeLocalId]))
+  const items = useVisibleItems(activeLocalId)
+  const hasStreaming = useStore((s) => !!(activeLocalId && activeLocalId!==s.hiddenChatId && s.streaming[activeLocalId]))
   const loadedEngineSessionId = useStore((s) => activeLocalId ? s.historyLoadedFor[activeLocalId] : undefined)
+  const turnReload = useStore(s => s.turnReload === activeLocalId)
   const setHistoryTail = useStore((s) => s.setHistoryTail)
   const markHistoryLoaded = useStore((s) => s.markHistoryLoaded)
   const openTerminal = useStore((s) => s.openTerminal)
@@ -232,8 +320,6 @@ export function ChatView() {
   useSideRead(session?.projectId ?? 0, session?.engine ?? '')
   // Com a coluna da direita em tela cheia, o chat sai (só uma string: o chat não redesenha à toa).
   const layoutClass = useChatLayoutClass(session?.projectId ?? 0, session?.engine ?? '')
-  const [handoffDialog, setHandoffDialog] = useState(false)
-  const [handoffPendingFor, setHandoffPendingFor] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ localId: string; target: RewindTarget; text: string; key?: string; index: number } | null>(null)
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const [following, setFollowing] = useState(true)
@@ -244,16 +330,35 @@ export function ChatView() {
   // O termo a destacar só depois de buscar (o que se digita ainda não é busca).
   const findQ = useStore((s) => (activeLocalId && s.find?.localId === activeLocalId && s.find.hits.length > 0 ? s.find.q : ''))
   const findKey = useStore((s) => (activeLocalId && s.find?.localId === activeLocalId ? s.find.currentKey : null))
-  const scrollerRef = useRef<HTMLElement | null>(null)
-  // Clique direito sobre um trecho selecionado: o menu das ações (só a conversa
-  // principal). No toque, a barrinha junto da seleção, com o menu no "Mais".
-  const selMenu = useSelectionMenu(scrollerRef, activeLocalId ?? '')
+  const scrollerRef = chatScroller
+  const visit = useVisit(s => s.visit?.localId === activeLocalId ? s.visit : null)
+  const visiting = !!visit
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const setLive = useCallback((el: HTMLDivElement | null) => { if (el) el.inert = visiting }, [visiting])
+  // Menu, barrinha e pintura usam a lista visível. O acompanhamento do fim
+  // e a restauração da âncora continuam ligados à lista ao vivo.
+  const visitScroller = useRef<HTMLElement | null>(null)
+  const visibleScroller = visiting ? visitScroller : scrollerRef
+  const selMenu = useSelectionMenu(visibleScroller, activeLocalId ?? '')
   const mainRef = useRef<HTMLDivElement>(null)
   const followingRef = useRef(following)
   const follow = useCallback((value: boolean) => {
     followingRef.current = value
     setFollowing(value)
   }, [])
+  useEffect(()=>{
+    const root=wrapRef.current
+    const end=()=>{
+      closeVisit()
+      requestAnimationFrame(()=>{
+        if(root!==wrapRef.current || useStore.getState().activeLocalId!==activeLocalId)return
+        follow(true)
+        chatListRef.current?.scrollToIndex({index:'LAST',align:'end'})
+      })
+    }
+    root?.addEventListener('claudinei:result-end',end)
+    return ()=>root?.removeEventListener('claudinei:result-end',end)
+  },[activeLocalId,follow])
   // A lista avisa o fim em lotes de 50 ms. Durante uma rajada a linha nova
   // pode ter mais que SLACK antes da medição da anterior terminar.
   const measuringUntil = useRef(0)
@@ -274,24 +379,12 @@ export function ChatView() {
     return () => { chatFollow.release = () => {} }
   }, [follow])
 
-  const nodes = useMemo(() => groupActions(items, session?.status === 'working'), [items, session?.status])
+  const { rows: nodes, space, selected: deferTail } = useChatRows(items, session, following, scrollerRef)
   // Sem cursor a conversa é nova, ou a leitura não achou nada: não há o que
   // carregar acima. Motor sem páginas entrega tudo de uma vez, com `atStart`.
   const fromStart = !historyCursor || historyCursor.atStart
   // Até quando os turnos já acabaram: com o terminal trabalhando, o fim do último
   // (o carimbo não anda no meio do turno), ou NaN se a sessão ainda não tem um.
-  const endedAt = session?.status === 'working' ? parseStamp(session.turnEndedAt ?? '') : Infinity
-  // As linhas de dia e a duração dos turnos, pelo ITEM e não pelo índice: logo
-  // depois de entrar uma página no topo, a lista ainda desenha nós de antes dela,
-  // com os índices velhos, e a linha de dia sairia na mensagem errada.
-  const times = useMemo(() => {
-    const { days, took } = timeline(nodes, items, endedAt, fromStart)
-    return {
-      days: new Map([...days].map(([n, at]) => [firstItemOf(nodes[n]), at])),
-      took: new Map([...took].map(([i, ms]) => [items[i], ms])),
-    }
-  }, [nodes, items, endedAt, fromStart])
-
   // Desfazer turno: os turnos do terminal ao abrir; a linha de cada um vai
   // depois do último item do bloco dele. O cálculo só refaz quando a lista de
   // itens ou de turnos troca (o texto do streaming mora fora de `items`).
@@ -311,7 +404,7 @@ export function ChatView() {
     setEditing(null)
     if (!activeLocalId) return
     useUndoStore.getState().load(activeLocalId).catch((e) => console.warn('[undo] turnos não carregaram', e))
-  }, [activeLocalId])
+  }, [activeLocalId, session?.generation])
   const turnLines = useMemo(() => {
     if (!undoTurns || undoTurns.length === 0) return NO_LINES
     const byAfter = new Map<number, TurnPlacement[]>()
@@ -353,7 +446,7 @@ export function ChatView() {
     if (!activeLocalId || !session) return
     const key = session.engineSessionId
       ?? (['starting', 'in_terminal', 'stopped'].includes(session.status) ? '(preview)' : null)
-    if (!key || loadedEngineSessionId === key) return
+    if (!key || loadedEngineSessionId === key || (turnReload && deferTail)) return
     // Só a releitura mais recente da sessão chega a este callback (ver loadHistoryTail).
     loadHistoryTail(activeLocalId, key, (page) => {
       // Preview vazio não apaga nada. No resto, a reconciliação por chave não
@@ -372,7 +465,7 @@ export function ChatView() {
       // catch, a falha virava unhandled rejection e o histórico nunca carregava.
       console.error('[chat] falha ao carregar histórico', err)
     })
-  }, [activeLocalId, session?.engineSessionId, session?.status, loadedEngineSessionId])
+  }, [activeLocalId, session?.generation, session?.engineSessionId, session?.status, loadedEngineSessionId, turnReload, deferTail])
 
   /**
    * O auto-scroll só puxa a tela se ela estiver PRESA no fim.
@@ -455,7 +548,7 @@ export function ChatView() {
     if (!activeLocalId) return
     const id = activeLocalId
     const pedir = (seguidas = 0) => {
-      if (isLoadingOlder(id)) return
+      if (useVisit.getState().visit || isLoadingOlder(id)) return
       const pedido = loadOlderPage(id)
       if (!pedido) return
       void pedido.then((r) => {
@@ -481,7 +574,31 @@ export function ChatView() {
   }, [activeLocalId, loadOlder])
 
   // Terminal novo é conversa nova: chega-se no fim dela, não preso onde se estava.
-  useEffect(() => { measuringUntil.current = gestureUntil.current = 0; follow(true) }, [activeLocalId, follow])
+  useLayoutEffect(()=>useStore.subscribe((next,previous)=>{
+    if(!sameAccess(previous.me,next.me)){tabPositions.clear();return}
+    const id=previous.activeLocalId
+    if(id===next.activeLocalId && previous.view===next.view) return
+    if(!id || !next.activeLocalId || next.view!=='chat' || previous.view!=='chat' ||
+       previous.sessions[id]?.projectId!==next.sessions[next.activeLocalId]?.projectId){
+      tabPositions.clear()
+      return
+    }
+    if(!previous.sessions[id]?.tabId)return
+    const el=scrollerRef.current
+    if(!el) return
+    const saved=!followingRef.current && anchor(el)
+    if(saved) tabPositions.set(id,saved)
+    else tabPositions.delete(id)
+  }),[])
+  useLayoutEffect(()=>()=>tabPositions.clear(),[])
+  useEffect(() => {
+    measuringUntil.current = gestureUntil.current = 0
+    const saved=activeLocalId && tabPositions.get(activeLocalId)
+    const el=scrollerRef.current
+    const target=saved && anchorTarget(currentRows(useStore.getState(),activeLocalId!),saved)
+    follow(!target)
+    if(el && target) return settleScroll(el,target,()=>scrollerRef.current===el && useStore.getState().activeLocalId===activeLocalId)
+  }, [activeLocalId, follow])
 
   // A busca é de uma conversa só: trocar de terminal (ou sair do chat) a fecha
   // e cancela o pedido no ar — nada dela cai em outra conversa.
@@ -489,7 +606,54 @@ export function ChatView() {
     const f = useStore.getState().find
     if (f && f.localId !== activeLocalId) closeFind()
   }, [activeLocalId])
-  useEffect(() => () => closeFind(), [])
+  useEffect(() => () => { closeFind(); closeVisit() }, [])
+  useLayoutEffect(() => {
+    let unsubscribe: (() => void) | undefined
+    let saved: { id: string; anchor: ReturnType<typeof anchor>; top: number; height: number; follow: boolean; focus: HTMLElement | null; range?: Range } | undefined
+    const stop = useVisit.subscribe(({ visit }, prev) => {
+      const live = scrollerRef.current
+      if (!live) return
+      if (visit && !prev.visit) {
+        const selection = document.getSelection()
+        const range = selection?.rangeCount && live.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : undefined
+        const first = anchor(live)
+        if (first) {
+          const key = first.key.replace(/^[sg]:/, '')
+          if (key.startsWith('l')) unsubscribe = onConfirmed(visit.localId, key, next => {
+            if (next) first.key = first.key.replace(key, next)
+          })
+        }
+        saved = { id: visit.localId, anchor: first, top: live.scrollTop, height: live.clientHeight, follow: followingRef.current, range,
+          focus: document.activeElement instanceof HTMLElement ? document.activeElement : null }
+      } else if (saved && !visit && prev.visit) {
+        unsubscribe?.()
+        const old = saved
+        saved = undefined
+        if (useStore.getState().activeLocalId !== old.id || !live.isConnected) return
+        // Um painel que chegou durante a visita ocupa parte da área de
+        // leitura. Ir ao fim nesse caso esconderia a primeira mensagem.
+        const session = useStore.getState().sessions[old.id]
+        const shorter = live.clientHeight < old.height && !!(session?.pendingQuestion || session?.pendingPermissions?.length)
+        const stick = old.follow && !shorter
+        if (!stick) measuringUntil.current = 0
+        follow(stick)
+        const target = !stick && old.anchor && anchorTarget(currentRows(useStore.getState(), old.id), old.anchor)
+        if (target) settleScroll(live, target, () => !useVisit.getState().visit && scrollerRef.current === live)
+        else live.scrollTop = stick ? live.scrollHeight : old.top
+        requestAnimationFrame(() => {
+          if (useVisit.getState().visit || scrollerRef.current !== live || !live.isConnected) return
+          const focus = old.focus?.isConnected ? old.focus : mainRef.current?.querySelector<HTMLElement>('.chat-compose__area')
+          focus?.focus({ preventScroll: true })
+          if (old.range?.startContainer.isConnected && live.contains(old.range.commonAncestorContainer)) {
+            const sel = document.getSelection()
+            sel?.removeAllRanges()
+            sel?.addRange(old.range)
+          }
+        })
+      }
+    })
+    return () => { stop(); unsubscribe?.() }
+  }, [follow])
 
   // A combinação de buscar (Ctrl+F, ⌘F no Mac, por padrão): a busca do Claudinei
   // com o foco no chat, no campo de mensagem ou em nada; nos outros lugares, e
@@ -498,6 +662,16 @@ export function ChatView() {
     if (!activeLocalId) return
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
+      if(useStore.getState().beside && (!(e.target instanceof Element)||!mainRef.current?.contains(e.target))) return
+      if (e.key === 'Escape' && !modalOpen(e.target)) {
+        const state = useVisit.getState()
+        if (!(state.visit || state.pending || state.notice)) return
+        if (e.target instanceof Element && e.target !== document.body && !mainRef.current?.contains(e.target)) return
+        e.preventDefault()
+        if (useStore.getState().find) closeFind()
+        else closeVisit()
+        return
+      }
       const campo = mainRef.current?.querySelector<HTMLElement>('.chat-compose__area') ?? null
       const st = useStore.getState()
       if (!shouldOpenFind(e, campo, st.find?.localId === activeLocalId)) return
@@ -512,8 +686,8 @@ export function ChatView() {
   // atual (dobras que abriram) mudam, e quando a faixa montada da lista muda
   // (rangeChanged). Evento novo da conversa não repinta: a conversa ativa é a
   // parte cara da página, e o item novo só é pintado quando a faixa andar.
-  const paintFind = useFindHighlight(scrollerRef, findQ)
-  useEffect(() => { if (findQ) paintFind() }, [findQ, findKey, paintFind])
+  const paintFind = useFindHighlight(wrapRef, findQ)
+  useEffect(() => { if (findQ) paintFind() }, [findQ, findKey, visiting, paintFind])
 
   // Marcas do operador do terminal da aba, pintadas pelo mesmo caminho: quando
   // as marcas mudam, a faixa montada da lista muda, uma dobra abre, um caminho
@@ -524,8 +698,8 @@ export function ChatView() {
   useMarksSync(markProjectId, markEngine)
   const marks = useMarks(markProjectId, markEngine)
   const onAnchor = useCallback((id: number, pos: number) => anchorMark(markProjectId, id, pos), [markProjectId])
-  const paintMarks = useMarksHighlight(scrollerRef, marks, session?.engineSessionId ?? null, onAnchor)
-  useEffect(() => { paintMarks() }, [findKey, loadedEngineSessionId, paintMarks])
+  const paintMarks = useMarksHighlight(visibleScroller, marks, session?.engineSessionId ?? null, onAnchor)
+  useEffect(() => { paintMarks() }, [findKey, loadedEngineSessionId, visiting, paintMarks])
   // Fora do React (sem redesenhar o chat): só duas comparações por mudança do store.
   useEffect(() => useStore.subscribe((s, prev) => {
     if (s.fileResolved !== prev.fileResolved
@@ -536,50 +710,7 @@ export function ChatView() {
   // Se o operador sair durante o deploy, ainda deve receber o fim dele.
   // Uma aba escondida também não pode dar a resposta por lida nas outras.
   const backgroundOnly = !!session && isBackgroundOnly(session)
-  useEffect(() => {
-    if (!activeLocalId || session?.status !== 'needs_attention' || backgroundOnly) return
-    const markVisible = () => {
-      if (!document.hidden) ws?.send({ type: 'mark_read', localId: activeLocalId })
-    }
-    if (!document.hidden) { markVisible(); return }
-    document.addEventListener('visibilitychange', markVisible)
-    return () => document.removeEventListener('visibilitychange', markVisible)
-  }, [activeLocalId, session?.status, backgroundOnly, ws])
-
-  // Após confirmar durante um turno: espera o interrupt tirar a sessão-ALVO de 'working'
-  // e então abre o terminal DELA — não da sessão que porventura estiver ativa agora.
-  // Se o operador navegar para outra sessão enquanto o handoff está pendente, o
-  // handoff é cancelado (não abre terminal nenhum). Timeout de 5s (o interrupt
-  // real leva ~0,1s). Dependências: session?.status re-dispara enquanto a sessão
-  // alvo continuar sendo a ativa; session?.localId re-dispara na troca de sessão,
-  // caindo no guard de aborto abaixo.
-  useEffect(() => {
-    if (!handoffPendingFor) return
-    if (useStore.getState().activeLocalId !== handoffPendingFor) { setHandoffPendingFor(null); return }
-    const alvo = useStore.getState().sessions[handoffPendingFor]
-    if (!alvo) { setHandoffPendingFor(null); return }
-    if (alvo.status === 'working') {
-      const timer = setTimeout(() => setHandoffPendingFor(null), 5000)
-      return () => clearTimeout(timer)
-    }
-    setHandoffPendingFor(null)
-    openTerminal(handoffPendingFor)
-  }, [handoffPendingFor, session?.status, session?.localId])
-
-  // Open in terminal: disponível em qualquer status ativo, INCLUINDO 'starting' (sessão
-  // revivida/--continue esperando a 1ª msg — "ready, send a message"). Com conversa da
-  // engine (engineSessionId) o terminal RETOMA (claude --resume / codex resume <thread>);
-  // sem id, o backend cai no último thread da pasta (fix do openInTerminal) ou abre uma
-  // sessão NOVA (fresh). Só stopped/dead ficam de fora (não há processo para levar).
-  const canOpenTerminal =
-    session?.status === 'idle' || session?.status === 'needs_attention' ||
-    session?.status === 'working' || session?.status === 'starting'
-
-  const handleOpenTerminal = () => {
-    if (!session) return
-    if (session.status === 'working') { setHandoffDialog(true); return }
-    openTerminal(session.localId)
-  }
+  useVisibleRead(session,mainRef)
 
   // Lápis de editar: só nas últimas 5 mensagens do usuário (não-subagente). A que
   // entrou no meio do turno também tem, mas não conta: dela não dá para voltar.
@@ -625,25 +756,7 @@ export function ChatView() {
     }
     return last?.turn
   }, [menuAt, turnLines])
-  const renderNode = useCallback((_index: number, node: ChatNode) => {
-    const first = node.kind === 'group' ? node.start : node.index
-    const day = times.days.get(firstItemOf(node))
-    const last = node.kind === 'group' ? node.items[node.items.length - 1].index : node.index
-    return (
-      <div className="chat-entry" data-key={nodeKey(node)}>
-        {first === 0 && pagesAt(-1)}
-        {first === 0 && turnLinesAt(-1)}
-        {day !== undefined && <DayLine at={day} />}
-        {node.kind === 'group'
-          ? <ActionGroup items={node.items} currentLocalId={localId!} />
-          : <MessageBlock item={node.item} currentLocalId={localId!}
-                          editable={editableIdx.has(node.index)} onEdit={handleEdit} took={times.took.get(node.item)} />}
-        {pagesAt(last)}
-        {turnLinesAt(last)}
-      </div>
-    )
-  }, [localId, editableIdx, handleEdit, turnLinesAt, pagesAt, times])
-
+  const renderNode = useChatRenderer(nodes,items,session,fromStart,undefined,pagesAt,turnLinesAt,visiting,editableIdx,handleEdit)
   const edge: ListContext['edge'] = nodes.length === 0 ? null
     : historyCursor?.atStart ? 'start'
     : olderLoading ? 'loading'
@@ -655,11 +768,11 @@ export function ChatView() {
     backgroundTasks: session.backgroundTasks,
     backgroundOnly,
     compactingSince: session.compactingSince,
-    hasStreaming,
+    hasStreaming, space,
     edge,
     onLoadOlder: loadOlder,
     onFooterGrow,
-  } : null, [session?.localId, session?.status, backgroundOnly, session?.backgroundTasks, session?.compactingSince, items, hasStreaming, edge, loadOlder, onFooterGrow])
+  } : null, [session?.localId, session?.status, backgroundOnly, session?.backgroundTasks, session?.compactingSince, items, hasStreaming, space, edge, loadOlder, onFooterGrow])
 
   if (!session || !project || !listContext) return <div style={{ padding: 24 }}>{t('chat.select')}</div>
 
@@ -701,41 +814,24 @@ export function ChatView() {
             </span>
           )}
         </span>
-        <EngineTabs projectId={session.projectId} activeLocalId={session.localId} />
+        <EngineTabs key={session.projectId} projectId={session.projectId} activeLocalId={session.localId} />
         {session.status === 'dead' && session.detail && (
           <span style={{ color: 'var(--err)' }}>{session.detail.slice(0, 140)}</span>
         )}
         <ProgressButton projectId={session.projectId} engine={engine} sessionStatus={session.status} />
         <BrowserButton projectId={session.projectId} engine={engine} />
-        {/* Ícones em SVG, do tamanho dos do Acompanhamento e do Navegador: com
-            emoji (⏱, 🖥) a altura de linha da fonte de emoji deixava o botão mais alto. */}
-        <button className="ghost hdr-btn"
-                title={t('schedules.openTitle')}
-                onClick={() => useStore.getState().openSchedules()}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2" /><path d="M10 2h4" />
-          </svg>
-          <span className="btn-label">{t('schedules.open')}</span>
-        </button>
-        <button className="ghost hdr-btn"
-                disabled={!canOpenTerminal}
-                title={!canOpenTerminal ? t('chat.handoffUnavailable') : t('chat.openInTerminal')}
-                onClick={handleOpenTerminal}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 10 3 2-3 2" /><path d="M13 15h4" />
-          </svg>
-          <span className="btn-label">{t('chat.openInTerminal')}</span>
-        </button>
+        <RawButton key={JSON.stringify([session.localId,session.generation,session.engineSessionId])} session={session}/>
       </div>
       {menuAt && <TerminalMenu project={project} localId={session.localId} x={menuAt.x} y={menuAt.y} onDone={() => setMenuAt(null)}
-        onDelivery={lastDelivery ? () => setUndoPanel(lastDelivery.state === 'no_git'
+        onDelivery={!visiting && lastDelivery ? () => setUndoPanel(lastDelivery.state === 'no_git'
           ? { declared: [], deliveryId: lastDelivery.id } : { turnId: lastDelivery.id }) : undefined} />}
       {selMenu.menu && <SelectionMenu state={selMenu.menu} localId={session.localId} onClose={selMenu.close} />}
       {selMenu.bar && <SelectionBar state={selMenu.bar} localId={session.localId} onClose={selMenu.closeBar} onMore={selMenu.open} />}
       {findOpen && <FindBar key={`find:${session.localId}`} localId={session.localId} />}
-      <div className="chat-scroll-wrap">
+      <div className="chat-scroll-wrap" data-window-for={session.localId} data-visiting={visiting || undefined} ref={wrapRef}>
+      <VisitNotice />
+      {visit && <HistoryVisit visit={visit} paint={onRangeChanged} scroller={visitScroller} />}
+      <div className="chat-live" aria-hidden={visiting || undefined} ref={setLive}>
       {/* Lista virtual: só os nós perto da tela ficam montados. As sequências
           de ações (tool_call/thinking) viram um grupo colapsável; a chave de
           cada linha é a do item (no grupo, a do primeiro), estável enquanto a
@@ -753,6 +849,7 @@ export function ChatView() {
         computeItemKey={computeNodeKey}
         itemContent={renderNode}
         followOutput={following ? followOutput : false}
+        alignToBottom={space > 0}
         atBottomThreshold={SLACK}
         atBottomStateChange={onBottom}
         startReached={loadOlder}
@@ -763,10 +860,11 @@ export function ChatView() {
         rangeChanged={onRangeChanged}
         components={LIST_COMPONENTS}
       />
+      </div>
       {/* A tela está solta: o rodapé da conversa continua andando lá embaixo.
           Some sozinho quando a rolagem volta ao fim — o botão é o atalho, não a
           única saída. */}
-      {!following && (
+      {!visiting && !following && (
         <button className="chat-tofoot" data-testid="chat-tofoot"
                 onClick={() => { follow(true); chatListRef.current?.scrollToIndex({ index: 'LAST', align: 'end' }) }}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -800,6 +898,7 @@ export function ChatView() {
       <InlineFileView localId={session.localId} />
       {/* Avisos do plugin "You should know" do Claude: logo acima do campo, como no terminal. */}
       <HeadsUpBand localId={session.localId} />
+      <DelegatedTasks id={session.localId}/>
       {/* Trabalho interrompido pelo reinício do Claudinei, do terminal desta aba. */}
       <InterruptedNotice projectId={session.projectId} engine={engine} />
       {/* Limite de uso que o terminal desta aba bateu. */}
@@ -813,7 +912,7 @@ export function ChatView() {
       {/* Conversa cara de manter: passou de um limite de contexto em tokens. */}
       <ContextAlertBanner session={session} />
       {/* Fila do operador do terminal: logo acima do campo, à vista também no Zen. */}
-      <QueuePanel projectId={session.projectId} engine={engine} />
+      <QueuePanel projectId={session.projectId} engine={engine} tabId={session.tabId} extraTab={session.extraTab} />
       {session.status === 'in_terminal' ? (
         <div className="notice-info">
           <span aria-hidden="true">🖥️</span>
@@ -825,32 +924,96 @@ export function ChatView() {
         // local do ChatInput e vazariam (e seriam enviados) para a sessão errada.
         <ChatInput key={session.localId} localId={session.localId} disabled={chatInputDisabled(session.status)} />
       )}
-      {editing?.localId === session.localId && (
+      {!visiting && editing?.localId === session.localId && (
         <EditFromHereDialog localId={editing.localId} target={editing.target} initialText={editing.text}
                             itemKey={editing.key} itemIndex={editing.index} onClose={() => setEditing(null)} />
       )}
       <PageFullscreenHost />
-      {undoPanel && <ChangesPanel localId={session.localId} focus={undoPanel} onClose={() => setUndoPanel(null)} onUndo={setUndoDialog} />}
-      {undoDialog && (
+      {!visiting && undoPanel && <ChangesPanel localId={session.localId} focus={undoPanel} onClose={() => setUndoPanel(null)} onUndo={setUndoDialog} />}
+      {!visiting && undoDialog && (
         <UndoDialog request={undoDialog} onClose={() => setUndoDialog(null)} onDone={() => {
           setUndoDialog(null)
           useUndoStore.getState().load(session.localId).catch((e) => console.warn('[undo] turnos não carregaram', e))
         }} />
       )}
-      {handoffDialog && session && (
-        <ConfirmDialog
-          title={t('chat.handoffTitle')}
-          message={t('chat.handoffWorking')}
-          onConfirm={() => {
-            setHandoffDialog(false)
-            ws?.send({ type: 'interrupt', localId: session.localId })
-            setHandoffPendingFor(session.localId)
-          }}
-          onClose={() => setHandoffDialog(false)}
-        />
-      )}
     </div>
     <RightColumn projectId={session.projectId} engine={engine} localId={session.localId} sessionStatus={session.status} />
     </div>
   )
+}
+
+const none = () => null
+export function useChatRenderer(nodes:ChatNode[],items:ChatItem[],session:SessionInfo|undefined,fromStart:boolean,
+  release?:()=>void,pagesAt:(i:number)=>React.ReactNode=none,turnLinesAt:(i:number)=>React.ReactNode=none,
+  visiting=false,editableIdx?:ReadonlySet<number>,handleEdit?:(text:string,key?:string)=>void) {
+  const localId=session?.localId
+  const endedAt = session?.status === 'working' ? parseStamp(session.turnEndedAt ?? '') : Infinity
+  // As linhas de dia e a duração dos turnos, pelo ITEM e não pelo índice: logo
+  // depois de entrar uma página no topo, a lista ainda desenha nós de antes dela,
+  // com os índices velhos, e a linha de dia sairia na mensagem errada.
+  const times = useMemo(() => {
+    const { days, took } = timeline(nodes, items, endedAt, fromStart)
+    return {
+      days: new Map([...days].map(([n, at]) => [firstItemOf(nodes[n]), at])),
+      took: new Map([...took].map(([i, ms]) => [items[i], ms])),
+    }
+  }, [nodes, items, endedAt, fromStart])
+
+  return useCallback((_index: number, node: ChatNode) => {
+    const first = node.kind === 'item' ? node.index : node.start
+    const headerOnly = node.kind === 'steps' && node.open
+    const day = headerOnly ? undefined : times.days.get(firstItemOf(node))
+    const after = (index: number, item: ChatItem) => {
+      const page = pagesAt(index)
+      const line = !visiting && turnLinesAt(index)
+      const took = node.kind === 'steps' && times.took.get(item)
+      if (!page && !line && !took) return null
+      return <Fragment key={index}>
+        {took && <MessageTime at={item.at} took={took} />}
+        {page}{line}
+      </Fragment>
+    }
+    return (
+      <div className="chat-entry" data-key={nodeKey(node)}>
+        {!headerOnly && first === 0 && pagesAt(-1)}
+        {!headerOnly && !visiting && first === 0 && turnLinesAt(-1)}
+        {day !== undefined && <DayLine at={day} />}
+        {node.kind === 'steps'
+          ? <StepHeader row={node} release={release} localId={localId!} />
+          : node.kind === 'group'
+            ? <ActionGroup items={node.items} currentLocalId={localId!} />
+            : <MessageBlock item={node.item} currentLocalId={localId!}
+                            editable={!visiting && !!editableIdx?.has(node.index)} onEdit={handleEdit} took={times.took.get(node.item)} />}
+        {!headerOnly && (node.kind === 'item' ? after(node.index, node.item)
+          : node.items.map(({ index, item }) => after(index, item)))}
+      </div>
+    )
+  }, [localId, editableIdx, handleEdit, turnLinesAt, pagesAt, times, visiting, release])
+
+}
+
+export function useVisibleRead(session:SessionInfo|undefined, panel:React.RefObject<HTMLElement|null>){
+  const ws=useContext(WsContext)
+  const id=session?.localId
+  const split=useStore(s=>!!s.beside)
+  const unseen=useStore(s=>!!id && split && !!s.unread[id])
+  const pending=session?.status==='needs_attention' && !isBackgroundOnly(session)
+  const sent=useRef<string>()
+  useEffect(()=>{
+    if(!pending)sent.current=undefined
+    if(!id || (!pending&&!unseen)) return
+    const read=()=>{
+      if(document.hidden || !panel.current || getComputedStyle(panel.current).visibility==='hidden')return
+      if(pending&&sent.current!==id){sent.current=id;ws?.send({type:'mark_read',localId:id})}
+      if(unseen)useStore.setState(s=>s.unread[id]?{unread:{...s.unread,[id]:0}}:s)
+    }
+    read()
+    document.addEventListener('visibilitychange',read)
+    const main=panel.current?.closest('.main--split')
+    const observer=main && new MutationObserver(read)
+    if(main && observer)observer.observe(main,{attributes:true,attributeFilter:['class']})
+    const resize=main && new ResizeObserver(read)
+    if(main && resize)resize.observe(main)
+    return ()=>{document.removeEventListener('visibilitychange',read);observer?.disconnect();resize?.disconnect()}
+  },[id,pending,ws,split,unseen])
 }

@@ -1,9 +1,11 @@
+import { migrated } from '../tabs/store.js'
 import type { Db } from '../db.js'
 import type { VisualPageDto } from '../../../shared/visual-pages.js'
 
 /** Persistência das páginas publicadas. Tabela criada em `schema.ts`. */
 
 export interface NewPage {
+  tabId?:string
   id: string
   projectId: number
   engine: string
@@ -39,8 +41,8 @@ const marks = (n: number) => Array(n).fill('?').join(', ')
 export function createPagesStore(db: Db) {
   const q = {
     insert: db.prepare(`INSERT INTO visual_pages
-      (id, project_id, engine, local_id, conversation_id, turn_id, turn_key, title, height, bytes, source, source_path)
-      VALUES (@id, @projectId, @engine, @localId, @conversationId, @turnId, @turnKey, @title, @height, @bytes, @source, @sourcePath)`),
+      (${migrated(db) ? "tab_id," : ""}id, project_id, engine, local_id, conversation_id, turn_id, turn_key, title, height, bytes, source, source_path)
+      VALUES (${migrated(db) ? "@tabId," : ""}@id, @projectId, @engine, @localId, @conversationId, @turnId, @turnKey, @title, @height, @bytes, @source, @sourcePath)`),
     get: db.prepare(`SELECT * FROM visual_pages WHERE id = ?`),
     // Inclui as do mesmo terminal gravadas antes de o motor informar o id: sem
     // isso, somem da lista assim que o id chega.
@@ -56,7 +58,7 @@ export function createPagesStore(db: Db) {
 
   return {
     insert(p: NewPage): VisualPageDto {
-      q.insert.run(p)
+      q.insert.run({...p,tabId:p.tabId ?? null})
       return toDto(q.get.get(p.id) as PageDb)
     },
 
@@ -69,11 +71,11 @@ export function createPagesStore(db: Db) {
      * Ordem de criação (created_at, rowid). conversationId null: casa por local_id com conversation_id nulo;
      * com id, essas do mesmo terminal entram junto.
      */
-    listConversation(projectId: number, engine: string, conversationId: string | null, localId: string): VisualPageDto[] {
+    listConversation(projectId: number, engine: string, conversationId: string | null, localId: string, tabId?:string): VisualPageDto[] {
       const rows = conversationId === null
         ? q.byLocal.all(projectId, engine, localId)
         : q.byConversation.all(projectId, engine, conversationId, localId)
-      return (rows as PageDb[]).map(toDto)
+      return (rows as (PageDb & {tab_id?:string})[]).filter(r=> !tabId || tabId===r.tab_id).map(toDto)
     },
 
     idsOfTurns(turnIds: number[]): string[] {

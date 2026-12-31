@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { mkdtempSync } from 'node:fs'
@@ -347,4 +347,162 @@ describe('andamento por subagente', () => {
     feed(s, result())
     expect(s.subagentProgress).toEqual([])
   })
+})
+
+it('data a atividade do filho, inclusive resultado sem pai e progresso sem linha de chat', () => {
+  const s = session = ready()
+  let now = 1_800_000_000_000
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  try {
+    const task = { task_id: 'bg', tool_use_id: 'call', task_type: 'local_agent', is_backgrounded: true }
+    const send = (subtype: string, data = {}) => feed(s, { kind: 'system', subtype, raw: { subtype, ...task, ...data } })
+    const at = () => s.subagentProgress[0]?.lastActivityAt
+    send('task_started')
+    expect(at()).toBe(now)
+    const raw = { parent_tool_use_id: 'call', agent_id: 'bg' }
+    now += 1000
+    feed(s, { kind: 'assistant', raw, message: { content: [{ type: 'tool_use', id: 'read', name: 'Read' }] } })
+    expect(at()).toBe(now)
+    now += 1000
+    feed(s, { kind: 'user', raw: {}, message: { content: [{ type: 'tool_result', tool_use_id: 'read' }] } })
+    expect(at()).toBe(now)
+    now += 1000
+    send('task_updated', { patch: { description: 'Atual' } })
+    expect(at()).toBe(now)
+    now += 1000
+    send('task_progress', { summary: 'Lendo arquivo 10' })
+    expect(at()).toBe(now)
+    now += 1000
+    feed(s, tasksChanged([task]))
+    feed(s, { kind: 'assistant', raw: {}, message: { content: [{ type: 'text', text: 'pai' }] } })
+    feed(s, { kind: 'user', raw: {}, message: { content: 'pai' } })
+    expect(at()).toBe(now - 1000)
+    const publish = vi.fn()
+    s.on('subagentProgress', publish)
+    now += 1000
+    feed(s, { kind: 'user', raw, message: { content: 'filho' } })
+    expect(at()).toBe(now)
+    expect(publish).not.toHaveBeenCalled()
+    now += 27_999
+    const thinking = () => feed(s, { kind: 'assistant', raw, message: { content: [{ type: 'thinking' }] } })
+    thinking()
+    expect(at()).toBe(now)
+    expect(publish).not.toHaveBeenCalled()
+    now++
+    thinking()
+    expect(publish).toHaveBeenCalledTimes(1)
+    now++
+    feed(s, { kind: 'assistant', raw, message: { content: [{ type: 'text', text: 'novo' }] } })
+    expect(at()).toBe(now)
+    expect(publish).toHaveBeenCalledTimes(2)
+  } finally { clock.mockRestore() }
+})
+
+it.each(['user', 'assistant'])('evento %s atrasado não recria filho encerrado', kind => {
+  const s = session = ready()
+  const raw = { parent_tool_use_id: 'call', agent_id: 'a' }
+  feed(s, { kind: 'assistant', raw, message: { content: [{ type: 'tool_use', id: 'read', name: 'Read' }] } })
+  expect(s.subagentProgress).toHaveLength(1)
+  feed(s, result())
+  expect(s.subagentProgress).toEqual([])
+  const block = kind === 'user' ? { type: 'tool_result', tool_use_id: 'read' } : { type: 'text', text: 'atrasada' }
+  feed(s, { kind, raw, message: { content: [block] } })
+  expect(s.subagentProgress).toEqual([])
+})
+
+it('não ordena run_id opaco nem aceita progresso tardio após nova tentativa ou término',()=>{
+  const s = session = ready()
+  const emit = (subtype:string,run_id:string,tool_use_id:string,status?:string) =>
+    feed(s,{kind:'system',subtype,raw:{subtype,task_id:'job',task_type:'local_agent',is_backgrounded:true,
+      run_id,tool_use_id,summary:'do '+run_id,status}})
+  emit('task_started','z','primeira')
+  emit('task_progress','z','primeira')
+  emit('task_started','a','segunda')
+  feed(s,tasksChanged([{task_id:'job',task_type:'local_agent'}]))
+  expect(s.subagentProgress[0]).toMatchObject({id:'segunda',runId:'a',steps:[],recent:[]})
+  expect(s.subagentProgress[0].summary).toBeUndefined()
+  emit('task_progress','z','primeira')
+  emit('task_notification','z','primeira','completed')
+  feed(s,{kind:'assistant',raw:{parent_tool_use_id:'primeira',agent_id:'job'},message:{content:[{type:'text',text:'tardio'}]}})
+  expect(s.backgroundTasks).toHaveLength(1)
+  expect(s.subagentProgress[0].summary).toBeUndefined()
+  emit('task_notification','a','segunda','completed')
+  emit('task_started','a','segunda')
+  emit('task_started','a','outra chamada da mesma tentativa')
+  expect(s.subagentProgress).toEqual([])
+})
+it('término anterior ao primeiro instantâneo impede a criação tardia do filho',()=>{
+  const s = session = ready()
+  const raw = {task_id:'t',tool_use_id:'c',run_id:'um',task_type:'local_agent'}
+  feed(s,{kind:'system',subtype:'task_notification',raw:{...raw,status:'completed'}})
+  feed(s,{kind:'system',subtype:'task_started',raw})
+  expect(s.subagentProgress).toEqual([])
+})
+
+it('instantâneo atrasado não lista tarefa que acabou nem interrompe a nova',()=>{
+  const s = session = ready()
+  const row = {task_id:'filho',task_type:'local_agent',tool_use_id:'a',run_id:'r1'}
+  const begin = (raw:object) => feed(s,{kind:'system',subtype:'task_started',raw:{subtype:'task_started',...raw}})
+  begin(row)
+  feed(s,tasksChanged([row]))
+  feed(s,{kind:'system',subtype:'task_notification',raw:{...row,subtype:'task_notification',status:'completed'}})
+  feed(s,tasksChanged([row]))
+  expect(s.backgroundTasks).toHaveLength(0)
+  const next = {...row,tool_use_id:'b',run_id:'r2'}
+  begin(next)
+  feed(s,tasksChanged([next]))
+  feed(s,tasksChanged([row]))
+  expect(s.backgroundTasks).toMatchObject([{runId:'r2',toolUseId:'b'}])
+})
+
+it('processo em segundo plano ignora o término de uma tentativa anterior',()=>{
+  const s = session = ready()
+  const proc = {task_id:'cmd',task_type:'local_bash',run_id:'old'}
+  const next = {...proc,run_id:'new'}
+  feed(s,tasksChanged([proc]))
+  feed(s,tasksChanged([next]))
+  feed(s,{kind:'system',subtype:'task_notification',raw:{...proc,subtype:'task_notification',status:'completed'}})
+  expect(s.backgroundTasks).toMatchObject([{id:'cmd',runId:'new'}])
+  expect(s.subagentProgress).toEqual([])
+  feed(s,{kind:'system',subtype:'task_notification',raw:{...next,subtype:'task_notification',status:'completed'}})
+  expect(s.backgroundTasks).toHaveLength(0)
+  feed(s,tasksChanged([next]))
+  expect(s.backgroundTasks).toHaveLength(0)
+})
+
+it('entrega o aviso uma vez mesmo com lista vazia ou atualização terminal antes dele (400 ordens)',()=>{
+  const s=session=ready()
+  let seed=7177
+  const random=()=> (seed=seed*16807%2147483647)/2147483647
+  const seen:string[]=[], expected:string[]=[]
+  s.on('event',e=>{ if(e.kind==='system' && e.subtype==='task_notification') seen.push((e.raw as any).summary) })
+  for(let i=0;i<400;i++){
+    const row={task_id:'t'+i,task_type:random()<.5?'local_bash':'local_agent',description:'tarefa'}
+    const event=(subtype:string,n:number)=>({kind:'system',subtype,raw:{subtype,...row,summary:i+'-'+n,status:'completed'}})
+    for(let n=0;n<2;n++){
+      feed(s,event('task_started',n))
+      feed(s,tasksChanged([row]))
+      const events=[tasksChanged([]),event('task_notification',n)]
+      if(random()<.7) events.push(event('task_updated',n))
+      while(events.length) feed(s,events.splice(Math.floor(random()*events.length),1)[0])
+      expected.push(i+'-'+n)
+      if(random()<.25) feed(s,event('task_notification',n))
+    }
+  }
+  expect(seen.length).toBe(expected.length)
+  expect(seen).toEqual(expected)
+})
+
+it.each(['segunda',undefined])('retoma após fim sem run_id e mantém a chamada atual %s na lista',call=>{
+  const s=session=ready()
+  const row={task_id:'a',task_type:'local_agent',tool_use_id:'primeira'}
+  const event=(subtype:string,tool_use_id?:string)=>feed(s,{kind:'system',subtype,raw:{...row,subtype,tool_use_id,status:'completed'}})
+  event('task_started','primeira')
+  feed(s,tasksChanged([row]))
+  event('task_notification','primeira')
+  event('task_started',call)
+  feed(s,tasksChanged([row]))
+  expect(s.subagentProgress.map(p=>p.id)).toEqual([call??'a'])
+  expect(s.backgroundTasks.map(t=>t.id)).toEqual(['a'])
+  if(call) expect(s.backgroundTasks[0]?.toolUseId).toBe(call)
 })

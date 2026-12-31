@@ -42,7 +42,12 @@ describe('o medidor de contexto mora na aba da engine dona dele', () => {
     useStore.setState({ engines: [CLAUDE], sessions: { c1: sess('c1', 'claude', 86_000) } })
     const { container } = render(<EngineTabs projectId={1} activeLocalId="c1" />)
     const medidor = screen.getByTestId('ctx-meter')
-    expect(abaDe('Claude Code').contains(medidor)).toBe(true)
+    const tab = abaDe('Claude Code')
+    expect(tab.querySelector('.engine-tab__name .engine-tab__label')?.textContent).toBe('Claude Code')
+    const info = tab.querySelector('.engine-tab__info')!
+    expect(info.querySelector('.engine-tab__status')).toBeTruthy()
+    expect(info.contains(medidor)).toBe(true)
+    expect(tab.querySelector('.engine-tab__main .engine-tab__more')).toBeNull()
     // e nenhum medidor pendurado fora das abas
     expect(container.querySelectorAll('.engine-tabs > .ctx-meter').length).toBe(0)
   })
@@ -112,10 +117,10 @@ describe('o desenho do medidor dentro da aba', () => {
     expect(bloco).toMatch(/\.ctx-meter__rail > span \{ transition: none; \}/)
   })
 
-  it('no celular o número sobrevive ao sumiço do status por extenso', () => {
+  it('no celular tanto o número quanto o estado continuam visíveis', () => {
     const mobile = css.slice(css.indexOf('@media (max-width: 768px)'))
     const bloco = mobile.slice(0, mobile.indexOf('\n}\n'))
-    expect(bloco).toMatch(/\.engine-tab__status \{ display: none; \}/)
+    expect(bloco).not.toMatch(/\.engine-tab__status \{ display: none; \}/)
     expect(bloco).not.toMatch(/\.ctx-meter/)
   })
 })

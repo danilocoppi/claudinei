@@ -223,3 +223,17 @@ describe('rotas das marcas do operador', () => {
     expect((await req('POST', `/api/projects/${p1}/marks`, corpo(), anaCookie)).statusCode).toBe(200)
   })
 })
+
+it('PATCH de outra aba não resolve uma marca do mesmo motor',async()=>{
+  const m=(await criar()).json()
+  const {createExtraTab}=await import('../src/tabs/store.js')
+  const other=createExtraTab(db,p1,m.engine,'Outra',true)
+  expect((await req('PATCH',`/api/projects/${p1}/marks/${m.id}?tabId=${other.tabId}`,{state:'done'})).statusCode).toBe(404)
+})
+
+it('recusa a marca de uma lista anterior ou ausente antes de registrar a decisão',async()=>{
+  const res=await req('POST','/api/projects/'+p1+'/marks',{engine:'claude',quote:'X',state:'done',
+    origin:'agent_waiting',waitingRevision:'anterior'})
+  expect(res.statusCode).toBe(409)
+  expect(await listar()).toEqual([])
+})

@@ -1,3 +1,4 @@
+import { ReviewedTextarea } from './ReviewedField'
 import { AcceptedDecisions } from './AcceptedDecisions'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -40,7 +41,7 @@ export function ContextTools({
           <AcceptedDecisions key={projectId} projectId={projectId} append={append} />
           <label>
             {t('studio.pin')}
-            <textarea
+            <ReviewedTextarea pasteField="dossier" reviewKey={localId}
               maxLength={1600}
               value={pin}
               onChange={(e) => {

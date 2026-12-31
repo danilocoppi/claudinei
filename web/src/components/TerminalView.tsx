@@ -150,7 +150,7 @@ export function TerminalView({ raceUrl }: { raceUrl?: string } = {}) {
       // revive automático: 1 clique para continuar a conversa; se falhar, o chat
       // mostra o botão Reviver como fallback
       await reviveSession(localId).catch(() => {})
-      openSession(localId)
+      if(useStore.getState().activeLocalId===localId) openSession(localId)
     } else {
       openDashboard()
     }
@@ -160,7 +160,7 @@ export function TerminalView({ raceUrl }: { raceUrl?: string } = {}) {
   return (
     <div className="terminal-view">
       <div className="terminal-view__bar">
-        {!raceUrl && projectId !== undefined && <EngineTabs projectId={projectId} activeLocalId={localId} />}
+        {!raceUrl && projectId !== undefined && <EngineTabs key={projectId} projectId={projectId} activeLocalId={localId} />}
         {conn !== 'online' && (
           <span className={`terminal-view__conn terminal-view__conn--${conn}`} data-testid="conn-banner">
             {conn === 'reconnecting' ? t('terminal.reconnecting') : t('terminal.disconnected')}

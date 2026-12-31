@@ -193,3 +193,16 @@ describe('escolha de motor no chat', () => {
     expect(campo().value).toBe('@[Vaexa - Admin] ')
   })
 })
+
+it('M4: @# distingue as abas do mesmo motor e inclui o UUID mesmo com nomes iguais',()=>{
+  const id='98383db5-d0df-421e-8375-00e2c06c2496'
+  const tabId='52c21068-1cd8-471e-8375-00e2c06c2496'
+  useStore.setState({sessions:{s1:{...sess('s1',1),tabId:id}},tabs:{1:[
+    {engine:'claude',name:'Gestor',tabId:id,extra:false},
+    {engine:'claude',name:'Gestor',tabId,extra:true},
+  ]}})
+  abrir()
+  digitar('@#')
+  fireEvent.mouseDown(screen.getByTestId('mention-item'))
+  expect(campo().value).toBe('@[Alpha]#claude[Gestor]:'+tabId+' ')
+})

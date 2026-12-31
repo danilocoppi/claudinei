@@ -161,7 +161,7 @@ describe('buildUsageReport', () => {
     expect(r.series).toHaveLength(25)
     expect(r.series[0].bucket).toBe('2026-11-19T12')
     expect(r.series.at(-1)!.bucket).toBe('2026-11-20T12')
-    expect(r.series.find(s => s.bucket === '2026-11-20T07')).toEqual({ bucket: '2026-11-20T07', input: 5, output: 0, cacheWrite: 0, spent: 5, cacheRead: 2, cost: 0 })
+    expect(r.series.find(s => s.bucket === '2026-11-20T07')).toMatchObject({ bucket: '2026-11-20T07', input: 5, output: 0, cacheWrite: 0, spent: 5, cacheRead: 2, cost: 0 })
     expect(r.series.reduce((n, s) => n + s.spent, 0)).toBe(5)
   })
 
@@ -173,8 +173,8 @@ describe('buildUsageReport', () => {
       '2026-11-13', '2026-11-14', '2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20',
     ])
     // 02 h UTC são 23 h do dia anterior no fuso de -3 h.
-    expect(r.series[6]).toEqual({ bucket: '2026-11-19', input: 9, output: 0, cacheWrite: 0, spent: 9, cacheRead: 1, cost: 0 })
-    expect(r.series[7]).toEqual({ bucket: '2026-11-20', input: 4, output: 0, cacheWrite: 0, spent: 4, cacheRead: 0, cost: 0 })
+    expect(r.series[6]).toMatchObject({ bucket: '2026-11-19', input: 9, output: 0, cacheWrite: 0, spent: 9, cacheRead: 1, cost: 0 })
+    expect(r.series[7]).toMatchObject({ bucket: '2026-11-20', input: 4, output: 0, cacheWrite: 0, spent: 4, cacheRead: 0, cost: 0 })
   })
 
   it('série de 90 dias cobre o período inteiro', () => {
@@ -184,12 +184,12 @@ describe('buildUsageReport', () => {
     expect(r.series.at(-1)!.bucket).toBe('2026-11-20')
   })
 
-  it('período sem dados devolve listas vazias e cachePct 0', () => {
+  it('período sem dados devolve listas vazias e cachePct indisponível', () => {
     insere({ hour: '2026-01-01T00', input: 50, cwd: '/p' })
     const r = relatorio('30d', [proj(1, 'P', '/p')])
     expect(r.terminals).toEqual([])
     expect(r.models).toEqual([])
-    expect(r.cachePct).toBe(0)
+    expect(r.cachePct).toBeNull()
     expect(r.totals).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, spent: 0 })
     expect(r.series.every(s => s.spent === 0 && s.cacheRead === 0)).toBe(true)
     expect(r.oldestHour).toBe('2026-01-01T00')

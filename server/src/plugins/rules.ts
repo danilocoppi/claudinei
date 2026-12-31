@@ -41,15 +41,15 @@ export function projectPluginUsage(db: Db, project: ProjectRef, all: ProjectRef[
   }
 
   const sessionRows = db.prepare(`
-    SELECT DISTINCT h.file AS file, h.cwd AS cwd FROM usage_index_hourly h
-    JOIN usage_index_files f ON f.id = h.file
+    SELECT DISTINCT h.file AS file, h.cwd AS cwd FROM usage_live_hourly h
+    JOIN usage_live_files f ON f.id = h.file
     WHERE h.engine = 'claude' AND h.hour >= ? AND f.path NOT LIKE '%/subagents/%'
   `).all(since.slice(0, 13)) as Array<{ file: number; cwd: string }>
   const sessions = new Set(sessionRows.filter((r) => mine(r.cwd)).map((r) => r.file)).size
 
   const rows = db.prepare(`
     SELECT cwd, session, plugin, origin, SUM(uses) AS uses, MAX(last_at) AS last
-    FROM usage_index_plugins WHERE day >= ? GROUP BY cwd, session, plugin, origin
+    FROM usage_live_plugins WHERE day >= ? GROUP BY cwd, session, plugin, origin
   `).all(since.slice(0, 10)) as Array<{ cwd: string; session: string; plugin: string; origin: string; uses: number; last: string }>
   const byPlugin: Record<string, PluginUsage> = {}
   const modelSessions = new Map<string, Set<string>>()

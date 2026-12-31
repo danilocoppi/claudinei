@@ -1,3 +1,4 @@
+import { fakeProbes } from './fake-probes.js'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import Fastify from 'fastify'
 import { openDb, type Db } from '../src/db.js'
@@ -21,6 +22,8 @@ import { CodexSession } from '../src/engine/codex/codex-session.js'
 import { OpenCodeSession } from '../src/engine/opencode/opencode-session.js'
 import { KimiSession } from '../src/engine/kimi/kimi-session.js'
 import { kimiHomeFor } from '../src/engine/kimi/kimi-home.js'
+
+fakeProbes('models')
 
 // Tarefa delegada sem prazo e o estado do aviso de resultado na linha da tarefa
 // (trilha "Delegar e ser acordado + Goals", tarefa 1).
@@ -172,6 +175,19 @@ describe('destino que morre antes de responder', () => {
   const assistant = { kind: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'oi' }] }, raw: {} }
 
   afterEach(async () => { await m?.stopAll() })
+
+  it('uma conclusão repetida não publica nem acorda a origem novamente',()=>{
+    const {stub}=mount()
+    const send=vi.spyOn(m,'dispatchTask')
+    const id=pedido()
+    expect(orch.drain(destino.id)).toBe(true)
+    stub.finish()
+    const before=updates.length
+    send.mock.calls[0][3]('failed','tardia')
+    expect(ended).toEqual([id])
+    expect(updates).toHaveLength(before)
+    expect(tasks.get(id)).toMatchObject({status:'completed',result:'feito'})
+  })
 
   it('sessão que morre sem responder devolve a tarefa à fila com o motivo', async () => {
     ended = []; changed = []

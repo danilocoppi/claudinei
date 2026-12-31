@@ -62,6 +62,15 @@ const K1 = stashKey(1, 'claude')
 const botao = () => screen.queryByTestId('stash-btn')
 
 describe('Ctrl+S guarda o prompt para depois', () => {
+  it('uma aba extra guarda texto sem alterar os prompts da padrão',()=>{
+    useStore.setState({sessions:{s1:{...sess('s1',1),tabId:'outra',extraTab:true}}})
+    abrir('s1')
+    digitar('separado')
+    ctrlS()
+    expect(readStash(K1)).toEqual([])
+    expect(readStash(stashKey(1,'claude','outra'))[0].text).toBe('separado')
+  })
+
   it('Ctrl+S com texto guarda e limpa o campo (preventDefault)', () => {
     abrir('s1')
     digitar('um prompt para mais tarde')

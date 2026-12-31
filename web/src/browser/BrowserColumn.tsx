@@ -1,7 +1,7 @@
+import { chatKey, useChatKey } from '../tabScope'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { BrowserClientMsg, BrowserStateMsg } from '../../../shared/browser'
-import { progressKey } from '../store'
 import { closeBrowserTab, openBrowserTab, type BrowserApiError } from './api'
 import { connectBrowser } from './browserSocket'
 import {
@@ -37,7 +37,7 @@ const readWarned = () => {
  * "O navegador fechou — Reabrir" ou sai, conforme o motivo.
  */
 export function BrowserColumn({ projectId, engine, localId }: Props) {
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine)
   const failure = useBrowserStore((s) => s.failed[key])
   if (failure && !isClosedFailure(failure)) {
     return (
@@ -58,7 +58,7 @@ const reopening = new Set<string>()
  * Devolve true quando a aba abriu.
  */
 async function reopen(projectId: number, engine: string): Promise<boolean> {
-  const key = progressKey(projectId, engine)
+  const key = chatKey(projectId, engine)
   if (reopening.has(key)) return false
   reopening.add(key)
   try {
@@ -113,7 +113,7 @@ export function BrowserFailureNote({ failure, onRetry }: { failure: BrowserFailu
  */
 function BrowserLive({ projectId, engine, localId }: Props) {
   const { t } = useTranslation()
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine)
   const failure = useBrowserStore((s) => s.failed[key])
   const tabOpen = useBrowserStore((s) => !!s.tabs[key])
   const active = useEffectiveView(projectId, engine) === 'browser'

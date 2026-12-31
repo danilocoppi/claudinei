@@ -31,16 +31,16 @@ import type {
 export interface UndoDeps {
   db: Db
   /** `list` para o desfazer; o resto para "Editar a partir daqui" (interromper, relançar, voltar e mandar o texto). */
-  manager: Pick<SessionManager, 'list' | 'get' | 'interrupt' | 'send' | 'relaunch' | 'liveSession' | 'revive'>
+  manager: Pick<SessionManager, 'list' | 'get' | 'interrupt' | 'send' | 'relaunch' | 'liveSession' | 'revive'> & Partial<Pick<SessionManager,'editInterval'>>
   projects: { get(id: number): { id: number; name: string; path: string } | undefined }
   broadcast(m: object): void
   /** A escrita de um desfazer terminou: cutuca o árbitro de cada terminal do repositório. */
-  poke?(projectId: number, engine: string): void
+  poke?(projectId: number, engine: string, tabId?: string): void
   /**
    * As conversas laterais trabalhando agora (o `working()` do serviço da
    * lateral, que nasce depois do desfazer): o desfazer espera por elas.
    */
-  sides?(): Array<{ projectId: number; engine: string }>
+  sides?(): Array<{ projectId: number; engine: string; tabId?:string }>
   /** "Editar a partir daqui" tirou esses turnos da conversa (as páginas deles saem). */
   onTurnsRewound?(turnIds: number[]): void
   /** Os turnos que ficaram passaram ao id novo da conversa (as páginas acompanham). */
@@ -74,14 +74,14 @@ export function createUndo(deps: UndoDeps) {
   const queue = createSerialQueue()
 
   /** Os terminais (projeto + motor) com sessão cuja pasta cai no repositório de topo `top`. */
-  function terminalsOf(top: string): Array<{ projectId: number; engine: string }> {
-    const found = new Map<string, { projectId: number; engine: string }>()
+  function terminalsOf(top: string): Array<{ projectId: number; engine: string; tabId?:string }> {
+    const found = new Map<string, { projectId: number; engine: string; tabId?:string }>()
     for (const s of deps.manager.list()) {
       const p = deps.projects.get(s.projectId)
       if (!p) continue
       const known = resolver.peek(p.path)
       const same = known !== undefined ? !!known && known.top === top : underTop(p.path, top)
-      if (same) found.set(`${s.projectId}\0${s.engine}`, { projectId: s.projectId, engine: s.engine })
+      if (same) found.set(s.tabId ?? `${s.projectId}\0${s.engine}`, { projectId: s.projectId, engine: s.engine, tabId: s.extraTab ? s.tabId : undefined })
     }
     return [...found.values()]
   }
@@ -126,7 +126,7 @@ export function createUndo(deps: UndoDeps) {
     // Fora da pilha da escrita: o árbitro reconfere a sessão por conta própria.
     onWriteEnd: top => queueMicrotask(() => {
       try {
-        for (const t of terminalsOf(top)) deps.poke?.(t.projectId, t.engine)
+        for (const t of terminalsOf(top)) deps.poke?.(t.projectId, t.engine,t.tabId)
       } catch (e) {
         log(`cutucar os terminais de ${top}: ${errText(e)}`)
       }
@@ -280,11 +280,11 @@ export function createUndo(deps: UndoDeps) {
      * da conversa atual (ou sem conversa registrada); `outside`, os demais não
      * interativos; `interactive` à parte. Mais os intervalos que mudaram algo.
      */
-    async terminalTurns(t: { projectId: number; engine: string; engineSessionId: string | null }): Promise<TerminalTurnsDto> {
+    async terminalTurns(t: { tabId?:string; projectId: number; engine: string; engineSessionId: string | null }): Promise<TerminalTurnsDto> {
       const p = deps.projects.get(t.projectId)
       const repo = p ? await resolver.get(p.path).catch(() => null) : null
       const out: TerminalTurnsDto = { git: !!repo, turns: [], outside: [], interactive: [], intervals: [] }
-      for (const row of store.terminalTurns(t.projectId, t.engine)) {
+      for (const row of store.terminalTurns(t.projectId, t.engine,t.tabId)) {
         const dto = turnDto(row, store.lastRunFor(row.id))
         if (row.origin === 'interactive') out.interactive.push(dto)
         else if (row.rewoundAt === null && (row.conversationId === null || row.conversationId === t.engineSessionId)) out.turns.push(dto)
@@ -334,6 +334,7 @@ export type Undo = ReturnType<typeof createUndo>
  */
 export function observerOf(get: () => Undo | undefined): TurnObserver {
   return {
+    openSegment: id => get()?.tracker.openSegment(id),
     onInput(ctx, text, origin, send) {
       const undo = get()
       if (undo) undo.tracker.onInput(ctx, text, origin, send)

@@ -1,3 +1,4 @@
+import { denyLimits } from './denied-limits.js'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
@@ -128,6 +129,46 @@ const limited = (svc: ReturnType<typeof makeService>, opts: {
 }
 
 describe('serviço do limite de uso', () => {
+  it('retoma Codex quando o limite reabre mesmo com a consulta da conta indisponível', async () => {
+    await denyLimits()
+    const { CodexSession } = await import('../src/engine/codex/codex-session.js')
+    mgr = createSessionManager({db, broadcast:m=>mgrBroadcasts.push(m), sessionFactory:opts=>
+      new CodexSession({...opts, binOverride: process.execPath, extraArgsOverride:[join(import.meta.dirname,'fake-codex.mjs')]})})
+    const svc = makeService()
+    const project = newProject('Codex')
+    const {localId} = mgr.start(project,{engine:'codex'})
+    await mgr.stop(localId)
+    svc.onUsageLimit(project.id, 'codex', {localId, resetsAt:segs(T0)+3600, origin:'operator'})
+    svc.arm(project.id, 'codex')
+    await fire()
+    await waitUntil(()=>limitEchoes().length===1)
+    expect(limitEchoes()[0].localId).toBe(localId)
+    svc.dispose()
+  })
+
+  it.each([true,false])('o trabalho de uma aba não desarma a vizinha (extra=%s)', async extra => {
+    const svc = makeService()
+    const p = newProject('P')
+    const {createExtraTab,resolveDefault} = await import('../src/tabs/store.js')
+    const a = createExtraTab(db,p.id,'claude','Outra',true).tabId
+    const principal = resolveDefault(db,p.id,'claude')!
+    const tab = extra ? a : undefined
+    const id = mgr.start(p,{tabId:tab ?? principal}).localId
+    await mgr.stop(id)
+    const other = mgr.start(p,{tabId:extra ? principal : a})
+    mgr.send(other.localId,'trabalho')
+    svc.onUsageLimit(p.id,'claude',{localId:id,resetsAt:segs(T0)+3600,origin:'operator'},tab)
+    svc.arm(p.id,'claude',tab)
+    expect(store.get(p.id,'claude',other.tabId).limitHitAt).toBeNull()
+    svc.onOperatorMessage(p.id,'claude',extra ? undefined : a)
+    expect(store.get(p.id,'claude',tab).limitAction).toBe('armed')
+    await fire()
+    expect(limitEchoes().map(m=>m.localId)).toEqual([id])
+    expect(store.get(p.id,'claude',tab).limitTries).toBe(1)
+    expect(store.get(p.id,'claude',other.tabId).limitTries).toBe(0)
+    svc.dispose()
+  })
+
   it('limite sem interruptor: aviso em none, nada armado', () => {
     const svc = makeService()
     const { p, resetsAt } = limited(svc)
@@ -550,4 +591,25 @@ describe('serviço do limite de uso', () => {
     svc.dispose()
     expect(pending()).toHaveLength(0)
   })
+})
+
+it('401: a retomada automática conserva o aviso até o fim da espera da sessão',async()=>{
+  const svc=makeService(), p=newProject('Espera')
+  const until=T0+180000
+  const original=mgr.list.bind(mgr)
+  const list=vi.spyOn(mgr,'list').mockImplementation(()=>[...original(),{
+    localId:'s',tabId:store.defaultTabId(p.id,'codex'),projectId:p.id,engine:'codex',status:'idle',
+    ...(clock<until && {codexWait:{reason:'refused',until}}),
+  } as never])
+  const send=vi.spyOn(mgr,'sendAsClaudinei').mockImplementation(()=>{})
+  try {
+    svc.onUsageLimit(p.id,'codex',{localId:'s',origin:'operator',resetsAt:segs(T0)+30})
+    svc.arm(p.id,'codex')
+    expect(pending()[0].ms).toBe(180000)
+    expect(store.get(p.id,'codex').limitAction).toBe('armed')
+    await fire()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(store.get(p.id,'codex').limitHitAt).toBeNull()
+    expect(pending()).toHaveLength(0)
+  } finally {send.mockRestore();list.mockRestore();svc.dispose()}
 })

@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { setTimeout as poll, setImmediate as nextTurn } from 'node:timers/promises'
 import { join } from 'node:path'
 import { openDb, type Db } from '../src/db.js'
 import { createProjectsService, type Project } from '../src/projects.js'
@@ -10,6 +11,7 @@ import type { AgentEvent, EngineSession, EngineSessionOptions } from '../src/eng
 import type { CutPoint, ExecLike } from '../src/branch/cut.js'
 import type { Handoff } from '../src/branch/handoff.js'
 import { createSideService, type SideMain } from '../src/branch/side.js'
+import * as traces from '../src/branch/side-threads.js'
 import { listSideThreads } from '../src/branch/side-threads.js'
 import { COPY_PREAMBLE } from '../src/delegate/texts.js'
 import '../src/engine/index.js'
@@ -76,6 +78,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   for (const k of ENV_KEYS) {
     if (envAntes[k] === undefined) delete process.env[k]
     else process.env[k] = envAntes[k]
@@ -102,10 +105,10 @@ function service(over: Partial<Parameters<typeof createSideService>[0]> = {}) {
 }
 
 const waitUntil = async (cond: () => boolean, ms = 3000) => {
-  const inicio = Date.now()
+  const inicio = performance.now()
   while (!cond()) {
-    if (Date.now() - inicio > ms) throw new Error('timeout esperando condição')
-    await new Promise((r) => setTimeout(r, 5))
+    if (performance.now() - inicio > ms) throw new Error('timeout esperando condição')
+    await poll(5)
   }
 }
 /**
@@ -115,6 +118,17 @@ const waitUntil = async (cond: () => boolean, ms = 3000) => {
  */
 const fechou = (svc: ReturnType<typeof service>, engine = 'claude') =>
   waitUntil(() => listSideThreads(db).length === 0 && !svc.hasCopy(project.id, engine))
+// Só dispara o prazo do pedido. O teto para fechar a sessão é outro timer.
+async function expireCopy(svc: ReturnType<typeof service>, question: string) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const answer = svc.answerAsCopy(project.id, 'claude', question, { packet: null, timeoutMs: 50 })
+  const expired = expect(answer).rejects.toThrow('timed out waiting for the copy to answer')
+  await vi.advanceTimersByTimeAsync(49)
+  expect(svc.hasCopy(project.id, 'claude')).toBe(true)
+  await vi.advanceTimersByTimeAsync(1)
+  await expired
+}
+
 const resultado = (resultText: string, isError = false): AgentEvent =>
   ({ kind: 'result', subtype: isError ? 'error' : 'success', isError, resultText, costUsd: 0, raw: {} }) as AgentEvent
 const primeira = (packet: string | null, question: string) => `${PREAMBULO}\n\n${packet ?? ''}\n\n=== question ===\n${question}`
@@ -128,6 +142,7 @@ describe('cópia escondida (answerAsCopy)', () => {
 
   it('responde e fecha: sem thread sobrando, sem nada na rede, e a vaga da /side continua vazia', async () => {
     const svc = service()
+    vi.setSystemTime(new Date('2026-11-20T10:06:00Z'))
     const antes = Date.now()
     const p = svc.answerAsCopy(project.id, 'claude', 'qual o status?', { packet: 'PKT', timeoutMs: 3000 })
     await waitUntil(() => fakes[0]?.sends.length === 1)
@@ -184,7 +199,7 @@ describe('cópia escondida (answerAsCopy)', () => {
     fakes[0].ev(falso({ num_turns: 0, origin: { kind: 'task-notification' } }))
     // Também um replay vazio sem a origem.
     fakes[0].ev(falso({ num_turns: 0 }))
-    await new Promise((r) => setTimeout(r, 20))
+    await nextTurn()
     expect(fakes[0].stopped).toBe(false)
     fakes[0].ev(resultado('a resposta real'))
     expect((await p).answer).toBe('a resposta real')
@@ -212,13 +227,13 @@ describe('cópia escondida (answerAsCopy)', () => {
 
   it('o erro vem antes do descarte: um result de erro do turno de aviso rejeita na hora', async () => {
     const svc = service()
-    const inicio = Date.now()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const p = svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 3000 })
     await waitUntil(() => fakes[0]?.sends.length === 1)
     fakes[0].ev({ kind: 'result', subtype: 'error', isError: true, resultText: 'API error', costUsd: 0,
       raw: { type: 'result', num_turns: 0, origin: { kind: 'task-notification' } } } as AgentEvent)
+    // Sem adiantar o relógio, o erro já tem de ter chegado.
     await expect(p).rejects.toThrow('API error')
-    expect(Date.now() - inicio).toBeLessThan(1000)
   })
 
   it('a resposta vazia (sem texto no result nem do assistente) não é resposta: rejeita legível', async () => {
@@ -312,8 +327,7 @@ describe('cópia escondida (answerAsCopy)', () => {
 
   it('o prazo: rejeita com o texto do prazo, e a cópia recebe stop e é limpa', async () => {
     const svc = service()
-    await expect(svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 50 }))
-      .rejects.toThrow('timed out waiting for the copy to answer')
+    await expireCopy(svc, 'q')
     expect(fakes).toHaveLength(1)
     expect(fakes[0].stopped).toBe(true)
     await fechou(svc)
@@ -328,8 +342,7 @@ describe('cópia escondida (answerAsCopy)', () => {
 
   it('o prazo vale também enquanto o corte é calculado', async () => {
     const svc = service({ cutFor: () => new Promise(() => {}) })
-    await expect(svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 50 }))
-      .rejects.toThrow('timed out waiting for the copy to answer')
+    await expireCopy(svc, 'q')
     expect(fakes).toHaveLength(0)
     expect(listSideThreads(db)).toEqual([])
   })
@@ -414,10 +427,7 @@ describe('cópia escondida (answerAsCopy)', () => {
     soltar()
     await fechou(svc)
     // Livre: outra pergunta abre uma cópia nova (o stop dela também é lento, e o prazo vale).
-    const inicio = Date.now()
-    await expect(svc.answerAsCopy(project.id, 'claude', 'q2', { packet: null, timeoutMs: 50 }))
-      .rejects.toThrow('timed out waiting for the copy to answer')
-    expect(Date.now() - inicio).toBeLessThan(1000)
+    await expireCopy(svc, 'q2')
     expect(fakes).toHaveLength(2)
   })
 
@@ -431,15 +441,20 @@ describe('cópia escondida (answerAsCopy)', () => {
         return s
       },
     })
-    const inicio = Date.now()
-    await expect(svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 50 }))
-      .rejects.toThrow('timed out waiting for the copy to answer')
-    expect(Date.now() - inicio).toBeLessThan(1000)
+    await expireCopy(svc, 'q')
     expect(fakes[0].stopped).toBe(true)
+    // A limpeza é assíncrona. A vaga ainda pode estar ocupada depois que o teto passou.
+    const cleanup = vi.spyOn(traces, 'cleanupSideTrace')
+    onTestFinished(() => { cleanup.mockRestore() })
     // Ainda dentro do teto: a vaga segue ocupada.
     await expect(svc.answerAsCopy(project.id, 'claude', 'q', { packet: null, timeoutMs: 50 }))
       .rejects.toMatchObject({ code: 'copy_busy' })
-    // Passado o teto (a CLI já levou SIGKILL), a limpeza segue e a vaga fica livre.
+    // A vaga fica ocupada até completar o teto de 150 ms.
+    await vi.advanceTimersByTimeAsync(149)
+    expect(svc.hasCopy(project.id, 'claude')).toBe(true)
+    expect(cleanup).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(cleanup).toHaveBeenCalledTimes(1)
     await fechou(svc)
     const q = svc.answerAsCopy(project.id, 'claude', 'q2', { packet: null, timeoutMs: 3000 })
     await waitUntil(() => fakes[1]?.sends.length === 1)
@@ -464,8 +479,12 @@ describe('cópia escondida (answerAsCopy)', () => {
 
     const q = svc.answerAsCopy(project.id, 'codex', 'q', { packet: null, timeoutMs: 3000 })
     await waitUntil(() => fakes[1]?.sends.length === 1)
-    await svc.dispose()
-    await expect(q).rejects.toThrow('the copy was closed before answering')
+    // dispose rejeita a resposta antes de terminar de parar a CLI. Forçar a
+    // parada a cruzar um turno do Node expõe qualquer observação tardia.
+    const stop = fakes[1].stop.bind(fakes[1])
+    fakes[1].stop = async () => { await nextTurn(); await stop() }
+    const closed = expect(q).rejects.toThrow('the copy was closed before answering')
+    await Promise.all([closed, svc.dispose()])
     expect(fakes[1].stopped).toBe(true)
   })
 })

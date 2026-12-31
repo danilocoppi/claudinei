@@ -41,7 +41,13 @@ let seq = 0
 export async function loadHistoryTail(localId: string, conv: string, apply: (page: HistoryPage) => void): Promise<boolean> {
   const mine = ++seq
   latest[localId] = mine
-  const stale = () => latest[localId] !== mine
+  const source = useStore.getState()
+  const stale = () => {
+    const current = useStore.getState()
+    return latest[localId] !== mine || current.me?.id !== source.me?.id || current.authStatus !== source.authStatus
+      || current.sessions[localId]?.generation !== source.sessions[localId]?.generation
+      || current.sessions[localId]?.engineSessionId !== source.sessions[localId]?.engineSessionId
+  }
   let page = await fetchHistory(localId)
   if (stale()) return false
   const cursor = useStore.getState().historyCursor[localId]

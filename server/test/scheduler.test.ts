@@ -1,3 +1,4 @@
+import { denyLimits } from './denied-limits.js'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,6 +10,7 @@ import { createScheduler, UNDO_HELD_TEXT, type SchedulerManager } from '../src/s
 import type { SessionInfo } from '../src/claude/manager.js'
 import { RESTART_FAIL_TEXT } from '../src/restart/terminal-state.js'
 import { usageLimitFailText } from '../src/limit/texts.js'
+import { createExtraTab } from '../src/tabs/store.js'
 
 let db: Db
 let store: SchedulesStore
@@ -162,6 +164,7 @@ describe('a sessão certa, no estado certo', () => {
   })
 
   it('sem nenhuma sessão do projeto, inicia uma da engine pedida', async () => {
+    await denyLimits()
     const s = store.create(projectId, { ...base, engine: 'codex' })
     overdue(s.id)
     const { manager, calls } = fakeManager({ sessions: [] })
@@ -492,4 +495,128 @@ describe('aviso aberto esperando o operador', () => {
     expect(calls.sent).toHaveLength(1)
     expect(store.listRuns(s.id, 1)[0].status).toBe('ok')
   })
+})
+
+it('agenda com aba fixa nunca executa na vizinha do mesmo motor', async () => {
+  const {tabId}=createExtraTab(db,projectId,'claude','X',true)
+  const s=store.create(projectId,{...base,engine:'claude',tabId})
+  overdue(s.id)
+  const { manager, calls }=fakeManager({sessions:[sessionInfo(),sessionInfo({localId:'segunda',tabId})]})
+  await createScheduler({db,store,manager}).tick()
+  expect(calls.sent.map(x=>x.localId)).toEqual(['segunda'])
+})
+
+it('sem motor não escolhe uma das duas abas Claude',async()=>{
+  db.prepare('UPDATE projects SET engines=? WHERE id=?').run('["claude"]',projectId)
+  createExtraTab(db,projectId,'claude','Executor',true)
+  const s=store.create(projectId,base)
+  overdue(s.id)
+  const {manager,calls}=fakeManager()
+  await createScheduler({db,store,manager}).tick()
+  expect(calls.sent).toEqual([])
+  expect(calls.started).toEqual([])
+})
+
+it('editar só a tarefa conserva a aba fixada na agenda',()=>{
+  const {tabId}=createExtraTab(db,projectId,'claude','Extra',true)
+  const s=store.create(projectId,{...base,engine:'claude',tabId})
+  store.update(s.id,{task:'outra tarefa'})
+  expect(store.get(s.id)).toMatchObject({task:'outra tarefa',tabId})
+})
+
+it('consulta a pausa da aba escolhida antes de disparar a agenda',async()=>{
+  const {tabId}=createExtraTab(db,projectId,'claude','Extra',true)
+  const s=store.create(projectId,{...base,engine:'claude',tabId})
+  overdue(s.id)
+  const {manager,calls}=fakeManager({sessions:[sessionInfo({localId:'segunda',tabId})]})
+  await createScheduler({db,store,manager,holds:(_p,_e,tab)=>tab===tabId}).tick()
+  expect(calls.sent).toEqual([])
+})
+
+it('pausa antes de reviver uma agenda com esforço só de outro modelo', async () => {
+  const s = store.create(projectId,{...base,engine:'codex',model:'gpt-5.6-luna',effort:'ultra'})
+  const {manager,calls} = fakeManager({sessions:[sessionInfo({engine:'codex',status:'stopped'})]})
+  await createScheduler({ db,store,manager }).runNow(s.id)
+  expect(calls.revived).toEqual([])
+  expect(calls.sent).toEqual([])
+  expect(store.get(s.id)?.enabled).toBe(false)
+})
+
+it('a recusa depois do recibo pausa até uma agenda que não espera a resposta', async () => {
+  const s=store.create(projectId,{...base,engine:'codex',expectsResult:false})
+  let result: ((refused:boolean)=>void)|undefined
+  const {manager}=fakeManager({ sessions:[sessionInfo({engine:'codex'})],
+    sendAndWait:async(_id,_text,opts)=>{result=opts?.onModelResult;return null} })
+  await createScheduler({db,store,manager}).runNow(s.id)
+  expect(store.get(s.id)?.enabled).toBe(true)
+  result!(true)
+  expect(store.get(s.id)?.enabled).toBe(false)
+  expect(store.lastRun(s.id)?.error).toContain('Agenda pausada')
+})
+
+it.each(['engine_account_changed','engine_missing'])('pula %s sem desligar a agenda', async code=>{
+  const {UserError}=await import('../src/user-error.js')
+  const s=store.create(projectId,base)
+  const {manager}=fakeManager({sendAndWait:async()=>{throw new UserError(code,'temporário')}})
+  await createScheduler({db,store,manager}).runNow(s.id)
+  expect(store.lastRun(s.id)).toMatchObject({status:'skipped',error:'temporário'})
+  expect(store.get(s.id)?.enabled).toBe(true)
+})
+
+it('401 não consome o vencimento da agenda durante a espera e só manda uma vez',async()=>{
+  const job=store.create(projectId,{...base,engine:'codex'})
+  overdue(job.id)
+  const live=sessionInfo({engine:'codex',codexWait:{reason:'refused',until:Date.now()+60000}})
+  const {manager,calls}=fakeManager({sessions:[live]})
+  const scheduler=createScheduler({db,store,manager})
+  await scheduler.tick()
+  expect(calls.sent).toHaveLength(0)
+  expect(store.due(new Date()).map(s=>s.id)).toContain(job.id)
+  live.codexWait=undefined
+  await scheduler.tick()
+  await scheduler.tick()
+  expect(calls.sent).toHaveLength(1)
+})
+
+it.each([true,false])('401 antes de executar devolve o vencimento à agenda, aguarda resultado=%s',async expectsResult=>{
+  const job=store.create(projectId,{...base,engine:'codex',expectsResult})
+  overdue(job.id)
+  const live=sessionInfo({engine:'codex'})
+  let tries=0
+  const {manager}=fakeManager({sessions:[live],sendAndWait:async(_id,_text,opts)=>{
+    if(++tries===1){
+      live.codexWait={reason:'refused',until:Date.now()+60000}
+      opts?.onModelResult?.(false,true)
+    }
+    return null
+  }})
+  const scheduler=createScheduler({db,store,manager})
+  await scheduler.tick()
+  await scheduler.tick()
+  expect(tries).toBe(1)
+  expect(store.lastRun(job.id)?.status).toBe('skipped')
+  live.codexWait=undefined
+  await scheduler.tick()
+  await scheduler.tick()
+  expect(tries).toBe(2)
+  expect(store.lastRun(job.id)?.status).toBe('ok')
+})
+
+it('401 desperta no prazo da sessão, sem esperar outro ciclo do agendador',async()=>{
+  vi.useFakeTimers()
+  const job=store.create(projectId,{...base,engine:'codex'})
+  overdue(job.id)
+  const live=sessionInfo({engine:'codex',codexWait:{reason:'refused',until:Date.now()+60000}})
+  const {manager,calls}=fakeManager({sessions:[live]})
+  const service=createScheduler({db,store,manager,tickMs:45000})
+  try {
+    service.start()
+    await vi.advanceTimersByTimeAsync(59999)
+    expect(calls.sent).toHaveLength(0)
+    live.codexWait=undefined
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls.sent).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(45000)
+    expect(calls.sent).toHaveLength(1)
+  } finally {service.stop();vi.useRealTimers()}
 })

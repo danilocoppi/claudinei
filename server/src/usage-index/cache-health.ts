@@ -1,6 +1,8 @@
+import { cacheReuse } from '../../../shared/usage-tokens.js'
+import { incompleteInput } from './quality.js'
 import type { CacheDrop } from '../../../shared/cache-health.js'
 
-type Row = Omit<CacheDrop, 'folder' | 'before' | 'after'> & { cwd: string }
+type Row = Omit<CacheDrop, 'folder' | 'before' | 'after'> & { cwd: string; flags?: number }
 
 // Compare adjacent hours within one directory, engine and model. A change in
 // task mix can lower reuse too, so never infer a cache eviction or dollar loss.
@@ -12,11 +14,15 @@ export function cacheDrops(rows: Row[], now: number): CacheDrop[] {
     const k = key(row, row.hour)
     const old = hours.get(k)
     if (!old) hours.set(k, { ...row })
-    else for (const field of ['input', 'cacheRead', 'cacheWrite', 'output'] as const) old[field] += row[field]
+    else {
+      old.flags = (old.flags ?? 0) | (row.flags ?? 0)
+      for (const field of ['input', 'cacheRead', 'cacheWrite', 'output'] as const) old[field] += row[field]
+    }
   }
   const pct = (r: Row) => {
     const total = r.input + r.cacheRead + r.cacheWrite
-    return total >= 4096 ? (100 * r.cacheRead) / total : undefined
+    const reuse = cacheReuse(r, !((r.flags ?? 0) & incompleteInput))
+    return total >= 4096 && reuse !== null ? 100 * reuse : undefined
   }
   const drops: CacheDrop[] = []
   for (const r of hours.values()) {

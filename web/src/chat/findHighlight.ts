@@ -36,7 +36,8 @@ export function paintFindMatches(root: HTMLElement | null, q: string): number {
   if (!suportado()) return 0
   if (!root || !q) { CSS.highlights.delete(NOME); return 0 }
   const ranges: Range[] = []
-  for (const entry of root.querySelectorAll('.chat-entry')) {
+  const visible = root.querySelector('.history-visit') ?? root
+  for (const entry of visible.querySelectorAll('.chat-entry')) {
     const walker = document.createTreeWalker(entry, NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node && ranges.length < MAX_TRECHOS; node = walker.nextNode()) {
       const text = node.nodeValue ?? ''

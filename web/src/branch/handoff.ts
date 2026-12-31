@@ -40,6 +40,10 @@ export interface HandoffHeader {
  * antigo, o pedido é o texto recém-digitado. Fora do formato, null.
  */
 export function parseHandoffHeader(text: string): HandoffHeader | null {
+  if (text.startsWith(HANDOFF_PREFIX+': Selected history,') || text.startsWith(HANDOFF_PREFIX+': Reviewed summary.')) {
+    const body=text.slice(text.indexOf('\n\n')+2)
+    return {engineLabel:text.split('\n',1)[0].match(/oldest first\. From (.+?)\. Full conversation:/)?.[1] ?? 'Claudinei',messages:body.match(/^=== .* ===$/gm)?.length || 1,tokens:Math.ceil(text.length/3),body}
+  }
   const m = HEADER.exec(text)
   if (!m) return null
   let body = m[4] ?? ''

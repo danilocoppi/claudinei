@@ -1,4 +1,4 @@
-// Marcador do terminal: `CLAUDINEI_TERMINAL=<instância>:<projectId>:<motor>` no
+// Marcador do terminal: `CLAUDINEI_TERMINAL=<instância>:<projectId>:<motor>[:<tabId>]` no
 // ambiente do processo da CLI. As CLIs repassam o ambiente ao shell das
 // ferramentas, e os servidores que o agente sobe herdam o marcador; a varredura
 // lê o `environ` de cada processo que escuta numa porta e sabe de qual terminal
@@ -50,8 +50,8 @@ export function markerInstance(): string {
   return instance
 }
 
-export function terminalMarker(projectId: number, engine: string, inst: string = instance): string {
-  return `${inst}:${projectId}:${engine}`
+export function terminalMarker(projectId: number, engine: string, inst: string = instance, tabId?: string): string {
+  return [inst,projectId,engine,...(tabId ? [tabId] : [])].join(':')
 }
 
 /** O marcador pedido tem o id de uma instância (o formato antigo, sem ele, não). */

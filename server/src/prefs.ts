@@ -18,6 +18,7 @@ export interface Appearance {
   radius: string
   /** 'theme' | 'on' | 'off' — antes era booleano (ver o saneamento). */
   glass: string
+  collapseSteps: boolean
   reducedMotion: boolean
 }
 
@@ -33,6 +34,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   accent: 'theme',
   radius: 'theme',
   glass: 'theme',
+  collapseSteps: true,
   reducedMotion: false,
 }
 
@@ -58,6 +60,7 @@ export function sanitizeAppearance(input: unknown): Appearance {
   out.glass = typeof raw.glass === 'boolean'
     ? (raw.glass ? 'theme' : 'off')
     : validKey(raw.glass) ?? DEFAULT_APPEARANCE.glass
+  out.collapseSteps = raw.collapseSteps !== false
   out.reducedMotion = typeof raw.reducedMotion === 'boolean' ? raw.reducedMotion : DEFAULT_APPEARANCE.reducedMotion
   return out
 }

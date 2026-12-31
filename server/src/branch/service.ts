@@ -11,6 +11,7 @@ import { createSideService, type SideMain, type SideService } from './side.js'
 import { forkTerminal, rewindInProgress, rewindPending } from './fork.js'
 import { forkCopyDone, parseForkSource, type ForkSource } from './fork-source.js'
 import { collectHandoff } from './handoff.js'
+import { createTransfer } from './transfer.js'
 import { switchEngine } from './switch-engine.js'
 import { createBranchDelivery } from './deliver.js'
 import type { NextSendProvider } from '../queue/next-send.js'
@@ -28,6 +29,7 @@ export type SideTestDeps = Pick<Parameters<typeof createSideService>[0], 'makeSe
  * index.ts guarda.
  */
 export interface BranchService {
+  transfer: ReturnType<typeof createTransfer>
   side: SideService
   /**
    * A pergunta de outro agente a um terminal ocupado: a cópia escondida da
@@ -113,13 +115,13 @@ export function createBranchService(deps: {
    * não estar de pé); pendente, `rewind_pending`: o id que ela mostra ainda é o
    * de antes da volta.
    */
-  const main = (projectId: number, engine: string): SideMain | null => {
+  const main = (projectId: number, engine: string,tabId?:string): SideMain | null => {
     if (deps.rewinding?.(projectId, engine)) throw rewindInProgress()
-    const s = deps.manager.list().find((x) => x.projectId === projectId && x.engine === engine && ACTIVE.has(x.status))
+    const s = deps.manager.list().find((x) => x.projectId === projectId && x.engine === engine && (tabId ? x.tabId===tabId : !x.extraTab) && ACTIVE.has(x.status))
     if (!s) return null
     if (deps.manager.rewindPending(s.localId)) throw rewindPending()
     return {
-      localId: s.localId, status: s.status, engineSessionId: s.engineSessionId,
+      tabId:s.tabId,localId: s.localId, status: s.status, engineSessionId: s.engineSessionId,
       model: s.model, effort: s.effort, turnStartedAt: deps.manager.turnStartedAt(s.localId),
     }
   }
@@ -218,6 +220,7 @@ export function createBranchService(deps: {
 
   return {
     side,
+    transfer: createTransfer(deps, switching),
     answerAsCopy: (projectId, engine, question, opts) => side.answerAsCopy(projectId, engine, question, opts),
     fork: (req) => forkTerminal({ db: deps.db, manager: deps.manager, rewinding: deps.rewinding, deliver, cutFor: deps.side?.cutFor, collect: deps.side?.collect }, req),
 

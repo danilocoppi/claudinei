@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { VoiceVocabulary } from './VoiceVocabulary'
 import { useTranslation } from 'react-i18next'
 import { micSupported, startMicCapture } from '../speech/recorder'
 import { req } from '../api'
@@ -84,7 +85,8 @@ export function VoiceTab({ value, onChange }: Props) {
     }
   }, [testing, value, t])
 
-  if (!supported) return <p className="ap-hint">{t('voice.unavailable')}</p>
+  const dictionary = <VoiceVocabulary language={value.language} />
+  if (!supported) return <>{dictionary}<p className="ap-hint">{t('voice.unavailable')}</p></>
   const whisper = value.mode === 'hybrid' || value.mode === 'balanced'
   const useTagarela = models?.tagarela && (!models.parakeet || value.mode === 'economy' ||
     (whisper && (value.language === 'pt' || value.language === 'auto')))
@@ -96,6 +98,7 @@ export function VoiceTab({ value, onChange }: Props) {
   }
 
   return <>
+    {dictionary}
     <label className="ap-field">
       <span>{t('voice.input')}</span>
       <select value={value.deviceId} onChange={e => change({ deviceId: e.target.value })}>

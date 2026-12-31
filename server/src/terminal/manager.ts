@@ -102,14 +102,14 @@ export function createTerminalManager(deps: { ptyFactory: PtyFactory }) {
       entries.get(localId)?.clients.delete(socket)
     },
 
-    write(localId: string, data: string): void {
+    write(localId: string, data: string, client?: Socketish): void {
       const entry = entries.get(localId)
-      if (entry && !entry.exited) entry.proc.write(data)
+      if (entry && !entry.exited && (!client || entry.clients.has(client))) entry.proc.write(data)
     },
 
-    resize(localId: string, cols: number, rows: number): void {
+    resize(localId: string, cols: number, rows: number, client?: Socketish): void {
       const entry = entries.get(localId)
-      if (entry && !entry.exited) entry.proc.resize(cols, rows)
+      if (entry && !entry.exited && (!client || entry.clients.has(client))) entry.proc.resize(cols, rows)
     },
 
     close(localId: string): void {

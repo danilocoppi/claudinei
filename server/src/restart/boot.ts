@@ -1,3 +1,5 @@
+import { codexMetadata } from '../engine/codex/codex-metadata.js'
+import { hasExtra, resolveDefault, isExtra } from '../tabs/store.js'
 import type { Db } from '../db.js'
 import type { SessionManager } from '../claude/manager.js'
 import { createProjectsService } from '../projects.js'
@@ -132,19 +134,19 @@ export function createRestartService(deps: {
    * mensagem, e a fila sai no fim do turno dela. Não pode lançar (a sessão já
    * está de pé).
    */
-  onStarted?: (projectId: number, engine: string) => void
+  onStarted?: (projectId: number, engine: string, tabId?: string) => void
   /** Compartilha consultas só durante a montagem síncrona da lista. */
   withList?: (read: () => TerminalStateDto[]) => TerminalStateDto[]
   /**
    * Acrescenta ao estado publicado (e à lista) o que é de outros serviços, como
    * os resultados de tarefa pendentes. Lido a cada publicação.
    */
-  decorate?: (projectId: number, engine: string) => Partial<TerminalStateDto>
+  decorate?: (projectId: number, engine: string, tabId?:string) => Partial<TerminalStateDto>
   /**
    * Terminais que o `decorate` tem algo a mostrar: entram na lista mesmo sem
    * linha de estado (a linha só nasce quando algo do reinício é gravado).
    */
-  decoratedTerminals?: () => Array<{ projectId: number; engine: string }>
+  decoratedTerminals?: () => Array<{ projectId: number; engine: string; tabId?:string }>
 }) {
   const { db, manager, store } = deps
   const batchSize = deps.batchSize ?? 3
@@ -154,20 +156,23 @@ export function createRestartService(deps: {
   const projects = createProjectsService(db)
   const tasks = createTasksService(db)
 
-  const latestSql = db.prepare(
-    `SELECT local_id FROM sessions WHERE project_id = ? AND engine = ?
-      ORDER BY updated_at DESC, local_id DESC LIMIT 1`,
-  )
-  const existsSql = db.prepare(`SELECT 1 FROM sessions WHERE local_id = ?`)
-  const latestLocalId = (projectId: number, engine: string): string | null =>
-    (latestSql.get(projectId, engine) as { local_id: string } | undefined)?.local_id ?? null
+  // O par legado só enxerga a aba padrão. Um id preferido também
+  // precisa pertencer à aba, mesmo se a sessão ainda existir.
+  const latestLocalId = (projectId: number, engine: string, tabId?: string, preferred?: string | null) => {
+    const target = tabId ?? resolveDefault(db,projectId,engine)
+    const row = db.prepare(`SELECT local_id FROM sessions WHERE project_id=? AND engine=?
+      ${target ? 'AND tab_id=?' : ''}
+      ORDER BY local_id IS ? DESC, updated_at DESC, rowid DESC LIMIT 1`)
+      .get(projectId,engine,...(target ? [target] : []),preferred ?? null) as {local_id:string}|undefined
+    return row?.local_id ?? null
+  }
 
   /** O estado do terminal com o que os outros serviços acrescentam; falha deles não derruba a publicação. */
   const stateOf = (row: TerminalStateRow): TerminalStateDto => {
-    const dto = toDto(row)
+    const dto = {...toDto(row),...(row.tabId && {tabId:row.tabId})}
     if (!deps.decorate) return dto
     try {
-      return { ...dto, ...deps.decorate(row.projectId, row.engine) }
+      return { ...dto, ...deps.decorate(row.projectId, row.engine,row.tabId) }
     } catch (err) {
       log(`[reinício] decorar ${row.projectId}/${row.engine} falhou: ${(err as Error)?.message ?? err}`)
       return dto
@@ -175,22 +180,23 @@ export function createRestartService(deps: {
   }
 
   function listStates(): TerminalStateDto[] {
-    const rows = store.list()
-    const known = new Set(rows.map((r) => keyOf(r.projectId, r.engine)))
-    let extra: Array<{ projectId: number; engine: string }> = []
+    const rows = [...store.list(),...store.extras()]
+    const known = new Set(rows.map((r) => keyOf(r.projectId, r.engine,r.tabId)))
+    let extra: Array<{ projectId: number; engine: string; tabId?:string }> = []
     try { extra = deps.decoratedTerminals?.() ?? [] } catch (err) {
       log(`[reinício] terminais decorados falharam: ${(err as Error)?.message ?? err}`)
     }
     for (const t of extra) {
-      if (known.has(keyOf(t.projectId, t.engine))) continue
-      known.add(keyOf(t.projectId, t.engine))
-      rows.push(store.get(t.projectId, t.engine))
+      if (known.has(keyOf(t.projectId, t.engine,t.tabId))) continue
+      known.add(keyOf(t.projectId, t.engine,t.tabId))
+      rows.push({...store.get(t.projectId,t.engine,t.tabId),tabId:t.tabId})
     }
     return rows.map(stateOf)
   }
 
-  const publish = (projectId: number, engine: string): TerminalStateDto => {
-    const state = stateOf(store.get(projectId, engine))
+  const publish = (projectId: number, engine: string, tabId?: string): TerminalStateDto => {
+    const row = store.get(projectId,engine,tabId)
+    const state = stateOf(isExtra(db,tabId)?{...row,tabId}:row)
     deps.broadcast({ type: 'terminal_state', state })
     return state
   }
@@ -213,19 +219,22 @@ export function createRestartService(deps: {
    * novo e não tem nada a ver com o reinício.
    */
   const interruptedTasks = new Map<string, number[]>()
-  const keyOf = (projectId: number, engine: string) => `${projectId}:${engine}`
+  const keyOf = (projectId: number, engine: string, tabId?:string) => isExtra(db,tabId) ? tabId! : `${projectId}:${engine}`
 
   /** Fecha como interrompidas as tarefas anotadas do terminal: o turno delas não volta. */
-  const failTasksOf = (projectId: number, engine: string): void => {
-    const ids = interruptedTasks.get(keyOf(projectId, engine)) ?? []
-    interruptedTasks.delete(keyOf(projectId, engine))
+  const failTasksOf = (projectId: number, engine: string,tabId?:string): void => {
+    const ids = interruptedTasks.get(keyOf(projectId, engine,tabId)) ?? []
+    interruptedTasks.delete(keyOf(projectId, engine,tabId))
     const orch = deps.orchestrator()
     if (orch) for (const id of ids) orch.failInterrupted(id)
   }
 
   /** A sessão de pé do terminal, se houver. */
-  const liveOf = (projectId: number, engine: string) =>
-    manager.list().find((s) => s.projectId === projectId && s.engine === engine && ACTIVE.has(s.status))
+  const liveOf = (projectId: number, engine: string, tabId?: string) => {
+    const target = tabId ?? (hasExtra(db,projectId,engine) ? resolveDefault(db,projectId,engine) : undefined)
+    return manager.list().find(s => s.projectId === projectId && s.engine === engine &&
+      (!target || s.tabId === target) && ACTIVE.has(s.status))
+  }
 
   /**
    * Garante uma sessão de pé no terminal e devolve o local id dela. Já viva:
@@ -233,14 +242,15 @@ export function createRestartService(deps: {
    * recente do terminal ou, sem nenhuma, abre uma nova continuando a conversa
    * mais recente da pasta. Erro do revive/start sobe para quem chamou.
    */
-  const bringUp = (projectId: number, engine: string, preferred: string | null): string => {
-    const live = liveOf(projectId, engine)
+  const bringUp = (projectId: number, engine: string, preferred: string | null, tabId?: string): string => {
+    const live = liveOf(projectId, engine, tabId)
     if (live) return live.localId
-    const localId = preferred && existsSql.get(preferred) ? preferred : latestLocalId(projectId, engine)
+    const localId = latestLocalId(projectId,engine,tabId,preferred)
     if (localId) return manager.revive(localId).localId
     const project = projects.get(projectId)
     if (!project) throw new Error(`projeto ${projectId} não existe`)
-    return manager.start(project, { engine, continueLatest: true }).localId
+    const target = tabId ?? (hasExtra(db,projectId,engine) ? resolveDefault(db,projectId,engine) : undefined)
+    return manager.start(project, { engine, continueLatest: true, ...(target && {tabId:target}) }).localId
   }
 
   /**
@@ -254,39 +264,47 @@ export function createRestartService(deps: {
    * o `stopAll` não conhece. No Continuar, sessão no meio de um turno recusa com
    * `session_busy`: a mensagem de retomada cairia num turno que não é o perdido.
    */
-  function resumeTerminal(projectId: number, engine: string, opts?: { auto?: boolean }): boolean {
+  function resumeTerminal(projectId: number, engine: string, opts?: { auto?: boolean; tabId?: string }): boolean {
+    const tabId = opts?.tabId
     if (manager.isShuttingDown()) return false
-    const current = store.get(projectId, engine)
+    const current = store.get(projectId, engine,tabId)
     if (current.interruptedAt == null) return false
     if (!opts?.auto) {
-      const live = liveOf(projectId, engine)
+      const live = liveOf(projectId, engine, tabId)
       if (live && (live.status === 'working' || live.compactingSince !== undefined)) {
         throw new UserError('session_busy', 'sessão está trabalhando; aguarde o turno terminar')
       }
     }
-    const localId = bringUp(projectId, engine, current.interruptedLocalId)
-    const taken = store.takeInterruption(projectId, engine, localId)
+    const localId = bringUp(projectId, engine, current.interruptedLocalId,tabId)
+    const taken = store.takeInterruption(projectId, engine, localId,tabId)
     if (!taken) return false
     // Só a retomada automática conta para o teto; o Continuar é o operador agindo.
-    if (opts?.auto) store.bumpResume(projectId, engine)
-    else store.resetResume(projectId, engine)
+    if (opts?.auto) store.bumpResume(projectId, engine,tabId)
+    else store.resetResume(projectId, engine,tabId)
     try {
-      manager.sendAsClaudinei(localId, RESUME_TEXT)
+      if (engine === 'codex' && opts?.auto) {
+        manager.sendAsClaudinei(localId, RESUME_TEXT, { onAuthRetry() {
+          if (manager.isShuttingDown() || !db.open || liveOf(projectId,engine,tabId)?.localId !== localId) return
+          store.markInterrupted(projectId,engine,localId,taken.lostQuestion)
+          publish(projectId,engine,tabId)
+          defer({kind:'resume',projectId,engine,localId,tabId})
+        } })
+      } else manager.sendAsClaudinei(localId, RESUME_TEXT)
     } catch (err) {
       // A mensagem não saiu: a marca volta, como falha, para o operador decidir.
       store.failDelivery(projectId, engine, taken.interruptedLocalId ?? localId, taken.lostQuestion)
-      publish(projectId, engine)
+      publish(projectId, engine,tabId)
       held(projectId)
       throw err
     }
-    if (taken.deliveryId) store.acceptDelivery(taken.deliveryId)
+    if (taken.deliveryId) store.acceptDelivery(taken.deliveryId,tabId)
     // Só as tarefas do turno interrompido (anotadas na subida). As de um terminal
     // segurado já fecharam na subida; as entregues depois dela têm o próprio ouvinte.
-    const ids = interruptedTasks.get(keyOf(projectId, engine)) ?? []
-    interruptedTasks.delete(keyOf(projectId, engine))
+    const ids = interruptedTasks.get(keyOf(projectId, engine,tabId)) ?? []
+    interruptedTasks.delete(keyOf(projectId, engine,tabId))
     const orch = deps.orchestrator()
     if (orch) for (const id of ids) orch.reattach(id, localId)
-    publish(projectId, engine)
+    publish(projectId, engine,tabId)
     return true
   }
 
@@ -294,30 +312,52 @@ export function createRestartService(deps: {
    * A marca sai sem retomar (o operador fechou o aviso ou mandou outra mensagem):
    * o turno interrompido não volta, então as tarefas presas a ele fecham.
    */
-  const dropInterruption = (projectId: number, engine: string): boolean => {
-    if (store.get(projectId, engine).interruptedAt == null) return false
-    store.clearInterruption(projectId, engine)
-    failTasksOf(projectId, engine)
+  const dropInterruption = (projectId: number, engine: string, tabId?: string): boolean => {
+    if (store.get(projectId, engine,tabId).interruptedAt == null) return false
+    store.clearInterruption(projectId, engine,tabId)
+    failTasksOf(projectId, engine,tabId)
     return true
   }
 
-  const runAction = (a: BootAction): void => {
+  type Startup = BootAction & {tabId?:string}
+  const pending = new Set<ReturnType<typeof setTimeout>>()
+  function defer(a: Startup) {
+    const wait = liveOf(a.projectId,a.engine,a.tabId)?.codexWait ?? codexMetadata.automaticWait()
+    const delay = wait && wait.until > Date.now() ? wait.until - Date.now() : 60_000
+    const timer = setTimeout(() => {
+      pending.delete(timer)
+      if (!db.open || manager.isShuttingDown()) return
+      const row = store.get(a.projectId,a.engine,a.tabId)
+      if (a.kind === 'resume') {
+        if (!row.autoResume || !row.interruptedAt || row.holdReason || row.interruptedLocalId !== a.localId) return
+      } else if (!row.autostart || liveOf(a.projectId,a.engine,a.tabId)) return
+      if (a.tabId && !isExtra(db,a.tabId)) return
+      runAction(a)
+    },delay)
+    timer.unref?.()
+    pending.add(timer)
+  }
+  const runAction = (a: Startup): void => {
     try {
+      if (a.engine === 'codex' && (liveOf(a.projectId,a.engine,a.tabId)?.codexWait || codexMetadata.automaticWait())) {
+        defer(a)
+        return
+      }
       if (a.kind === 'resume') {
         // O revive vem dentro do resumeTerminal: falso = alguém já retomou ou dispensou.
-        resumeTerminal(a.projectId, a.engine, { auto: true })
+        resumeTerminal(a.projectId, a.engine, { auto: true, tabId:a.tabId })
       } else {
-        bringUp(a.projectId, a.engine, a.localId)
-        deps.onStarted?.(a.projectId, a.engine)
+        bringUp(a.projectId, a.engine, a.localId,a.tabId)
+        deps.onStarted?.(a.projectId, a.engine, a.tabId)
       }
     } catch (err) {
       log(`[reinício] terminal ${a.projectId}/${a.engine} não subiu: ${(err as Error)?.message ?? err}`)
       // Um aviso que já estava retido (de uma subida anterior, ou deste mesmo
       // boot) só troca de motivo: não nasce agora, então não acorda de novo.
-      const wasHeld = store.get(a.projectId, a.engine).holdReason != null
-      store.setHold(a.projectId, a.engine, 'failed')
-      failTasksOf(a.projectId, a.engine)
-      publish(a.projectId, a.engine)
+      const wasHeld = store.get(a.projectId, a.engine,a.tabId).holdReason != null
+      store.setHold(a.projectId, a.engine, 'failed',a.tabId)
+      failTasksOf(a.projectId, a.engine,a.tabId)
+      publish(a.projectId, a.engine,a.tabId)
       if (!wasHeld) held(a.projectId)
     }
   }
@@ -333,7 +373,17 @@ export function createRestartService(deps: {
       deps.closeInterruptedRuns()
       const rows = store.list()
       const now = Date.now()
-      const actions = planBoot(rows, latestLocalId, (p, e) => enginesOf(db, p).includes(e), now)
+      const listed = (p:number,e:string) => enginesOf(db,p).includes(e)
+      const actions: (BootAction & {tabId?:string})[] = planBoot(rows,latestLocalId,listed,now)
+      for (const row of store.extras()) {
+        const {projectId,engine,tabId} = row
+        if (row.interruptedAt && limitActive(row,now)) {
+          dropInterruption(projectId,engine,tabId)
+          publish(projectId,engine,tabId)
+        }
+        for (const action of planBoot([row], (p,e) => latestLocalId(p,e,tabId),listed,now))
+          actions.push({...action,tabId})
+      }
       // Marca de quem bateu o limite: absorvida pelo limite, que retoma sozinho
       // (ou espera o operador) quando a janela reabrir. Nada foi anotado para
       // esse terminal, então as tarefas dele fecham no laço abaixo, como no ×.
@@ -347,15 +397,15 @@ export function createRestartService(deps: {
         // Marca que já tinha motivo foi retida (e acordou) numa subida anterior e
         // segue esperando o operador: acordar de novo a cada reinício desfaria o
         // assentar ou o adiar que ele fez depois.
-        const wasHeld = store.get(a.projectId, a.engine).holdReason != null
-        store.setHold(a.projectId, a.engine, a.reason)
-        publish(a.projectId, a.engine)
+        const wasHeld = store.get(a.projectId, a.engine,a.tabId).holdReason != null
+        store.setHold(a.projectId, a.engine, a.reason,a.tabId)
+        publish(a.projectId, a.engine,a.tabId)
         if (!wasHeld) held(a.projectId)
       }
-      const resuming = new Set(actions.filter((a) => a.kind === 'resume').map((a) => keyOf(a.projectId, a.engine)))
+      const resuming = new Set(actions.filter((a) => a.kind === 'resume').map((a) => keyOf(a.projectId, a.engine,a.tabId)))
       const orch = deps.orchestrator()
       for (const t of tasks.listInProgress()) {
-        const key = keyOf(t.toProjectId, t.toEngine ?? '')
+        const key = keyOf(t.toProjectId, t.toEngine ?? '',isExtra(db,t.toTabId??undefined)?t.toTabId!:undefined)
         if (resuming.has(key)) interruptedTasks.set(key, [...(interruptedTasks.get(key) ?? []), t.id])
         else orch?.failInterrupted(t.id)
       }
@@ -372,6 +422,7 @@ export function createRestartService(deps: {
     },
 
     resumeTerminal,
+    dispose() { for (const timer of pending) clearTimeout(timer); pending.clear() },
 
     /** Para o serviço do limite: garante a sessão de pé do terminal (veja acima). */
     bringUp,
@@ -380,16 +431,17 @@ export function createRestartService(deps: {
     publish,
 
     /** O estado do terminal como as telas o recebem (com o que os outros serviços acrescentam), sem publicar. */
-    state: (projectId: number, engine: string): TerminalStateDto => stateOf(store.get(projectId, engine)),
+    state: (projectId: number, engine: string, tabId?: string): TerminalStateDto =>
+      isExtra(db,tabId) ? stateOf({...store.get(projectId,engine,tabId),tabId}) : stateOf(store.get(projectId, engine)),
 
     /**
      * O limite absorve a marca do reinício: ela sai sem retomar, e as tarefas
      * anotadas do turno fecham como no ×. Nada durante o encerramento (a marca
      * é da próxima subida), e sem marca não publica: não há o que mudar.
      */
-    absorbInterruption(projectId: number, engine: string): void {
+    absorbInterruption(projectId: number, engine: string, tabId?: string): void {
       if (manager.isShuttingDown()) return
-      if (dropInterruption(projectId, engine)) publish(projectId, engine)
+      if (dropInterruption(projectId, engine, tabId)) publish(projectId, engine, tabId)
     },
 
     /**
@@ -399,10 +451,10 @@ export function createRestartService(deps: {
      */
     isShuttingDown: (): boolean => manager.isShuttingDown(),
 
-    dismiss(projectId: number, engine: string): void {
+    dismiss(projectId: number, engine: string, tabId?: string): void {
       if (manager.isShuttingDown()) return
-      dropInterruption(projectId, engine)
-      publish(projectId, engine)
+      dropInterruption(projectId, engine,tabId)
+      publish(projectId, engine,tabId)
     },
 
     onOperatorMessage(projectId: number, engine: string): void {
@@ -425,10 +477,10 @@ export function createRestartService(deps: {
 
     setPrefs(
       projectId: number, engine: string,
-      p: { autostart?: boolean; autoResume?: boolean; autoResumeLimit?: boolean },
+      p: { autostart?: boolean; autoResume?: boolean; autoResumeLimit?: boolean }, tabId?: string,
     ): TerminalStateDto {
-      store.setPrefs(projectId, engine, p)
-      return publish(projectId, engine)
+      store.setPrefs(projectId, engine, p,tabId)
+      return publish(projectId, engine,tabId)
     },
 
     list(): TerminalStateDto[] {

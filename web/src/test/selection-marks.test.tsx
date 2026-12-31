@@ -15,6 +15,7 @@ import { SelectionMenu } from '../components/SelectionMenu'
 import { useSelectionMenu } from '../chat/useSelectionMenu'
 import { useStore } from '../store'
 import { useColumnStore } from '../browser/columnStore'
+import { anchorMark } from '../marks/useMarks'
 import { createMark, deleteMark, patchMark } from '../marks/api'
 import type { ChatItem, OperatorMark, SessionInfo } from '../types'
 
@@ -292,4 +293,45 @@ describe('contador de marcas na mensagem', () => {
     expect(useColumnStore.getState().view).toBe('progress')
     expect(useStore.getState().progressOpen).toBe(true)
   })
+})
+
+it('confirma a posição da marca pela chave mesmo com o texto intermediário desmontado', async () => {
+  const live = ['primeira', 'marcar esta', 'final'].map((t,i) => assistant(t, 'l' + i))
+  useStore.setState({ chat: { c1: live }, historyCursor: {} })
+  const m = marca({ pos: null, quote: 'marcar esta' })
+  vi.mocked(createMark).mockResolvedValue(m)
+  vi.mocked(patchMark).mockResolvedValue({ ...m, pos: 11 })
+  const view = render(<Harness items={live} />)
+  rightClick(selectText('marcar esta'))
+  fireEvent.click(item('Adicionar às pendências'))
+  await waitFor(() => expect(menuEl()).toBeNull())
+  // A pintura encontrou a mesma frase em uma entrada anterior.
+  anchorMark(1, m.id, 5)
+  expect(patchMark).not.toHaveBeenCalled()
+  view.rerender(<Harness items={[]} />)
+  act(() => useStore.getState().setHistoryTail('c1', { before: 0, atStart: true, events:
+    ['primeira', 'marcar esta', 'final'].map((text,i) => ({ kind: 'assistant', pos: i + 10, raw: {},
+      message: { role: 'assistant', content: [{ type: 'text', text }] } })) }, 'conv-1'))
+  await waitFor(() => expect(patchMark).toHaveBeenCalledWith(1, m.id, { pos: 11 }))
+})
+
+it('aceita confirmação anterior à resposta do POST e ignora a de outra conversa', async () => {
+  for (const conv of ['conv-1', 'outra']) {
+    useStore.setState({ chat: { c1: [assistant('passo', 'l7')] },
+      historyCursor: { c1: { before: 0, atStart: true, conv: 'conv-1' } } })
+    const m = marca({ pos: null, quote: 'passo' })
+    let finish!: (value: OperatorMark) => void
+    vi.mocked(createMark).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    vi.mocked(patchMark).mockResolvedValue({ ...m, pos: 0 })
+    const view = render(<Harness items={[assistant('passo', 'l7')]} />)
+    rightClick(selectText('passo'))
+    fireEvent.click(item('Adicionar às pendências'))
+    act(() => useStore.getState().setHistoryTail('c1', { before: 0, atStart: true, events: [
+      { kind: 'assistant', pos: 0, raw: {}, message: { role: 'assistant', content: [{ type: 'text', text: 'passo' }] } },
+    ] }, conv))
+    await act(async () => finish(m))
+    if (conv === 'conv-1') expect(patchMark).toHaveBeenCalledWith(1, m.id, { pos: 0 })
+    expect(patchMark).toHaveBeenCalledTimes(1)
+    view.unmount()
+  }
 })

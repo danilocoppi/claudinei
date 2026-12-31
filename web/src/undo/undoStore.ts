@@ -7,7 +7,7 @@ import type { IntervalDto, TerminalTurnsDto, TurnDto } from '../../../shared/und
 export type TerminalTurns = { git: boolean; turns: TurnDto[]; outside: TurnDto[]; interactive: TurnDto[]; intervals: IntervalDto[] }
 
 /** O terminal (projeto + motor) de cada `localId` carregado: os turnos são do terminal, não da sessão. */
-type TerminalRef = { projectId: number; engine: string }
+type TerminalRef = { projectId: number; engine: string; tabId?: string }
 
 interface UndoState {
   byLocal: Record<string, TerminalTurns | undefined>
@@ -65,7 +65,7 @@ export const useUndoStore = create<UndoState>((set, get) => ({
     pendingTurns[localId] = []
     const session = useStore.getState().sessions[localId]
     if (session) {
-      set(s => ({ terminalOf: { ...s.terminalOf, [localId]: { projectId: session.projectId, engine: session.engine } } }))
+      set(s => ({ terminalOf: { ...s.terminalOf, [localId]: { projectId: session.projectId, engine: session.engine, tabId: session.tabId } } }))
     }
     let dto: TerminalTurns
     try {
@@ -77,6 +77,10 @@ export const useUndoStore = create<UndoState>((set, get) => ({
       throw e
     }
     if (loadSeq[localId] !== seq) return
+    if (session?.generation !== useStore.getState().sessions[localId]?.generation) {
+      pendingTurns[localId] = undefined
+      return
+    }
     const late = pendingTurns[localId] ?? []
     pendingTurns[localId] = undefined
     let entry: TerminalTurns = dto
@@ -95,8 +99,14 @@ export const useUndoStore = create<UndoState>((set, get) => ({
   upsertTurn(t) {
     const { byLocal, terminalOf } = get()
     const changed: Record<string, TerminalTurns> = {}
+    const owner = useStore.getState().sessions[t.localId]?.tabId ?? terminalOf[t.localId]?.tabId
     for (const localId of Object.keys(terminalOf)) {
       if (!sameTerminal(terminalOf[localId], t.projectId, t.engine)) continue
+      if (terminalOf[localId]?.tabId !== owner) {
+        // Uma sessão podada não está no snapshot. Atualize apenas o turno já conhecido.
+        const cached = byLocal[localId]
+        if (owner || !cached || ![cached.turns,cached.outside,cached.interactive].some(list => list.some(row => row.id === t.id))) continue
+      }
       pendingTurns[localId]?.push(t)
       const entry = byLocal[localId]
       if (entry) changed[localId] = upsertInto(entry, t)
@@ -132,5 +142,13 @@ export function applyUndoWsMessage(msg: any): void {
 // Reconexão: o servidor não reenvia o que se perdeu na queda. Mesmo sinal do
 // `resyncOnReconnect` (`progressEpoch`), que as outras sincronizações usam.
 useStore.subscribe((s, prev) => {
+  if (prev.authStatus === 'ready' && (s.authStatus !== 'ready' || s.me?.id !== prev.me?.id)) {
+    for (const id of Object.keys(loadSeq)) {
+      loadSeq[id]++
+      pendingTurns[id] = undefined
+    }
+    useUndoStore.setState(useUndoStore.getInitialState())
+    return
+  }
   if (s.progressEpoch !== prev.progressEpoch) reloadWhere(() => true)
 })

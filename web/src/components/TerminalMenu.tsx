@@ -1,5 +1,6 @@
+import { deferred } from '../deferred'
+import { canOpenBeside, conversationTitle, openBeside } from '../store'
 import { TreeDialog } from './Worktree'
-import { RemoteDialog } from './RemoteControl'
 import { useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -11,7 +12,6 @@ import {
 import { useStore } from '../store'
 import { copyText } from '../clipboard'
 import { ClockIcon, CodeIcon, CopyIcon, EditIcon, FolderIcon, PageIcon, PlayIcon, SettleIcon, StarIcon, TerminalIcon, TrashIcon } from './MenuIcons'
-import { NewProjectModal } from './NewProjectModal'
 import { ActionEditor } from './ActionEditor'
 import { DeleteProjectDialog } from './DeleteProjectDialog'
 import { PagesListDialog } from './PagesListDialog'
@@ -23,6 +23,9 @@ import { ViewportPopover } from './ViewportPopover'
 import { WsContext } from '../wsContext'
 import { applyTriage, type TriagePatch } from '../triageActions'
 import { snoozeUntil, triageStateOf } from '../triageSections'
+
+const RemoteDialog = deferred(() => import('./RemoteControl').then(m => m.RemoteDialog))
+const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
 
 /** As opções de adiar, na ordem do submenu. */
 const SNOOZE_CHOICES = [
@@ -74,6 +77,10 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
   const [editingAction, setEditingAction] = useState<Action | undefined>()
   const openActionRun = useStore((s) => s.openActionRun)
   const ws = useContext(WsContext)
+  const besideTargets = useStore(s => Object.values(s.sessions)
+    .filter(x => x.projectId === project.id && canOpenBeside(s, x.localId))
+    .map(x => x.localId).join(' '))
+  const [opener] = useState(() => document.activeElement as HTMLElement | null)
   const triageItem = useStore((s) => s.triage[project.id])
   const [snoozeOpen, setSnoozeOpen] = useState(false)
 
@@ -172,10 +179,15 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
         <div className="sess-pop__item" onClick={() => setPhase('edit')}>
           <EditIcon /><span>{t('sidebar.editTerminal')}</span>
         </div>
+        {besideTargets && besideTargets.split(' ').map(id =>
+          <button type="button" key={id} className="ghost sess-pop__item terminal-menu-action"
+            onClick={fechaEEntao(() => openBeside(id, opener))}>
+            {t('split.open')} · {conversationTitle(useStore.getState(), id)}
+          </button>)}
         {onDelivery && <div className="sess-pop__item" onClick={fechaEEntao(onDelivery)}>
           <span aria-hidden="true">✓</span><span>{t('studio.latest')}</span>
         </div>}
-        {admin !== false && <button type="button" className="ghost sess-pop__item race-menu"
+        {admin !== false && <button type="button" className="ghost sess-pop__item terminal-menu-action"
           onClick={fechaEEntao(() => useStore.getState().openRace(project.id))}>
           <span aria-hidden="true">🏁</span><span>{t('race.new')}</span>
         </button>}
@@ -235,6 +247,15 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
             )}
           </>
         )}
+
+        <button className="ghost sess-pop__item terminal-menu-action" type="button" title={t('schedules.openTitle')}
+                onClick={fechaEEntao(() => useStore.getState().openSchedules(project.id))}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2" /><path d="M10 2h4" />
+          </svg>
+          <span>{t('schedules.open')}</span>
+        </button>
 
         {/* NESTA MÁQUINA — o rótulo não é enfeite: estas ações somem quando se
             acessa de outro computador. Sem ele, o menu só encolheria, sem dizer

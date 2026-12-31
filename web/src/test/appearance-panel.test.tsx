@@ -3,7 +3,7 @@ import { render, cleanup, screen, fireEvent, within } from '@testing-library/rea
 import { AppearancePanel } from '../components/AppearancePanel'
 import { Sidebar } from '../components/Sidebar'
 import { useStore } from '../store'
-import { DEFAULT_APPEARANCE } from '../appearance'
+import { DEFAULT_APPEARANCE, readCachedAppearance } from '../appearance'
 import type { EngineMeta } from '../types'
 
 const CLAUDE: EngineMeta = {
@@ -193,4 +193,19 @@ describe('as amostras de tema', () => {
     expect(screen.getByTestId('theme-light-fun').className).toMatch(/\bon\b/)
     expect(screen.getByTestId('theme-dark-fun').className).not.toMatch(/\bon\b/)
   })
+})
+
+it('aplica a dobra de passos na hora e guarda a opção no servidor e no cache', async () => {
+  const spy = stubFetch()
+  render(<AppearancePanel onClose={() => {}} />)
+  const option = screen.getByLabelText(/recolher passos/i) as HTMLInputElement
+  expect(option.checked).toBe(true)
+  fireEvent.click(option)
+  expect(useStore.getState().appearance.collapseSteps).toBe(false)
+  fireEvent.click(screen.getByText(/salvar/i))
+  await vi.waitFor(() => {
+    const call = spy.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(String(call?.[1]?.body)).appearance.collapseSteps).toBe(false)
+  })
+  expect(readCachedAppearance()?.collapseSteps).toBe(false)
 })

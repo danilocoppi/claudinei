@@ -1,0 +1,115 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`compara os mesmos fatos e a ordem no histórico 'CJK e emoji' 1`] = `
+{
+  "after": {
+    "bytes": 217,
+    "facts": 4,
+    "missing": 0,
+    "ordered": true,
+    "tokens": 73,
+  },
+  "before": {
+    "bytes": 401,
+    "facts": 1,
+    "missing": 3,
+    "ordered": true,
+    "tokens": 135,
+  },
+  "omissions": {
+    "budget": 1,
+  },
+}
+`;
+
+exports[`compara os mesmos fatos e a ordem no histórico 'compactação' 1`] = `
+{
+  "after": {
+    "bytes": 218,
+    "facts": 4,
+    "missing": 0,
+    "ordered": true,
+    "tokens": 73,
+  },
+  "before": {
+    "bytes": 436,
+    "facts": 2,
+    "missing": 2,
+    "ordered": true,
+    "tokens": 146,
+  },
+  "omissions": {
+    "duplicate": 2,
+  },
+}
+`;
+
+exports[`compara os mesmos fatos e a ordem no histórico 'corte' 1`] = `
+{
+  "after": {
+    "bytes": 296,
+    "facts": 6,
+    "missing": 0,
+    "ordered": true,
+    "tokens": 100,
+  },
+  "before": {
+    "bytes": 386,
+    "facts": 1,
+    "missing": 5,
+    "ordered": true,
+    "tokens": 129,
+  },
+  "omissions": {
+    "budget": 1,
+  },
+}
+`;
+
+exports[`compara os mesmos fatos e a ordem no histórico 'ferramentas' 1`] = `
+{
+  "after": {
+    "bytes": 221,
+    "facts": 4,
+    "missing": 0,
+    "ordered": true,
+    "tokens": 74,
+  },
+  "before": {
+    "bytes": 536,
+    "facts": 4,
+    "missing": 0,
+    "ordered": true,
+    "tokens": 179,
+  },
+  "omissions": {
+    "attachment": 1,
+    "automatic": 1,
+    "credentials": 1,
+    "private": 1,
+  },
+}
+`;
+
+exports[`compara os mesmos fatos e a ordem no histórico 'interrupção' 1`] = `
+{
+  "after": {
+    "bytes": 203,
+    "facts": 4,
+    "missing": 0,
+    "ordered": true,
+    "tokens": 68,
+  },
+  "before": {
+    "bytes": 478,
+    "facts": 4,
+    "missing": 0,
+    "ordered": true,
+    "tokens": 160,
+  },
+  "omissions": {
+    "automatic": 1,
+    "inProgress": 2,
+  },
+}
+`;

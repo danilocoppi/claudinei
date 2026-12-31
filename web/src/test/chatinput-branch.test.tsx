@@ -58,7 +58,7 @@ beforeEach(() => {
     sessions: { c1: sess('c1', 'claude'), k1: sess('k1', 'kimi') },
     chat: {}, unread: {}, streaming: {}, historyLoadedFor: {}, queues: {},
     view: 'chat', activeLocalId: 'k1', engines: [CLAUDE, KIMI], appearance: DEFAULT_APPEARANCE,
-    me: { setupRequired: false, id: 1, username: 'u', isAdmin: true },
+    authStatus: "ready", me: { setupRequired: false, id: 1, username: 'u', isAdmin: true },
   })
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -123,14 +123,15 @@ describe('/side, /btw e /fork no campo', () => {
     expect(campo().value).toBe('')
   })
 
-  it('/side que falha devolve o texto ao campo vazio', async () => {
+  it('/side que falha devolve o texto à lista', async () => {
     vi.mocked(openSide).mockRejectedValue(Object.assign(new Error('Ainda não há conversa para copiar'), { code: 'no_conversation' }))
     useStore.setState({ activeLocalId: 'c1' })
     abrir('c1')
     digitar('/side por que quebrou?')
     enter()
     expect(campo().value).toBe('')
-    await waitFor(() => expect(campo().value).toBe('/side por que quebrou?'))
+    fireEvent.click(await screen.findByText('Pôr no campo'))
+    expect(campo().value).toBe('/side por que quebrou?')
   })
 
   it('/fork que falha não sobrescreve o que o operador já digitou', async () => {
@@ -144,6 +145,7 @@ describe('/side, /btw e /fork no campo', () => {
     falha(new TypeError('Failed to fetch'))
     await waitFor(() => expect(useStore.getState().chat.k1?.length).toBe(1))
     expect(campo().value).toBe('outra coisa')
+    expect((screen.getByText('Pôr no campo') as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('side_exists não devolve o texto (a coluna pergunta e o guarda)', async () => {

@@ -58,7 +58,12 @@ References: [App Server](https://learn.chatgpt.com/docs/app-server) and
 
 ## Models, account limits and the app-server
 
-Codex metadata comes from the official [app-server protocol](https://learn.chatgpt.com/docs/app-server): `model/list`, `config/read`, and `account/rateLimits/read`. These read-only queries reuse the CLI's login, open no conversation, and are cached for 60 seconds. A built-in catalog remains available if the CLI cannot answer. Account-limit bars require a supported account login (API-key-only authentication does not provide ChatGPT plan quotas); missing limits are omitted. Quota percentages describe the entire account, while the token counter covers only turns observed by Claudinei. Refresh the page to reload the model picker after a CLI/catalog update.
+Codex metadata comes from the official [app-server protocol](https://learn.chatgpt.com/docs/app-server): `model/list`, `config/read`, and `account/rateLimits/read`. These read-only queries reuse the CLI's login, open no conversation, and are cached for 60 seconds. A complete live list confirms model availability for the current read even if the CLI omits the account ID. Only an identified catalog can be reused after a failed refresh, up to five minutes from the original read. This requires the same installation and either the same account or no account response. An explicit reply without an ID prevents cache reuse. Cached and built-in lists cannot confirm that a saved model is missing. A failed quota read clears the displayed limits and balance. Account-limit bars require a supported account login (API-key-only authentication does not provide ChatGPT plan quotas); missing limits are omitted. Quota percentages describe the entire account, while the token counter covers only turns observed by Claudinei. The picker refreshes every five minutes while visible and on focus after one minute.
+
+The initial `workspaceRoutingReady` notice preserves the current account.
+Other account updates discard pending results. A metadata process can retry
+once within its original deadline, with fresh request IDs. Session notices
+cancel the old probe and share a new one after one second or on earlier demand.
 
 The model picker lists the installed CLI's catalog and, for each model, only the
 reasoning efforts it supports (`max` and `ultra` where the model has them). Switching to

@@ -1,3 +1,4 @@
+import { fakeProbes } from './fake-probes.js'
 import { describe, it, expect, afterEach } from 'vitest'
 import { readFileSync, mkdtempSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,6 +8,8 @@ import Database from 'better-sqlite3'
 import { openCodeEngine, parseExport } from '../src/engine/opencode/opencode-engine.js'
 import { getEngine, hasEngine } from '../src/engine/index.js'
 import { OpenCodeSession } from '../src/engine/opencode/opencode-session.js'
+
+fakeProbes('models', 'export')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 

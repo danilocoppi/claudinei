@@ -8,12 +8,14 @@ import '../src/engine/index.js'
 
 let app: Awaited<ReturnType<typeof buildApp>>
 beforeEach(async () => {
+  for (const id of ['CLAUDE', 'CODEX', 'KIMI', 'OPENCODE']) vi.stubEnv('CLAUDINEI_' + id + '_BIN', '/nao/existe/' + id)
+  vi.stubEnv('KIMI_CODE_HOME', '/nao/existe/kimi')
   vi.spyOn(codexMetadata, 'refresh').mockResolvedValue()
   const db = openDb(':memory:')
   const manager = createSessionManager({ db, broadcast: () => {} })
   app = await buildApp({ config: loadConfig({}), db, manager })
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('GET /api/engines', () => {
   it('lista claude e codex com metadados + capabilities', async () => {
@@ -82,4 +84,33 @@ describe('GET /api/engines — disponibilidade da CLI', () => {
       else process.env.CLAUDINEI_OPENCODE_BIN = prev
     }
   })
+})
+
+it('publica só a confiança para o seletor e reserva a origem e idade para o diagnóstico', async () => {
+  const engines = (await app.inject('/api/engines')).json()
+  for (const e of engines) {
+    expect(e.catalogConfirmed).toBe(false)
+    for (const key of ['account', 'accountHash', 'source', 'checked', 'readAt', 'ageMs', 'validUntil']) expect(e).not.toHaveProperty(key)
+  }
+  const diag = (await app.inject('/api/engine-diagnostics')).json()
+  expect(diag.find((e: any) => e.id === 'codex')).toMatchObject({ source: 'fallback', ageMs: null, readAt: null })
+  expect(diag.find((e: any) => e.id === 'claude')).toMatchObject({ source: 'fallback' })
+})
+
+it('não ressuscita o padrão nem os esforços embutidos com autenticação recusada', async () => {
+  vi.spyOn(codexMetadata, 'catalog').mockReturnValue({ models: [''], efforts: ['auto'], catalogConfirmed: false })
+  const codex = (await app.inject('/api/engines')).json().find((e: any) => e.id === 'codex')
+  expect(codex).not.toHaveProperty('defaultModel')
+  expect(codex).not.toHaveProperty('modelOptions')
+})
+
+it('reavalia a origem dentro do cache de versões e não expõe a identidade da CLI', async () => {
+  const first = await app.inject('/api/engine-diagnostics')
+  expect(first.statusCode).toBe(200)
+  vi.spyOn(codexMetadata, 'diagnostics').mockReturnValue({
+    account: true, source: 'cache', checked: 120, readAt: 100, validUntil: 300100, liveCatalog: false, ageMs: 20,
+  })
+  const diag = (await app.inject('/api/engine-diagnostics')).json().find((e: any) => e.id === 'codex')
+  expect(diag).toMatchObject({ source: 'cache', ageMs: 20, account: true })
+  expect(Object.keys(diag).sort()).toEqual(['account','ageMs','checked','id','liveCatalog','readAt','source','unknown','validUntil','version'])
 })

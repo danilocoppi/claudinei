@@ -48,6 +48,7 @@ const OPEN = new Set<GoalStatus>(['active', 'waiting', 'paused', 'cap'])
 export const RUNNING: ReadonlySet<GoalStatus> = new Set<GoalStatus>(['active', 'waiting'])
 
 export function createGoalService(deps: {
+  tabId?: string
   db: Db; manager: SessionManager; store: TerminalStateStore
   restart: Pick<RestartService, 'publish'>
   nextSend: () => NextSend | undefined
@@ -131,7 +132,7 @@ export function createGoalService(deps: {
       // Esperando sem nada a esperar: nenhuma tarefa aberta e nenhum aviso para
       // sair (a tarefa sumiu com o projeto de destino). Volta a ativo e segue.
       if (row.goalStatus === 'waiting' && row.goalCriterion != null
-        && tasks.openFrom(ctx.projectId, ctx.engine) === 0
+        && tasks.openFrom(ctx.projectId, ctx.engine,deps.tabId) === 0
         && !deps.hasPendingResults?.(ctx.projectId, ctx.engine)) {
         store.setGoalStatus(ctx.projectId, ctx.engine, 'active')
         publish(ctx.projectId, ctx.engine)
@@ -143,7 +144,7 @@ export function createGoalService(deps: {
         publish(ctx.projectId, ctx.engine)
         return false
       }
-      if (tasks.openFrom(ctx.projectId, ctx.engine) > 0) {
+      if (tasks.openFrom(ctx.projectId, ctx.engine,deps.tabId) > 0) {
         store.setGoalStatus(ctx.projectId, ctx.engine, 'waiting')
         publish(ctx.projectId, ctx.engine)
         return false
@@ -186,11 +187,12 @@ export function createGoalService(deps: {
     },
 
     /** Fim de turno (o mesmo gancho do manager): pausa, reativa ou conta. */
-    onTurnResult(projectId: number, engine: string, info: { isError: boolean; interrupted: boolean; limited: boolean; origin: LimitOrigin; compaction?: boolean }): void {
+    onTurnResult(projectId: number, engine: string, info: { authRetry?: boolean; isError: boolean; interrupted: boolean; limited: boolean; origin: LimitOrigin; compaction?: boolean }): void {
       // Encerrando: o turno que cai é da parada do reinício, não do goal (nem pausa nem conta).
       if (manager.isShuttingDown()) return
       const key = keyOf({ projectId, engine })
       // A compactação não é turno do goal: nem conta nem consome a marca da partida.
+      if (info.authRetry) return
       const isStart = !info.compaction && startTurn.delete(key)
       const row = store.get(projectId, engine)
       if (row.goalCriterion == null || row.goalStatus == null) return

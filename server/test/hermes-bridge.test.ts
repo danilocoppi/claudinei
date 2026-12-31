@@ -53,7 +53,7 @@ it('isola dez clientes, rejeita credencial ou projeto inválido e relê token ap
     for (let i = 1; i <= 10; i++)
       expect(calls).toContainEqual({
         url: api + '/api/hermes/board',
-        body: { projectId: i, title: String(i), content: 'hello' },
+        body: { projectId: i, engine: 'codex', title: String(i), content: 'hello' },
         auth: 'Bearer initial',
       })
     for (const client of clients.slice(1)) client.s.destroy()

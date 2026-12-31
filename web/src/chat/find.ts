@@ -1,5 +1,5 @@
 import type { ChatItem, SearchField, SearchHit } from '../types'
-import type { ChatNode } from './grouping'
+import type { ChatRow as ChatNode } from './rows'
 import { COLLAPSE_LINES, foldId } from './folds'
 import { keyPos } from './reconcile'
 import { engineInstruction, formatEngineMessage } from './engineMessage'
@@ -95,9 +95,9 @@ function collapsibleText(item: ChatItem): string | null {
  */
 export function foldsToOpen(nodes: ChatNode[], items: ChatItem[], itemKey: string, field: SearchField): string[] {
   const out: string[] = []
-  const group = nodes.find((n) => n.kind === 'group' && n.items.some((x) => x.item.key === itemKey))
-  const groupKey = group?.kind === 'group' ? group.items[0]?.item.key : undefined
-  if (groupKey) out.push(foldId(groupKey, 'group'))
+  const group = nodes.find((n) => n.kind !== 'item' && n.items.some((x) => x.item.key === itemKey))
+  if (group?.kind === 'steps') out.push(foldId(group.items[0].item.key ?? itemKey, 'steps'))
+  if (group?.kind === 'group' && group.items[0]?.item.key) out.push(foldId(group.items[0].item.key, 'group'))
   const item = items.find((it) => it.key === itemKey)
   if (!item) return out
   if (item.kind === 'tool_call') {

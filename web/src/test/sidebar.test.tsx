@@ -93,11 +93,11 @@ describe('Sidebar Terminais', () => {
     expect(screen.queryByText(/quadro de avisos/)).toBeNull()
   })
 
-  it('⚙ abre o menu de opções; Editar abre o modal em modo edição', () => {
+  it('⚙ abre o menu de opções; Editar abre o modal em modo edição', async () => {
     render(<Sidebar />)
     fireEvent.click(screen.getAllByTitle('Opções')[0])
     fireEvent.click(screen.getByText('Editar'))
-    expect(screen.getByText('Editar terminal')).toBeTruthy()
+    expect(await screen.findByText('Editar terminal')).toBeTruthy()
   })
 
   it('⚙ → Excluir abre a confirmação de exclusão', () => {
@@ -108,10 +108,10 @@ describe('Sidebar Terminais', () => {
     expect(screen.getByText(/Excluir Alpha\?/)).toBeTruthy()
   })
 
-  it('"+ Terminal" abre o modal de criação', () => {
+  it('"+ Terminal" abre o modal de criação', async () => {
     render(<Sidebar />)
     fireEvent.click(screen.getByTitle('+ Terminal'))
-    expect(screen.getByText('Novo projeto')).toBeTruthy()
+    expect(await screen.findByText('Novo projeto')).toBeTruthy()
   })
 
   it('drop de card em card persiste a nova ordem via PUT /api/sidebar-order', async () => {

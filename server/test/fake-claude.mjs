@@ -91,12 +91,14 @@
 // sessão segue viva, o turno é abortado com erro).
 import readline from 'node:readline'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, watchFile, unwatchFile, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 // --session-id <id> escolhe o id da conversa, como a CLI real (vale também com --fork-session).
 const sessionIdArg = process.argv.indexOf('--session-id')
-const sid = (sessionIdArg !== -1 ? process.argv[sessionIdArg + 1] : undefined) ?? process.env.FAKE_SESSION_ID ?? 'fake-session-0001'
+// Projetos simultâneos não podem reivindicar a mesma conversa sintética.
+const project = process.env.CLAUDINEI_TERMINAL?.split(':')[1] ?? '1'
+const sid = (sessionIdArg !== -1 ? process.argv[sessionIdArg + 1] : undefined) ?? process.env.FAKE_SESSION_ID ?? 'fake-session-' + project.padStart(4, '0')
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 
 // --resume-session-at recebe o `uuid` da entrada do transcript. Com o `msg_…` da
@@ -614,7 +616,17 @@ rl.on('line', (line) => {
       usage: turnUsage(), modelUsage: modelUsage(),
     })
   }
-  if (text.includes('devagar')) setTimeout(respond, 300)
+  // Para o ensaio de fila, quem decide quando concluir o turno é o teste.
+  const release = process.argv.find(arg => arg.startsWith('--release-file='))?.slice('--release-file='.length)
+  if (text.includes('devagar') && release) {
+    const check = () => {
+      if (!existsSync(release)) return
+      unwatchFile(release, check)
+      respond()
+    }
+    watchFile(release, { interval: 10 }, check)
+    check()
+  } else if (text.includes('devagar')) setTimeout(respond, 300)
   else respond()
   if (text.includes('faz-outro-aviso')) { aviso = avisoOutro(); invalida() }
   else if (text.includes('faz-aviso')) { aviso = avisoOferta(); invalida() }

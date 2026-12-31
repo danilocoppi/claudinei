@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, cleanup, screen, fireEvent, within } from '@testing-library/react'
+import { act, render, cleanup, screen, fireEvent, within } from '@testing-library/react'
+import { TransferDialog } from '../components/TransferDialog'
 import { EngineTabs } from '../components/EngineTabs'
 import { FindBar } from '../components/FindBar'
 import { MessageBlock } from '../components/MessageBlock'
@@ -154,7 +155,11 @@ describe('parseHandoffHeader', () => {
 })
 
 describe('menu ⇄ na aba ativa', () => {
-  const swap = () => screen.queryByTitle('Continuar noutro motor')
+  const opener = () => screen.getByRole('button', { name: 'Opções · Claude Code' })
+  const swap = () => {
+    fireEvent.click(opener())
+    return screen.queryByRole('menuitem', { name: 'Continuar noutro motor' })
+  }
   const openMenu = () => {
     fireEvent.click(swap()!)
     return document.querySelector('.sess-pop') as HTMLElement
@@ -174,12 +179,26 @@ describe('menu ⇄ na aba ativa', () => {
     queues: { '1:codex': queue('codex', 3) },
   })
 
+  it('desligado mantém a troca antiga mesmo com aba identificada',async()=>{
+    vi.stubEnv('VITE_CLAUDINEI_TRANSFER','0')
+    try{
+      useStore.setState({sessions:{c1:{...sess('c1','claude','idle'),tabId:'a'}}})
+      render(<EngineTabs projectId={1} activeLocalId="c1"/>)
+      const old=vi.spyOn(branchApi,'handoff').mockResolvedValue(sess('n1','codex','starting'))
+      const codex=item(openMenu(),'Codex')
+      expect(codex).toBeTruthy()
+      fireEvent.click(codex)
+      await vi.waitFor(()=>expect(old).toHaveBeenCalledWith(1,'claude','codex'))
+    }finally{vi.unstubAllEnvs()}
+  })
   it('só na aba ativa e viva', () => {
     cenario()
     render(<EngineTabs projectId={1} activeLocalId="c1" />)
-    expect(screen.getAllByTitle('Continuar noutro motor')).toHaveLength(1)
-    const abaAtiva = document.querySelector('.engine-tab.active') as HTMLElement
-    expect(within(abaAtiva).getByTitle('Continuar noutro motor')).toBeTruthy()
+    expect(opener().closest('.engine-tab.active')).toBeTruthy()
+    expect(swap()).toBeTruthy()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Opções · Codex' }))
+    expect(screen.queryByRole('menuitem', { name: 'Continuar noutro motor' })).toBeNull()
   })
 
   it('sem outro motor instalado na lista, não há ⇄', () => {
@@ -290,7 +309,7 @@ describe('menu ⇄ na aba ativa', () => {
     useStore.getState().openFind('c1')
     // Como no ChatView: as abas e a barra de busca dentro da coluna do chat.
     render(<div className="chat-main"><EngineTabs projectId={1} activeLocalId="c1" /><FindBar localId="c1" /></div>)
-    const botao = swap()!
+    const botao = opener()
     botao.focus()
     openMenu()
     expect(document.querySelector('.sess-pop')).toBeTruthy()
@@ -387,5 +406,307 @@ describe('busca (Ctrl+F) no cartão', () => {
   it('ocorrência dentro do pacote abre o cartão', () => {
     const it0: ChatItem = { kind: 'claudinei_message', reason: 'handoff', engineLabel: 'Codex', messages: 2, tokens: 10, text: 'x', key: 'p10' }
     expect(foldsToOpen([], [it0], 'p10', 'text')).toEqual(['p10:summary'])
+  })
+})
+
+it('consulta o recibo sem mandar o resumo de novo e deixa preparar outra troca depois da conferência',async()=>{
+  const source={...sess('c1','claude','idle'),tabId:'src'}
+  const state=useStore.getState()
+  const key='claudinei:handoff:'+state.me?.id+':c1'
+  localStorage.setItem(key,'ticket')
+  const post=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify({state:'uncertain'})))
+  try {
+    const {unmount}=render(<TransferDialog source={source} close={()=>{}}/>)
+    fireEvent.click(screen.getByText('Conferir de novo'))
+    await screen.findByText('Conferi a conversa')
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post.mock.calls[0][0]).toBe('/api/projects/1/handoff/status')
+    expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toEqual({from:'claude',operationId:'ticket'})
+    fireEvent.click(screen.getByText('Conferi a conversa'))
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(post).toHaveBeenCalledTimes(1)
+    unmount()
+  } finally {localStorage.removeItem(key)}
+})
+
+describe('troca revisada',()=>{
+  const source={...sess('c1','claude','idle'),tabId:'src'}
+  const preview={operationId:'receipt',text:'pacote',summary:'edite '.repeat(2400),maxChars:63000,budget:{window:{value:null},available:{value:null},history:{tokens:{value:1234}}},included:[],permissionMode:'default'}
+  beforeEach(()=>{
+    sessionStorage.clear()
+    useStore.setState({tabs:{1:['claude','codex','kimi'].map(engine=>({engine,name:engine,tabId:engine==='claude'?'src':engine})) as any}})
+  })
+  afterEach(()=>{sessionStorage.clear(); localStorage.removeItem('claudinei:handoff:'+useStore.getState().me?.id+':c1');useStore.setState({tabs:{}})})
+  const open=()=>render(<TransferDialog source={source} close={()=>{}}/>)
+  const primary=()=>document.querySelector<HTMLButtonElement>('.transfer-dialog button.primary')!
+  const key=()=> 'claudinei:handoff:'+useStore.getState().me?.id+':c1'
+  it('arquiva o recibo sem repetir, inicia limpa e avisa antes de reenviar',async()=>{
+    const confirm=vi.spyOn(window,'confirm').mockReturnValue(false)
+    const f=vi.spyOn(globalThis,'fetch').mockImplementation(async url=>Response.json(String(url).endsWith('confirm')?{state:'uncertain'}:preview))
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(screen.getByText('Editar resumo'))
+    fireEvent.change(screen.getByRole('textbox'),{target:{value:'texto anterior'}})
+    await screen.findByText('pacote')
+    fireEvent.click(primary())
+    fireEvent.click(await screen.findByText('Enviar outra vez mesmo assim'))
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('pode já ter recebido'))
+    expect(localStorage.getItem(key())).toBe('receipt')
+    fireEvent.click(screen.getByText('Começar outra troca'))
+    await screen.findByText('pacote')
+    expect(localStorage.getItem(key())).toBeNull()
+    expect(sessionStorage.getItem(key()+':summary')).toBeNull()
+    expect(f.mock.calls.filter(([url])=>String(url).endsWith('confirm'))).toHaveLength(1)
+    expect(JSON.parse(f.mock.calls.at(-1)![1]!.body as string).brief).toBeUndefined()
+  })
+  it('conversa retomada e ociosa não ameaça interromper trabalho nem retoma duas vezes',async()=>{
+    const confirm=vi.spyOn(window,'confirm').mockReturnValue(false)
+    useStore.setState(s=>({sessions:{...s.sessions,d:sess('d','codex','idle')}}))
+    vi.spyOn(globalThis,'fetch').mockImplementation(async url=>Response.json(String(url).endsWith('confirm')?
+      {state:'received_closed',localId:'d',stopped:'old'}:preview))
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(primary())
+    fireEvent.click(await screen.findByText('Encerrar a conversa nova e retomar a anterior'))
+    expect(confirm).toHaveBeenCalledWith('Encerrar a conversa nova e retomar a anterior?')
+    expect(screen.getByText(/foi retomada/)).toBeTruthy()
+    act(()=>useStore.setState(s=>({sessions:{...s.sessions,old:sess('old','codex','idle')}})))
+    expect(screen.queryByText(/retomar a anterior/i)).toBeNull()
+  })
+  it('separa nova prévia automática da edição anterior, mesmo se o histórico ficar indisponível',async()=>{
+    let summary='primeiro'
+    vi.spyOn(globalThis,'fetch').mockImplementation(async()=>summary?Response.json({...preview,summary}):Response.json({error:'transfer_empty'},{status:409}))
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(screen.getByText('Editar resumo'))
+    fireEvent.change(screen.getByRole('textbox'),{target:{value:'revisado'}})
+    summary='segundo'
+    fireEvent.click(screen.getByText('Voltar ao resumo automático'))
+    await screen.findByText('pacote')
+    fireEvent.click(screen.getByText('Editar resumo'))
+    expect(screen.getByRole('textbox')).toHaveProperty('value','segundo')
+    fireEvent.click(screen.getByText('Voltar ao resumo automático'))
+    fireEvent.click(screen.getByText('Voltar à minha edição'))
+    expect(screen.getByRole('textbox')).toHaveProperty('value','revisado')
+    summary=''
+    fireEvent.click(screen.getByText('Voltar ao resumo automático'))
+    expect(await screen.findByRole('textbox')).toHaveProperty('value','revisado')
+  })
+  it('Esc não fecha durante envio e F5 mantém destino sem consultar nova prévia',async()=>{
+    const close=vi.fn()
+    let done!:(r:Response)=>void
+    const f=vi.spyOn(globalThis,'fetch').mockImplementation(async url=>String(url).endsWith('confirm')?new Promise(resolve=>{done=resolve}):Response.json(preview))
+    const view=render(<TransferDialog source={source} close={close}/>)
+    await screen.findByText('pacote')
+    fireEvent.change(screen.getAllByRole('combobox')[0],{target:{value:'kimi'}})
+    await screen.findByText('pacote')
+    fireEvent.click(primary())
+    fireEvent.keyDown(window,{key:'Escape'})
+    expect(close).not.toHaveBeenCalled()
+    view.unmount()
+    done(Response.json({state:'uncertain'}))
+    open()
+    expect(screen.getByText(/Destino.*Kimi/)).toBeTruthy()
+    await new Promise(r=>setTimeout(r,30))
+    expect(f).toHaveBeenCalledTimes(3)
+  })
+  it('a conversa nova viva só é parada após confirmação antes de retomar',async()=>{
+    useStore.setState(s=>({sessions:{...s.sessions,d:sess('d','codex','working')}}))
+    const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    const f=vi.spyOn(globalThis,'fetch').mockImplementation(async url=>Response.json(String(url).endsWith('confirm')?
+      {state:'turn_failed',localId:'d',stopped:'old'}:preview))
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(primary())
+    const btn=await screen.findByText('Encerrar a conversa nova e retomar a anterior')
+    expect(screen.getByText(/ainda está trabalhando/)).toBeTruthy()
+    fireEvent.click(btn)
+    expect(f).toHaveBeenCalledTimes(2)
+    fireEvent.click(btn)
+    await vi.waitFor(()=>expect(f.mock.calls.slice(-2).map(c=>c[0])).toEqual(['/api/sessions/d/stop','/api/sessions/old/revive']))
+    expect(confirm).toHaveBeenCalledTimes(2)
+  })
+  it('morte interrompe a consulta, sem abrir a conversa nem repetir',async()=>{
+    useStore.setState(s=>({sessions:{...s.sessions,d:sess('d','codex','dead')}}))
+    const f=vi.spyOn(globalThis,'fetch').mockImplementation(async url=>Response.json(String(url).endsWith('confirm')?
+      {state:'uncertain',localId:'d'}:preview))
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(primary())
+    await screen.findByText(/Entrega incerta/)
+    expect(f).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('Abrir conversa')).toBeTruthy()
+  })
+  it('histórico indisponível abre o editor vazio',async()=>{
+    vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json({error:'transfer_empty'},{status:409}))
+    open()
+    expect((await screen.findByRole('textbox') as HTMLTextAreaElement).value).toBe('')
+    expect(primary().disabled).toBe(true)
+  })
+  it('sem automático, mantém a edição e explica por que não pode alternar',async()=>{
+    vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json({error:'transfer_empty'},{status:409}))
+    open()
+    fireEvent.change(await screen.findByRole('textbox'),{target:{value:'só eu escrevi'}})
+    expect(screen.getByText('Voltar ao resumo automático')).toHaveProperty('disabled',true)
+    expect(screen.getByText(/Sem resumo automático/)).toBeTruthy()
+  })
+  it('editar de novo não reinicia o texto',async()=>{
+    vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json(preview))
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(screen.getByText('Editar resumo'))
+    fireEvent.change(screen.getByRole('textbox'),{target:{value:'minha revisão'}})
+    fireEvent.click(screen.getByText('Voltar ao resumo automático'))
+    await screen.findByText('pacote')
+    fireEvent.click(screen.getByText('Editar resumo'))
+    expect(screen.getByRole('textbox')).toHaveProperty('value','minha revisão')
+  })
+  it('mostra encerramento sem oferecer nova confirmação direta',async()=>{
+    vi.spyOn(globalThis,'fetch').mockImplementation(async url=>Response.json(String(url).endsWith('confirm')?
+      {state:'received_closed',localId:'d',stopped:'old'}:preview))
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(primary())
+    await screen.findByText(/recebeu.*encerrada/)
+    expect(screen.getByText('Abrir conversa')).toBeTruthy()
+    expect(screen.getByText('Retomar conversa anterior')).toBeTruthy()
+    expect(screen.getByText('Enviar outra vez mesmo assim')).toBeTruthy()
+  })
+  it('aceita excesso sem cortar, recupera a edição e mostra a permissão',async()=>{
+    vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json({...preview,summary:'oi',maxChars:5}))
+    open()
+    await screen.findByText(/Permissão.*Perguntar/)
+    fireEvent.click(screen.getByText('Editar resumo'))
+    const field=screen.getByRole('textbox') as HTMLTextAreaElement
+    expect(field.hasAttribute('maxlength')).toBe(false)
+    fireEvent.change(field,{target:{value:'1234567'}})
+    expect(screen.getByText(/2 caracteres/)).toBeTruthy()
+    expect(primary().disabled).toBe(true)
+    fireEvent.click(screen.getByText('Voltar ao resumo automático'))
+    fireEvent.click(await screen.findByText('Voltar à minha edição'))
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('1234567')
+  })
+  it('guarda o recibo local na queda de rede, consulta e oferece retomar mesmo incerto',async()=>{
+    const mock=vi.spyOn(globalThis,'fetch').mockImplementation(async url=>{
+      if(String(url).endsWith('confirm'))throw new TypeError('offline')
+      if(String(url).endsWith('status'))return Response.json({state:'uncertain',stopped:'old'})
+      if(String(url).endsWith('revive'))return Response.json(sess('old','codex','idle'))
+      return Response.json(preview)
+    })
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(primary())
+    await screen.findByText(/Entrega incerta/)
+    expect(localStorage.getItem(key())).toBe('receipt')
+    fireEvent.click(primary())
+    fireEvent.click(await screen.findByText('Retomar conversa anterior'))
+    expect(mock.mock.calls.at(-1)?.[0]).toBe('/api/sessions/old/revive')
+  })
+  it('falha conserva o rascunho e o botão de retomar',async()=>{
+    sessionStorage.setItem(key()+':summary','escrito')
+    vi.spyOn(globalThis,'fetch').mockImplementation(async url=>Response.json(String(url).endsWith('confirm')?{state:'failed',stopped:'old'}:preview))
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(primary())
+    await screen.findByText('Retomar conversa anterior')
+    expect(sessionStorage.getItem(key()+':summary')).toBe('escrito')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('escrito')
+  })
+  it('continua consultando depois de oito segundos e não reenvia se o turno falhar',async()=>{
+    vi.useFakeTimers()
+    try{
+      let count=0
+      const start=Date.now()
+      vi.spyOn(globalThis,'fetch').mockImplementation(async url=>{
+        if(String(url).endsWith('preview'))return Response.json(preview)
+        if(String(url).endsWith('confirm'))count++
+        return Response.json({state:Date.now()-start>8000?'turn_failed':'uncertain',localId:'c1'})
+      })
+      open()
+      const {act}=await import('@testing-library/react')
+      await act(async()=>vi.advanceTimersByTimeAsync(20))
+      fireEvent.click(primary())
+      await act(async()=>vi.advanceTimersByTimeAsync(6500))
+      expect(screen.getByText('Entregando…')).toBeTruthy()
+      await act(async()=>vi.advanceTimersByTimeAsync(8500))
+      expect(screen.getByText(/turno falhou/)).toBeTruthy()
+      expect(screen.getByText('Abrir conversa')).toBeTruthy()
+      expect(screen.queryByText('Editar resumo')).toBeNull()
+      expect(count).toBe(1)
+    }finally{vi.useRealTimers()}
+  })
+  it('avisa entrega no outro destino antes de limpar a edição',async()=>{
+    sessionStorage.setItem(key()+':summary','rascunho')
+    vi.spyOn(globalThis,'fetch').mockImplementation(async url=>{
+      if(!String(url).endsWith('confirm'))return Response.json(preview)
+      useStore.setState({activeLocalId:'outra'})
+      return Response.json({state:'sent',localId:'codex'})
+    })
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(primary())
+    await screen.findByText(/Entregue em .*odex/)
+    expect(screen.queryByText('Editar resumo')).toBeNull()
+    expect(sessionStorage.getItem(key()+':summary')).toBe('rascunho')
+    fireEvent.click(screen.getByText('Fechar'))
+    expect(sessionStorage.getItem(key()+':summary')).toBeNull()
+  })
+  it('só edita após a prévia, preserva texto longo, foco, edição e volta ao automático',async()=>{
+    const post=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json(preview))
+    const r=open()
+    const button=screen.getByText('Editar resumo') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    await screen.findByText('pacote')
+    fireEvent.click(button)
+    const area=screen.getByRole('textbox') as HTMLTextAreaElement
+    expect(area.value).toBe(preview.summary)
+    expect(document.activeElement).toBe(area)
+    fireEvent.change(area,{target:{value:'revisão'}})
+    await new Promise(resolve=>setTimeout(resolve,100))
+    expect(post).toHaveBeenCalledTimes(1)
+    r.unmount()
+    open()
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('revisão')
+    fireEvent.click(screen.getByText('Voltar ao resumo automático'))
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+  it('guarda o recibo antes do POST e preserva edição após recusa',async()=>{
+    let saved:string|null=null
+    vi.spyOn(globalThis,'fetch').mockImplementation(async url=>{
+      if(String(url).endsWith('confirm')){
+        saved=localStorage.getItem('claudinei:handoff:'+useStore.getState().me?.id+':c1')
+        return Response.json({error:'transfer_changed'},{status:409})
+      }
+      return Response.json(preview)
+    })
+    open()
+    await screen.findByText('pacote')
+    fireEvent.click(screen.getByText('Editar resumo'))
+    fireEvent.change(screen.getByRole('textbox'),{target:{value:'revisto'}})
+    await screen.findByText('Conta não confirmada',{exact:false})
+    fireEvent.click(document.querySelector('.transfer-dialog button.primary')!)
+    await screen.findByText(/Confira a origem/)
+    expect(saved).toBe('receipt')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('revisto')
+  })
+  it('ignora a prévia atrasada do motor anterior e limpa o modelo ao trocar',async()=>{
+    let release!:(r:Response)=>void
+    const late=new Promise<Response>(resolve=>{release=resolve})
+    const post=vi.spyOn(globalThis,'fetch').mockImplementationOnce(()=>late).mockImplementation(async()=>Response.json(preview))
+    open()
+    await vi.waitFor(()=>expect(post).toHaveBeenCalledTimes(1))
+    const [target,,model]=screen.getAllByRole('combobox')
+    fireEvent.change(model,{target:{value:''}})
+    fireEvent.change(target,{target:{value:'kimi'}})
+    await screen.findByText('pacote')
+    expect(JSON.parse(String(post.mock.calls.at(-1)?.[1]?.body)).model).toBeUndefined()
+    release(Response.json({...preview,text:'atrasada'}))
+    await new Promise(resolve=>setTimeout(resolve,30))
+    expect(screen.queryByText('atrasada')).toBeNull()
+  })
+  it('distingue rede de recusa',async()=>{
+    vi.spyOn(globalThis,'fetch').mockRejectedValue(new TypeError('network'))
+    open()
+    expect(await screen.findByText(/conexão/i)).toBeTruthy()
   })
 })

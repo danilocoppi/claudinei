@@ -158,6 +158,7 @@ describe('AskUserQuestion (can_use_tool vindo da CLI)', () => {
     s.send('faz-pergunta')
     await waitUntil(() => s.pendingQuestion !== undefined)
     expect(s.pendingQuestion).toMatchObject({ toolUseId: 'toolu_q_1' })
+    expect(s.pendingQuestion!.capabilities).toMatchObject({ freeText:true, files:true, dictation:true })
     expect(s.pendingQuestion!.questions.map((q) => q.header)).toEqual(['Cor', 'Frutas'])
     expect(s.pendingQuestion!.questions[0].multiSelect).toBe(false)
     expect(s.pendingQuestion!.questions[1].multiSelect).toBe(true)

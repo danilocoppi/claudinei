@@ -1,3 +1,4 @@
+import { ReviewedTextarea } from './ReviewedField'
 import { useContext, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WsContext } from '../wsContext'
@@ -102,7 +103,7 @@ function ToolBody({ pending, localId }: { pending: PendingPermission; localId: s
  * até o prazo. A contagem até a negação automática anda a cada 30 s, nunca por
  * quadro.
  */
-export function PermissionCard({ localId, pending, now = Date.now }: { localId: string; pending: PendingPermission; now?: () => number }) {
+export function PermissionCard({ localId, pending, decide, now = Date.now }: { decide?:import('../decisionFlow').Begin; localId: string; pending: PendingPermission; now?: () => number }) {
   const { t } = useTranslation()
   const ws = useContext(WsContext)
   // Só o número de erros deste chat (seletor estreito: um inteiro). O clique
@@ -134,8 +135,14 @@ export function PermissionCard({ localId, pending, now = Date.now }: { localId: 
 
   const answer = (decision: PermissionDecision, message?: string) => {
     if (busy) return
+    const finish=decide?.(false)
+    if (decide && !finish) return
     setSentWith(errors)
-    ws?.send({ type: 'answer_permission', localId, requestId: pending.requestId, decision, ...(message ? { message } : {}) })
+    const msg={ type: 'answer_permission', localId, requestId: pending.requestId, decision, ...(message ? { message } : {}) }
+    if (finish && ws?.sendDecision) ws.sendDecision(msg,Object.assign(
+      (reason:string)=>{setSentWith(null);finish(reason==='uncertain'?'uncertain':'failed')},
+      {accepted:()=>finish(decision==='deny'?'declined':'confirmed')}))
+    else {ws?.send(msg);finish?.('uncertain')}
   }
   const confirmDeny = () => answer('deny', reason.trim().slice(0, MESSAGE_MAX))
 
@@ -151,7 +158,7 @@ export function PermissionCard({ localId, pending, now = Date.now }: { localId: 
         <ToolBody pending={pending} localId={localId} />
         {pending.decisionReason && <div className="pcard__reason">{pending.decisionReason}</div>}
         {denying && (
-          <textarea className="qpanel__free pcard__deny" autoFocus rows={2} maxLength={MESSAGE_MAX}
+          <ReviewedTextarea pasteField="denial" reviewKey={[localId, pending.requestId].join(':')} className="qpanel__free pcard__deny" autoFocus rows={2} maxLength={MESSAGE_MAX}
                     value={reason} placeholder={t('perm.denyReason')} disabled={busy}
                     onChange={(e) => setReason(e.target.value)} />
         )}

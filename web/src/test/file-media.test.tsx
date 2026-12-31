@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { FileBody } from '../components/FileViewerModal'
 import { InlineFileView } from '../components/InlineFileView'
 import { fileContentUrl, kindOfPath } from '../files'
@@ -89,17 +89,17 @@ describe('InlineFileView — altura do painel com mídia', () => {
     return screen.getByTestId('inline-file-view')
   }
 
-  it('vídeo usa a altura escolhida na alça (height, sem maxHeight)', () => {
+  it('vídeo usa a altura escolhida na alça (height, sem maxHeight)', async () => {
     const painel = abrir('/p/clipe.mp4', 'video')
     expect(parseFloat(painel.style.height)).toBeCloseTo(42, 0)
     expect(painel.style.maxHeight).toBe('')
-    expect(painel.querySelector('video')).toBeTruthy()
+    await waitFor(() => expect(painel.querySelector('video')).toBeTruthy())
   })
 
-  it('áudio fica só com teto (barra compacta)', () => {
+  it('áudio fica só com teto (barra compacta)', async () => {
     const painel = abrir('/p/faixa.mp3', 'audio')
     expect(parseFloat(painel.style.maxHeight)).toBeCloseTo(42, 0)
     expect(painel.style.height).toBe('')
-    expect(painel.querySelector('audio')).toBeTruthy()
+    await waitFor(() => expect(painel.querySelector('audio')).toBeTruthy())
   })
 })

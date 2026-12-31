@@ -1,3 +1,4 @@
+import { ReviewedInput } from './ReviewedField'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { req } from '../api'
@@ -14,6 +15,7 @@ type Decision = {
 
 export function AcceptedDecisions({ projectId, append }: { projectId: number; append: (value: string) => void }) {
   const { t } = useTranslation()
+  const [generation, close] = useState(0)
   const [q, query] = useState('')
   const [days, period] = useState('90')
   const [rows, show] = useState<Decision[]>()
@@ -37,10 +39,10 @@ export function AcceptedDecisions({ projectId, append }: { projectId: number; ap
     }
   }
   return (
-    <details>
+    <details onToggle={e => { if (!e.currentTarget.open) close(n => n + 1) }}>
       <summary>{t('studio.decisions')}</summary>
       <div className="studio-box">
-        <input
+        <ReviewedInput pasteField="decisions" reviewKey={[projectId, generation].join(':')}
           disabled={busy}
           value={q}
           maxLength={120}

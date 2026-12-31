@@ -1,3 +1,5 @@
+import { resolveStored } from '../tabs/store.js'
+import { errorBody } from '../user-error.js'
 import type { FastifyInstance } from 'fastify'
 import type { Db } from '../db.js'
 import { canAccessProject } from '../auth/guards.js'
@@ -61,7 +63,11 @@ export function registerScheduleRoutes(
     const keep = body?.keepResults ?? 10
     if (!Number.isInteger(keep) || keep < 1 || keep > 50) return reply.code(400).send({ error: 'guardar entre 1 e 50 resultados' })
 
+    try {
+      if (body.engine || body.tabId !== undefined) resolveStored(deps.db,projectId,body.engine ?? '',body.tabId)
+    } catch (err) { return reply.code(409).send(errorBody(err)) }
     const created = store.create(projectId, {
+      tabId: body.tabId,
       name, task, cadence: body!.cadence as Cadence,
       engine: body?.engine ?? null, model: body?.model ?? null, effort: body?.effort ?? null,
       expectsResult: body?.expectsResult !== false, keepResults: keep,
@@ -101,6 +107,12 @@ export function registerScheduleRoutes(
     }
     if (body?.expectsResult !== undefined) patch.expectsResult = !!body.expectsResult
 
+    if (body?.tabId !== undefined) patch.tabId = body.tabId
+    const engine = patch.engine === undefined ? cur.engine : patch.engine
+    try {
+      const tabId = patch.tabId ?? (cur.engine === engine ? cur.tabId : undefined)
+      if (engine || tabId !== undefined) resolveStored(deps.db,cur.projectId,engine ?? '',tabId)
+    } catch (err) { return reply.code(409).send(errorBody(err)) }
     let out = Object.keys(patch).length ? store.update(cur.id, patch) : cur
     // enabled vem por último: pausar/retomar recalcula o horário, e fazê-lo antes
     // da edição da cadência gravaria o horário da cadência antiga.

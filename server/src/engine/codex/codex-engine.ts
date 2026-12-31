@@ -1,13 +1,12 @@
 import { spawnSync } from 'node:child_process'
 import type { Engine, EngineSession, EngineSessionOptions, EngineCapabilities, AgentEvent } from '../types.js'
 import { CodexSession } from './codex-session.js'
-import { sessionsRoot, findRollout, findRolloutCached, parseRollout, readRolloutPage, latestThreadForCwd } from './rollout.js'
+import { currentRollout, parseRolloutLines, sessionsRoot, findRollout, findRolloutCached, parseRollout, readRolloutPage, latestThreadForCwd } from './rollout.js'
 import type { HistoryPage, HistoryPageOptions } from '../../history-page.js'
 import { codexMetadata } from './codex-metadata.js'
 import { codexSandbox } from './sandbox.js'
 
-const CAPABILITIES: EngineCapabilities = {
-  ...codexMetadata.catalog(),
+const CAPABILITIES: Omit<EngineCapabilities, 'models' | 'efforts'> = {
   contextManagement: true,
   permissions: [], // perfil definido pelo servidor
   slashSource: 'curated',
@@ -49,6 +48,12 @@ export const codexEngine: Engine = {
   async readHistory(_projectPath: string, threadId: string): Promise<AgentEvent[]> {
     const file = findRollout(sessionsRoot(), threadId)
     return file ? parseRollout(file) : []
+  },
+  async historyWindow(_projectPath, id, signal, mode) {
+    // A busca sequencial deve usar o mesmo arquivo que readHistoryPage, sem
+    // percorrer a árvore em cada fatia. No salto revalidamos o rollout.
+    const file = mode === 'cached' ? await findRolloutCached(sessionsRoot(), id) : await currentRollout(sessionsRoot(), id, signal)
+    return file ? { file, engine: 'codex', parse: parseRolloutLines } : null
   },
   async readHistoryPage(_projectPath: string, threadId: string, opts: HistoryPageOptions): Promise<HistoryPage> {
     // Com memória do caminho: cada página e cada fatia da busca passam por aqui.

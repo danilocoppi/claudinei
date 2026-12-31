@@ -139,3 +139,37 @@ describe('undo/api', () => {
     ])
   })
 })
+
+it('a atualização ao vivo do desfazer só entra na aba dona do turno', async () => {
+  const sessions={A:{...session('A',1),tabId:'a'},B:{...session('B',1),tabId:'b',extraTab:true}}
+  useStore.setState({sessions})
+  vi.spyOn(globalThis,'fetch').mockImplementation(async()=>okJson(dto([])))
+  await Promise.all(['A','B'].map(id=>useUndoStore.getState().load(id)))
+  applyUndoWsMessage({type:'undo_turn',turn:turn(3,{localId:'B'})})
+  expect(useUndoStore.getState().byLocal.A?.turns).toEqual([])
+  expect(useUndoStore.getState().byLocal.B?.turns).toHaveLength(1)
+})
+
+it('recebe o fim da sessão anterior só onde já consta o turno e descarta respostas após trocar de usuário',async()=>{
+  const a={...session('A',1),tabId:'a'}, b={...session('B',1),tabId:'b'}
+  useStore.setState({sessions:{A:a,B:b},authStatus:'ready',me:{id:1} as any,activeLocalId:'A',actionRuns:[{actionId:1} as any]})
+  const old=turn(9,{localId:'anterior'})
+  vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(okJson(dto([{...old,state:'running'}]))).mockResolvedValueOnce(okJson(dto([]))).mockResolvedValueOnce(okJson(dto([old])))
+  const u=useUndoStore.getState()
+  await u.load('A')
+  await u.load('B')
+  u.upsertTurn(old)
+  expect(useUndoStore.getState().byLocal.A?.turns[0].state).toBe('ok')
+  expect(useUndoStore.getState().byLocal.B?.turns).toEqual([])
+  const pending=u.load('A')
+  const auth=useStore.getState().setAuth
+  auth('login',null)
+  auth('ready',{id:1} as any)
+  expect(useStore.getState().activeLocalId).toBe('A')
+  expect(useStore.getState().actionRuns).toHaveLength(1)
+  auth('login',null)
+  auth('ready',{id:2} as any)
+  await pending
+  expect(useStore.getState().activeLocalId).toBeUndefined()
+  expect(useUndoStore.getState().byLocal).toEqual({})
+})

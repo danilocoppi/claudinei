@@ -249,3 +249,15 @@ describe('retenção', () => {
     await expect(runRetention({ store, db, resolver: fresh, queue, log: () => {} })).resolves.toEqual({ turns: 1, marks: 2 })
   })
 })
+
+it('o limite por aba não remove o último turno da vizinha', async () => {
+  const { createExtraTab } = await import('../src/tabs/store.js')
+  const id = project(repo().dir,'Dois')
+  const extra = createExtraTab(db,id,'claude','Executor',true)
+  const t = tracker()
+  const a = await turn(t,ctxOf(id,'a'))
+  const b = await turn(t,ctxOf(id,'b'))
+  db.prepare('UPDATE undo_turns SET tab_id=? WHERE id=?').run(extra.tabId,b)
+  await runRetention({store,db,resolver,queue,perTerminal:1,log:()=>{}})
+  expect(db.prepare('SELECT id FROM undo_turns ORDER BY id').all()).toEqual([{id:a},{id:b}])
+})

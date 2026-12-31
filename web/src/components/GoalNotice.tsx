@@ -1,6 +1,8 @@
+import {sendTracked} from '../chat/restoreSend'
+import { useChatKey } from '../tabScope'
 import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { progressKey, useStore } from '../store'
+import { useStore } from '../store'
 import { WsContext } from '../wsContext'
 import type { SessionStatus } from '../types'
 
@@ -36,7 +38,7 @@ export function GoalNotice({ projectId, engine, localId, sessionStatus }: {
 }) {
   const { t } = useTranslation()
   const ws = useContext(WsContext)
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine, localId)
   // Seletores de valores simples: o aviso não se redesenha com o resto do estado
   // do terminal (critério, evidência, resultados de tarefa, interruptores).
   const status = useStore((s) => s.terminalStates[key]?.goal?.status ?? null)
@@ -55,7 +57,7 @@ export function GoalNotice({ projectId, engine, localId, sessionStatus }: {
   const busy = sentFor === stateKey
 
   const send = (text: '/goal resume' | '/goal stop') => {
-    ws?.send({ type: 'send_message', localId, text })
+    sendTracked(ws,localId,text)
     setSentFor(stateKey)
   }
 

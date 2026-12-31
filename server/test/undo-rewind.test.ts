@@ -184,6 +184,15 @@ function pageOfTurn(p: Project, localId: string, turnId: number): string {
 const sentTexts = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map(c => c[1] as string)
 
 describe('editar a partir daqui: opções', () => {
+  it('recusa referências de visita mesmo com texto e ocorrência válidos nas duas rotas', async () => {
+    const p = project(repo().dir)
+    const id = await start(p)
+    const target = { kind: 'stored', localId: id, engineSessionId: SID, generation: 'g', unit: 'byte',
+      pos: 10, field: 'text', eventIndex: 0, blockIndex: 0, text: 'continue', occurrence: 0 }
+    expect((await options(id, target)).statusCode).toBe(400)
+    expect((await rewind(id, { target, mode: 'conversation', editedText: 'outro' })).statusCode).toBe(400)
+  })
+
   it('options: kimi e opencode desligados com engine_unsupported e o motor nos params', async () => {
     const r = repo()
     for (const [engine, name] of [['kimi', 'K'], ['opencode', 'O']] as const) {
@@ -964,6 +973,12 @@ describe('createRewindService (unidade)', () => {
     const dir = makeTempDir('claudinei-rewind-unit-')
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
     createProjectsService(udb).create({ name: 'P', path: dir })
+    udb.prepare("UPDATE projects SET engines=? WHERE id=1").run(JSON.stringify(["claude","codex"]))
+    const {createExtraTab}=await import('../src/tabs/store.js')
+    const tabId=createExtraTab(udb,1,'codex','Extra',true).tabId
+    udb.prepare("INSERT INTO sessions(local_id,project_id,engine,status,tab_id) VALUES('L',1,'codex','idle',?)").run(tabId)
+    const other=store.openTurn({localId:'other',projectId:1,engine:'codex',origin:'operator',textKey:'dois',conversationId:'T1',anchor:'other'})
+    store.setEnd(other,null,'result','T1')
     const t1 = store.openTurn({ localId: 'L', projectId: 1, engine: 'codex', origin: 'operator', textKey: 'um', conversationId: 'T1', anchor: 'a1' })
     const t2 = store.openTurn({ localId: 'L', projectId: 1, engine: 'codex', origin: 'operator', textKey: 'dois', conversationId: 'T1', anchor: 'a2' })
     for (const t of [t1, t2]) store.setEnd(t, null, 'result', 'T1')
@@ -974,7 +989,7 @@ describe('createRewindService (unidade)', () => {
     const send = vi.fn()
     const poke = vi.fn()
     const svc = createRewindService({
-      manager: { get: () => ({ localId: 'L', projectId: 1, engine: 'codex', status: 'idle', engineSessionId: 'T1' }) as any, interrupt: vi.fn(), send },
+      manager: { get: () => ({ tabId,extraTab:true,localId: 'L', projectId: 1, engine: 'codex', status: 'idle', engineSessionId: 'T1' }) as any, interrupt: vi.fn(), send },
       store, undo: { preview: vi.fn(), apply: vi.fn() } as any, adapters: { codex: adapter },
       projects: { get: () => ({ id: 1, name: 'P', path: '/nao/existe' }) },
       resolver: { get: async () => null }, nextSend: () => ({ poke }), log: () => {},
@@ -984,7 +999,8 @@ describe('createRewindService (unidade)', () => {
     expect(store.turn(t1)!.conversationId).toBe('FORK-1')
     expect(store.turn(t2)!.rewoundAt).not.toBeNull()
     expect(send).toHaveBeenCalledWith('L', 'dois editado', { echo: true })
-    expect(poke).toHaveBeenCalledWith(1, 'codex')
+    expect(poke).toHaveBeenCalledWith(1, 'codex',tabId)
+    expect(store.turn(other)!.rewoundAt).toBeNull()
   })
 
   /** Terminal com os turnos `um` e `dois` fechados na conversa `conv`; `two` é o alvo. */

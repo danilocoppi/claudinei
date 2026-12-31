@@ -34,9 +34,13 @@ export function editDraft(old: Draft, text: string, cursor?: number): Draft {
 }
 
 export function dictate(base: Draft, start: number, end: number, tx: string): Draft {
+  return replaceSpoken(base, start, end, tx, true)
+}
+
+export function replaceSpoken(base: Draft, start: number, end: number, tx: string, separate = false): Draft {
   const before = base.text.slice(0, start)
   const after = base.text.slice(end)
-  const text = mergeTranscript(before, after, tx)
+  const text = separate ? mergeTranscript(before, after, tx) : before + tx + after
   const stop = text.length - after.length
   // A seleção pode coincidir com o ditado novo. Use as posições conhecidas,
   // sem tentar inferir do texto o que o microfone substituiu.

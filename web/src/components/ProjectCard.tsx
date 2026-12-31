@@ -1,3 +1,6 @@
+import {sameAccess} from '../sameAccess'
+import { siblingName } from '../../../shared/terminal-tabs'
+import { useResumeModel } from './ResumeModel'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Project, SessionInfo } from '../types'
@@ -17,9 +20,11 @@ export function ProjectCard({ project, session, unread }: {
 }) {
   const { t } = useTranslation()
   const openSession = useStore((s) => s.openSession)
+  const sibling=useStore(s=>siblingName(s.tabs[project.id],session?.engine,session?.tabId))
   const engines = useStore((s) => s.engines)
   const [showStart, setShowStart] = useState(false)
   const [showDelete, setShowDelete] = useState(false)
+  const resumeModel=useResumeModel()
   const [reviveMenu, setReviveMenu] = useState<{ x: number; y: number } | null>(null)
 
   const canOpen = session && session.status !== 'stopped'
@@ -43,7 +48,7 @@ export function ProjectCard({ project, session, unread }: {
         {session ? (
           <>
             <span className={dotClassOf(session)} />
-            <span>{t(`status.${displayStatusKey(session)}` as 'status.in_terminal')}</span>
+            <span>{sibling && sibling+" · "}{t(`status.${displayStatusKey(session)}` as 'status.in_terminal')}</span>
             {(session.status === 'dead' || session.status === 'stopped') && (
               <button className="ghost" onClick={(e) => {
                 e.stopPropagation()
@@ -66,17 +71,20 @@ export function ProjectCard({ project, session, unread }: {
       <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-dim)' }}>{project.path}</div>
       <Worktree project={project} />
       {showStart && <StartSessionModal project={project} onClose={() => setShowStart(false)} />}
+      {resumeModel.dialog}
       {reviveMenu && session && (
-        <EnginePickerMenu
+        <EnginePickerMenu session={session}
           engines={pickableEngines(engines, listedOf(project))}
           x={reviveMenu.x}
           y={reviveMenu.y}
           onClose={() => setReviveMenu(null)}
           onPick={(engineId) => {
             setReviveMenu(null)
+            const before=useStore.getState()
+            const here=()=>before.activeLocalId===useStore.getState().activeLocalId && before.view===useStore.getState().view && sameAccess(before.me,useStore.getState().me)
             void startOrReviveEngine(project.id, engineId, useStore.getState().sessions)
-              .then((localId) => openSession(localId))
-              .catch(() => {})
+              .then(localId=>{if(here()) openSession(localId)})
+              .catch(error=>{if(here()) resumeModel.recover(error)})
           }}
         />
       )}

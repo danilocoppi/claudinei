@@ -1,3 +1,5 @@
+import { combineVocabulary, correctDictation, type VocabularyRead, type VocabularyScope } from '../../shared/dictation-vocabulary.js'
+import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { relative, sep } from 'node:path'
@@ -11,12 +13,22 @@ import { transcribeWav, type TranscribeDeps } from './routes/transcribe.js'
 // One bounded recording per pairing. Poll the final job instead of holding a
 // connection open during model startup. Never persist audio in the grant.
 const maxBytes = 44 + remoteAudioSeconds * 32000
+const retention={
+  conversationRevision:z.string().min(1).max(128).optional(),
+  sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),validUntil:z.number().int().optional(),
+}
+export const voiceStatus=z.object({...retention,action:z.literal('voiceStatus'),id:z.string(),recording:z.string().uuid()})
 export const voiceRequest = z.object({
+  ...retention,
   action: z.literal('voice'), id: z.string(), recording: z.string().uuid(),
   index: z.number().int().min(0).max(Math.floor(maxBytes / audioBlockBytes)),
   data: z.string().min(1).max(audioBlockBytes * 4 / 3).base64(), final: z.boolean(),
 })
-export const voiceResult = z.object({ action: z.literal('voiceResult'), id: z.string(), recording: z.string().uuid() })
+export const voiceResult = z.object({ ...retention, action: z.literal('voiceResult'), id: z.string(), recording: z.string().uuid(),
+  before: z.string().max(8001).optional(), language: z.enum(['auto', 'pt', 'en', 'es']).optional() })
+
+export type VocabularyReader = (scope: VocabularyScope) => VocabularyRead
+interface VoiceOrigin { userId: number; projectId: number; read?: VocabularyReader }
 
 function validWav(b: Buffer) {
   return b.length > 44 && b.length % 2 === 0 && b.toString('latin1', 0, 4) === 'RIFF' &&
@@ -30,6 +42,9 @@ interface Job {
   id: string
   recording: string
   parts: Buffer[]
+  stamps:string[]
+  binding?:string
+  next:number
   at: number
   running?: boolean
   failed?: boolean
@@ -42,11 +57,15 @@ export function phoneSpeech(deps?: TranscribeDeps) {
     available,
     clear(id: string) { if (job?.id === id) job = undefined },
     sweep() { if (job && Date.now() - job.at > 120000) job = undefined },
-    request(body: z.infer<typeof voiceRequest> | z.infer<typeof voiceResult>) {
+    request(body: z.infer<typeof voiceRequest> | z.infer<typeof voiceResult> | z.infer<typeof voiceStatus>, origin?: VoiceOrigin) {
       if (!deps || !available()) return 503
-      if (body.action === 'voice' && body.index === 0) {
+      const binding=body.sha256 && JSON.stringify([body.id,body.conversationRevision,body.validUntil,body.sha256])
+      const same=job && job.recording===body.recording && job.id===body.id
+      if(same && job?.binding!==binding)return 409
+      if(body.action==='voiceStatus')return {next:same && !job?.failed?job!.next:0}
+      if (body.action === 'voice' && body.index === 0 && !(same && binding && !job?.failed)) {
         if (job?.running) return 429
-        job = { id: body.id, recording: body.recording, parts: [], at: Date.now() }
+        job = { id: body.id, recording: body.recording, parts: [], stamps:[], next:0,binding, at: Date.now() }
       }
       if (!job || job.recording !== body.recording || job.id !== body.id) return 409
       if (body.action === 'voiceResult') {
@@ -54,19 +73,35 @@ export function phoneSpeech(deps?: TranscribeDeps) {
         if (job.running) return { pending: true }
         if (job.text == null) return 409
         const text = job.text
-        job = undefined
-        return { text }
+        if(!binding)job = undefined
+        // Clientes anteriores não enviam o prefixo nem sabem desfazer.
+        if (body.before === undefined) return { text }
+        const raw = { text: text.trim(), warning: true, changes: [] }
+        if (!origin?.read) return raw
+        try {
+          const { read, userId, projectId } = origin
+          const book = combineVocabulary(read({ userId, projectId: null }), read({ userId, projectId }))
+          if (book.warning) return raw
+          const result = correctDictation(raw.text, book.entries, body.language ?? 'auto', body.before)
+          return { text: result.text, changes: result.changes }
+        } catch { return raw }
       }
+      // O áudio é solto ao iniciar o reconhecimento. Guarde só a assinatura
+      // dos blocos para distinguir a repetição de uma troca de conteúdo.
+      const stamp=binding && createHash('sha256').update(body.data).update(String(body.final)).digest('hex')
+      if(stamp && body.index<job.next)return job.stamps[body.index]===stamp?{next:job.next}:409
       if (job.running || job.text != null || job.failed || body.index !== job.parts.length) return 409
       const part = Buffer.from(body.data, 'base64')
       if ((!body.final && part.length !== audioBlockBytes) || body.index * audioBlockBytes + part.length > maxBytes) return 400
+      if(stamp)job.stamps.push(stamp)
       job.parts.push(part)
+      job.next++
       job.at = Date.now()
       if (!body.final) return { ok: true }
       const current = job
       const wav = Buffer.concat(current.parts)
       current.parts = []
-      if (!validWav(wav)) { job = undefined; return 400 }
+      if (!validWav(wav) || body.sha256 && createHash('sha256').update(wav).digest('hex')!==body.sha256) { job = undefined; return 400 }
       current.running = true
       void transcribeWav(deps, wav, { mode: 'economy', phase: 'final', language: 'auto' })
         .then(({ body }) => {

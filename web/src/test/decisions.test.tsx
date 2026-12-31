@@ -90,6 +90,13 @@ describe('Precisa de mim', () => {
     const region = screen.getByRole('region', { name: 'Precisa de mim (1)' })
     expect(region.querySelector('.decision-row')?.textContent).toContain('Agencia-IA está offline. Posso acordar?')
     expect(region.querySelector('.decision-row')?.textContent).toContain('Catálogo')
+    act(() => useStore.getState().setTerminalState({ ...state, wakeRequests: [{
+      ...state.wakeRequests[0], restricted:true, projectName:undefined, projectId:undefined,
+      suggested:null, engines:[],
+    }] }))
+    expect(region.querySelector('.decision-row')?.textContent).toContain('Pedido pendente em um terminal com acesso restrito.')
+    expect(region.textContent).not.toMatch(/offline|Agencia-IA/)
+    act(() => useStore.getState().setTerminalState(state))
     fireEvent.click(screen.getByText('Responder aqui'))
     expect(screen.getByText('Tarefa #7: "Revise o contrato"')).toBeTruthy()
     for (const name of ['Acordar e enviar', 'Deixar na fila', 'Cancelar']) expect(screen.getByRole('button', { name })).toBeTruthy()
@@ -107,4 +114,25 @@ describe('Precisa de mim', () => {
     act(() => { useStore.setState({ terminalStates: {} }); useStore.getState().setTerminalState({ ...state, projectId: 9 }) })
     expect(screen.queryByRole('region')).toBeNull()
   })
+})
+
+it('o snapshot mantém as decisões da extra separadas', () => {
+  const me = {id:1,isAdmin:true} as any
+  useStore.getState().setAuth('ready',me)
+  const extra = {...session,localId:'b',extraTab:true,tabId:'segunda'}
+  useStore.getState().applyWsMessage({type:'sessions_snapshot',sessions:[session,extra],decisions:[
+    {projectId:1,engine:'codex',waiting:['A'],done:[]},
+    {projectId:1,engine:'codex',tabId:'segunda',waiting:['B'],done:[]},
+  ]})
+  expect(useStore.getState().decisions['1:codex'].waiting).toEqual(['A'])
+  expect(useStore.getState().decisions['1:codex:segunda'].waiting).toEqual(['B'])
+})
+it('a troca de conta não preserva as sessões e marcas do usuário anterior', () => {
+  useStore.getState().setAuth('ready',{id:1,isAdmin:true} as any)
+  snapshot([session], ['A'])
+  useStore.getState().setMarks(1,'codex',[],'segunda')
+  useStore.getState().setAuth('ready',{id:2,isAdmin:true} as any)
+  expect(useStore.getState().sessions).toEqual({})
+  expect(useStore.getState().marks).toEqual({})
+  expect(useStore.getState().decisions).toEqual({})
 })

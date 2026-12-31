@@ -29,7 +29,7 @@ const ALPHA = { id: 1, name: 'Alpha', path: '/a', color: '#fff', icon: '📁' }
 const BROWSER = '/api/projects/1/terminals/claude/browser'
 const stubFetch = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
   const url = String(input)
-  if (url.includes('/api/me')) return json({ setupRequired: false, id: 1, username: 'u', isAdmin: true })
+  if (url.includes('/api/auth/me')) return json({ setupRequired: false, id: 1, username: 'u', isAdmin: true })
   if (url === '/api/projects') return json([ALPHA])
   if (url === '/api/browser/tabs') return json({ tabs: [] })
   if (url === BROWSER) return json({ ok: true })
@@ -164,4 +164,39 @@ describe('Alt+B e o botão do Navegador', () => {
     fireEvent.click(combo)
     expect(combo.textContent).toBe('Gravando…')
   })
+})
+
+it('a aba vizinha não abre a coluna nem recebe as decisões, o estado ou as ações da atual',async()=>{
+  const {applyBrowserMessage}=await import('../browser/browserStore')
+  const {act,renderHook}=await import('@testing-library/react')
+  const {useChatKey}=await import('../tabScope')
+  const s=sess({extraTab:true,tabId:'extra'})
+  const ws=useStore.getState().applyWsMessage
+  const event={projectId:1,engine:'claude',tabId:'extra'}
+  ws({type:'sessions_snapshot',sessions:[s],decisions:[{...event,waiting:['extra'],done:[]}]})
+  ws({type:'terminal_state',state:{...event,goal:{criterion:'extra'}}})
+  const key=renderHook(()=>useChatKey(1,'claude')).result.current
+  expect(key).toBe('1:claude:extra')
+  expect(useStore.getState().terminalStates[key].goal?.criterion).toBe('extra')
+  expect(useStore.getState().decisions[key].waiting).toEqual(['extra'])
+  render(<App/>)
+  await waitFor(()=>expect(document.querySelector('.chat-layout')).toBeTruthy())
+  act(()=>{applyBrowserMessage({type:'browser_tab',projectId:1,engine:'claude',open:true,by:'agent'})})
+  expect(coluna()?.dataset.view).not.toBe('browser')
+  altB()
+  await waitFor(()=>expect(fetchSpy.mock.calls.some(([u])=>String(u)===BROWSER+'?tabId=extra')).toBe(true))
+  act(()=>{useSideStore.setState({sides:{[key]:{} as any}});useStore.getState().setAuth('login',null)})
+  expect(useBrowserStore.getState().tabs).toEqual({})
+  expect(useSideStore.getState().sides).toEqual({})
+})
+
+it('com duas conversas, Alt+B sem destino ou no painel secundário não abre o navegador do gestor',async()=>{
+  useStore.setState({beside:'b',sessions:{a:sess(),b:sess({localId:'b',tabId:'b',extraTab:true})}})
+  render(<App/>)
+  await waitFor(()=>expect(document.querySelector('.parallel-chat')).toBeTruthy())
+  altB(document.querySelector('.parallel-chat textarea')!)
+  altB(document.body)
+  expect(posts()).toHaveLength(0)
+  altB(document.querySelector('.chat-layout textarea')!)
+  await waitFor(()=>expect(posts()).toHaveLength(1))
 })

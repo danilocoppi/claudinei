@@ -50,6 +50,7 @@ describe('EngineTabs — abas seguem a lista do terminal', () => {
   it('o + lista os escondidos com selo de não instalada', () => {
     setup(['claude'], [CLAUDE, CODEX, { ...KIMI, available: false }, OPENCODE])
     render(<EngineTabs projectId={1} activeLocalId="c1" />)
+    expect(addButton()?.closest('.engine-tabs')).toBeNull()
     const menu = openMenu()
     const items = Array.from(menu.querySelectorAll('.sess-pop__item'))
     expect(items.map((el) => el.querySelector('.engine-add__label')?.textContent)).toEqual(['Codex', 'Kimi Code', 'OpenCode'])
@@ -203,13 +204,13 @@ describe('EngineTabs — aviso de terminal sem motor instalado', () => {
     expect(notice()).not.toBeNull()
   })
 
-  it('editar abre o formulário do terminal', () => {
+  it('editar abre o formulário do terminal', async () => {
     setup(['opencode'], [CLAUDE, { ...OPENCODE, available: false }])
     useStore.setState({ sessions: { c1: sess('c1', 'claude', 'stopped') } })
     render(<EngineTabs projectId={1} activeLocalId="c1" />)
     expect(screen.queryByRole('heading', { name: 'Editar terminal' })).toBeNull()
     fireEvent.click(within(notice()!).getByRole('button', { name: 'editar' }))
-    expect(screen.getByRole('heading', { name: 'Editar terminal' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Editar terminal' })).toBeTruthy()
     // O formulário é o da edição deste terminal, com o nome dele.
     expect((screen.getByDisplayValue('Terminal') as HTMLInputElement).value).toBe('Terminal')
   })
@@ -257,4 +258,101 @@ describe('EngineTabs — aviso de terminal sem motor instalado', () => {
     act(() => { useStore.getState().setEngines([CLAUDE, CODEX, { ...KIMI, available: false }]) })
     expect(notice()).not.toBeNull()
   })
+})
+
+describe('destino do menu de abas',()=>{
+  beforeEach(()=>{
+    setup(['claude','codex'])
+    useStore.setState({activeLocalId:'c1',view:'chat',extraTabs:true,me:{id:1,isAdmin:true} as any,tabs:{1:[
+      {tabId:'a',engine:'claude',name:'Claude',extra:false},
+      {tabId:'b',engine:'codex',name:'Gestor',extra:false},
+      {tabId:'hidden',engine:'kimi',name:'Kimi',extra:false},
+      {tabId:'x',engine:'codex',name:'Executor',extra:true},
+    ]},sessions:{c1:{...sess('c1','claude','idle'),tabId:'a'},x:{...sess('x','codex','stopped'),tabId:'x',extraTab:true},
+      b:{...sess('b','codex','stopped'),tabId:'b',updatedAt:'z'}}})
+    vi.spyOn(api,'req').mockResolvedValue([])
+  })
+  afterEach(()=>useStore.setState({tabs:{},extraTabs:false,me:null}))
+  const menu=()=>fireEvent.click(screen.getByRole('button',{name:'Opções · Executor'}))
+  it('renomeia e move pela vizinha visível',()=>{
+    render(<EngineTabs projectId={1} activeLocalId="c1"/>)
+    menu()
+    fireEvent.click(screen.getByRole('menuitem',{name:'Renomear aba'}))
+    expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('Executor')
+    fireEvent.click(screen.getByText('Cancelar'))
+    menu()
+    fireEvent.click(screen.getByRole('menuitem',{name:'Mover para a esquerda'}))
+    expect(api.req).toHaveBeenCalledWith('/api/projects/1/tabs/x',expect.objectContaining({body:JSON.stringify({move:-1,neighbor:'b'})}))
+  })
+  it('revive pelo id da extra e não navega depois de sair',async()=>{
+    let done!:()=>void
+    const revive=vi.spyOn(api,'reviveSession').mockReturnValue(new Promise(resolve=>{done=()=>resolve(useStore.getState().sessions.x)}))
+    render(<EngineTabs projectId={1} activeLocalId="c1"/>)
+    menu()
+    fireEvent.click(screen.getByRole('menuitem',{name:'Retomar'}))
+    expect(revive).toHaveBeenCalledWith('x')
+    await act(async()=>{useStore.setState({activeLocalId:'b'});done()})
+    expect(useStore.getState().activeLocalId).toBe('b')
+  })
+  it('não oferece criação ao operador nem reutiliza o diretório contra servidor antigo',()=>{
+    useStore.setState({me:{id:2,isAdmin:false} as any})
+    render(<EngineTabs projectId={1} activeLocalId="c1"/>)
+    expect(screen.queryByRole('button',{name:'Criar aba'})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Todas as abas'}))
+    expect(screen.queryByText(/Criar aba/)).toBeNull()
+    act(()=>useStore.getState().applyWsMessage({type:'sessions_snapshot',sessions:[]}))
+    expect(useStore.getState()).toMatchObject({extraTabs:false,tabs:{}})
+    expect(Object.keys(useStore.getState().tabs)).toHaveLength(0)
+  })
+  it('delegação não oferece a aba de origem',async()=>{
+    const {WaitingDialog}=await import('../components/WaitingDialog')
+    useStore.setState({activeLocalId:'b'})
+    render(<WaitingDialog projectId={1} engine="codex" item="ação" kind="delegate" pending={false} disabled={false} error={null} onClose={vi.fn()} onSubmit={vi.fn()}/>)
+    expect(screen.getByText(/Executor/)).toBeTruthy()
+    expect(screen.queryByText(/Gestor/)).toBeNull()
+  })
+})
+
+it('abre a conversa removida mais recente sem depender de uma data no botão',async()=>{
+  const {TabDialog}=await import('../components/TabDialog')
+  const tab={tabId:'h',name:'Arquivo',engine:'codex',extra:true,archived:true}
+  useStore.setState({sessions:{old:{...sess('old','codex','stopped'),tabId:'h',updatedAt:'2026-05-02 12:00:00'},
+    newer:{...sess('newer','codex','stopped'),tabId:'h',updatedAt:'2026-06-02 12:00:00'}}})
+  const fetch=vi.spyOn(api,'fetchHistory').mockResolvedValue({before:0,atStart:true,events:[
+    {kind:'user',raw:{},message:{role:'user',content:'pergunta'}},
+    {kind:'assistant',raw:{},message:{role:'assistant',content:[{type:'text',text:'**resposta**'}]}},
+  ]})
+  render(<TabDialog projectId={1} action={{kind:'archive',tab}} start={vi.fn()} close={vi.fn()}>{null}</TabDialog>)
+  expect((await screen.findByText('resposta')).tagName).toBe('STRONG')
+  expect(fetch).toHaveBeenCalledWith('newer',undefined)
+  expect(screen.getByText('Você')).toBeTruthy()
+  expect(screen.getByText('Agente')).toBeTruthy()
+  expect(screen.getByRole('button',{name:'Fechar'})).toBeTruthy()
+  expect(screen.getAllByRole('option').every(e=>e.textContent?.includes('2026'))).toBe(true)
+})
+
+it('abre outra conversa ao lado sem mudar a principal e fecha ao perder acesso', () => {
+  setup(['claude','codex'])
+  useStore.setState({activeLocalId:'c1',view:'chat',authStatus:'ready',
+    sessions:{c1:sess('c1','claude','idle'), c2:sess('c2','codex','working')}})
+  render(<EngineTabs projectId={1} activeLocalId="c1" />)
+  fireEvent.click(screen.getByRole('button',{name:/Opções · Codex/}))
+  fireEvent.click(screen.getByText('Abrir ao lado'))
+  expect(useStore.getState()).toMatchObject({activeLocalId:'c1',beside:'c2'})
+  act(()=>useStore.setState({sessions:{c1:sess('c1','claude','idle')}}))
+  expect(useStore.getState().beside).toBeUndefined()
+})
+
+it('retomada sem aba ignora a extra mais recente, inclusive quando só há a extra parada',async()=>{
+  const {startOrReviveEngine}=await import('../engineSession')
+  const extra={...sess('extra','codex','dead'),extraTab:true,tabId:'e',updatedAt:'2026-12-30'}
+  const main={...sess('main','codex','stopped'),tabId:'m',updatedAt:'2026-12-01'}
+  const revive=vi.spyOn(api,'reviveSession').mockResolvedValue(main)
+  const start=vi.spyOn(api,'startSession').mockResolvedValue(sess('nova','codex','idle'))
+  expect(await startOrReviveEngine(1,'codex',{extra,main})).toBe('main')
+  expect(await startOrReviveEngine(1,'codex',{extra})).toBe('nova')
+  expect(start).toHaveBeenCalledExactlyOnceWith(1,{engine:'codex'})
+  expect(revive).toHaveBeenCalledExactlyOnceWith('main')
+  expect(await startOrReviveEngine(1,'codex',{main,extra},'e')).toBe('extra')
+  expect(revive).toHaveBeenLastCalledWith('extra')
 })

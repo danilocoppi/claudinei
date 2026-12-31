@@ -65,8 +65,8 @@ describe('cabeçalho do chat cabe em UMA linha no celular', () => {
     expect(mobile).toMatch(/\.chat-header \.btn-label \{\s*display:\s*none/)
   })
 
-  it('a aba da engine larga o status por extenso — o pontinho já diz', () => {
-    expect(mobile).toMatch(/\.engine-tab__status \{\s*display:\s*none/)
+  it('a segunda linha da aba mantém o estado legível no celular', () => {
+    expect(mobile).not.toMatch(/\.engine-tab__status \{\s*display:\s*none/)
   })
 })
 

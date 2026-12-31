@@ -1,3 +1,4 @@
+import { fakeProbes } from './fake-probes.js'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { openDb, type Db } from '../src/db.js'
 import { createProjectsService, type Project } from '../src/projects.js'
@@ -9,6 +10,8 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { EventEmitter } from 'node:events'
 import '../src/engine/index.js' // registra claude + codex (getEngine no openInTerminal)
+
+fakeProbes('metadata', 'models')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
@@ -264,7 +267,7 @@ describe('SessionManager', () => {
       hermes: { command: 'node', args: ['/x/hermes-mcp.mjs'], apiUrl: 'http://127.0.0.1:4832' },
     })
     const info = mgr.start(project)
-    expect(seen.at(-1)?.hermes).toEqual({ command: 'node', args: ['/x/hermes-mcp.mjs'], apiUrl: 'http://127.0.0.1:4832', projectId: project.id, engine: 'claude' })
+    expect(seen.at(-1)?.hermes).toEqual({ command: 'node', args: ['/x/hermes-mcp.mjs'], apiUrl: 'http://127.0.0.1:4832', projectId: project.id, engine: 'claude', tabId: info.tabId })
     await waitUntil(() => mgr.get(info.localId)?.status === 'idle')
     await mgr.stop(info.localId)
   })
@@ -364,8 +367,8 @@ describe('SessionManager', () => {
       broadcast: (m) => broadcasts.push(m),
       hermes: { command: 'node', args: ['/x/hermes-mcp.mjs'], apiUrl: 'http://127.0.0.1:4832' },
     })
-    mgr.revive('orfa-hermes')
-    expect(seen.at(-1)?.hermes).toEqual({ command: 'node', args: ['/x/hermes-mcp.mjs'], apiUrl: 'http://127.0.0.1:4832', projectId: project.id, engine: 'claude' })
+    const info = mgr.revive('orfa-hermes')
+    expect(seen.at(-1)?.hermes).toEqual({ command: 'node', args: ['/x/hermes-mcp.mjs'], apiUrl: 'http://127.0.0.1:4832', projectId: project.id, engine: 'claude', tabId: info.tabId })
     await waitUntil(() => mgr.get('orfa-hermes')?.status === 'idle')
     await mgr.stop('orfa-hermes')
   })

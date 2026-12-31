@@ -8,6 +8,23 @@ import {
   type AgentProgress,
 } from '../../shared/subagent-progress'
 import type { ChatItem } from './types'
+import { backgroundObservation, executionRegistry, hermesObservation, nativeObservation,
+  type HermesTask, type ParentExecution, type ObservationStamp, type Signal } from '../../shared/execution-observations'
+
+/** Para o detalhe de F1b. O chamador fornece só as tarefas cujo vínculo com
+ * esta execução já foi conferido. A ausência no snapshot não encerra ninguém. */
+export function observedWork(parent:ParentExecution,stamp:ObservationStamp,source:{
+  reports?:readonly AgentProgress[]
+  background?:readonly BackgroundTask[]
+  hermes?:readonly {task:HermesTask; attempt:number|null}[]
+}, earlier:readonly Signal[] = []) {
+  return executionRegistry([
+    ...earlier,
+    ...(source.reports??[]).map(p=>nativeObservation(parent,p,stamp)),
+    ...(source.background??[]).filter(t=>!t.ambient).map(t=>backgroundObservation(parent,t,stamp)),
+    ...(source.hermes??[]).map(({task,attempt})=>hermesObservation(parent,task,attempt,stamp)),
+  ])
+}
 
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
 
@@ -61,7 +78,7 @@ export function runningSubagents(
   for (const task of tasks) {
     if (task.ambient || !isBackgroundAgent(task)) continue
     const p = byTask.get(task.id)
-    const id = p?.id ?? task.id
+    const id = p?.id ?? task.toolUseId ?? task.id
     const prev = running.get(id)
     running.set(id, {
       id,

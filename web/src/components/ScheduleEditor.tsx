@@ -1,3 +1,4 @@
+import { ReviewedInput, ReviewedTextarea } from './ReviewedField'
 import { useEffect, useId, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -34,6 +35,9 @@ export function ScheduleEditor({
   const [task, setTask] = useState(editing?.task ?? '')
   const [cadence, setCadence] = useState<Cadence>(editing?.cadence ?? { kind: 'daily', at: '09:00' })
   const [engine, setEngine] = useState(editing?.engine ?? '')
+  const tabs=useStore(s=>s.tabs[projectId])?.filter(t=>t.engine===engine && !t.archived)
+  const [tabId,choose]=useState(editing?.tabId??'')
+  const needsTab=!!tabs && (tabs.length>1 || !!tabId && !tabs.some(t=>t.tabId===tabId))
   const [model, setModel] = useState(editing?.model ?? '')
   const [effort, setEffort] = useState(editing?.effort ?? '')
   const [expectsResult, setExpectsResult] = useState(editing?.expectsResult ?? true)
@@ -89,7 +93,7 @@ export function ScheduleEditor({
     try {
       await onSave({
         name: name.trim(), task: task.trim(), cadence,
-        engine: engine || null, model: model || null, effort: effort || null,
+        ...(tabId && {tabId}),engine: engine || null, model: model || null, effort: effort || null,
         expectsResult, keepResults,
       })
       onClose()
@@ -99,7 +103,7 @@ export function ScheduleEditor({
     }
   }
 
-  const canSave = !!name.trim() && !!task.trim() && next.length > 0 && !saving
+  const canSave = (!needsTab || tabs.some(t=>t.tabId===tabId)) && !!name.trim() && !!task.trim() && next.length > 0 && !saving
 
   return createPortal(
     <div className="modal-overlay" onClick={onClose}>
@@ -115,13 +119,13 @@ export function ScheduleEditor({
 
         <label className="sched-field">
           <span>{t('schedules.name')}</span>
-          <input data-testid="sched-name" value={name} onChange={(e) => setName(e.target.value)}
+          <ReviewedInput pasteField="scheduleName" reviewKey={[projectId, editing?.id].join(':')} data-testid="sched-name" value={name} onChange={(e) => setName(e.target.value)}
                  placeholder={t('schedules.namePlaceholder')} />
         </label>
 
         <label className="sched-field">
           <span>{t('schedules.task')}</span>
-          <textarea data-testid="sched-task" rows={4} value={task} onChange={(e) => setTask(e.target.value)}
+          <ReviewedTextarea pasteField="scheduleTask" reviewKey={[projectId, editing?.id].join(':')} data-testid="sched-task" rows={4} value={task} onChange={(e) => setTask(e.target.value)}
                     placeholder={t('schedules.taskPlaceholder')} />
         </label>
 
@@ -152,7 +156,7 @@ export function ScheduleEditor({
             )}
 
             {cadence.kind === 'cron' && (
-              <input className="sched-cron" value={cadence.expr}
+              <ReviewedInput pasteField="scheduleCron" reviewKey={[projectId, editing?.id].join(':')} className="sched-cron" value={cadence.expr}
                      onChange={(e) => patch({ expr: e.target.value } as never)} placeholder="*/15 9-18 * * 1-5" />
             )}
 
@@ -217,15 +221,22 @@ export function ScheduleEditor({
           <label>
             <span>{t('schedules.engine')}</span>
             <select data-testid="sched-engine" value={engine}
-                    onChange={(e) => { setEngine(e.target.value); setModel(''); setEffort('') }}>
+                    onChange={(e) => { choose(''); setEngine(e.target.value); setModel(''); setEffort('') }}>
               <option value="">{t('schedules.keepCurrent')}</option>
               {engines.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
             </select>
           </label>
+          {needsTab && <label>{t('tabs.choose')}
+            <select value={tabId} onChange={e=>choose(e.target.value)}>
+              <option value="">{t('tabs.choose')}</option>
+              {tabs.map(tab=><option key={tab.tabId} value={tab.tabId}>{tab.name}</option>)}
+            </select>
+          </label>}
           <label>
             <span>{t('schedules.model')}</span>
-            <select data-testid="sched-model" value={model} onChange={(e) => { setModel(e.target.value); setEffort('') }}>
+            <select data-testid="sched-model" value={model} onChange={(e) => setModel(e.target.value)}>
               <option value="">{t('schedules.keepCurrent')}</option>
+              {model && !modelGroups.some(g=>g.items.some(i=>i.value===model)) && <option disabled value={model}>{model} · {t('studio.unconfirmed')}</option>}
               {options(modelGroups)}
             </select>
           </label>
@@ -233,6 +244,7 @@ export function ScheduleEditor({
             <span>{t('schedules.effort')}</span>
             <select data-testid="sched-effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
               <option value="">{t('schedules.keepCurrent')}</option>
+              {effort && !effortGroups.some(g=>g.items.some(i=>i.value===effort)) && <option disabled value={effort}>{effort} · {t('studio.notListed')}</option>}
               {options(effortGroups)}
             </select>
           </label>

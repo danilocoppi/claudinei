@@ -42,8 +42,8 @@ export function createBrowserFeature(d: { host: BrowserHost; db: Db; uploadsDir:
     // Aberta de novo (reaproveitada) ou já anunciada por outro pedido simultâneo: nada a dizer.
     if (open.get(k)?.tab === tab) return tab
     const announce = (isOpen: boolean, who: TabActor) =>
-      d.broadcast({ type: 'browser_tab', projectId: key.projectId, engine: key.engine, open: isOpen, by: who })
-    open.set(k, { key: { projectId: key.projectId, engine: key.engine }, tab })
+      d.broadcast({ type: 'browser_tab', ...key, open: isOpen, by: who })
+    open.set(k, { key: { ...key }, tab })
     announce(true, by)
     // Com a aba já fechada, o `onClosed` chama na hora: o fechamento sai logo depois da abertura.
     tab.onClosed((reason) => {

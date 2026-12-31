@@ -73,6 +73,7 @@ export const usePagesStore = create<PagesState>((set) => ({
   fullPageId: null,
 
   load(localId) {
+    const generation = useStore.getState().sessions[localId]?.generation
     const seq = (loadSeq[localId] ?? 0) + 1
     loadSeq[localId] = seq
     pendingPages[localId] = []
@@ -89,6 +90,10 @@ export const usePagesStore = create<PagesState>((set) => ({
         throw e
       }
       if (loadSeq[localId] !== seq) return
+      if (generation !== useStore.getState().sessions[localId]?.generation) {
+        pendingPages[localId] = undefined
+        return
+      }
       for (const p of pendingPages[localId] ?? []) pages = appendPage(pages, p)
       pendingPages[localId] = undefined
       set(s => {
@@ -104,18 +109,21 @@ export const usePagesStore = create<PagesState>((set) => ({
   },
 
   fetchOne(id) {
+    const epoch = authEpoch
     const inFlight = fetching.get(id)
     if (inFlight) return inFlight
     const run = (async () => {
       try {
         const page = await getPage(id)
+        if (epoch !== authEpoch) return
         set(s => ({ byId: { ...s.byId, [id]: page } }))
       } catch (e) {
+        if (epoch !== authEpoch) return
         const { status, serverError } = (e ?? {}) as { status?: number; serverError?: string }
         if (status !== 404 && !(status === 403 && serverError === 'forbidden_project')) throw e
         set(s => ({ byId: { ...s.byId, [id]: 'unavailable' } }))
       } finally {
-        fetching.delete(id)
+        if (epoch === authEpoch) fetching.delete(id)
       }
     })()
     fetching.set(id, run)
@@ -177,6 +185,17 @@ export function applyPagesWsMessage(msg: any): void {
 
 // Reconexão: o servidor não reenvia o que se perdeu na queda. Mesmo sinal do
 // `resyncOnReconnect` (`progressEpoch`), que o undoStore usa.
+let authEpoch = 0
 useStore.subscribe((s, prev) => {
+  if (prev.authStatus === 'ready' && (s.authStatus !== 'ready' || s.me?.id !== prev.me?.id)) {
+    authEpoch++
+    fetching.clear()
+    for (const id of Object.keys(loadSeq)) {
+      loadSeq[id]++
+      pendingPages[id] = undefined
+    }
+    usePagesStore.setState(usePagesStore.getInitialState())
+    return
+  }
   if (s.progressEpoch !== prev.progressEpoch) reloadLoaded()
 })

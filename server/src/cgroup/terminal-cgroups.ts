@@ -50,7 +50,7 @@ const PASSADAS = 5
 /** Nome de folha aceito: nunca sai da raiz (sem `/`, sem `..`). */
 const FOLHA = /^[a-z][a-z0-9-]*$/
 /** `<instância (12 hex)>:<projectId (inteiro positivo)>:<motor>`, como em local-servers/marker.ts. */
-const MARCADOR = /^[0-9a-f]{12}:([1-9][0-9]*):([a-z0-9]+)$/
+const MARCADOR = /^[0-9a-f]{12}:([1-9][0-9]*):([a-z0-9]+)(?::([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}))?$/
 
 /** Folga entre o teto do serviço e o de cada terminal: o servidor (principal) sempre tem onde alocar. */
 const FOLGA_DO_SERVICO = 2 * 1024 ** 3
@@ -263,7 +263,7 @@ function lerLimiteTerminal(r: string): number | null {
 /** A folha do terminal do marcador (`t-<projectId>-<motor>`), ou `null` fora do formato. */
 export function leafForMarker(marker: string | undefined): string | null {
   const m = marker === undefined ? null : MARCADOR.exec(marker)
-  return m ? `t-${m[1]}-${m[2]}` : null
+  return m ? ['t',m[1],m[2],...(m[3] ? [m[3]] : [])].join('-') : null
 }
 
 /**

@@ -1,5 +1,5 @@
 import { DICTATION_NOTE } from '../../shared/speech.js'
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -35,7 +35,7 @@ const FAKE = join(__dirname, 'fake-claude.mjs')
  */
 let initTardio = false
 const fakeFactory = (opts: SessionOptions) =>
-  new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: initTardio ? [FAKE, '--init-tardio'] : [FAKE] })
+  new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: initTardio ? [FAKE, '--init-tardio'] : [FAKE,...(opts.terminalMarker?.split(':').length===4?['--session-id',opts.terminalMarker.split(':')[3]]:[])] })
 
 const waitUntil = (cond: () => boolean, ms = 5000) => new Promise<void>((res, rej) => {
   const t0 = Date.now()
@@ -63,6 +63,7 @@ interface Instance {
   manager: SessionManager
   mgrBroadcasts: any[]
   broadcasts: any[]
+  ended: ReturnType<typeof vi.fn>
   restart?: RestartService
 }
 let inst: Instance
@@ -77,7 +78,10 @@ async function boot(): Promise<Instance> {
   let restart: RestartService | undefined
   let limit: UsageLimitService | undefined
   const both = (...calls: Array<() => void>) => { for (const c of calls) { try { c() } catch (err) { console.error(err) } } }
+  const ended = vi.fn()
   const manager = createSessionManager({
+    get tabLimit() { return limit },
+    onSessionEnded: ended,
     db, sessionFactory: fakeFactory, broadcast: (m) => mgrBroadcasts.push(m),
     onSessionAvailable: (projectId, ctx) => {
       if (ctx && nextSend) nextSend.onSessionAvailable({ projectId, ...ctx })
@@ -96,13 +100,14 @@ async function boot(): Promise<Instance> {
   const app = await buildApp({
     config: loadConfig({}), db, manager, auth,
     wsHub: { broadcast: (m: object) => broadcasts.push(m), register: () => {} } as never,
+    onBranchReady: branch => { vi.spyOn(branch.side, 'onSessionEnded').mockImplementation(ended) },
     onOrchestratorReady: (o) => { drain = o.drain },
     onNextSendReady: (n) => { nextSend = n },
     onQueueReady: (q) => { queue = q },
     onRestartReady: (r) => { restart = r },
     onLimitReady: (l) => { limit = l },
   })
-  const i: Instance = { app, manager, mgrBroadcasts, broadcasts, restart }
+  const i: Instance = { app, manager, mgrBroadcasts, broadcasts, restart, ended }
   instances.push(i)
   return i
 }
@@ -150,6 +155,82 @@ async function startIdle(i: Instance, project: Project): Promise<string> {
 }
 
 describe('rotas da fila do operador', () => {
+  it('na extra, a subida e o fim do aviso liberam a fila, a agenda respeita o limite e só a lateral dela fecha', async () => {
+    initTardio = true
+    const { createExtraTab } = await import('../src/tabs/store.js')
+    const tabId = createExtraTab(db,p1.id,'claude','Executor',true).tabId
+    const queue = url(p1.id) + '?tabId=' + tabId
+    await req('POST',queue,{text:'ao subir'})
+    const start = await req('POST',`/api/projects/${p1.id}/sessions`,{engine:'claude',tabId})
+    expect(start.statusCode).toBe(201)
+    const { localId } = start.json()
+    const idle = () => ['idle','needs_attention'].includes(inst.manager.get(localId)!.status)
+    await waitUntil(()=>userTexts(inst,localId).includes('ao subir') && idle())
+    const hit = () => store.recordUsageLimit(p1.id,'claude',{ resetsAt:Math.floor(Date.now()/1000)+600,origin:'operator' },tabId)
+    hit()
+    const schedule = await req('POST',`/api/projects/${p1.id}/schedules`,{
+      engine:'claude',tabId,name:'Tarefa',task:'não entregar',cadence:{kind:'daily',at:'12:00'},
+    })
+    const runs = '/api/schedules/'+schedule.json().id+'/run'
+    expect((await req('POST',runs)).statusCode).toBe(202)
+    let result
+    for(let i=0;i<50 && !result?.finishedAt;i++) {
+      await sleep(10)
+      result=(await req('GET',runs+'s')).json()[0]
+    }
+    expect(result).toMatchObject({status:'skipped',error:'aviso aberto esperando o operador'})
+    await req('POST',queue,{text:'ao fechar'})
+    expect(userTexts(inst,localId)).toEqual(['ao subir'])
+    expect((await req('POST',`/api/projects/${p1.id}/terminals/claude/limit?tabId=${tabId}`,{action:'cancel'})).statusCode).toBe(200)
+    await waitUntil(()=>userTexts(inst,localId).includes('ao fechar') && idle())
+    hit()
+    inst.manager.send(localId,'do operador')
+    expect(store.get(p1.id,'claude',tabId).limitHitAt).toBeNull()
+    await inst.manager.stop(localId)
+    expect(inst.ended.mock.calls).toEqual([[p1.id,'claude',tabId]])
+  })
+
+  it.each([true,false])('entrega, pausa e meta independentes, extra primeiro=%s', async extraFirst=>{
+    const {createExtraTab,resolveDefault}=await import('../src/tabs/store.js')
+    const a=resolveDefault(db,p1.id,'claude')!
+    const b=createExtraTab(db,p1.id,'claude','Outra',true).tabId
+    const path=(tab:string,rest='')=>url(p1.id,rest)+'?tabId='+tab
+    expect((await add(p1.id,'ambígua')).statusCode).toBe(409)
+    const sessions = new Map<string,string>()
+    for(const tabId of (extraFirst?[b,a]:[a,b])) {
+      const s=inst.manager.start(p1,{tabId})
+      sessions.set(tabId,s.localId)
+      await waitUntil(()=>['idle','dead'].includes(inst.manager.get(s.localId)!.status))
+      expect(inst.manager.get(s.localId)?.status).toBe('idle')
+      await req('POST',path(tabId,'/pause'))
+      await req('POST',path(tabId),{text:'da aba '+tabId})
+      const data=(await req('GET',path(tabId))).json()
+      expect(data.paused).toBe(true)
+      expect(data.items.map((x:any)=>x.text)).toEqual(['da aba '+tabId])
+    }
+    const first=(await req('GET',path(a))).json().items[0]
+    expect((await req('DELETE',path(b,'/'+first.id))).statusCode).toBe(404)
+    const resumed = await req('POST',path(b,'/resume'))
+    expect(resumed.json()).toMatchObject({paused:false,items:[]})
+    expect(userTexts(inst,sessions.get(b))).toContain('da aba '+b)
+    expect(userTexts(inst,sessions.get(a))).toEqual([])
+    expect((await req('GET',path(a))).json().paused).toBe(true)
+    await waitUntil(()=>['needs_attention','idle'].includes(inst.manager.get(sessions.get(b)!)!.status))
+    store.startGoal(p1.id,'claude','um')
+    inst.manager.send(sessions.get(b)!,'/goal dois')
+    expect(store.get(p1.id,'claude',b).goalCriterion).toBe('dois')
+    expect(store.get(p1.id,'claude').goalCriterion).toBe('um')
+    expect((await req('POST','/api/hermes/goal-done',{projectId:p1.id,engine:'claude',tabId:b,evidence:'feito'})).statusCode).toBe(200)
+    expect(store.get(p1.id,'claude',b)).toMatchObject({goalStatus:'done',goalEvidence:'feito'})
+    expect(store.get(p1.id,'claude').goalStatus).not.toBe('done')
+    await req('POST',path(b,'/pause'))
+    for (const text of ['normal',extraFirst?'turno-com-erro':'crash','não entregar']) await req('POST',path(b),{text})
+    await req('POST',path(b,'/resume'))
+    await waitUntil(()=>inst.broadcasts.some(m=>m.type==='operator_queue' && m.queue?.tabId===b && m.queue.pauseReason===(extraFirst?'error':'dead')))
+    expect((await req('GET',path(b))).json().items.map((x:any)=>x.text)).toEqual(['não entregar'])
+    expect(store.get(p1.id,'claude').goalCriterion).toBe('um')
+  })
+
   it('CRUD da fila com acesso por projeto (403 para quem não tem)', async () => {
     expect((await req('GET', url(p1.id))).json()).toEqual({ projectId: p1.id, engine: 'claude', items: [], paused: false, pauseReason: null })
 
@@ -387,4 +468,12 @@ describe('rotas da fila do operador', () => {
     expect(texts.findIndex((t) => t.startsWith(RESUME_PREFIX))).toBeLessThan(texts.indexOf('sobrevive ao reinício'))
     expect((await req('GET', url(p1.id))).json()).toMatchObject({ items: [], paused: false })
   })
+})
+
+it('O1 dois POST com o mesmo identificador enfileiram uma única vez',async()=>{
+  const op={text:'uma vez',operationId:crypto.randomUUID()}
+  const first=await req('POST',url(p1.id),op)
+  expect(first.statusCode).toBe(201)
+  expect((await req('POST',url(p1.id),op)).json().items).toHaveLength(1)
+  expect((await req('POST',url(p1.id),{...op,text:'outro'})).statusCode).toBe(409)
 })

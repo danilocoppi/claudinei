@@ -1,8 +1,8 @@
 import { useRef } from 'react'
-import type { ChatNode } from './grouping'
+import type { ChatRow as ChatNode } from './rows'
 
 /**
- * Os nós da conversa (`groupActions`) como linhas da lista virtual.
+ * Os nós da conversa (`buildChatRows`) como linhas da lista virtual.
  *
  * A biblioteca identifica cada linha pela chave e guarda a posição da tela pelo
  * índice absoluto (`firstItemIndex` + posição no array). Acrescentar no topo
@@ -16,14 +16,14 @@ export const FIRST_INDEX = 1_000_000
 
 /** Chave do primeiro item de um nó (no grupo, o primeiro item dele). */
 function firstItemKey(node: ChatNode): string | undefined {
-  return node.kind === 'group' ? node.items[0]?.item.key : node.item.key
+  return node.kind !== 'item' ? node.items[0]?.item.key : node.item.key
 }
 
 /** Chave da linha: a do item; no grupo, `g:` + a do primeiro item. Item sem chave cai no índice. */
 export function nodeKey(node: ChatNode): string {
-  if (node.kind === 'group') {
+  if (node.kind !== 'item') {
     const first = node.items[0]
-    return `g:${first?.item.key ?? `i${first?.index ?? node.start}`}`
+    return `${node.kind === 'group' ? 'g' : 's'}:${first?.item.key ?? `i${first?.index ?? node.start}`}`
   }
   return node.item.key ?? `i${node.index}`
 }
@@ -32,6 +32,7 @@ export function nodeKey(node: ChatNode): string {
 export function nodeIndexOfItem(nodes: ChatNode[], itemKey: string): number {
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i]
+    if (node.kind === 'steps' && node.open) continue
     if (node.kind === 'item' ? node.item.key === itemKey : node.items.some((it) => it.item.key === itemKey)) return i
   }
   return -1
@@ -46,7 +47,10 @@ export function prependedNodes(prev: ChatNode[], next: ChatNode[]): number {
   if (prev.length === 0 || next.length === 0) return 0
   const key = firstItemKey(prev[0])
   if (key === undefined || firstItemKey(next[0]) === key) return 0
-  return Math.max(0, nodeIndexOfItem(next, key))
+  const at = nodeIndexOfItem(next, key)
+  // O cabeçalho aberto já ocupava uma linha antes do primeiro membro.
+  const header = prev[0].kind === 'steps' && prev[0].open ? 1 : 0
+  return Math.max(0, at - header)
 }
 
 /**

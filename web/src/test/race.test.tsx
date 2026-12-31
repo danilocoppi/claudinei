@@ -322,3 +322,252 @@ it('mostra o histórico localmente, mantém a mensagem rejeitada e volta ao modo
     expect(within(chat).getByText(text)).toBeTruthy()
   expect(calls.mock.calls.filter(([url]) => String(url).endsWith('/messages'))).toHaveLength(1)
 })
+
+it('prepara com os dados do terminal e cancela sem enviar nem limpar o texto e as referências',async()=>{
+  const {CompetitionButton}=await import('../components/EnginePickerMenu')
+  const {useRefChips}=await import('../chat/refChips')
+  const {saveDraft,readDraft}=await import('../drafts')
+  mock(false)
+  saveDraft('origem','ver /tmp/foto.png',[])
+  useRefChips.getState().add('origem','citação de teste')
+  const close=vi.fn()
+  const session={localId:'origem',projectId:1,engine:'claude',model:'opus',effort:'max'} as any
+  const {unmount}=render(<CompetitionButton session={session} close={close}/>)
+  fireEvent.click(screen.getByText('Competir com…'))
+  const input=await screen.findByRole('textbox') as HTMLTextAreaElement
+  expect(input.value).toContain('/tmp/foto.png')
+  expect(input.value).toContain('citação de teste')
+  expect(screen.getAllByRole('combobox').map(s=>(s as HTMLSelectElement).value)).toContain('opus')
+  fireEvent.change(input,{target:{value:'só aqui'}})
+  fireEvent.click(screen.getByText('Cancelar'))
+  expect(close).toHaveBeenCalled()
+  expect(readDraft('origem')).toBe('ver /tmp/foto.png')
+  expect(useRefChips.getState().chips.origem[0].text).toBe('citação de teste')
+  expect(vi.mocked(fetch).mock.calls.some(([,o])=>o?.method==='POST')).toBe(false)
+  unmount()
+  useStore.setState({me:{isAdmin:false} as never})
+  render(<CompetitionButton session={session} close={close}/>)
+  expect(screen.queryByText('Competir com…')).toBeNull()
+  useStore.setState({me:null})
+})
+
+it('D3 troca de tentativa, mostra interrupção, cobertura e cota compartilhada sem rateio', async () => {
+  const record = {...race,format:2,lanes:race.lanes.map(l=>({...l,engine:'claude',quotaShare:0.5})),
+    quotas:[{engine:'claude',finished:true,session:{delta:5},weekly:{issue:'reset'}}],
+    recipe:{id:'rev',version:1,head:'abcd',name:'Unidade',executable:'node',directory:'.',args:[],prerequisites:[],limits:{}}}
+  const evidence = {lanes:record.lanes.map(l=>({...l,turns:[],developmentMs:3000,tokens:123,
+    costUsd:0.08,coverage:'partial',priced:1,results:2})),quotas:[{...record.quotas[0],shared:true}]}
+  const attempts = [['cancelled','skipped'],['regression','stale']].map((states,i)=>({
+    id:'v'+i,recipe:record.recipe,started:2000-i*1000,finished:2500-i*1000,evidence,
+    lanes:states.map(status=>({status,durationMs:321,copyRemoved:i===1,previousStatus:status==='stale'?'passed':undefined})),
+  }))
+  vi.spyOn(globalThis,'fetch').mockImplementation(async url=>Response.json(url==='/api/races'?[record]:
+    String(url).endsWith('/comparison')?{version:2,id:'a',limit:10,...evidence,attempts}:record))
+  render(<RaceView projectId={1}/>)
+  const area = within(await screen.findByRole('region',{name:'Comparar soluções'}))
+  expect(await area.findByText('Interrompido')).toBeTruthy()
+  expect(area.getByText('Não executado')).toBeTruthy()
+  expect(area.getByText(/Conta compartilhada/)).toBeTruthy()
+  expect(area.getByText(/Janela mudou/)).toBeTruthy()
+  expect(screen.queryByText('≈ 2,5%')).toBeNull()
+  fireEvent.change(area.getByLabelText('Tentativa'),{target:{value:'v1'}})
+  for(const label of ['Regressão','Desatualizado','Cópia removida','321 ms','1 de 2 respostas com preço'])
+    expect(area.getAllByText(label).length).toBeGreaterThan(0)
+  expect(area.queryByText('Interrompido')).toBeNull()
+})
+
+it('D3 só interrompe a tentativa que está sendo exibida e não repete o pedido',async()=>{
+  const record = {...race,format:2}
+  const attempts = ['ativa','anterior'].map((id,i)=>({
+    id,started:100+i,finished:i?200:undefined,recipe:{version:1,id:'rev',executable:'node'},
+    lanes:race.lanes.map(()=>({status:i?'inconclusive':'running',durationMs:0})),
+  }))
+  const sent:string[]=[]
+  vi.spyOn(globalThis,'fetch').mockImplementation(async (url,opts)=>{
+    if(opts?.method==='POST'){
+      sent.push(String(opts.body))
+      return Response.json({error:'alterada'},{status:400})
+    }
+    return Response.json(url==='/api/races'?[record]:String(url).endsWith('/comparison')?
+      {version:2,id:'a',limit:10,lanes:race.lanes,attempts}:record)
+  })
+  render(<RaceView projectId={1}/>)
+  const select = await screen.findByLabelText('Tentativa')
+  fireEvent.change(select,{target:{value:'anterior'}})
+  expect(screen.getAllByText('Inconclusivo')).toHaveLength(2)
+  expect(screen.queryByText('Interromper validação')).toBeNull()
+  fireEvent.change(select,{target:{value:'ativa'}})
+  fireEvent.click(screen.getByText('Interromper validação'))
+  await screen.findByText(/Não foi possível confirmar a interrupção/)
+  expect(sent).toEqual([JSON.stringify({attempt:'ativa'})])
+})
+
+import {RaceComparison} from '../components/RaceComparison'
+it('D3 explica a interrupção e o uso das referências originais',async()=>{
+  const attempt={id:'v',finished:1,started:0,recipe:{id:'abc',version:1,command:'node'},lanes:[
+    {status:'cancelled',reason:'interrupted'},{status:'passed',changedReferences:true}]}
+  vi.spyOn(globalThis,'fetch').mockResolvedValue(Response.json({id:race.id,attempts:[attempt],lanes:race.lanes}))
+  render(<RaceComparison race={race} busy={false}/>)
+  expect(await screen.findByText(/O serviço parou durante a tentativa/)).toBeTruthy()
+  expect(screen.getByText(/O teste usou os originais/)).toBeTruthy()
+})
+it('D3 recusa relatório de outra competição mesmo se chegar pelo endereço esperado',async()=>{
+  const fetch=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json({id:'outra',attempts:[],
+    lanes:[{engine:'origem-indevida',turns:[]}],quotas:[]}))
+  const {act}=await import('@testing-library/react')
+  await act(async()=>{render(<RaceComparison race={race} busy={false}/>)})
+  expect(fetch).toHaveBeenCalled()
+  expect(screen.queryByText(/origem-indevida/)).toBeNull()
+})
+
+it('D4 repetir testes não seleciona ninguém, a nova chamada exige custo e só oferece a falha',async()=>{
+  const recipe={id:'receita',version:1,executable:'node'}
+  const current={id:'tentativa',started:10,finished:20,recipe,lanes:[{status:'passed',tree:'a'},{status:'regression',tree:'b'}]}
+  const data={id:'a',lanes:race.lanes,attempts:[current],limit:10}
+  const handle=vi.fn().mockResolvedValue(undefined)
+  vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json(data))
+  render(<RaceComparison race={{...race,recipe,lanes:race.lanes.map(l=>({...l,sessionId:'test'}))} as Race} busy={false} repeat={handle}/>)
+  fireEvent.click(await screen.findByText('Repetir testes'))
+  await waitFor(()=>expect(handle).toHaveBeenCalledWith('repeat',{attempt:'tentativa',recipe:'receita'}))
+  expect(screen.queryByLabelText('Tentar de novo com A')).toBeNull()
+  const retry=screen.getByText('Tentar de novo')
+  expect(retry.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByLabelText('Tentar de novo com B'))
+  expect(screen.getByText(/novas chamadas de IA/i)).toBeTruthy()
+  fireEvent.click(retry)
+  expect(handle).toHaveBeenLastCalledWith('retry',{attempt:'tentativa',recipe:'receita',lanes:[1],acceptCost:true})
+})
+it('D4 pede confirmação específica para aplicar uma solução reprovada',async()=>{
+  const record={...race,recipe:{id:'r',head:'abcd',name:'Receita',version:1,executable:'node',args:[],prerequisites:[],limits:{}}}
+  const sent:unknown[]=[]
+  vi.spyOn(globalThis,'fetch').mockImplementation(async(url,opts)=>{
+    if(opts?.method==='POST')sent.push(JSON.parse(String(opts.body)))
+    return Response.json(url==='/api/races'?[record]:String(url).endsWith('/comparison')?
+      {id:'a',attempts:[],lanes:[],quotas:[]}:String(url).endsWith('/diff')?
+      {digest:'codex',diff:'+hello',review:{status:'regression',proof:'p',warning:true}}:record)
+  })
+  render(<RaceView projectId={1}/>)
+  fireEvent.click(await screen.findByText('Revisar solução B'))
+  const apply=await screen.findByText('Aplicar vencedora B')
+  expect(apply.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByLabelText(/aplicar mesmo assim/i))
+  fireEvent.click(apply)
+  await waitFor(()=>expect(sent).toEqual([{digest:'codex',decision:{proof:'p',confirm:'override'}}]))
+})
+
+it.each([0,10])('D4 a falha do participante oferece retomada com %i validações',async count=>{
+  const recipe={id:'r',version:1,executable:'node'}
+  const lanes=race.lanes.map(l=>({...l,status:'failed',started:1,sessionId:'sessão'}))
+  const attempts=Array.from({length:count},(_,i)=>({id:'v'+i,finished:2,started:1,recipe,lanes:lanes.map(()=>({status:'skipped'}))}))
+  const data={id:'a',lanes,quotas:[],retryChanges:{0:'prova'},attempts,limit:10}
+  const handle=vi.fn().mockResolvedValue(undefined)
+  vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json(data))
+  render(<RaceComparison race={{...race,recipe,lanes} as Race} busy={false} repeat={handle}/>)
+  fireEvent.click(await screen.findByLabelText('Tentar de novo com A'))
+  expect(screen.getByText(/cópia mudou/i)).toBeTruthy()
+  fireEvent.click(screen.getByText('Tentar de novo'))
+  await waitFor(()=>expect(handle).toHaveBeenCalledWith('retry',expect.objectContaining({changes:{0:'prova'},lanes:[0]})))
+})
+it('D4 aplicação incerta recarrega antes do erro e só permite resolver com evidência',async()=>{
+  let changed=false
+  const record={...race,status:'uncertain',application:{id:'op1',status:'uncertain',lane:1}}
+  const sent:unknown[]=[]
+  vi.spyOn(globalThis,'fetch').mockImplementation(async(url,opts)=>{
+    if(opts?.method==='POST'){
+      if(String(url).endsWith('/resolve')){
+        sent.push(JSON.parse(String(opts.body)));return Response.json({...record,status:'applied'})
+      }
+      changed=true
+      return Response.json({code:'race_apply_uncertain',error:'git apply --index privado'},{status:400})
+    }
+    if(String(url).endsWith('/application'))return Response.json({id:'op1',counts:{base:0,solution:1,other:0},files:[{path:'app.ts',state:'solution'}]})
+    return Response.json(url==='/api/races'?[race]:String(url).endsWith('/diff')?{digest:'codex',diff:'+x'}:changed?record:race)
+  })
+  render(<RaceView projectId={1}/>)
+  fireEvent.click(await screen.findByText('Revisar solução B'))
+  fireEvent.click(await screen.findByText('Aplicar vencedora B'))
+  fireEvent.click(await screen.findByText('Conferir arquivos na origem'))
+  expect(await screen.findByText('app.ts')).toBeTruthy()
+  expect(screen.queryByText(/git apply/)).toBeNull()
+  expect(screen.queryByText(/Nada foi aplicado/)).toBeNull()
+  fireEvent.click(screen.getByText('Já está aplicada, registrar'))
+  await waitFor(()=>expect(sent).toEqual([{id:'op1',result:'solution'}]))
+})
+it('D4 não herda o aceite de outra solução',async()=>{
+  const record={...race,recipe:{id:'r',head:'abcd',name:'Receita',version:1,executable:'node',args:[],prerequisites:[],limits:{}}}
+  vi.spyOn(globalThis,'fetch').mockImplementation(async url=>Response.json(url==='/api/races'?[record]:String(url).endsWith('/comparison')?
+    {id:'a',attempts:[],lanes:[],quotas:[]}:String(url).endsWith('/diff')?
+    {digest:'x',diff:'+x',review:{status:'stale',proof:'p',warning:true,references:true}}:record))
+  render(<RaceView projectId={1}/>)
+  fireEvent.click(await screen.findByText('Revisar solução A'))
+  fireEvent.click(await screen.findByLabelText(/aplicar mesmo assim/i))
+  expect(screen.getByText(/não comprova/i)).toBeTruthy()
+  fireEvent.click(screen.getByText('Revisar solução B'))
+  await screen.findByText('Aplicar vencedora B')
+  expect((screen.getByLabelText(/aplicar mesmo assim/i) as HTMLInputElement).checked).toBe(false)
+})
+
+it('D4 repetir configuração conserva a receita e envia o vínculo com a competição anterior',async()=>{
+  const recipe={id:'r',head:'abcd',name:'Prova',executable:'node',args:[],prerequisites:[],limits:{}}
+  const record={...race,recipe,status:'discarded'}
+  const posts:any[]=[]
+  vi.spyOn(globalThis,'fetch').mockImplementation(async(url,opts)=>{
+    if(opts?.method==='POST'){posts.push(JSON.parse(String(opts.body)));return Response.json({...race,id:'outra'})}
+    return Response.json(url==='/api/races'?[record]:String(url).endsWith('/comparison')?
+      {id:'a',attempts:[],lanes:[],quotas:[]}:String(url).includes('/prepare/')?{head:'abcd',recipe}:record)
+  })
+  render(<RaceView projectId={1}/>)
+  await screen.findByText(/Site ·/)
+  fireEvent.change(document.querySelector('.race-view header select')!,{target:{value:'a'}})
+  fireEvent.click(await screen.findByText(/Repetir configuração/))
+  const input=await screen.findByLabelText(/Testar todas as soluções/)
+  expect((input as HTMLInputElement).checked).toBe(true)
+  expect(screen.queryByText(/impede a comparação/)).toBeNull()
+  fireEvent.click(input)
+  expect(screen.getByText(/impede a comparação/)).toBeTruthy()
+  fireEvent.click(input)
+  fireEvent.submit(document.querySelector('.race-setup')!)
+  await waitFor(()=>expect(posts[0]).toMatchObject({parentId:'a',recipe:'r',prompt:'Teste'}))
+})
+it('D4 uma tentativa antiga e a chave de desligar impedem ações, revisão vencida pede teste novo',async()=>{
+  const recipe={id:'r',version:1,executable:'node'}
+  const lanes=race.lanes.map(l=>({...l,sessionId:'s'}))
+  const attempts=['atual','antiga'].map(id=>({id,started:1,finished:2,recipe,lanes:[{tree:'x',status:'stale'},{tree:'y',status:'failed'}]}))
+  const data={id:'a',lanes,attempts,limit:10,actionsDisabled:false}
+  vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json(data))
+  render(<RaceComparison race={{...race,recipe,lanes} as Race} busy={false} repeat={vi.fn()}/>)
+  expect(await screen.findByText('Testar revisão atual')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Tentativa'),{target:{value:'antiga'}})
+  expect(screen.queryByText('Tentar de novo')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Tentativa'),{target:{value:'atual'}})
+  data.actionsDisabled=true
+  fireEvent.click(document.querySelector('.race-comparison button')!)
+  await waitFor(()=>expect(screen.queryByText('Testar revisão atual')).toBeNull())
+  expect(screen.queryByText('Tentar de novo')).toBeNull()
+})
+
+it('D4 explica a mistura sem permitir registrar ou voltar à revisão',async()=>{
+  const record={...race,status:'uncertain',application:{id:'x',status:'uncertain',lane:1}}
+  const report={id:'x',counts:{base:1,solution:1,other:0},files:[{path:'a.ts',state:'base'},{path:'b.ts',state:'solution'}]}
+  vi.spyOn(globalThis,'fetch').mockImplementation(async url=>Response.json(url==='/api/races'?[record]:
+    String(url).endsWith('/application')?report:record))
+  render(<RaceView projectId={1}/>)
+  fireEvent.click(await screen.findByText('Conferir arquivos na origem'))
+  await screen.findByText('a.ts')
+  expect(screen.queryByText(/Já está aplicada|Nada foi aplicado/)).toBeNull()
+  screen.getByText(/Confira os arquivos diferentes/)
+})
+it('D4 a revisão aberta acompanha o fim dos testes sem aceitar resultado de outra solução',async()=>{
+  const record={...race,recipe:{id:'r',head:'abcd',name:'Receita',version:1,executable:'node',args:[],prerequisites:[],limits:{}}}
+  let checking=true
+  vi.spyOn(globalThis,'fetch').mockImplementation(async url=>Response.json(url==='/api/races'?[record]:
+    String(url).endsWith('/comparison')?{id:'a',attempts:[],lanes:[],quotas:[]}:
+    String(url).endsWith('/validation')?{finished:checking?undefined:123}:
+    String(url).endsWith('/diff')?{digest:'codex',diff:'+x',review:{status:checking?'running':'passed',validating:checking,proof:'p'}}:record))
+  render(<RaceView projectId={1}/>)
+  fireEvent.click(await screen.findByText('Revisar solução B'))
+  const apply=await screen.findByText('Aplicar vencedora B')
+  expect(apply.hasAttribute('disabled')).toBe(true)
+  checking=false
+  await waitFor(()=>expect(apply.hasAttribute('disabled')).toBe(false),{timeout:3500})
+})

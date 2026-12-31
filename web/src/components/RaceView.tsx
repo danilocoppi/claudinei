@@ -1,3 +1,8 @@
+import {createPortal} from 'react-dom'
+import type {SessionInfo} from '../types'
+import { raceCost } from '../usage/attemptCost'
+import { AttemptSummary } from './TaskCost'
+import { ReviewedInput, ReviewedTextarea } from './ReviewedField'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -7,7 +12,7 @@ import {
   laneTime,
   recoveryTree,
   raceEfforts,
-  type Race,
+  type ApplicationEvidence, type Race, type RacePreparation, type RaceRecipe,
   type RaceLane,
   type RaceTurn,
   type RaceArchive,
@@ -22,6 +27,7 @@ import type { EngineMeta } from '../types'
 import { EngineIcon } from './EngineIcon'
 import { copyText } from '../clipboard'
 import { RaceConversation, RaceInteraction, RaceText } from './RaceInteraction'
+import { RaceComparison } from './RaceComparison'
 import './race.css'
 
 const claudeLabels = {
@@ -39,7 +45,7 @@ function useModelLabel() {
 }
 
 type Base = { head: string; branch: string; changes: string }
-type Preview = { digest: string; diff: string; truncated: boolean }
+type Preview = { review?:import('../../../shared/race').RaceReview; digest: string; diff: string; truncated: boolean }
 const api = '/api/races'
 const letter = (i: number) => String.fromCharCode(65 + i)
 const option = (engine: string): Racer => ({ engine, model: '', effort: 'auto' })
@@ -49,13 +55,13 @@ const clock = (duration: number) => {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 }
 
-function QuotaNotice({ shared }: { shared: boolean }) {
+function QuotaNotice({ shared, legacy }: { shared: boolean; legacy?: boolean }) {
   const { t } = useTranslation()
   return (
     <aside className="race-note">
       <span aria-hidden="true">ⓘ</span>
       <div>
-        {t('race.caution')} {shared && t('race.split')}
+        {t('race.caution')} {shared && t(legacy ? 'race.split' : 'raceComparison.shared')}
       </div>
     </aside>
   )
@@ -69,7 +75,7 @@ function Subscription({ race, lane, turn }: { race: Race; lane: RaceLane; turn?:
     (value > 0 && value < 0.01
       ? '<' + (0.01).toLocaleString(i18n.language)
       : value.toLocaleString(i18n.language, { maximumFractionDigits: 2 })) + '%'
-  const share = turn ? (quota.overlap ? undefined : 1) : lane.quotaShare
+  const share = race.format === 2 || race.recipe ? undefined : turn ? (quota.overlap ? undefined : 1) : lane.quotaShare
   const estimated = share != null && share < 1
   const pending = !quota.finished && raceLive(race.status)
   const totalsOnly = !pending && share == null && (quota.session.delta != null || quota.weekly.delta != null)
@@ -116,8 +122,53 @@ function Subscription({ race, lane, turn }: { race: Race; lane: RaceLane; turn?:
 
 const sharesProvider = (lanes: Racer[]) => new Set(lanes.map((l) => l.engine)).size < lanes.length
 
+function Criteria({recipe:r}:{recipe:RaceRecipe}){
+  const {t}=useTranslation()
+  return <div className="race-criteria">
+    <strong>{r.name} · v{r.version} · {r.head.slice(0,9)}</strong>
+    <code>{r.directory} · {r.executable} {r.args.map(x=>JSON.stringify(x)).join(' ')}</code>
+    <small>{r.limits.timeMs} ms · {r.limits.memoryMiB} MiB · {r.limits.bytes} B · {r.limits.processes} {t('competition.processes')} · 1 CPU</small>
+    <small>{t('competition.needs')} · {[...r.prerequisites,r.dependencies].filter(Boolean).join(', ')||'—'}</small>
+    <small>{t('competition.trust')}</small>
+    <small>{t('competition.criterion')} {r.control && t('competition.control')}</small>
+  </div>
+}
+
+type Seed={session:SessionInfo;prompt:string}
+export function SetupDialog({session,prompt,cancel}:Seed & {cancel:()=>void}){
+  const {t}=useTranslation()
+  const dialog=useRef<HTMLDialogElement>(null)
+  const [busy,wait]=useState(false)
+  const [error,fail]=useState('')
+  const active=useRef(false)
+  useEffect(()=>{
+    active.current=true
+    const d=dialog.current!
+    if(d.showModal) d.showModal()
+    else d.open=true
+    return ()=>{active.current=false;d.close?.()}
+  },[])
+  async function launch(body:unknown){
+    if(busy) return
+    wait(true)
+    try{
+      const race=await req<Race>(api,{method:'POST',body:JSON.stringify(body)})
+      if(active.current){cancel();useStore.getState().openRace(race.projectId)}
+    }catch(e){if(active.current){fail((e as Error).message);wait(false)}}
+  }
+  return createPortal(<dialog ref={dialog} className="race-dialog race-view" aria-labelledby="race-setup-title"
+    onClick={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()} onCancel={e=>{e.preventDefault();if(!busy)cancel()}}>
+    <div className="race-content">
+      <header className="race-row"><h1 id="race-setup-title">{t('competition.open')}</h1>
+        <button type="button" className="ghost" disabled={busy} onClick={cancel}>{t('common.cancel')}</button></header>
+      {error && <p role="alert">{error}</p>}
+      <Setup projectId={session.projectId} seed={{session,prompt}} history={[]} open={()=>{}} busy={busy} start={launch}/>
+    </div>
+  </dialog>,document.body)
+}
+
 function Setup({
-  projectId,
+  projectId,seed,
   history,
   again,
   open,
@@ -125,6 +176,7 @@ function Setup({
   start,
 }: {
   projectId?: number
+  seed?:Seed
   history: RaceSummary[]
   again?: Race
   open: (id: string) => void
@@ -136,11 +188,17 @@ function Setup({
   const projects = useStore((s) => s.projects)
   const engines = useStore((s) => s.engines).filter((e) => e.available !== false)
   const [project, pick] = useState(again?.projectId ?? projectId ?? 0)
-  const [prompt, write] = useState(again?.prompt ?? '')
+  const [prompt, write] = useState(again?.prompt ?? seed?.prompt ?? '')
   const [choices, set] = useState<Racer[] | undefined>(() =>
+    seed ? [{engine:seed.session.engine,model:seed.session.model??'',effort:seed.session.effort||'auto'},
+      option(engines.find(e=>e.id!==seed.session.engine)?.id??seed.session.engine)] :
     again?.lanes.map(({ engine, model, effort }) => ({ engine, model, effort })),
   )
   const lanes = choices ?? [0, 1].map((i) => option(engines[i]?.id ?? engines[0]?.id ?? ''))
+  const source=seed?.session.localId
+  const [pre,preview]=useState<RacePreparation>()
+  const catalogs=useRef<Record<string,string|undefined>>({})
+  const [selected,select]=useState(false)
   const [base, show] = useState<Base>()
   const [error, fail] = useState('')
   const [epoch, reload] = useState(0)
@@ -148,11 +206,18 @@ function Setup({
   useEffect(() => {
     let active = true
     show(undefined)
+    preview(undefined)
+    catalogs.current=Object.fromEntries(engines.map(e=>[e.id,e.catalogRevision]))
     fail('')
     if (project && !existing)
-      req<Base>('/api/projects/' + project + '/worktree')
-        .then((b) => {
-          if (active) show(b)
+      Promise.all([req<Base>('/api/projects/' + project + '/worktree'),
+        req<RacePreparation>(api+'/prepare/'+project+(source?'?source='+encodeURIComponent(source):''))])
+        .then(([b,info]) => {
+          if(!active) return
+          if(info.head!==b.head) {fail(t('competition.changed'));return}
+          preview(info)
+          select(!!again?.recipe && again.projectId===project && !!info.recipe)
+          show(b)
         })
         .catch((err) => {
           if (active) fail(err.message)
@@ -160,27 +225,32 @@ function Setup({
     return () => {
       active = false
     }
-  }, [project, epoch, existing?.id])
+  }, [project, epoch, existing?.id,source])
   const valid = lanes.every((l) => {
     const e = engines.find((e) => e.id === l.engine)
-    return e && (!l.model || e.models.includes(l.model)) && raceEfforts(e, l.model).includes(l.effort)
+    return e && e.catalogRevision===catalogs.current[l.engine] && (!l.model || e.models.includes(l.model)) && raceEfforts(e, l.model).includes(l.effort)
   })
   const update = (i: number, choice: Racer) => set(lanes.map((l, j) => (j === i ? choice : l)))
   return (
     <form
       className="race-setup"
+      onKeyDown={e=>{if(e.key==='Enter' && e.repeat && e.target instanceof HTMLButtonElement) e.preventDefault()}}
       onSubmit={(e) => {
         e.preventDefault()
-        if (!busy && valid && base && !existing && prompt.trim())
-          start({ projectId: project, head: base.head, branch: base.branch, prompt, lanes })
+        if (!busy && valid && base && !existing && prompt.trim() && prompt.length<=MAX_RACE_PROMPT)
+          start({ projectId: project, head: base.head, branch: base.branch, prompt,source,preview:pre?.preview,modes:pre?.modes,
+            parentId:again?.projectId===project?again.id:undefined,recipe:selected?pre?.recipe?.id:undefined,
+            lanes:lanes.map(l=>({...l,catalogRevision:catalogs.current[l.engine]})) })
       }}
     >
       <section className="race-box">
+        {again && base && (again.head!==base.head || again.prompt!==prompt ||
+          again.recipe?.id!==(selected?pre?.recipe?.id:undefined)) && <p className="race-warning">{t('repeatRace.link')}</p>}
         <div className="race-row">
           <label className="race-source">
             {t('race.source')}
             <select
-              disabled={busy}
+              disabled={busy||!!seed}
               value={project}
               onChange={(e) => {
                 show(undefined)
@@ -215,7 +285,13 @@ function Setup({
         <small>
           {t('race.base')} {t('race.permissions')} {t('race.retained')}
         </small>
+        <small>{t('competition.cost',{count:lanes.length})}</small>
         <QuotaNotice shared={sharesProvider(lanes)} />
+        {pre?.recipe ? <>
+          <label className="race-auto"><input type="checkbox" checked={selected} disabled={busy}
+            onChange={e=>select(e.target.checked)}/>{t('competition.check')}</label>
+          <Criteria recipe={pre.recipe}/>
+        </> : pre?.issue && <small>{t(`competition.${pre.issue}`)}</small>}
         {base?.changes && (
           <details className="race-warning">
             <summary>{t('race.dirty')}</summary>
@@ -267,6 +343,7 @@ function Setup({
                   </button>
                 )}
               </div>
+              {pre?.modes?.[lane.engine] && <small>{t('controls.permission')} · {t(MODE_KEY[pre.modes[lane.engine]!])}</small>}
               <div className="race-selectors">
                 <label>
                   {t('race.agent')}
@@ -341,7 +418,7 @@ function Setup({
       <section className="race-box">
         <label>
           {t('race.prompt')}
-          <textarea
+          <ReviewedTextarea pasteField="racePrompt" reviewKey={project}
             value={prompt}
             disabled={busy}
             maxLength={MAX_RACE_PROMPT}
@@ -354,7 +431,7 @@ function Setup({
           <small>
             {prompt.length.toLocaleString()} / {MAX_RACE_PROMPT.toLocaleString()}
           </small>
-          <button type="submit" disabled={busy || !base || !!existing || !valid || !prompt.trim()}>
+          <button type="submit" disabled={busy || !base || !!existing || !valid || !prompt.trim() || prompt.length>MAX_RACE_PROMPT}>
             {busy ? t('common.loading') : t('race.start') + ' →'}
           </button>
         </div>
@@ -365,10 +442,12 @@ function Setup({
 
 type Action = (path: string, body?: unknown) => Promise<string | undefined>
 function Question({
+  label,
   question,
   answer,
   busy,
 }: {
+  label: string
   question: NonNullable<RaceLane['question']>
   answer: Action
   busy: boolean
@@ -382,11 +461,11 @@ function Question({
         answer('answer', { requestId: question.toolUseId, answers })
       }}
     >
-      {question.questions.map((q) => (
+      {question.questions.map((q, n) => (
         <label key={q.question}>
           {q.question}
           <small>{q.options.map((o) => o.label).join(' · ')}</small>
-          <input
+          <ReviewedInput pasteField="raceAnswer" fieldDetail={label + " · " + (n + 1)} reviewKey={question.toolUseId}
             required
             value={answers[q.question] ?? ''}
             onChange={(e) => set({ ...answers, [q.question]: e.target.value })}
@@ -447,7 +526,8 @@ function Lane({
         {l.permissionMode && <span>{t('controls.permission')} · {t(MODE_KEY[l.permissionMode])}</span>}
         <span>◷ {l.started ? clock(laneTime(l)) : '—'}</span>
         <span>{l.tokens?.toLocaleString() ?? '—'} tokens</span>
-        {l.costUsd != null && <span>US$ {l.costUsd.toFixed(3)}</span>}
+        <span>{l.costUsd != null ? 'API US$ ' + l.costUsd.toFixed(4) : t('usagePage.noPrice')}
+          {l.partialCost && ' · ' + t('billing.incomplete')}</span>
         <span>
           {l.tools} {t(l.tools === 1 ? 'race.tool' : 'race.tools')}
         </span>
@@ -457,7 +537,8 @@ function Lane({
       {latest && <div className="race-turn">
         <strong>{t(latest.mode === 'test' ? 'race.test' : 'race.resume')} · {clock((latest.ended ?? Date.now()) - latest.started)}</strong>
         {latest.tokens != null && <small> · {latest.tokens.toLocaleString()} tokens</small>}
-        {latest.costUsd != null && <small> · US$ {latest.costUsd.toFixed(3)}</small>}
+        <small> · {latest.costUsd != null ? 'API US$ ' + latest.costUsd.toFixed(4) : t('usagePage.noPrice')}
+          {latest.partialCost && ' · ' + t('billing.incomplete')}</small>
         {latest.ended && <small> · {t(`race.${latest.status}`)}</small>}
         {latest.mode === 'test' && latest.error && <p role="alert">{latest.error}</p>}
         <Subscription race={race} lane={l} turn={latest} />
@@ -470,7 +551,7 @@ function Lane({
         </p>
       )}
       {l.error && <p role="alert">{l.error}</p>}
-      {l.question && <Question key={l.question.toolUseId} question={l.question} busy={busy} answer={action} />}
+      {l.question && <Question label={letter(i)} key={l.question.toolUseId} question={l.question} busy={busy} answer={action} />}
       {l.permission && (
         <div>
           <b>{l.permission.tool}</b>
@@ -490,7 +571,7 @@ function Lane({
         </div>
       )}
       {interactive && l.started != null && (done || latest || l.shellOpen) && (
-        <RaceInteraction lane={l} label={letter(i)} busy={busy} canSend={done}
+        <RaceInteraction projectId={race.projectId} lane={l} label={letter(i)} busy={busy} canSend={done}
           url={url} micLocked={micLocked} recording={recording} action={action} />
       )}
       {l.files != null && (
@@ -524,7 +605,7 @@ function Lane({
             {t('race.stop')} {letter(i)}
           </button>
         )}
-        {race.status === 'ready' && (recovery || l.status === 'completed') && (
+        {race.status === 'ready' && (recovery || l.status === 'completed' || !!l.started && done) && (
           <button disabled={busy} className={recovery ? '' : 'ghost'} title={t('race.refreshHint')}
             onClick={() => action('refresh', { digest: l.digest })}>
             {t(recovery ? 'race.recover' : 'race.refresh')} {letter(i)}
@@ -548,10 +629,12 @@ export default function RaceView({ projectId }: { projectId?: number }) {
   const [cursor, page] = useState<string>()
   const [archive, display] = useState<RaceArchive & { i: number; revision?: string }>()
   const [again, reuse] = useState<Race>()
+  const [files,inspect]=useState<ApplicationEvidence>()
   const [busy, lock] = useState(false)
   const [micLane, setMicLane] = useState<number>()
   const [error, fail] = useState('')
   const [offline, connection] = useState('')
+  const [override,accept]=useState(false)
   const [preview, show] = useState<Preview & { i: number }>()
   const [removal, ask] = useState<'discard' | 'delete'>()
   const [loaded, ready] = useState(false)
@@ -635,7 +718,17 @@ export default function RaceView({ projectId }: { projectId?: number }) {
     try {
       await job()
     } catch (e) {
-      const reason = (e as Error).message
+      let reason = (e as Error).message
+      if(id){
+        try{
+          const fresh=await req<Race>(api+'/'+id)
+          if(fresh.id===id){
+            set(fresh)
+            inspect(undefined)
+            if(fresh.status==='uncertain')reason=t('serverErrors.race_apply_uncertain')
+          }
+        }catch{connection(t('raceComparison.readError'))}
+      }
       if (!inline) fail(reason)
       return reason
     } finally {
@@ -643,6 +736,8 @@ export default function RaceView({ projectId }: { projectId?: number }) {
     }
   }
   const clear = () => {
+    accept(false)
+    inspect(undefined)
     show(undefined)
     display(undefined)
     ask(undefined)
@@ -692,6 +787,30 @@ export default function RaceView({ projectId }: { projectId?: number }) {
       clear()
       show({ ...data, i })
     })
+  useEffect(()=>{
+    if(!id || busy || !preview?.review?.validating)return
+    const controller=new AbortController()
+    const {signal}=controller
+    let timer:ReturnType<typeof setTimeout>
+    const tick=async()=>{
+      try{
+        if(!document.hidden){
+          const attempt=await req<{finished?:number}|null>(api+'/'+id+'/validation',{signal})
+          if(!signal.aborted && (!attempt || attempt.finished)){
+            const data=await req<Preview>(api+'/'+id+'/lanes/'+preview.i+'/diff',{signal})
+            if(signal.aborted)return
+            accept(false)
+            connection('')
+            show({...data,i:preview.i})
+            return
+          }
+        }
+      }catch(e){if(!signal.aborted)connection((e as Error).message)}
+      if(!signal.aborted)timer=setTimeout(tick,1200)
+    }
+    timer=setTimeout(tick,1200)
+    return ()=>{controller.abort();clearTimeout(timer)}
+  },[id,busy,preview])
   const reset = (seed?: Race) => {
     rev.current++
     clear()
@@ -779,7 +898,9 @@ export default function RaceView({ projectId }: { projectId?: number }) {
                 {race.ended && ' → ' + new Date(race.ended).toLocaleString()}
               </small>
               <pre>{race.prompt}</pre>
-              <QuotaNotice shared={sharesProvider(race.lanes)} />
+              {race.parentId && <small>{t('repeatRace.parent')} · {race.parentId.slice(0,8)} {race.comparable===false && t('repeatRace.link')}</small>}
+              {race.application && <small>{t('repeatRace.application')} · {race.application.id.slice(0,8)} · {letter(race.application.lane)} · {t(`race.${race.application.status}`)}</small>}
+              <QuotaNotice shared={sharesProvider(race.lanes)} legacy={!race.format && !race.recipe} />
               <div className="race-row">
                 {raceLive(race.status)
                   ? race.status !== 'applying' && (
@@ -829,7 +950,27 @@ export default function RaceView({ projectId }: { projectId?: number }) {
                 </div>
               )}
             </section>
+            {race.status==='uncertain' && race.application && !race.recoveryDisabled && <section className="race-box">
+              <button className="ghost" disabled={busy} onClick={()=>void perform(async()=>{
+                const report=await req<ApplicationEvidence>(api+'/'+race.id+'/application')
+                if(report.id===race.application!.id)inspect(report)
+              })}>{t('repeatRace.inspect')}</button>
+              {files && files.id===race.application.id && <>
+                <p role="status">{(['solution','base','other'] as const).map(k=>t(`repeatRace.${k}`)+' · '+files.counts[k]).join(' / ')}</p>
+                {files.files.length>0 && files.counts.solution!==files.files.length && files.counts.base!==files.files.length &&
+                  <p className="race-warning">{t('repeatRace.mixed')}</p>}
+                <ul className="race-evidence-files">{files.files.map(f=><li key={f.path}><code>{f.path}</code> · {t(`repeatRace.${f.state}`)}</li>)}</ul>
+                {(['solution','base'] as const).map(k=>files.files.length>0 && files.counts[k]===files.files.length &&
+                  <button key={k} disabled={busy} onClick={()=>void action('application/resolve',{id:files.id,result:k})}>
+                    {t(k==='solution'?'repeatRace.record':'repeatRace.back')}</button>)}
+              </>}
+            </section>}
             {race.cleanupError && <p role="alert">{race.cleanupError}</p>}
+            {race.recipe && <Criteria recipe={race.recipe}/>}
+            {(race.recipe || race.format === 2) && !raceLive(race.status) &&
+              <RaceComparison key={race.id} race={race} busy={busy} repeat={(path,body)=>path==='retry'?action(path,body):
+                perform(async()=>{await req(api+'/'+id+'/'+path,{method:'POST',body:JSON.stringify(body)});clear()})}/>}
+            <AttemptSummary cost={raceCost(race.lanes)} />
             <div className="race-grid" data-count={race.lanes.length}>
               {race.lanes.map((l, i) => (
                 <Lane
@@ -899,13 +1040,26 @@ export default function RaceView({ projectId }: { projectId?: number }) {
                 {preview.truncated && <strong className="race-warning">{t('race.truncated')}</strong>}
                 {race.lanes.some(l => l.shellOpen) && <strong className="race-warning">{t('race.closeShells')}</strong>}
                 <p>{t(preview.diff ? 'race.applyHint' : 'race.emptyHint')}</p>
+                {preview.review && <div>
+                  <strong>{t('repeatRace.review')} · {t(`raceComparison.${preview.review.status}`)}</strong>
+                  {preview.review.references && <p>{t('raceComparison.references')}</p>}
+                  {preview.review.validating ? <p role="status">{t('serverErrors.race_testing')}</p> :
+                    preview.review.warning && <p className="race-warning">{t('repeatRace.warning')}</p>}
+                  {!preview.review.validating && preview.review.warning && <label className="race-override"><input type="checkbox" checked={override}
+                    onChange={e=>accept(e.target.checked)}/>{t('repeatRace.override')}</label>}
+                </div>}
                 <div className="race-row">
                   <button disabled={busy} className="ghost" onClick={clear}>
                     {t('common.cancel')}
                   </button>
                   <button
-                    disabled={busy || race.status !== 'ready' || race.lanes.some(l => l.shellOpen)}
-                    onClick={() => action('lanes/' + preview.i + '/choose', { digest: preview.digest })}
+                    disabled={busy || race.status !== 'ready' || race.lanes.some(l => l.shellOpen) ||
+                      !!race.recipe && (!preview.review || preview.review.validating || preview.review.warning && !override)}
+                    onClick={async() => {
+                      const error=await action('lanes/'+preview.i+'/choose',{digest:preview.digest,
+                        ...(preview.review && {decision:{proof:preview.review.proof,confirm:preview.review.warning?'override':'apply'}})})
+                      if(error){show(undefined);accept(false)}
+                    }}
                   >
                     {t(preview.diff ? 'race.confirm' : 'race.pick')} {letter(preview.i)}
                   </button>

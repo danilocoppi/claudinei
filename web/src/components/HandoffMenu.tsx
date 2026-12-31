@@ -1,3 +1,4 @@
+import { ReviewedTextarea } from './ReviewedField'
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -90,6 +91,7 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
     if (!menuOpen) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      if (e.target instanceof Element && e.target.closest('.paste-review, [data-paste-pending]')) return
       e.preventDefault(); e.stopPropagation()
       // Como o clique fora: com o pedido no ar, o menu fica.
       if (!busy) onClose()
@@ -180,7 +182,7 @@ export function HandoffMenu({ projectId, from, anchorRef, onClose }: {
                 {short && <>
                   <small>{t('studio.briefHelp')}</small>
                   {partial && <small role="status" style={{color:'var(--warn)'}}>{t('studio.partialContext')}</small>}
-                  <textarea aria-label={t('studio.brief')} rows={11} value={brief} maxLength={12000} disabled={busy} onChange={e => edit(e.target.value)} />
+                  <ReviewedTextarea pasteField="brief" reviewKey={[projectId, from].join(':')} aria-label={t('studio.brief')} rows={11} value={brief} maxLength={12000} disabled={busy} onChange={e => edit(e.target.value)} />
                   <ContextMap projectId={projectId} query={brief} append={value=>{if(brief.length+value.length<12000) edit(brief+'\n'+value); else setError(t('studio.tooLong'))}} />
                   <small>{brief.length}/12000 · ≈ {Math.ceil(brief.length / 4)} tokens</small>
                 </>}

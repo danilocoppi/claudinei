@@ -86,3 +86,34 @@ describe('upload no ChatInput', () => {
     spy.mockRestore()
   })
 })
+
+it('anexo concluído depois da troca só entra pelo caminho no rascunho de origem',async()=>{
+  const {readDraft}=await import('../drafts')
+  const session=(id:string)=>({localId:id,engine:'claude',tabId:id,status:'idle' as const,projectId:1,engineSessionId:null,updatedAt:'x'})
+  useStore.setState({sessions:{a:session('a'),b:session('b')},activeLocalId:'a'})
+  let finish!:()=>void
+  const spy=vi.spyOn(globalThis,'fetch').mockReturnValue(new Promise(resolve=>{finish=()=>resolve(okUpload('exemplo.png'))}))
+  const field=(id:string)=><ChatInput key={id} localId={id} disabled={false}/>
+  const view=render(field('a'))
+  const input=()=>screen.getByPlaceholderText(/Mensagem para o Claude/) as HTMLTextAreaElement
+  fireEvent.paste(input(),{clipboardData:{files:[new File(['abc'],'x.png',{type:'image/png'})]}})
+  useStore.setState({activeLocalId:'b'})
+  view.rerender(field('b'))
+  finish()
+  await vi.waitFor(()=>expect(readDraft('a')).toBe('> /ups/exemplo.png'))
+  expect(input().value).toBe('')
+  expect(readDraft('b')).toBe('')
+  spy.mockRestore()
+})
+
+it('desmontar o campo depois do upload preserva o caminho no rascunho remontado',async()=>{
+  const spy=vi.spyOn(globalThis,'fetch').mockResolvedValue(okUpload('foto.png'))
+  try{
+    const {textarea}=renderInput()
+    fireEvent.change(textarea,{target:{value:'olhe '}})
+    fireEvent.paste(textarea,{clipboardData:{files:[new File(['abc'],'x.png',{type:'image/png'})]}})
+    await vi.waitFor(()=>expect(textarea.value).toContain('[📎 foto.png]'))
+    cleanup()
+    expect(renderInput().textarea.value).toBe('olhe /ups/foto.png')
+  }finally{spy.mockRestore()}
+})

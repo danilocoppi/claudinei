@@ -32,13 +32,13 @@ export function dropFileMention(text: string, cursor: number): { text: string; c
 
 /** Troca o `@@` ou `@#` pela referência, e devolve onde o cursor deve ficar. */
 export function applyMention(
-  text: string, cursor: number, nome: string, engine?: string, projectId?: number,
+  text: string, cursor: number, nome: string, engine?: string, projectId?: number, tab?:import('../../shared/terminal-mentions').MentionTab,
 ): { text: string; cursor: number } {
   const inicio = mentionAt(text, cursor) ?? (engine ? mentionAt(text, cursor, '@#') : null)
   if (inicio === null) return { text, cursor }
   // Espaço no fim: quem escolheu um terminal vai continuar a frase, e ter de
   // digitar o espaço à mão seria uma cerimônia por escolha.
-  const marca = `${marcaDe(nome, engine, projectId)} `
+  const marca = `${marcaDe(nome, engine, projectId,tab)} `
   return {
     text: text.slice(0, inicio) + marca + text.slice(cursor),
     cursor: inicio + marca.length,

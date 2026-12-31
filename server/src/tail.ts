@@ -199,6 +199,7 @@ async function ultimaQuebraAntes(fh: Handle, pos: number, floor = 0): Promise<nu
 }
 
 export interface PositionedTailOptions {
+  signal?:AbortSignal
   before?: number
   minItems: number
   maxBytes?: number
@@ -225,7 +226,9 @@ export async function readPositionedTail<T>(
   const blocks: T[][] = []
   let count = 0
   for (;;) {
+    opts.signal?.throwIfAborted()
     const r = await readLines(file, before, chunk, blocks.length ? Math.min(budget, MAX_BYTES) : undefined)
+    opts.signal?.throwIfAborted()
     const items = parseLines(r.lines)
     blocks.push(items)
     count += items.length

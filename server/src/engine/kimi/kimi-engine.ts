@@ -4,7 +4,7 @@ import type { Engine, EngineSession, EngineSessionOptions, EngineCapabilities, A
 import { KimiSession } from './kimi-session.js'
 import { buildTerminalArgs } from './kimi-args.js'
 import { ensureKimiHome, userKimiHome } from './kimi-home.js'
-import { latestSessionId, readHistory, readHistoryPage, sessionDirOf } from './kimi-history.js'
+import { parseWireLines, latestSessionId, readHistory, readHistoryPage, sessionDirOf } from './kimi-history.js'
 import type { HistoryPage, HistoryPageOptions } from '../../history-page.js'
 
 function bin(): string { return process.env.CLAUDINEI_KIMI_BIN ?? 'kimi' }
@@ -37,6 +37,10 @@ export const kimiEngine: Engine = {
     return readHistory(projectPath, sessionId)
   },
 
+  historyWindow(projectPath, id) {
+    const dir = sessionDirOf(projectPath, id)
+    return dir ? { file: join(dir, 'agents', 'main', 'wire.jsonl'), engine: 'kimi', parse: parseWireLines } : null
+  },
   readHistoryPage(projectPath: string, sessionId: string, opts: HistoryPageOptions): Promise<HistoryPage> {
     return readHistoryPage(projectPath, sessionId, opts)
   },

@@ -69,6 +69,13 @@ describe('arquivo do acompanhamento', () => {
     expect(store().get(1, 'claude')).toEqual(salvo)
   })
 
+  it('a espera que reaparece no mesmo milissegundo recebe outra revisão',()=>{
+    const s=store()
+    const first=s.set(1,'claude',estado())
+    s.clear(1,'claude')
+    expect(s.set(1,'claude',estado()).updatedAt).not.toBe(first.updatedAt)
+  })
+
   it('motores separados no mesmo projeto', () => {
     const s = store()
     s.set(1, 'claude', estado({ title: 'do Claude' }))

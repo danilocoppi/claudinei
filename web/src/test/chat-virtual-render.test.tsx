@@ -4,6 +4,7 @@ import { VirtuosoMockContext } from 'react-virtuoso'
 import { ChatView } from '../components/ChatView'
 import { WsContext } from '../wsContext'
 import { useStore } from '../store'
+import * as roles from '../chat/roles'
 import { DEFAULT_APPEARANCE } from '../appearance'
 import type { ClaudeEvent, EngineMeta, SessionInfo } from '../types'
 
@@ -51,7 +52,7 @@ beforeEach(() => {
     groups: [], sectors: [], schedules: [], sessions: { s1: sess },
     chat: { s1: [] }, unread: {}, streaming: {}, historyLoadedFor: { s1: 'c' },
     historyCursor: {}, folds: {}, orphanResults: {},
-    view: 'chat', activeLocalId: 's1', engines: [CLAUDE], appearance: DEFAULT_APPEARANCE,
+    view: 'chat', activeLocalId: 's1', engines: [CLAUDE], appearance: { ...DEFAULT_APPEARANCE, collapseSteps: false },
     me: { setupRequired: false, id: 1, username: 'u', isAdmin: true },
   })
 })
@@ -86,4 +87,23 @@ describe('a releitura do fim na conversa de verdade', () => {
     const nova = useStore.getState().chat.s1.at(-1)!.key!
     expect(medida.mounts[nova], 'a resposta nova monta').toBeGreaterThan(0)
   })
+})
+
+it('fragmentos e atualizações da sessão sem mudança de papel não reclassificam a lista', async () => {
+  const classify = vi.spyOn(roles, 'classifyChat')
+  const working = { ...sess, status: 'working' as const }
+  useStore.setState({ appearance: DEFAULT_APPEARANCE, sessions: { s1: working } })
+  useStore.getState().setHistoryTail('s1', { events: [resposta(1), resposta(2)], before: 0, atStart: true }, 'c')
+  render(<VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 50 }}>
+    <WsContext.Provider value={ws}><ChatView /></WsContext.Provider>
+  </VirtuosoMockContext.Provider>)
+  expect(classify).toHaveBeenCalled()
+  classify.mockClear()
+  for (let i = 0; i < 10; i++) act(() => {
+    useStore.setState({ sessions: { s1: { ...working, updatedAt: String(i) } } })
+    useStore.getState().applyWsMessage({ type: 'session_event', localId: 's1', event: { kind: 'stream', text: 'abc', raw: {} } })
+  })
+  expect(classify).not.toHaveBeenCalled()
+  act(() => useStore.setState({ sessions: { s1: sess } }))
+  expect(classify).toHaveBeenCalledTimes(1)
 })

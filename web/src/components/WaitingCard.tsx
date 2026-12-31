@@ -1,6 +1,9 @@
+import {useJourney,waitingDecision,type Finish} from '../decisionFlow'
+import { refreshChoices } from '../tabDirectory'
+import { useChatKey } from '../tabScope'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { progressKey, useStore } from '../store'
+import { useStore } from '../store'
 import { delegateWaiting } from '../api'
 import { marcaDe } from '../mentions'
 import { asideState, sendAside } from '../branch/aside'
@@ -122,7 +125,10 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   const [settling, setSettling] = useState<string[] | null>(null)
   const { open, done, resolved } = useMemo(() => waitingEntries(marks, agentItems), [marks, agentItems])
   const openAgent = open.filter((e) => e.kind === 'agent').map((e) => e.text)
-  const aside = useSideStore((s) => ask ? asideState(s.sides[progressKey(projectId, engine)]) : 'none')
+  const sideKey = useChatKey(projectId, engine)
+  const visit=useJourney(s=>s.visit)
+  const revision=(item:string)=>visit && visit.localId===localId && visit.preview===item ? {waitingRevision:visit.revision}:{}
+  const aside = useSideStore((s) => ask ? asideState(s.sides[sideKey]) : 'none')
   const settlingOpen = settling !== null && settling.some((text) => openAgent.includes(text))
   const busy = pending || (awaiting !== null && awaiting === marks) || settlingOpen
 
@@ -156,7 +162,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
    * trazer a lista nova (`operator_marks`), para um segundo clique rápido não
    * criar outra marca. `call` devolve false quando o servidor não mudou nada.
    */
-  const run = (call: () => Promise<boolean | void>, then?: () => void) => {
+  const run = (call: () => Promise<boolean | void>, then?: () => void, receipt?:Finish) => {
     if (pendingRef.current || busy) return
     pendingRef.current = true
     setPending(true)
@@ -170,6 +176,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
         then?.()
       })
       .catch((err: Error) => {
+        receipt?.((err as {status?:number}).status?'failed':'uncertain')
         pendingRef.current = false
         setPending(false)
         setAwaiting(null)
@@ -186,17 +193,19 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   }
 
   /** A mensagem já vem pronta, inclusive na aprovação condicional e em lote. */
-  const sendAfterDone = (checked: string, text: string, after: keyof typeof decisions | 'conditional') => {
+  const sendAfterDone = (checked: string, text: string, after: keyof typeof decisions | 'conditional',receipt?:Finish) => {
     if (!localId) return
+    if (receipt && (!receipt.active?.() || useJourney.getState().visit!==visit || useStore.getState().activeLocalId!==localId)) return
     const off = notifyOff(checked, true)
     if (off) {
+      receipt?.('uncertain')
       const failedKey = after === 'conditional' ? 'progress.decisionFailed' : decisions[after][1]
       setError(t(failedKey, { reason: off }))
       return
     }
     const mode = after === 'conditional' ? 'enter' : actionMode(decisions[after][0])
-    useStore.getState().requestField(localId, { kind: 'send', text, mode })
-    if (after !== 'approve' && after !== 'notify' && useStore.getState().activeLocalId === localId) revealChat()
+    useStore.getState().requestField(localId, { kind: 'send', text, mode,...(receipt && {receipt}) })
+    if (!receipt && after !== 'approve' && after !== 'notify' && useStore.getState().activeLocalId === localId) revealChat()
   }
 
   // Consultar ou preparar uma resposta mantém a pendência em aberto.
@@ -234,12 +243,15 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
 
   const markAgentDone = (text: string, after: AfterDone) => {
     setAsk(null)
+    const finish=waitingDecision(localId,text)
+    if(finish===null) {setError(t('advance.elsewhere'));return}
     run(async () => {
       const decision = after === 'deny' ? 'denied' : after === 'skip' ? 'skipped' : undefined
-      await createMark(projectId, { ...doneBody(text), ...(decision && { decision }) })
+      await createMark(projectId, { ...doneBody(text), ...revision(text), ...(decision && { decision }) })
     }, () => {
-      if (after !== 'none') sendAfterDone(text, actionMessage(decisions[after][0], text, t), after)
-    })
+      if (after !== 'none') sendAfterDone(text, actionMessage(decisions[after][0], text, t), after,finish)
+      else finish?.('dismissed')
+    },finish)
   }
 
   const openDialog = (kind: 'conditional' | 'delegate', item: string) => {
@@ -250,18 +262,27 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
 
   const delegate = (item: string, data: Extract<WaitingSubmission, { kind: 'delegate' }>) => {
     const target = useStore.getState().projects.find(p => p.id === data.targetId)
-    if (!target || (target.id === projectId && data.targetEngine === engine)) return
+    const from=localId && useStore.getState().sessions[localId]
+    if (!target || (target.id===projectId && data.targetEngine===engine && (!from || !data.tab || data.tab.tabId===from.tabId))) return
     const description = t('selection.msg.delegateItem', { quote: toQuote(item) }) + (data.note ? '\n\n' + data.note : '')
+    const finish=waitingDecision(localId,item)
+    if(finish===null) {setError(t('advance.elsewhere'));return}
     run(async () => {
       const result = await delegateWaiting({
-        fromProjectId: projectId, fromEngine: engine, waitingItem: item, description,
-        toProjectName: marcaDe(target.name, data.targetEngine, target.id), toEngine: data.targetEngine,
+        ...revision(item),
+        fromProjectId: projectId, fromEngine: engine, ...(localId && {fromTabId:useStore.getState().sessions[localId]?.tabId}), waitingItem: item, description,
+        toProjectName: marcaDe(target.name, data.targetEngine, target.id,data.tab), toEngine: data.targetEngine,
+        ...(data.tab && {toTabId:data.tab.tabId}),
+      }).catch(async err=>{
+        if(err.status!==409 || err.code) throw err
+        await refreshChoices(target.id).catch(()=>{})
+        throw new Error(t('tabs.choose'))
       })
       if (result.refused) throw new Error(result.message)
       if (!Number.isSafeInteger(result.id)) throw new Error(t('progress.delegateFailure'))
       setDialog(null)
-      if (result.note && useStore.getState().activeLocalId === localId) revealChat()
-    })
+      if (result.note && !finish && useStore.getState().activeLocalId === localId) revealChat()
+    },()=>finish?.('delegated'),finish)
   }
 
   const submit = (data: WaitingSubmission) => {
@@ -272,12 +293,14 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       const conditions = data.conditions.trim()
       if (!conditions) return
       const message = t('selection.msg.conditionalItem', { quote: toQuote(item), conditions })
+      const finish=waitingDecision(localId,item)
+      if(finish===null) {setError(t('advance.elsewhere'));return}
       run(async () => {
-        await createMark(projectId, { ...doneBody(item), decision: 'conditional' })
+        await createMark(projectId, { ...doneBody(item), ...revision(item),decision: 'conditional' })
       }, () => {
         setDialog(null)
-        sendAfterDone(item, message, 'conditional')
-      })
+        sendAfterDone(item, message, 'conditional',finish)
+      },finish)
       return
     }
     delegate(item, data)
@@ -347,7 +370,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
         {pos !== null && localId ? (
           <button type="button" className="waiting__text waiting__link" title={t('progress.goTo')}
                   onClick={() => { revealChat(); gotoMessage(localId, pos) }}>{e.text}</button>
-        ) : <span className="waiting__text">{e.text}</span>}
+        ) : <span className="waiting__text">{visit?.preview===e.text?<strong>{e.text}</strong>:e.text}</span>}
         {e.kind === 'mine' && <span className="waiting__mine">{t('progress.mine')}</span>}
       </li>
     )
@@ -372,7 +395,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
             <summary role="button">{t(`progress.${kind}Count`, { n: entries.length })}</summary>
             <ul>{entries.map(e => (
               <li key={e.text} className="waiting__item">
-                <span className="waiting__text">{e.text}</span>
+                <span className="waiting__text">{visit?.preview===e.text?<strong>{e.text}</strong>:e.text}</span>
                 {e.mark?.delegatedTaskId
                   ? <DelegatedTask mark={e.mark} />
                   : <button type="button" className="waiting__done-toggle" disabled={busy}

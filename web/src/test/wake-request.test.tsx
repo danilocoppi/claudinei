@@ -8,7 +8,7 @@ vi.mock('../api', async (importOriginal) => {
 
 import * as api from '../api'
 import i18n from '../i18n'
-import { WakeRequestCards } from '../components/WakeRequestCard'
+import { WakeRequestCard, WakeRequestCards } from '../components/WakeRequestCard'
 import { lastUsedLabel } from '../lastUsed'
 import { useStore, progressKey } from '../store'
 import type { EngineMeta, Project, TerminalState, WakeCard } from '../types'
@@ -196,6 +196,8 @@ describe('cartão do terminal offline', () => {
   it('aviso restrito não sugere que falta instalar o motor nem permite decidir', () => {
     put(cardOf({ restricted: true, suggested: null, engines: [] }))
     show()
+    expect(screen.getByText('Pedido pendente em um terminal com acesso restrito.')).toBeTruthy()
+    expect(screen.queryByText(/offline/i)).toBeNull()
     expect(screen.queryByText('Nenhum motor deste terminal está instalado.')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
   })
@@ -278,4 +280,41 @@ it('indica o motor de origem como padrão e separa a escolha explícita do mesmo
   expect(screen.getByText('Mesmo motor da origem · Claude Code')).toBeTruthy()
   expect(select().value).toBe('claude')
   expect(screen.getByText('Agencia-IA · Codex está offline. Posso acordar?')).toBeTruthy()
+})
+
+it('lê o cartão de despertar da aba ativa', () => {
+  put(cardOf())
+  const state = useStore.getState().terminalStates['1:claude']
+  useStore.setState({
+    sessions: {x: {localId:'x',projectId:1,engine:'claude',extraTab:true,tabId:'b'} as any}, activeLocalId:'x',
+    terminalStates:{'1:claude':state,'1:claude:b':{...state,tabId:'b',wakeRequests:[cardOf({projectName:'Outro',projectId:3})]}},
+  })
+  show()
+  expect(screen.getByText('Outro está offline. Posso acordar?')).toBeTruthy()
+})
+
+it('os pedidos HTTP de continuar, dispensar e acordar usam a aba do solicitante',async()=>{
+  const real=await vi.importActual<typeof import('../api')>('../api')
+  useStore.setState({activeLocalId:'x',sessions:{x:{localId:'x',projectId:1,engine:'claude',tabId:'extra',extraTab:true} as any}})
+  const fetch=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json({ok:true}))
+  try {
+    await real.continueTaskResults(1,'claude')
+    await real.dismissTaskResults(1,'claude')
+    await real.wakeRequest(1,'claude',{projectId:2,action:'wake',ids:[7]})
+    expect(fetch.mock.calls.map(([url])=>url)).toEqual(['task-results/continue','task-results','wake-request']
+      .map(path=>'/api/projects/1/terminals/claude/'+path+'?tabId=extra'))
+  } finally {fetch.mockRestore()}
+})
+
+it('a decisão usa a aba exata e só dispensa o conjunto inteiro de pedidos',async()=>{
+  const receipt=vi.fn()
+  const card=cardOf({revision:'atual'})
+  render(<WakeRequestCard card={card} from={{projectId:1,engine:'claude',tabId:'outra'}} decide={()=>receipt}/>)
+  vi.mocked(api.wakeRequest).mockResolvedValueOnce({cancelled:[7],delivered:[8]})
+  fireEvent.click(button('Cancelar'))
+  await waitFor(()=>expect(receipt).toHaveBeenCalledWith('elsewhere'))
+  expect(api.wakeRequest).toHaveBeenCalledWith(1,'claude',expect.objectContaining({revision:'atual',ids:[7,8]}),'outra')
+  vi.mocked(api.wakeRequest).mockResolvedValueOnce({cancelled:[8,7],delivered:[]})
+  fireEvent.click(button('Cancelar'))
+  await waitFor(()=>expect(receipt).toHaveBeenLastCalledWith('dismissed'))
 })

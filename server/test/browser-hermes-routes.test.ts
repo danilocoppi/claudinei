@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { INSTALL_COMMAND } from '../src/browser/chromium.js'
@@ -13,12 +13,10 @@ import type { FakePage } from './browser-fakes.js'
 const SNAP = '- generic [ref=e1]:\n  - button "Enviar" [ref=e6] [cursor=pointer]'
 
 let f: BrowserAppFixture
-const savedEnv = { ...process.env }
 
 beforeEach(async () => { f = await browserApp() })
 afterEach(async () => {
   await f.close()
-  process.env = { ...savedEnv }
 })
 
 const KEY = () => ({ projectId: f.p1.id, engine: 'claude' })
@@ -31,6 +29,20 @@ function call(op: string, args: Record<string, unknown> = {}, o: { cookies?: Rec
     payload: { projectId: 'projectId' in o ? o.projectId : f.p1.id, engine: 'engine' in o ? o.engine : 'claude', ...args },
   })
 }
+
+it('abrir e fechar a extra não altera o navegador da padrão',async()=>{
+  const {createExtraTab,resolveDefault}=await import('../src/tabs/store.js')
+  const a=resolveDefault(f.db,f.p1.id,'claude')!
+  const b=createExtraTab(f.db,f.p1.id,'claude','Outra',true).tabId
+  await call('open',{tabId:a})
+  await call('open',{tabId:b})
+  const first=f.host.existingTab(KEY())
+  expect(first).toBeDefined()
+  expect(f.host.existingTab({...KEY(),tabId:b})).toBeDefined()
+  expect(f.host.existingTab({...KEY(),tabId:b})).not.toBe(first)
+  await call('close',{tabId:b})
+  expect(f.host.existingTab(KEY())).toBe(first)
+})
 
 const pageOf = () => f.host.existingTab(KEY())!.page() as unknown as FakePage
 const tabEvents = () => f.broadcasts.filter((m) => m.type === 'browser_tab')
@@ -94,8 +106,8 @@ describe('POST /api/hermes/browser/:op', () => {
   })
 
   it('sem Chromium → 503 com hint === INSTALL_COMMAND', async () => {
-    delete process.env.CLAUDINEI_CHROMIUM
-    process.env.PLAYWRIGHT_BROWSERS_PATH = '/nao/existe/claudinei-teste'
+    vi.stubEnv('CLAUDINEI_CHROMIUM', undefined)
+    vi.stubEnv('PLAYWRIGHT_BROWSERS_PATH', '/nao/existe/claudinei-teste')
     const res = await call('open')
     expect(res.statusCode).toBe(503)
     expect(res.json()).toEqual({ error: TEXTS.NOT_INSTALLED, code: 'browser_not_installed', hint: INSTALL_COMMAND })

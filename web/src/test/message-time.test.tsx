@@ -233,6 +233,8 @@ describe('na conversa', () => {
     const TOPO = 100_000
     const tela = Array.from({ length: 100 }, (_, i) => fala(TOPO + i * 10, em(18, 12) + i * 1000))
     preparar(tela, 'idle', { before: TOPO, atStart: false, conv: 'c' })
+    // Esta geometria pressupõe uma linha para cada texto.
+    useStore.setState({ appearance: { ...DEFAULT_APPEARANCE, collapseSteps: false } })
     const antiga = (at: number) => ({ before: 1000, atStart: true, events: Array.from({ length: 30 }, (_, i): ClaudeEvent => (
       { kind: 'assistant', pos: 1000 + i * 10, at: at + i * 1000, message: { role: 'assistant', content: [{ type: 'text', text: `antiga ${i}` }] }, raw: {} })) })
     vi.mocked(globalThis.fetch).mockImplementation(async (url) => json(String(url).includes('/history') ? antiga(em(18, 9)) : []))
@@ -460,4 +462,16 @@ describe('a hora fica fora da busca, da seleção e da cópia', () => {
     expect(r.entryKeys).toEqual(['p1'])
     expect(r.suffix).toBe('')
   })
+})
+
+it('passos concluídos conservam o levou quando o relógio e a classificação têm fronteiras diferentes', async () => {
+  preparar([{ kind: 'user_text', key: 'p0', text: 'oi', at: T },
+    { kind: 'thinking', key: 'p1', text: 'x', at: T + 1000 },
+    { kind: 'assistant_text', key: 'p2', text: 'antes', at: T + 2000 },
+    { kind: 'local_command', command: '/compact', key: 'p3', at: T + 3000 },
+    { kind: 'assistant_text', key: 'p4', text: 'fim', at: T + 8000 }])
+  render(<VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 50 }}><ChatView /></VirtuosoMockContext.Provider>)
+  const header = await screen.findByRole('button', { name: /2 passos · 2 s/ })
+  expect(header.closest('.chat-entry')?.textContent).toContain('levou 2 s')
+  expect(screen.getByText(/levou 5 s/)).toBeTruthy()
 })

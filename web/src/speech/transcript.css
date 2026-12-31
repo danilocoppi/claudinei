@@ -1,0 +1,14 @@
+.voice-review {
+  color: var(--text);
+  font-size: 13px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: min(28vh, 11rem);
+  min-width: 0;
+}
+.voice-review > * { display: block; padding: 3px; }
+.voice-review p { white-space: pre-wrap; margin: 3px 0; }
+.voice-review button.ghost { max-width: 100%; white-space: normal; overflow-wrap: anywhere; margin: 2px; }
+@media (max-width: 640px) {
+  .voice-review button.ghost { min-height: 42px; }
+}

@@ -153,7 +153,7 @@ describe('mensagens de sistema/terminal do lado do usuário (tags cruas do trans
     ))
     expect(out).toEqual([
       { kind: 'user_text', text: 'Segue um outro exemplo:' },
-      { kind: 'system_note', text: 'Background command "Confirma 2 ticks" completed (exit code 0)' },
+      { kind: 'system_note', taskId: 'bdj5ujof6', status: 'completed', text: 'Background command "Confirma 2 ticks" completed (exit code 0)' },
     ])
   })
 
@@ -197,8 +197,9 @@ describe('aviso ao vivo de tarefa em segundo plano (system/task_notification)', 
   const aviso = (extra: object = {}): ClaudeEvent => ({ kind: 'system', subtype: 'task_notification', raw: {
     type: 'system', subtype: 'task_notification', task_id: 'b1', tool_use_id: 't1', status: 'completed', output_file: '/tmp/b1.output', ...extra } })
   const transcript = (summary?: string): ClaudeEvent => ({ kind: 'user', raw: {}, message: { role: 'user', content:
-    `<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>${summary === undefined ? '' : `\n<summary>${summary}</summary>`}\n</task-notification>` } })
+    `<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>t1</tool-use-id>\n<output-file>/tmp/b1.output</output-file>\n<status>completed</status>${summary === undefined ? '' : `\n<summary>${summary}</summary>`}\n</task-notification>` } })
 
+  const identity = { taskId: 'b1', toolUseId: 't1', status: 'completed' }
   it('vira o mesmo system_note do transcript, com o texto sem escape', () => {
     const casos = [
       ['Background command "Confirma 2 ticks" completed (exit code 0)', 'Background command "Confirma 2 ticks" completed (exit code 0)'],
@@ -207,12 +208,12 @@ describe('aviso ao vivo de tarefa em segundo plano (system/task_notification)', 
       ['  Agent "x" completed\n', '  Agent "x" completed\n'],
     ]
     for (const [vivo, escapado] of casos) {
-      const nota = [{ kind: 'system_note', text: vivo.trim() }]
+      const nota = [{ kind: 'system_note', ...identity, text: vivo.trim() }]
       expect(applyEvent([], transcript(escapado))).toEqual(nota)
       if (!vivo.includes('&lt;')) expect(applyEvent([], aviso({ summary: vivo }))).toEqual(nota)
     }
     // A CLI pode mandar o campo já escapado: dá no mesmo.
-    expect(applyEvent([], aviso({ summary: 'a &amp;&amp; b' }))).toEqual([{ kind: 'system_note', text: 'a && b' }])
+    expect(applyEvent([], aviso({ summary: 'a &amp;&amp; b' }))).toEqual([{ kind: 'system_note', ...identity, text: 'a && b' }])
   })
 
   it('sem resumo aproveitável, o texto de reserva do transcript', () => {
@@ -222,7 +223,7 @@ describe('aviso ao vivo de tarefa em segundo plano (system/task_notification)', 
     for (const extra of [{}, { summary: '' }, { summary: '  ' }, { summary: 7 }, { summary: null }]) {
       expect(applyEvent([], aviso(extra)), JSON.stringify(extra)).toEqual([reserva])
     }
-    expect(applyEvent([], { kind: 'system', subtype: 'task_notification', raw: undefined })).toEqual([reserva])
+    expect(applyEvent([], { kind: 'system', subtype: 'task_notification', raw: undefined })).toEqual([{ kind: 'system_note', text: (reserva as { text: string }).text }])
   })
 
   it('tarefa em primeiro plano (a chamada dela ainda espera o resultado): nada, e a lista é a mesma', () => {

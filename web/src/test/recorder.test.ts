@@ -60,6 +60,17 @@ describe('startMicCapture (M17: buffer incremental + teto de gravação)', () =>
     Object.defineProperty(navigator, 'mediaDevices', { value: original, configurable: true })
   })
 
+  it('reserva a captura antes da permissão e libera ao parar',async()=>{
+    setup()
+    const first=startMicCapture(()=>{})
+    const second=startMicCapture(()=>{})
+    const results=await Promise.allSettled([first,second])
+    for(const r of results) if(r.status==='fulfilled') r.value.stop()
+    expect(results.map(r=>r.status)).toEqual(['fulfilled','rejected'])
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1)
+    ;(await startMicCapture(()=>{})).stop()
+  })
+
   it('acumula incrementalmente (dobra a capacidade) e stop() devolve tudo na ordem', async () => {
     setup()
     const handle = await startMicCapture(() => {})

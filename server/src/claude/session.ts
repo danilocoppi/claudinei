@@ -1,6 +1,8 @@
+import type { PendingQuestion, Question } from '../../../shared/questions.js'
+export type { PendingQuestion, Question } from '../../../shared/questions.js'
 import type { PermissionMode } from '../../../shared/engine-options.js'
 import { SubagentTracker } from './subagent-progress.js'
-import type { BackgroundTask } from '../../../shared/background-tasks.js'
+import { isBackgroundAgent, type BackgroundTask } from '../../../shared/background-tasks.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { createLineParser } from './parser.js'
@@ -24,15 +26,12 @@ export const PERMISSION_MODES: ReadonlySet<string> = new Set<PermissionMode>(['d
 export const isPermissionMode = (v: unknown): v is PermissionMode => typeof v === 'string' && PERMISSION_MODES.has(v)
 
 export interface QuestionOption { label: string; description: string }
-/** Uma pergunta da AskUserQuestion, como a CLI a manda no can_use_tool. */
-export interface Question { question: string; header: string; options: QuestionOption[]; multiSelect: boolean }
 /**
  * Pergunta que a CLI fez e está esperando resposta. Estado do PROCESSO vivo (a
  * CLI bloqueia o turno até o control_response). Se o servidor reinicia, a CLI
  * morre junto e não há como responder; o manager guarda só as perguntas em
  * `sessions.pending_question`, para o boot seguinte avisar o operador.
  */
-export interface PendingQuestion { toolUseId: string; questions: Question[] }
 /** Estado interno da pendência: o request_id fica aqui (nunca sai da sessão) e o input volta inteiro no updatedInput. */
 interface PendingState { requestId: string; toolUseId: string; input: Record<string, unknown>; questions: Question[] }
 
@@ -58,6 +57,7 @@ interface PermissionState { info: PendingPermission; addRules: Record<string, un
 
 /** Config do MCP hermes a injetar na sessão via `--mcp-config` (agente↔agente + mural). */
 export interface HermesOptions {
+  tabId?:string
   bridgePath?: string
   /** Executável que roda o MCP hermes (dev: node/process.execPath; empacotado: o binário). */
   command: string
@@ -164,6 +164,7 @@ export function buildClaudeArgs(opts: {
             ...(opts.hermes.serviceTokenFile
               ? { CLAUDINEI_SERVICE_TOKEN_FILE: opts.hermes.serviceTokenFile }
               : opts.hermes.serviceToken ? { CLAUDINEI_SERVICE_TOKEN: opts.hermes.serviceToken } : {}),
+            ...(opts.hermes.tabId ? { CLAUDINEI_TAB_ID: opts.hermes.tabId } : {}),
             ...(opts.hermes.engine ? { CLAUDINEI_ENGINE: opts.hermes.engine } : {}),
           },
         },
@@ -193,6 +194,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
    * traz description/subagent_type, que a lista não repete.
    */
   private bgTasks = new Map<string, BackgroundTask>()
+  private notified = new Set<string>()
   private bgMeta = new Map<string, Omit<BackgroundTask, 'id'>>()
   /** O result fecha o turno principal; subagentes podem continuar depois dele. */
   private foregroundTurnActive = false
@@ -224,7 +226,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
   get compactingSince(): number | undefined { return this.compactingSinceMs }
 
   get pendingQuestion(): PendingQuestion | undefined {
-    return this.pending ? { toolUseId: this.pending.toolUseId, questions: this.pending.questions } : undefined
+    return this.pending ? { toolUseId: this.pending.toolUseId, questions: this.pending.questions, transport: true, capabilities: { freeText: true, files:true, dictation:true } } : undefined
   }
 
   /** Cartões abertos, do mais antigo para o mais novo. Cópia nova a cada leitura. */
@@ -329,6 +331,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     this.proc.stdin.on('error', (err) => this.emit('stderr', String(err)))
     this.proc.on('close', (code) => {
       this.bgTasks.clear()
+      this.notified.clear()
       this.bgMeta.clear()
       this.subagents.clear()
       this.pending = undefined // a CLI morreu com a pergunta: ninguém mais espera resposta
@@ -396,7 +399,25 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
         })
       }
     }
-    if (evt.kind === 'system') this.trackBackgroundTasks(evt.raw)
+    if (evt.kind === 'system') {
+      // Um fim no instantâneo ou em task_updated não entrega o aviso ao chat.
+      const stale = this.subagents.stale(evt.subtype,evt.raw)
+      const raw = evt.raw as {task_id?:string;run_id?:string;tool_use_id?:string}
+      if (raw?.task_id && (evt.subtype==='task_notification' || evt.subtype==='task_started')) {
+        const key = JSON.stringify([raw.task_id,raw.run_id ?? raw.tool_use_id])
+        if (evt.subtype==='task_started') {
+          if (!stale) {
+            this.notified.delete(key)
+            this.notified.delete(JSON.stringify([raw.task_id,null]))
+          }
+        } else {
+          if (this.notified.has(key)) return
+          this.notified.add(key)
+          if (this.notified.size>512) this.notified.delete(this.notified.values().next().value!)
+        }
+      }
+      if (!stale) this.trackBackgroundTasks(evt.raw)
+    }
     this.trackCompacting(evt)
     this.trackPermissionMode(evt)
     this.detectAuthExpired(evt)
@@ -471,15 +492,18 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     }, { allowWorking: true })
   }
 
-  send(text: string, opts?: { echoToClients?: boolean }): void {
+  send(text: string, opts?: { echoToClients?: boolean; onWritten?:()=>void; onRejected?:()=>void }): void {
     // Enviar DURANTE 'working' é válido: o CLI incorpora a mensagem no turno
     // em andamento (steering, igual à TUI) — provado empiricamente: o adendo
     // entra na mesma resposta e sai um único result. Só stopped/dead recusam.
     if (!this.proc || this.status === 'stopped' || this.status === 'dead') {
+      opts?.onRejected?.()
       throw new Error(`sessão não aceita mensagem no status ${this.status}`)
     }
     const msg = { type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }
-    this.proc.stdin.write(JSON.stringify(msg) + '\n')
+    try { this.proc.stdin.write(JSON.stringify(msg) + '\n') }
+    catch (err) { opts?.onRejected?.(); throw err }
+    opts?.onWritten?.()
     // Mensagem nova: o limite do turno anterior (e o horário pendente) não vale para ela.
     this.usageLimitHit = undefined
     this.pendingRejectedResetsAt = undefined
@@ -668,7 +692,8 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // uma chave extra no payload do cliente (bug de UI, adulteração) não pode
     // vazar para dentro do que a CLI recebe de volta.
     const filtradas = Object.fromEntries(p.questions.map((q) => [q.question, answers[q.question]]))
-    this.respondControl(p.requestId, { behavior: 'allow', updatedInput: { ...p.input, answers: filtradas } })
+    if(JSON.stringify(filtradas).length>64000) throw Error('resposta grande demais')
+    this.respondControl(p.requestId, { behavior: 'allow', updatedInput: { ...p.input, answers: filtradas } },p.toolUseId)
     this.pending = undefined
     this.emit('status', this.status)
   }
@@ -680,7 +705,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
    */
   dismissQuestion(): void {
     const p = this.requirePending()
-    this.respondControl(p.requestId, { behavior: 'deny', message: 'O usuário vai responder pelo chat.' })
+    this.respondControl(p.requestId, { behavior: 'deny', message: 'O usuário vai responder pelo chat.' },p.toolUseId)
     this.pending = undefined
     this.emit('status', this.status)
   }
@@ -691,8 +716,10 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     return this.pending
   }
 
-  private respondControl(request_id: string, response: object): void {
-    this.proc?.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id, response } }) + '\n')
+  private respondControl(request_id: string, response: object, question?:string): void {
+    const line=JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id, response } }) + '\n'
+    if(question) this.proc?.stdin.write(line,error=>this.emit('questionWrite',question,!error))
+    else this.proc?.stdin.write(line)
   }
 
   private sendControl(subtype: string, payload: object, opts?: { allowWorking?: boolean }): Promise<unknown> {
@@ -799,6 +826,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // Nada continua rodando depois que o processo morre: segurar a lista deixaria
     // a sessão parecendo ocupada para sempre.
     this.bgTasks.clear()
+    this.notified.clear()
     this.bgMeta.clear()
     this.subagents.clear()
     if (!this.proc || this.status === 'stopped' || this.status === 'dead') return
@@ -938,17 +966,22 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
   }
 
   private trackBackgroundTasks(raw: unknown): void {
-    const o = raw as { subtype?: string; tasks?: unknown; task_id?: string; description?: string; subagent_type?: string; prompt?: string; task_type?: string; ambient?: boolean; status?: string; patch?: { status?: string } }
+    const o = raw as { subtype?: string; tasks?: unknown; task_id?: string; run_id?:string; tool_use_id?:string; description?: string; subagent_type?: string; prompt?: string; task_type?: string; ambient?: boolean; status?: string; patch?: { status?: string } }
     if (o?.subtype === 'task_started' && o.task_id) {
       const meta = {
+        ...(o.run_id && { runId:o.run_id }),
+        ...(o.tool_use_id && { toolUseId:o.tool_use_id }),
         description: o.description ?? '', type: o.subagent_type ?? '', prompt: o.prompt ?? '',
         ...(o.task_type ? { taskType: o.task_type } : {}),
         ...(o.ambient !== undefined ? { ambient: o.ambient } : {}),
       }
+      const previous = this.bgTasks.get(o.task_id) ?? this.bgMeta.get(o.task_id)
+      if (previous?.runId && o.run_id && previous.runId!==o.run_id && !isBackgroundAgent(previous))
+        this.subagents.closeRun(o.task_id,previous.runId)
       this.bgMeta.set(o.task_id, meta)
       const task = this.bgTasks.get(o.task_id)
       if (task) {
-        this.bgTasks.set(o.task_id, { ...task, ...meta })
+        this.bgTasks.set(o.task_id, { ...task, runId:undefined, toolUseId:undefined, ...meta })
         this.finishIfNoWork()
         this.emit('status', this.status)
       }
@@ -956,17 +989,35 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     }
     if ((o?.subtype === 'task_updated' || o?.subtype === 'task_notification') && o.task_id) {
       const st = o.patch?.status ?? o.status
-      if (st === 'completed' || st === 'failed' || st === 'stopped' || st === 'killed') this.dropBackgroundTask(o.task_id)
+      if (st === 'completed' || st === 'failed' || st === 'stopped' || st === 'killed') {
+        const current = this.bgTasks.get(o.task_id) ?? this.bgMeta.get(o.task_id)
+        if (current?.runId && o.run_id && current.runId!==o.run_id) return
+        const run = o.run_id ?? current?.runId
+        if (run && !isBackgroundAgent(current ?? {taskType:o.task_type})) this.subagents.closeRun(o.task_id,run)
+        this.dropBackgroundTask(o.task_id)
+      }
       return
     }
     if (o?.subtype !== 'background_tasks_changed' || !Array.isArray(o.tasks)) return
     const before = JSON.stringify(this.backgroundTasks)
+    const prior = new Map(this.bgTasks)
     this.bgTasks.clear()
-    for (const t of o.tasks as { task_id?: string; task_type?: string; description?: string; subagent_type?: string; ambient?: boolean }[]) {
+    for (const t of o.tasks as { task_id?: string; run_id?:string; tool_use_id?:string; task_type?: string; description?: string; subagent_type?: string; ambient?: boolean }[]) {
       if (!t?.task_id) continue
-      const meta = this.bgMeta.get(t.task_id)
+      if (this.subagents.stale('background_tasks_changed',t)) {
+        const active = prior.get(t.task_id)
+        if (active) this.bgTasks.set(t.task_id,active)
+        continue
+      }
+      const previous = prior.get(t.task_id)
+      if (previous?.runId && t.run_id && previous.runId!==t.run_id && !isBackgroundAgent(previous))
+        this.subagents.closeRun(t.task_id,previous.runId)
+      let meta = this.bgMeta.get(t.task_id)
+      if (meta?.runId && t.run_id && meta.runId!==t.run_id) meta = undefined
       this.bgTasks.set(t.task_id, {
         id: t.task_id,
+        ...((t.run_id ?? meta?.runId) && {runId:t.run_id ?? meta?.runId}),
+        ...((meta?.toolUseId ?? t.tool_use_id) && {toolUseId:meta?.toolUseId ?? t.tool_use_id}),
         description: t.description ?? meta?.description ?? '',
         type: t.subagent_type ?? meta?.type ?? '',
         // O prompt só vem no task_started; a lista de mudança não o repete.

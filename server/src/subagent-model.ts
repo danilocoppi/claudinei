@@ -20,10 +20,10 @@ export function subagentModelOf(db: Db, projectId: number): string | undefined {
   const m = r?.m
   // Opt-in: avalia só ao abrir o processo, nunca no meio de um turno.
   if (r && m === 'adaptive') {
-    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='usage_index_claude'").get()) return 'sonnet'
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='usage_live_claude'").get()) return 'sonnet'
     const stats = db.prepare(`SELECT COUNT(*) AS samples, AVG(spent) AS mean
-      FROM (SELECT SUM(input+output+write_5m+write_1h) AS spent
-        FROM usage_index_claude WHERE kind='sub' AND cwd=? AND hour >= strftime('%Y-%m-%dT%H','now','-7 days')
+      FROM (SELECT SUM(input+output+write_5m+write_1h+write_unknown) AS spent
+        FROM usage_live_claude WHERE kind='sub' AND cwd=? AND hour >= strftime('%Y-%m-%dT%H','now','-7 days')
         GROUP BY file)`).get(r.path) as { samples: number; mean: number }
     return stats.samples >= 5 && stats.mean <= 30000 ? 'haiku' : 'sonnet'
   }

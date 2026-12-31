@@ -206,7 +206,7 @@ describe('preview de código colorido (highlight estilo IDE, só leitura)', () =
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('const x = 1\n', { status: 200 }))
     open('code', '/p/app.js', 1)
     render(<FileViewerModal />)
-    await waitFor(() => expect(document.querySelector('.code-preview code')).toBeTruthy())
+    await waitFor(() => expect(document.querySelector('.code-preview .hljs-keyword')).toBeTruthy())
     const kw = document.querySelector('.code-preview .hljs-keyword')
     expect(kw?.textContent).toBe('const')
   })

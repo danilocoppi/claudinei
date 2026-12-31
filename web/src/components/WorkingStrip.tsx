@@ -1,3 +1,4 @@
+import { withSibling } from '../../../shared/terminal-tabs'
 import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Project } from '../types'
@@ -60,9 +61,10 @@ function useWorkingRows(): Row[] {
 /** Rótulo do motor e do estado de uma linha, e o `title` que junta tudo. */
 function useRowText() {
   const { t } = useTranslation()
+  const tabs=useStore(s=>s.tabs)
   const engines = useStore((s) => s.engines)
   return (r: Row) => {
-    const engine = engines.find((e) => e.id === r.engine)?.label ?? r.engine
+    const engine = withSibling(engines.find(e=>e.id===r.engine)?.label??r.engine,tabs[r.projectId],r.engine,r.tabId)
     const state = t(`status.${r.statusKey}` as 'status.working')
     return { engine, state, title: `${r.project.name} · ${engine} · ${state}` }
   }

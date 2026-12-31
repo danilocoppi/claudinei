@@ -1,3 +1,4 @@
+import { isExtra, resolveStored } from '../tabs/store.js'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Db } from '../db.js'
 import { createProjectsService } from '../projects.js'
@@ -36,6 +37,7 @@ export function registerTerminalStateRoutes(
   app: FastifyInstance,
   deps: {
     db: Db; restart: RestartService; limit: UsageLimitService
+    extraGoal?: (id:string)=>Pick<GoalService,'onTaskResultsDismissed'>
     taskWake: Pick<TaskWake, 'continueNow' | 'dismiss'>
     goal: Pick<GoalService, 'onTaskResultsDismissed'>
     wakeOffline: Pick<WakeOffline, 'wake' | 'leave' | 'cancel'>
@@ -44,14 +46,17 @@ export function registerTerminalStateRoutes(
   const projects = createProjectsService(deps.db)
 
   /** Valida projeto, acesso e motor. Devolve o alvo ou `undefined` (resposta já enviada). */
-  const target = (req: FastifyRequest, reply: FastifyReply): { projectId: number; engine: string } | undefined => {
+  const target = (req: FastifyRequest, reply: FastifyReply): { projectId: number; engine: string; tabId?: string } | undefined => {
     const params = req.params as { id: string; engine: string }
     const id = Number(params.id)
     if (!Number.isSafeInteger(id) || id <= 0) { reply.code(400).send({ error: 'id inválido' }); return undefined }
     if (!requireProjectAccess(req, reply, id)) return undefined
     if (!hasEngine(params.engine)) { reply.code(400).send({ error: 'unknown_engine' }); return undefined }
     if (!projects.get(id)) { reply.code(404).send(fail('project_not_found', 'projeto não existe')); return undefined }
-    return { projectId: id, engine: params.engine }
+    const {tabId} = {...req.query as {tabId?:string}, ...req.body as {tabId?:string}}
+    try { resolveStored(deps.db,id,params.engine,tabId) }
+    catch (err) { reply.code(409).send(errorBody(err)); return }
+    return { projectId: id, engine: params.engine, tabId: isExtra(deps.db,tabId) ? tabId : undefined }
   }
 
   /**
@@ -65,7 +70,7 @@ export function registerTerminalStateRoutes(
   }
 
   app.get('/api/terminals/state', async (req) =>
-    deps.restart.list().filter((s) => canAccessProject(req.authUser, s.projectId)).map((s) => terminalStateFor(req.authUser, s)))
+    deps.restart.list().filter((s) => canAccessProject(req.authUser, s.projectId)).map((s) => terminalStateFor(req.authUser, s, deps.db)))
 
   app.patch('/api/projects/:id/terminals/:engine/restart', async (req, reply) => {
     const t = target(req, reply)
@@ -80,7 +85,7 @@ export function registerTerminalStateRoutes(
     if (Object.keys(prefs).length === 0) {
       return reply.code(400).send({ error: 'informe autostart, autoResume ou autoResumeLimit (booleano)' })
     }
-    return terminalStateFor(req.authUser, deps.restart.setPrefs(t.projectId, t.engine, prefs))
+    return terminalStateFor(req.authUser, deps.restart.setPrefs(t.projectId, t.engine, prefs,t.tabId), deps.db)
   })
 
   app.post('/api/projects/:id/terminals/:engine/continue', async (req, reply) => {
@@ -88,7 +93,7 @@ export function registerTerminalStateRoutes(
     if (!t) return
     if (refuseWhileShuttingDown(reply)) return
     try {
-      if (!deps.restart.resumeTerminal(t.projectId, t.engine)) {
+      if (!deps.restart.resumeTerminal(t.projectId, t.engine,{tabId:t.tabId})) {
         return reply.code(409).send(fail('nothing_to_continue', 'não há trabalho interrompido para continuar'))
       }
     } catch (err) {
@@ -109,6 +114,7 @@ export function registerTerminalStateRoutes(
   app.post('/api/projects/:id/terminals/:engine/limit', async (req, reply) => {
     const t = target(req, reply)
     if (!t) return
+    const extra = t.tabId
     const action = ((req.body ?? {}) as { action?: unknown }).action
     if (typeof action !== 'string' || !(LIMIT_ACTIONS as readonly string[]).includes(action)) {
       return reply.code(400).send({ error: `action deve ser ${LIMIT_ACTIONS.join(', ')}` })
@@ -118,13 +124,13 @@ export function registerTerminalStateRoutes(
     if (refuseWhileShuttingDown(reply)) return
     try {
       switch (action as LimitActionBody) {
-        case 'arm': deps.limit.arm(t.projectId, t.engine); break
-        case 'snooze': deps.limit.snooze(t.projectId, t.engine); break
-        case 'cancel': deps.limit.cancel(t.projectId, t.engine); break
+        case 'arm': deps.limit.arm(t.projectId, t.engine, extra); break
+        case 'snooze': deps.limit.snooze(t.projectId, t.engine, extra); break
+        case 'cancel': deps.limit.cancel(t.projectId, t.engine, extra); break
         case 'continue':
           // `false` é o serviço encerrando (como no Continuar do reinício) ou,
           // fora dele, outro caminho que já levou o limite.
-          if (!deps.limit.continueNow(t.projectId, t.engine)) {
+          if (!deps.limit.continueNow(t.projectId, t.engine, extra)) {
             if (refuseWhileShuttingDown(reply)) return
             return reply.code(409).send(fail('no_usage_limit', 'o terminal não está no limite de uso'))
           }
@@ -136,14 +142,14 @@ export function registerTerminalStateRoutes(
       return reply.code(400).send(errorBody(err))
     }
     // Decorado, como o que vai às telas: com os resultados de tarefa pendentes.
-    return terminalStateFor(req.authUser, deps.restart.state(t.projectId, t.engine))
+    return terminalStateFor(req.authUser, deps.restart.state(t.projectId, t.engine, extra), deps.db)
   })
 
   app.delete('/api/projects/:id/terminals/:engine/interruption', async (req, reply) => {
     const t = target(req, reply)
     if (!t) return
     if (refuseWhileShuttingDown(reply)) return
-    deps.restart.dismiss(t.projectId, t.engine)
+    deps.restart.dismiss(t.projectId, t.engine,t.tabId)
     return { ok: true }
   })
 
@@ -159,7 +165,7 @@ export function registerTerminalStateRoutes(
     if (!t) return
     if (refuseWhileShuttingDown(reply)) return
     try {
-      if (!deps.taskWake.continueNow(t.projectId, t.engine)) {
+      if (!deps.taskWake.continueNow(t.projectId, t.engine,t.tabId)) {
         if (refuseWhileShuttingDown(reply)) return
         return reply.code(409).send(fail('nothing_to_continue', 'não há resultado de tarefa esperando'))
       }
@@ -180,7 +186,8 @@ export function registerTerminalStateRoutes(
     const t = target(req, reply)
     if (!t) return
     if (refuseWhileShuttingDown(reply)) return
-    if (deps.taskWake.dismiss(t.projectId, t.engine) > 0) deps.goal.onTaskResultsDismissed(t.projectId, t.engine)
+    const id=t.tabId
+    if (deps.taskWake.dismiss(t.projectId, t.engine,id) > 0) (id?deps.extraGoal?.(id):deps.goal)?.onTaskResultsDismissed(t.projectId, t.engine)
     return { ok: true }
   })
 

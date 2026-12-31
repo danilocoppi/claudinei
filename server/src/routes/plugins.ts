@@ -41,7 +41,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: PluginRouteDeps
   ensureUsageSchema(deps.db)
   const now = deps.now ?? (() => new Date())
   const globalSettingsPath = join(deps.claudeConfigDir, 'settings.json')
-  const backfillStmt = deps.db.prepare(`SELECT COUNT(*) AS total, SUM(plugin_v >= ?) AS done FROM usage_index_files WHERE engine = 'claude'`)
+  const backfillStmt = deps.db.prepare(`SELECT COUNT(*) AS total, SUM(plugin_v >= ?) AS done FROM usage_live_files WHERE engine = 'claude'`)
   const backfill = () => {
     const r = backfillStmt.get(PLUGIN_USES_SINCE) as { total: number; done: number | null }
     return { done: r.done ?? 0, total: r.total }

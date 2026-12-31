@@ -37,12 +37,12 @@ const PAGE_FILE_RE = /^(pg_[0-9a-f]{16})\.html$/
 const TEMP_FILE_RE = /^pg_[0-9a-f]{16}\.html\.\d+\.[0-9a-f]{8}\.tmp$/
 
 export interface PageSourceInput { html?: unknown; path?: unknown }
-export interface PublishInput extends PageSourceInput { projectId: number; engine: string; title?: unknown; height?: unknown }
+export interface PublishInput extends PageSourceInput { tabId?:string; projectId: number; engine: string; title?: unknown; height?: unknown }
 export interface PagesDeps {
   db: Db
   dir: string
-  projects: { get(id: number): { id: number; path: string } | undefined }
-  liveSession(projectId: number, engine: string): { localId: string; engineSessionId: string | null } | undefined
+  projects: { extraTab(projectId:number,engine:string,tabId?:string):string|undefined; get(id: number): { id: number; path: string } | undefined }
+  liveSession(projectId: number, engine: string, tabId?:string): { localId: string; engineSessionId: string | null } | undefined
   openTurn(localId: string): { turnId: number; turnKey: string | null } | undefined
   broadcast(msg: object): void
   log?: (m: string) => void
@@ -147,7 +147,8 @@ export function createPagesService(deps: PagesDeps) {
     }
     const doc = buildDocument(input.projectId, input)
 
-    const session = deps.liveSession(input.projectId, input.engine)
+    const tabId = deps.projects.extraTab(input.projectId,input.engine,input.tabId)
+    const session = deps.liveSession(input.projectId, input.engine,tabId)
     if (!session) throw new UserError('no_live_session', 'no live session in this terminal; open it in Claudinei first')
     const turn = deps.openTurn(session.localId)
 
@@ -157,7 +158,7 @@ export function createPagesService(deps: PagesDeps) {
     let page: VisualPageDto
     try {
       page = store.insert({
-        id, projectId: input.projectId, engine: input.engine, localId: session.localId,
+        id, tabId, projectId: input.projectId, engine: input.engine, localId: session.localId,
         conversationId: session.engineSessionId, turnId: turn?.turnId ?? null, turnKey: turn?.turnKey ?? null,
         title, height: given(height) ? (height as number) : null, bytes: doc.bytes,
         source: doc.source, sourcePath: doc.sourcePath,

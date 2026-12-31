@@ -42,6 +42,24 @@ const publicar = (state: unknown, engine = 'claude', pid = projectId) =>
 const progressos = () => broadcasts.filter((b) => b.type === 'progress')
 
 describe('rotas do acompanhamento', () => {
+  it('separa o arquivo e as marcas com o mesmo motor',async()=>{
+    const {createExtraTab,resolveDefault}=await import('../src/tabs/store.js')
+    const a=resolveDefault(db,projectId,'claude')!
+    const b=createExtraTab(db,projectId,'claude','Outra',true).tabId
+    for(const tabId of [a,b]) {
+      const payload={projectId,tabId,engine:'claude',state:{...estado,title:tabId}}
+      expect((await app.inject({method:'POST',url:'/api/hermes/progress',payload})).statusCode).toBe(200)
+      const r=await app.inject({method:'POST',url:'/api/projects/'+projectId+'/marks',
+        payload:{engine:'claude',tabId,quote:tabId,origin:'message',state:'open'}})
+      expect(r.statusCode).toBe(200)
+    }
+    for(const tabId of [a,b]){
+      const read=async(name:string)=>(await app.inject({method:'GET',url:'/api/projects/'+projectId+'/'+name+'?engine=claude&tabId='+tabId})).json()
+      expect((await read('progress')).progress.title).toBe(tabId)
+      expect((await read('marks')).marks.map((m:any)=>m.quote)).toEqual([tabId])
+    }
+  })
+
   it('POST grava, devolve o estado e transmite', async () => {
     const res = await publicar(estado)
     expect(res.statusCode).toBe(200)
@@ -147,4 +165,13 @@ describe('rotas do acompanhamento', () => {
     expect((await app.inject({ method: 'GET', url: `/api/projects/${projectId}/progress?engine=a%2Fb` })).statusCode).toBe(400)
     expect((await app.inject({ method: 'GET', url: `/api/projects/${projectId}/progress` })).statusCode).toBe(400)
   })
+})
+
+it('reconstrói só os campos públicos do plano no relatório e no evento',async()=>{
+  const privateData={reasoning:'privado',input:'privado',output:'privado',contents:'privado',files:['privado']}
+  const res=await publicar({...estado,...privateData,now:{...estado.now,...privateData},tasks:estado.tasks.map(s=>({...s,...privateData}))})
+  expect(res.statusCode).toBe(200)
+  const read=await app.inject({method:'GET',url:`/api/projects/${projectId}/progress?engine=claude`})
+  expect(read.json().progress.tasks).toEqual(estado.tasks)
+  expect(JSON.stringify([res.json(),read.json(),progressos()])).not.toContain('privado')
 })

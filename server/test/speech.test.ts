@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execSync, spawn } from 'node:child_process'
+import { correctDictation } from '../../shared/dictation-vocabulary.js'
 import { speechPaths, speechInstalled } from '../src/speech/paths.js'
 import { createSpeechService, type SpeechService } from '../src/speech/transcriber.js'
 
@@ -137,6 +138,30 @@ describe('ditado híbrido', () => {
     return { svc, gpu }
   }
   const final = { mode: 'hybrid', language: 'pt', phase: 'final' } as const
+
+  it('os quatro modos de ditado final entregam intervalos iguais com a mesma transcrição', async () => {
+    // Cada escolha dispara um worker pelo transcriber real. Só o reconhecimento é simulado.
+    const worker = {
+      installed: () => true, available: async () => true,
+      spawn: () => spawn(process.execPath, [FAKE_WORKER]),
+    }
+    const svc = createSpeechService({
+      speechDir: makeInstalled(), serverDir: join(__dirname, '..'), workerPath: FAKE_WORKER,
+      tagarela: worker, turbo: worker, timeoutMs: 2000,
+    })
+    services.push(svc)
+    for (const [mode, expected] of [
+      ['multilingual', 'parakeet'], ['hybrid', 'turbo'], ['economy', 'tagarela'], ['balanced', 'turbo'],
+    ] as const) {
+      const result = await svc.dictate('voz tadarela', { ...final, mode })
+      expect(result).toEqual({ engine: expected, text: 'transcrito:voz tadarela' })
+      const correction = correctDictation(result.text, [
+        { heard: 'tadarela', preferred: 'Tagarela', scope: 'personal', enabled: true, mode: 'apply' },
+      ], 'pt')
+      expect(correction.text).toBe('transcrito:voz Tagarela')
+      expect(correction.changes).toMatchObject([{ start: 15, end: 23, original: 'tadarela' }])
+    }
+  })
 
   it('econômico ignora a GPU, híbrido aquece uma vez e só usa o Turbo na final', async () => {
     const { svc, gpu } = hybrid()

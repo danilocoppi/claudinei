@@ -1,3 +1,8 @@
+import { publicSession } from './execution-evidence.js'
+import { registerConflicts } from './conflicts.js'
+import { checkSelection, selectionError } from '../engine/selection.js'
+import { editTab, tabImpact, migrated, ConversationActive, conflictDetail, createExtraTab, tabsFor, checkSession, isExtra, hasExtra } from '../tabs/store.js'
+import { registerHistoryWindow } from './history-window.js'
 import { DEFAULT_PERMISSION_MODE } from '../../../shared/engine-options.js'
 import { hasPendingCodexWork } from '../engine/codex/rest.js'
 import type { FastifyInstance } from 'fastify'
@@ -9,19 +14,13 @@ import { createProjectsService } from '../projects.js'
 import { createSettingsService } from '../settings.js'
 import { canAccessProject, requireAdmin, requireProjectAccess } from '../auth/guards.js'
 import { hasEngine, DEFAULT_ENGINE_ID, getEngine } from '../engine/index.js'
-import { ownLatestThread, isSharedPath } from '../project-threads.js'
+import { ownLatestThread, isSharedPath, sharingFolder } from '../project-threads.js'
 import { sideThreadIds } from '../branch/side-threads.js'
 import { forkPreviewPage } from '../branch/fork-source.js'
-import { errorBody, fail } from '../user-error.js'
+import { UserError, errorBody, fail } from '../user-error.js'
 import { lastEventsOf, readPage, type HistoryResponse } from '../history-page.js'
 import type { Engine } from '../engine/types.js'
 
-// Níveis persistíveis do effort ('auto' limpa; 'ultracode' é por sessão — o front não persiste).
-// Vão ao argv/config da engine no relaunch, então allowlist estrita — mas
-// específica da engine: ultra do Codex não é ultracode do Claude.
-function isValidEffort(engine: string, effort: string): boolean {
-  return effort === 'auto' || getEngine(engine).capabilities().efforts.includes(effort)
-}
 /**
  * Máximo de eventos devolvidos pelo histórico/preview (os N mais recentes).
  * Transcripts reais passam de 30 MB / milhares de eventos — renderizar tudo
@@ -67,7 +66,7 @@ const PREVIAS_MAX = 256
  * (página antiga, busca), vale a resolução da última carga.
  */
 export function historyConversationId(
-  db: Db, info: { localId: string; projectId: number; engine: string; engineSessionId: string | null },
+  db: Db, info: { tabId?: string; localId: string; projectId: number; engine: string; engineSessionId: string | null },
   projectPath: string, engine: Engine, opts: { refresh?: boolean } = {},
 ): string | null {
   let previas = previaResolvida.get(db)
@@ -80,6 +79,7 @@ export function historyConversationId(
     return info.engineSessionId
   }
   const row = db.prepare('SELECT continue_latest FROM sessions WHERE local_id=?').get(info.localId) as any
+  if (hasExtra(db,info.projectId,info.engine)) return row?.continue_latest ? ownLatestThread(db,info.projectId,info.engine,info.tabId) : null
   if (!row?.continue_latest) { previas.delete(chave); return null }
   if (!opts.refresh && previas.has(chave)) return previas.get(chave)!
   // Em pasta compartilhada, "a mais recente da pasta" pode ser a do terminal
@@ -94,23 +94,6 @@ export function historyConversationId(
   if (previas.size > PREVIAS_MAX) previas.delete(previas.keys().next().value!)
   return id
 }
-// Nomes completos (ex.: claude-fable-5, claude-haiku-4-5-20251001): charset
-// estrito — vai ao argv do claude, então nada de metachars.
-const FULL_MODEL_RE = /^claude-[a-z0-9-]+$/
-
-// Modelo válido = id declarado nas capabilities DA ENGINE da sessão ('' = Padrão,
-// limpa o model salvo). Cada engine tem seus ids (kimi-code/k3, gpt-5.6-sol...) —
-// validar contra o allowlist do Claude descartava o model das outras engines
-// silenciosamente. Claude aceita também o nome completo (claude-*) por compat com
-// clientes da API. Valor inválido → undefined ("não toca" no PATCH / vira Padrão
-// no POST) — defesa: o model vai ao argv da engine.
-function sanitizeModel(engineId: string, model: string | undefined): string | undefined {
-  if (model === undefined || model === '') return model
-  if (getEngine(engineId).capabilities().models.includes(model)) return model
-  if (engineId === DEFAULT_ENGINE_ID && FULL_MODEL_RE.test(model)) return model
-  return undefined
-}
-
 export function registerSessionRoutes(app: FastifyInstance, deps: {
   db: Db
   manager: SessionManager
@@ -121,7 +104,9 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
    */
   terminalManager?: { closeAndWait(localId: string, timeoutMs?: number): Promise<void> }
   /** O operador subiu o terminal: ele recebe o que esperava na fila. Não pode lançar (a sessão já está de pé). */
-  onStarted?: (projectId: number, engine: string) => void
+  onTabsChanged?: (projectId:number)=>void
+  onRemoved?: (projectId:number, engine:string, tabId:string)=>Promise<void>
+  onStarted?: (projectId: number, engine: string, tabId?: string) => void
 }) {
   const projects = createProjectsService(deps.db)
   const settings = createSettingsService(deps.db)
@@ -131,13 +116,19 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     const info = deps.manager.get(localId)
     if (!info) { reply.code(404).send(fail('session_not_found', 'sessão não existe')); return undefined }
     if (!requireProjectAccess(req, reply, info.projectId)) return undefined
+    // A aba removida só pode ser consultada, nunca reativada.
+    if (req.method==='GET' && info.tabId && req.query?.tabId===info.tabId && info.extraTab &&
+      deps.db.prepare("SELECT 1 FROM terminal_tabs WHERE tab_id=? AND state='removed'").get(info.tabId)) return info
+    try {
+      checkSession(deps.db,info,{...req.query,...req.body},req.method !== 'GET')
+    } catch (err) { reply.code(409).send(errorBody(err)); return }
     return info
   }
 
   app.get('/api/sessions/silent', async (req) =>
     deps.manager.silentSessions().filter(s => canAccessProject(req.authUser,s.projectId)))
 
-  app.get('/api/sessions', async (req) => deps.manager.list().filter((s) => canAccessProject(req.authUser, s.projectId)))
+  app.get('/api/sessions', async (req) => deps.manager.list().filter((s) => canAccessProject(req.authUser, s.projectId)).map(s=>publicSession(s,projects)))
 
   // Lista de slash commands instalados (capturada de eventos init e persistida),
   // para o autocomplete do chat estar disponível já no carregamento da página.
@@ -245,31 +236,103 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     return { minutes }
   })
 
+  app.get('/api/projects/:id/tabs', async (req,reply) => {
+    const id = Number((req.params as {id:string}).id)
+    if (!requireProjectAccess(req,reply,id)) return
+    const folder = new Set(sharingFolder(deps.db,id))
+    const active = deps.manager.list().filter(s => folder.has(s.projectId) && !['dead','stopped'].includes(s.status))
+    return tabsFor(deps.db,id).filter(t => t.state !== 'removed').map(t => {
+      Object.assign(t,{extra:isExtra(deps.db,t.tabId)})
+      if (active.some(s => s.tabId !== t.tabId)) {
+        Object.assign(t,{warning:{code:'shared_worktree', suggestWorktree:true,
+          message:'Outra aba usa esta pasta. Use um worktree para separar as alterações.'}})
+      }
+      if (!t.live) return t
+      const info = deps.manager.get(t.live.localId)
+      return info ? {...t,live:{...t.live,engineSessionId:info.engineSessionId}} : t
+    })
+  })
+
+  app.patch('/api/projects/:id/tabs/:tabId', async (req,reply)=>{
+    const {id,tabId}=req.params as {id:string;tabId:string}
+    if (!requireAdmin(req,reply) || !requireProjectAccess(req,reply,Number(id))) return
+    if(!editTab(deps.db,Number(id),tabId,req.body ?? {}))
+      return reply.code(409).send(fail('tab_unavailable','Confira o nome e a posição da aba.'))
+    deps.onTabsChanged?.(Number(id))
+    return reply.code(204).send()
+  })
+
+  app.get('/api/projects/:id/tabs/:tabId/impact',async(req,reply)=>{
+    const {id,tabId}=req.params as {id:string;tabId:string}
+    if (!requireAdmin(req,reply) || !requireProjectAccess(req,reply,Number(id))) return
+    return tabImpact(deps.db,Number(id),tabId) ?? reply.code(409).send(fail('tab_unavailable','Aba indisponível.'))
+  })
+
+  app.delete('/api/projects/:id/tabs/:tabId', async (req,reply) => {
+    const {id,tabId} = req.params as {id:string;tabId:string}
+    if (!requireAdmin(req,reply) || !requireProjectAccess(req,reply,Number(id))) return
+    // A reserva e o histórico ficam. A mesma condição que o claimTab usa
+    // impede remoção concorrente de um processo vivo (inclusive Raw).
+    const removed = migrated(deps.db) && deps.db.transaction(()=>{
+      const row = deps.db.prepare(`UPDATE terminal_tabs SET state='removed'
+      WHERE project_id=? AND tab_id=? AND is_default=0 AND state='stopped' RETURNING engine`).get(Number(id),tabId) as {engine:string}|undefined
+      if(row) deps.db.prepare('UPDATE schedules SET enabled=0,next_run_at=NULL WHERE tab_id=? AND project_id=?').run(tabId,Number(id))
+      return row
+    })()
+    if (!removed)
+      return reply.code(409).send(fail('tab_unavailable','Somente uma aba extra parada pode ser removida.'))
+    deps.onTabsChanged?.(Number(id))
+    await deps.onRemoved?.(Number(id),removed.engine,tabId)
+    return reply.code(204).send()
+  })
+
+  app.post('/api/projects/:id/tabs', async (req,reply) => {
+    const id = Number((req.params as {id:string}).id)
+    if (!requireAdmin(req,reply) || !requireProjectAccess(req,reply,id)) return
+    const {engine,name,model,effort,catalogRevision} = (req.body ?? {}) as {engine:string; name:string; catalogRevision?:string; model?:string; effort?:string}
+    if (!hasEngine(engine) || !projects.get(id)) return reply.code(400).send({error:'invalid_target'})
+    try { checkSelection(engine, { model, effort, catalogRevision }) }
+    catch (err) { return reply.code(400).send(errorBody(err)) }
+    try {
+      // Os IDs removidos ficam reservados, inclusive depois de apagar o projeto.
+      if (deps.config.extraTabs && migrated(deps.db) &&
+          (req.body as {confirmLegacyRisk?:unknown}).confirmLegacyRisk !== true &&
+          !deps.db.prepare('SELECT 1 FROM terminal_tabs WHERE is_default=0 LIMIT 1').get()) {
+        return reply.code(409).send(fail('tab_confirm_legacy',
+          'Depois de criar a primeira aba extra, voltar a uma versão antiga do Claudinei pode misturar conversas.'))
+      }
+      const tab=createExtraTab(deps.db,id,engine,name,deps.config.extraTabs,model,effort)
+      deps.onTabsChanged?.(id)
+      return reply.code(201).send(tab)
+    }
+    catch (err) { return reply.code(409).send(errorBody(err)) }
+  })
+
   app.post('/api/projects/:id/sessions', async (req, reply) => {
     const project = projects.get(Number((req.params as { id: string }).id))
     if (!project) return reply.code(404).send(fail('project_not_found', 'projeto não existe'))
     if (!requireProjectAccess(req, reply, project.id)) return
-    const body = (req.body ?? {}) as { continueConversation?: boolean; permissionMode?: string; model?: string; engine?: string }
+    const body = (req.body ?? {}) as { catalogRevision?:string; tabId?: string; continueConversation?: boolean; permissionMode?: string; model?: string; effort?: string; engine?: string }
     const engine = body?.engine ?? DEFAULT_ENGINE_ID
     if (!hasEngine(engine)) return reply.code(400).send({ error: 'unknown_engine' })
-    // Defesa: model vai ao argv da engine — só aceita id das capabilities dela
-    // ('' = Padrão, equivale a não mandar model na criação).
-    const model = sanitizeModel(engine, body?.model) || undefined
-    if (engine === 'codex' && body.model && !model) return reply.code(400).send(fail('model_unavailable', 'Modelo indisponível no catálogo do Codex. Atualize a página e escolha outro modelo.'))
+    const model = body.model
     const permissionMode = body?.permissionMode && PERMISSION_MODES.has(body.permissionMode)
       ? (body.permissionMode as PermissionMode)
       : DEFAULT_PERMISSION_MODE
     try {
+      if (body.catalogRevision !== undefined) checkSelection(engine,body)
       const started = deps.manager.start(project, {
+        ...(body.tabId !== undefined && {tabId:body.tabId}),
         continueLatest: body?.continueConversation ?? true,
         permissionMode,
-        model,
+        model, effort: body.effort,
         engine,
       })
-      deps.onStarted?.(started.projectId, started.engine)
-      return reply.code(201).send(started)
+      deps.onStarted?.(started.projectId, started.engine, started.extraTab ? started.tabId : undefined)
+      return reply.code(201).send(publicSession(started,projects))
     } catch (err) {
-      return reply.code(409).send(errorBody(err))
+      if (err instanceof ConversationActive) return reply.code(409).send(conflictDetail(err.owner,id=>canAccessProject(req.authUser,id)))
+      return reply.code(selectionError(err) ? 400 : 409).send(errorBody(err))
     }
   })
 
@@ -277,22 +340,20 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     const { localId } = req.params as { localId: string }
     const info = guardSession(req, reply, localId)
     if (!info) return
-    const body = (req.body ?? {}) as { model?: string; permissionMode?: string; effort?: string; contextCap?:number }
+    const body = (req.body ?? {}) as { catalogRevision?:string; model?: string; permissionMode?: string; effort?: string; contextCap?:number }
     if (body.contextCap !== undefined && (!getEngine(info.engine).capabilities().contextManagement ||
         ![0, 32000, 64000, 128000, 256000].includes(body.contextCap)))
       return reply.code(400).send({error:'invalid_context_cap'})
-    // '' explícito = voltar ao Padrão (limpa o model); inválido = não toca.
-    const model = sanitizeModel(info.engine as string, body.model)
-    if (info.engine === 'codex' && body.model && !model) return reply.code(400).send(fail('model_unavailable', 'Modelo indisponível no catálogo do Codex. Atualize a página e escolha outro modelo.'))
+    const model = body.model
     if (body.permissionMode !== undefined && !PERMISSION_MODES.has(body.permissionMode)) {
       return reply.code(400).send({ error: 'modo de permissão inválido' })
     }
-    if (body.effort !== undefined && !isValidEffort(info.engine, body.effort)) {
-      return reply.code(400).send({ error: 'nível de effort inválido' })
-    }
     try {
-      return await deps.manager.setSessionOptions(localId, { model, permissionMode: body.permissionMode as PermissionMode | undefined, effort: body.effort, contextCap:body.contextCap })
+      if (body.catalogRevision !== undefined && (body.model !== undefined || body.effort !== undefined))
+        checkSelection(info.engine,{catalogRevision:body.catalogRevision,model:model ?? info.model,effort:body.effort ?? info.effort})
+      return publicSession(await deps.manager.setSessionOptions(localId, { model, permissionMode: body.permissionMode as PermissionMode | undefined, effort: body.effort, contextCap:body.contextCap }),projects)
     } catch (err) {
+      if (err instanceof ConversationActive) return reply.code(409).send(conflictDetail(err.owner,id=>canAccessProject(req.authUser,id)))
       return reply.code(400).send(errorBody(err))
     }
   })
@@ -304,9 +365,10 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     const p = info.projectId
     const blocked = () => reply.code(409).send({error:'O terminal tem trabalho pendente ou ainda não pode entrar em repouso.'})
     if (info.engine !== 'codex' || !info.engineSessionId || info.status !== 'idle' ||
-        hasPendingCodexWork(deps.db, p)) return blocked()
+        hasPendingCodexWork(deps.db, p, info.tabId)) return blocked()
     try { await deps.manager.rest(localId) } catch { return blocked() }
-    return deps.manager.get(localId)
+    const rested = deps.manager.get(localId)
+    return rested && publicSession(rested,projects)
   })
 
   app.post('/api/sessions/:localId/stop', async (req, reply) => {
@@ -321,7 +383,13 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
       await deps.terminalManager.closeAndWait(localId)
       return reply.code(204).send()
     }
-    await deps.manager.stop(localId)
+    try {
+      await deps.manager.stop(localId)
+      if (deps.manager.get(localId)?.status === 'in_terminal') await deps.terminalManager?.closeAndWait(localId)
+    } catch (err) {
+      if (err instanceof UserError) return reply.code(409).send(errorBody(err))
+      throw err
+    }
     return reply.code(204).send()
   })
 
@@ -364,12 +432,16 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     if (!guardSession(req, reply, localId)) return
     try {
       const revived = deps.manager.revive(localId)
-      deps.onStarted?.(revived.projectId, revived.engine)
-      return revived
+      deps.onStarted?.(revived.projectId, revived.engine, revived.extraTab ? revived.tabId : undefined)
+      return publicSession(revived,projects)
     } catch (err) {
+      if (err instanceof ConversationActive) return reply.code(409).send(conflictDetail(err.owner,id=>canAccessProject(req.authUser,id)))
       return reply.code(400).send(errorBody(err))
     }
   })
+
+  registerConflicts(app, deps)
+  registerHistoryWindow(app, deps, { guardSession, historyConversationId, parseIntIn })
 
   app.get('/api/sessions/:localId/history', async (req, reply) => {
     const { localId } = req.params as { localId: string }

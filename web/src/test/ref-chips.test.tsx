@@ -71,7 +71,7 @@ beforeEach(() => {
     sessions: { c1: sess('c1', 'claude'), k1: sess('k1', 'kimi') },
     chat: {}, unread: {}, streaming: {}, historyLoadedFor: {}, queues: {}, fieldRequests: {},
     view: 'chat', activeLocalId: 'c1', engines: [CLAUDE, KIMI], appearance: DEFAULT_APPEARANCE,
-    me: { setupRequired: false, id: 1, username: 'u', isAdmin: true },
+    authStatus: "ready", me: { setupRequired: false, id: 1, username: 'u', isAdmin: true },
   })
   useStore.getState().setContextAlert({ steps: [200_000, 400_000, 600_000] })
 })
@@ -207,6 +207,8 @@ describe('etiquetas no campo', () => {
     fireEvent.keyDown(campo(), { key: 'Enter', altKey: true })
     expect(etiquetas()).toEqual([])
     await waitFor(() => expect(screen.getByText(/a fila já tem 20 mensagens/)).toBeTruthy())
+    expect(campo().value).toBe('')
+    fireEvent.click(screen.getByText('Pôr no campo'))
     expect(campo().value).toBe('oi')
     expect(etiquetas()).toEqual(['a'])
   })

@@ -46,6 +46,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('ChangesPanel', () => {
+  it('o turno anterior guardado em UTC aparece no fuso local', async () => {
+    const byLocal = useUndoStore.getState().byLocal
+    useUndoStore.setState({byLocal:{a:{...byLocal.a!, outside:[turn(6,{endedAt:'2026-12-31 01:02:00'})]}}})
+    rotas({ '/api/undo/turns/7/files': {files:[],hiddenOutside:0,warnings:[]} })
+    render(<ChangesPanel localId="a" focus={{turnId:7}} onClose={()=>{}}/>)
+    const date = new Date('2026-12-31T01:02:00Z')
+    expect((await screen.findByText(/Turno #6/)).textContent).toContain(date.toLocaleDateString('pt-BR',{dateStyle:'short'})+' '+
+      date.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}))
+  })
+
   it('o painel não busca diff antes do clique', async () => {
     const files: ChangedFilesDto = { files: [file('src/a.ts'), file('src/b.ts')], hiddenOutside: 0, warnings: [] }
     const spy = rotas({ '/api/undo/turns/7/files': files, '/api/undo/turns/7/diff': DIFF })

@@ -1,3 +1,4 @@
+import {newOperation} from '../questionChannel'
 import { req } from '../api'
 import type {
   ChangedFilesDto, FileDiff, RestoreAction, RewindMode, RewindOptionsDto, RewindResultDto, RewindTarget,
@@ -63,4 +64,4 @@ export const fetchRewindOptions = (localId: string, target: RewindTarget) =>
 
 /** Com `conversation_and_files`, `token`/`decisions` são os da prévia dos arquivos. */
 export const rewind = (localId: string, body: { target: RewindTarget; mode: RewindMode; editedText: string } & Partial<UndoDecision>) =>
-  req<RewindResultDto>(`/api/undo/terminals/${enc(localId)}/rewind`, json(body))
+  req<RewindResultDto>(`/api/undo/terminals/${enc(localId)}/rewind`, {...json(body),headers:{'Content-Type':'application/json','Idempotency-Key':newOperation()}})

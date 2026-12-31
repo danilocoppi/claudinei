@@ -4,6 +4,7 @@ export interface BoardPost {
   id: number
   projectId: number
   projectName: string
+  tabId?:string
   title: string
   content: string
   createdAt: string
@@ -11,10 +12,10 @@ export interface BoardPost {
 
 export function createMuralService(db: Db) {
   return {
-    publish(projectId: number, title: string, content: string): { id: number } {
+    publish(projectId: number, title: string, content: string,tabId?:string): { id: number } {
       const info = db
-        .prepare(`INSERT INTO mural (project_id, title, content) VALUES (?, ?, ?)`)
-        .run(projectId, title, content)
+        .prepare(`INSERT INTO mural (project_id, title, content, tab_id) VALUES (?, ?, ?, ?)`)
+        .run(projectId, title, content,tabId??null)
       return { id: Number(info.lastInsertRowid) }
     },
 
@@ -22,14 +23,14 @@ export function createMuralService(db: Db) {
       const rows = db
         .prepare(
           `SELECT m.id as id, m.project_id as projectId, p.name as projectName,
-                  m.title as title, m.content as content, m.created_at as createdAt
+                  m.tab_id as tabId,m.title as title, m.content as content, m.created_at as createdAt
            FROM mural m
            JOIN projects p ON p.id = m.project_id
            ORDER BY m.id DESC
            LIMIT ?`,
         )
         .all(limit) as BoardPost[]
-      return rows
+      return rows.map(({tabId,...r})=>tabId?{...r,tabId}:r)
     },
   }
 }

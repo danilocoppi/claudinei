@@ -83,6 +83,8 @@ function outsideFields(target: EventTarget | null): boolean {
  * administrador, a barra de busca já aberta) fica com quem escuta.
  */
 export function inScope(scope: ShortcutScope, target: EventTarget | null, chatInput: HTMLElement | null): boolean {
+  // Com dois campos, só o que tem foco pode consumir um atalho de conversa.
+  if (chatInput?.closest('.main--split') && target !== chatInput) return false
   switch (scope) {
     case 'field': return isChatInput(target, chatInput)
     case 'page': return inPage(target, chatInput)

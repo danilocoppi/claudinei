@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { codexMetadata } from '../src/engine/codex/codex-metadata.js'
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { openDb, type Db } from '../src/db.js'
 import { loadConfig } from '../src/config.js'
@@ -59,10 +60,12 @@ describe('rotas de sessões', () => {
         expect(res.json().effort).toBe(effort)
       }
     })
-    it('trocar para Luna retira o ultra incompatível do banco', async () => {
+    it('trocar para Luna exige escolha explícita em vez de alterar ultra', async () => {
       const res = await app.inject({ method: 'PATCH', url: '/api/sessions/codex-options/options', payload: { model: 'gpt-5.6-luna' } })
-      expect(res.statusCode).toBe(200)
-      expect(res.json()).toMatchObject({ model: 'gpt-5.6-luna', effort: 'medium' })
+      expect(res.statusCode).toBe(400)
+      expect(db.prepare('SELECT model, effort FROM sessions WHERE local_id=?').get('codex-options')).toMatchObject({ model:'gpt-6-astra', effort:'ultra' })
+      const chosen = await app.inject({ method: 'PATCH', url: '/api/sessions/codex-options/options', payload: { model: 'gpt-5.6-luna', effort:'medium' } })
+      expect(chosen.statusCode).toBe(200)
       const invalid = await app.inject({ method: 'PATCH', url: '/api/sessions/codex-options/options', payload: { effort: 'ultra' } })
       expect(invalid.statusCode).toBe(400)
       expect(invalid.json().error).toContain('não é suportado')
@@ -74,9 +77,12 @@ describe('rotas de sessões', () => {
     })
     it('rejeita modelo ausente sem criar ou alterar sessão e aceita persistent no Astra 6.3', async () => {
       const url = '/api/sessions/codex-options/options'
+      const catalog = codexMetadata.catalog()
+      const snapshot = vi.spyOn(codexMetadata,'selection').mockReturnValue({catalog:{...catalog,catalogConfirmed:true},epoch:1,identified:true,rejected:false})
       const payload = { engine: 'codex', model: 'gpt-retired' }
       expect((await app.inject({ method: 'POST', url: `/api/projects/${projectId}/sessions`, payload })).statusCode).toBe(400)
       expect((await app.inject({ method: 'PATCH', url, payload })).statusCode).toBe(400)
+      snapshot.mockRestore()
       const response = await app.inject({ method: 'PATCH', url, payload: { model: 'gpt-6.3-astra', effort: 'persistent' } })
       expect(response.json()).toMatchObject({ model: 'gpt-6.3-astra', effort: 'persistent' })
     })
@@ -152,30 +158,30 @@ describe('rotas de sessões', () => {
     await app.inject({ method: 'POST', url: `/api/sessions/${localId}/stop` })
   })
 
-  it('nome completo com metachars ("claude-x; rm") é tratado como Padrão (model NULL)', async () => {
+  it.each(['claude-opus-5-6[1m]','opus[1m]','mimir-9'])('aceita %s como argumento Claude',async model=>{
+    const res=await app.inject({method:'POST',url:'/api/projects/'+projectId+'/sessions',payload:{model}})
+    expect(res.statusCode).toBe(201)
+    await app.inject({method:'POST',url:'/api/sessions/'+res.json().localId+'/stop'})
+  })
+
+  it('nome completo com metachars ("claude-x; rm") é recusado antes da criação', async () => {
     const res = await app.inject({
       method: 'POST',
       url: `/api/projects/${projectId}/sessions`,
       payload: { model: 'claude-x; rm' },
     })
-    expect(res.statusCode).toBe(201)
-    const { localId } = res.json()
-    const row = db.prepare('SELECT model FROM sessions WHERE local_id=?').get(localId) as any
-    expect(row.model == null).toBe(true)
-    await app.inject({ method: 'POST', url: `/api/sessions/${localId}/stop` })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('model_unavailable')
   })
 
-  it('model fora do allowlist ("evil; rm") é tratado como Padrão (sem crash, model NULL)', async () => {
+  it('model fora do allowlist ("evil; rm") é recusado antes da criação', async () => {
     const res = await app.inject({
       method: 'POST',
       url: `/api/projects/${projectId}/sessions`,
       payload: { model: 'evil; rm' },
     })
-    expect(res.statusCode).toBe(201)
-    const { localId } = res.json()
-    const row = db.prepare('SELECT model FROM sessions WHERE local_id=?').get(localId) as any
-    expect(row.model == null).toBe(true)
-    await app.inject({ method: 'POST', url: `/api/sessions/${localId}/stop` })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('model_unavailable')
   })
 
   it('segunda sessão do mesmo projeto → 409', async () => {
@@ -306,12 +312,12 @@ describe('model por engine (a validação é das capabilities da engine, não s�
     await app.inject({ method: 'POST', url: `/api/sessions/${localId}/stop` })
   })
 
-  it('PATCH /options com model de outra engine ("opus" em sessão kimi) é ignorado', async () => {
+  it('PATCH /options com model de outra engine ("opus" em sessão kimi) é recusado', async () => {
     const r1 = await app.inject({ method: 'POST', url: `/api/projects/${projectId}/sessions`, payload: { engine: 'kimi' } })
     const { localId } = r1.json()
     const res = await app.inject({ method: 'PATCH', url: `/api/sessions/${localId}/options`, payload: { model: 'opus' } })
-    expect(res.statusCode).toBe(200)
-    expect(res.json().model == null).toBe(true)
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('model_unavailable')
     await app.inject({ method: 'POST', url: `/api/sessions/${localId}/stop` })
   })
 
@@ -508,4 +514,34 @@ describe('auto-compact (limiar global)', () => {
       expect((await app.inject({ method: 'PUT', url: '/api/auto-compact', payload: { pct } })).statusCode).toBe(400)
     }
   })
+})
+
+it('recusa versão antiga até para modelo presente nas duas contas e admite lista sem identidade', async () => {
+  const url = '/api/projects/'+projectId+'/sessions'
+  const engine = 'codex'
+  const catalogRevision = codexMetadata.revision()
+  const snapshot = vi.spyOn(codexMetadata,'selection').mockReturnValue({
+    catalog:{models:['comum'],efforts:['medium'],catalogConfirmed:true},epoch:1,identified:false,rejected:false,
+  })
+  try {
+    const stale = await app.inject({method:'POST',url,payload:{engine,model:'comum',catalogRevision:'antiga'}})
+    expect(stale.json().code).toBe('engine_account_changed')
+    expect(db.prepare('SELECT 1 FROM sessions').get()).toBeUndefined()
+    const ok = await app.inject({method:'POST',url,payload:{engine,model:'fora-da-lista',catalogRevision,effort:'medium'}})
+    expect(ok.statusCode).toBe(201)
+    expect(ok.json()).toMatchObject({model:'fora-da-lista',effort:'medium'})
+    await app.inject({method:'POST',url:'/api/sessions/'+ok.json().localId+'/stop'})
+  } finally { snapshot.mockRestore() }
+})
+
+it('celular exige confirmação do esforço oferecido pelo modelo',async()=>{
+  const {phoneControls,runPhoneControl}=await import('../src/remote-controls.js')
+  const setSessionOptions=vi.fn()
+  const mgr={get:()=>({engine:'codex',model:'gpt-6-astra',effort:'ultra'}),setSessionOptions} as any
+  const controls=phoneControls(mgr,'a',{status:'idle'} as any,false)!
+  const req={id:'a',action:'model' as const,model:'gpt-6-luna'}
+  expect(await runPhoneControl(mgr,req,controls,'codex')).toBe(false)
+  expect(setSessionOptions).not.toHaveBeenCalled()
+  expect(await runPhoneControl(mgr,{...req,effort:'medium'},controls,'codex')).toBe(true)
+  expect(setSessionOptions).toHaveBeenCalledWith('a',{model:req.model,effort:'medium'})
 })

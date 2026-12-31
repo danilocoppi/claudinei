@@ -1,5 +1,5 @@
-import { isCompactSummary } from './history'
-import { stripEngineNotices } from './engineMessage'
+import { isCompactSummary, isInterruptMarker, isToolUseInterrupt } from './history'
+import { isAbortedTurn, stripEngineNotices } from './engineMessage'
 import { TASK_CONTRACT } from '../../../shared/task-contract'
 import { stripNotes, turnKey } from '../../../shared/undo'
 import type { ChatItem, ClaudeEvent, ClaudineiTaskResult, ContentBlock } from '../types'
@@ -100,14 +100,48 @@ function semRemindersNoFim(text: string): string {
 
 const ENTITIES: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", amp: '&' }
 
-/**
- * O aviso de tarefa em segundo plano, com o MESMO texto venha do transcript (o
- * `<summary>`, que o CLI escapa) ou do evento ao vivo (o campo `summary`): é
- * pelo texto que a releitura casa os dois.
- */
-function taskNote(summary: unknown): ChatItem {
-  const text = typeof summary === 'string' ? summary.replace(/&(lt|gt|quot|apos|#39|amp);/g, (_, e: string) => ENTITIES[e]).trim() : ''
-  return { kind: 'system_note', text: text || 'tarefa em segundo plano atualizada' }
+type TaskFields = {
+  summary?: unknown; task_id?: unknown; tool_use_id?: unknown; status?: unknown
+  event?: unknown; result?: unknown; ambient?: unknown
+}
+
+function noteText(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/&(lt|gt|quot|apos|#39|amp);/g, (_, e: string) => ENTITIES[e]).trim() : ''
+}
+
+/** Mesma representação do aviso no stream e no transcript. O resumo continua sendo o texto exibido. */
+function taskNote(raw: TaskFields = {}): ChatItem {
+  const taskId = noteText(raw.task_id)
+  const toolUseId = noteText(raw.tool_use_id)
+  const status = noteText(raw.status)
+  const event = noteText(raw.event)
+  return {
+    kind: 'system_note', text: noteText(raw.summary) || 'tarefa em segundo plano atualizada',
+    ...(taskId && { taskId }), ...(toolUseId && { toolUseId }), ...(status && { status }), ...(event && { event }),
+    ...(raw.result != null && { hasResult: true }),
+  }
+}
+
+// Ler apenas os campos externos. Um exemplo de <status> no resultado não
+// determina o estado da tarefa. Não guardar nem decodificar o resultado.
+function transcriptNote(xml: string): ChatItem {
+  const fields: TaskFields = {}
+  const tag = /<(task-id|tool-use-id|status|event|summary|result|output-file|note|usage|worktree)>/g
+  let m
+  while ((m = tag.exec(xml))) {
+    const name = m[1]
+    if (name === 'result') fields.result = true
+    const closing = '</' + name + '>'
+    const end = xml.indexOf(closing, tag.lastIndex)
+    if (end < 0) break
+    switch (name) {
+      case 'task-id': fields.task_id = xml.slice(tag.lastIndex, end); break
+      case 'tool-use-id': fields.tool_use_id = xml.slice(tag.lastIndex, end); break
+      case 'summary': case 'status': case 'event': fields[name] = xml.slice(tag.lastIndex, end); break
+    }
+    tag.lastIndex = end + closing.length
+  }
+  return taskNote(fields)
 }
 
 /**
@@ -231,13 +265,17 @@ function classifyUserText(text: string): ChatItem[] {
   let rest = text
   const notes: ChatItem[] = []
   for (const m of rest.matchAll(/<task-notification>[\s\S]*?<\/task-notification>/g)) {
-    notes.push(taskNote(m[0].match(/<summary>([\s\S]*?)<\/summary>/)?.[1]))
+    notes.push(transcriptNote(m[0]))
   }
   rest = rest
     .replace(/<task-notification>[\s\S]*?<\/task-notification>/g, '')
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
     .trim()
-  if (rest) items.push({ kind: 'user_text', text: rest })
+  if (rest) {
+    const interruption = isInterruptMarker(rest) || isAbortedTurn(rest)
+      ? isToolUseInterrupt(rest) ? 'denied' : 'interrupted' : undefined
+    items.push({ kind: 'user_text', text: rest, ...(interruption && { interruption }) })
+  }
   items.push(...notes)
   return items
 }
@@ -375,7 +413,7 @@ export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: On
       if (evt.subtype === 'task_notification') {
         // O CLI abre um turno sozinho com este aviso; sem ele na lista, a espera
         // pela tarefa entraria na duração do turno anterior.
-        const raw = evt.raw as { summary?: unknown; tool_use_id?: unknown; ambient?: unknown } | undefined
+        const raw = evt.raw as TaskFields | undefined
         // Tarefa de casa do próprio CLI: não é trabalho do agente.
         if (raw?.ambient === true) return false
         // De um subagente, a tarefa não é da conversa principal. Em primeiro
@@ -383,7 +421,7 @@ export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: On
         // não grava aviso nenhum.
         const call = typeof raw?.tool_use_id === 'string' ? list[findLastCall(list, raw.tool_use_id)] : undefined
         if (call?.kind === 'tool_call' && (call.fromSubagent || call.result === undefined)) return false
-        list.push(keyed(taskNote(raw?.summary)))
+        list.push(keyed(taskNote(raw ?? {})))
         return true
       }
       if (evt.subtype !== 'compact_boundary') return false

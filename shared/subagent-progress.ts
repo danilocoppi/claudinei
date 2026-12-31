@@ -10,19 +10,27 @@ export interface AgentAction {
   id: string
   name: string
   detail: string
+  /** Somente a projeção autorizada do servidor preenche este campo. */
+  file?: { kind:'read'|'changed'; path:string }
   category?: 'tests' | 'build' | 'lint' | 'git' | 'search'
   state: 'started' | 'finished' | 'failed'
 }
 export interface AgentProgress {
   id: string
+  /** Server receipt time of the latest child activity, in epoch milliseconds. */
+  lastActivityAt?: number
   engine?: 'codex'
   taskId?: string
   runId?: string
   description?: string
   type?: string
+  model?: string
+  unavailable?: boolean
+  waitingFor?: 'operator'|'tool'
   summary?: string
   lastTool?: string
   toolCount?: number
+  planDeclared?: boolean
   steps: AgentStep[]
   recent: AgentAction[]
 }
@@ -71,6 +79,7 @@ export function toolStep(name: string, input: unknown, result?: string) {
     const steps = planSteps(name === 'TodoWrite' ? data.todos : data.plan)
     if (steps)
       return (p: AgentProgress) => {
+        p.planDeclared = true
         p.steps = steps
       }
   }
@@ -90,6 +99,7 @@ export function toolStep(name: string, input: unknown, result?: string) {
     return (p: AgentProgress) => {
       const task = p.steps.find((step) => step.id === id)
       if (!task) return // Never claim another agent's task from a shared task list.
+      p.planDeclared = true
       if (data.status === 'deleted') p.steps = p.steps.filter((step) => step !== task)
       else {
         if (subject) task.name = subject

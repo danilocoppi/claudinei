@@ -2,7 +2,7 @@ import { validSpoken, type Spoken } from './speech/dictation'
 /**
  * Prompts guardados para depois (Ctrl+S no campo de mensagem), por terminal.
  *
- * O terminal é projeto + motor, e não a sessão: um /clear, uma retomada ou um
+ * A chave antiga continua na aba padrão. A extra inclui o tabId: um /clear, uma retomada ou um
  * restart trocam a sessão, e o que foi guardado tem de continuar ali. Cada
  * guardado leva o mapa token→caminho dos anexos — sem ele, o `[📎 nome]` que
  * volta para o campo seria só texto, e o anexo não iria no envio.
@@ -18,7 +18,7 @@ export interface StashEntry { text: string; spoken?: Spoken; attachments: Array<
 /** Mais novo no fim da lista. */
 type Stash = Record<string, StashEntry[]>
 
-export const stashKey = (projectId: number, engine: string) => `${projectId}:${engine}`
+export const stashKey = (projectId: number, engine: string, extra?: string) => `${projectId}:${engine}` + (extra ? ":" + extra : "")
 
 const isPar = (v: unknown): v is [string, string] =>
   Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'string'

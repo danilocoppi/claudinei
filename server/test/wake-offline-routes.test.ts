@@ -113,9 +113,9 @@ const post = (payload: object, cookies = admin, engine = 'claude') =>
 
 describe('delegação pelo cartão de pendências', () => {
   const quote = 'Verificar a entrega'
-  const publish = (engine = 'claude', projectId = a.id) => app.inject({
+  const publish = (engine = 'claude', projectId = a.id, tabId?: string) => app.inject({
     method: 'POST', url: '/api/hermes/progress', headers: bearer(),
-    payload: { projectId, engine, state: { title: 'Entrega', now: { title: 'Esperando' }, tasks: [], waiting: [quote] } },
+    payload: { projectId, engine, tabId, state: { title: 'Entrega', now: { title: 'Esperando' }, tasks: [], waiting: [quote] } },
   })
   const delegate = (over: object = {}, cookies = bia) => app.inject({
     method: 'POST', url: '/api/orchestrator/dispatch', cookies,
@@ -123,6 +123,62 @@ describe('delegação pelo cartão de pendências', () => {
       description: 'Verifique a entrega sem publicar', waitingItem: quote, ...over },
   })
   const marks = async () => (await app.inject({ method: 'GET', url: `/api/projects/${a.id}/marks?engine=claude`, cookies: bia })).json().marks
+
+  it.each(['marca','delegação'])('republicar mantém o item, retirar e recolocar invalida a %s',async kind=>{
+    const post=(waiting:string[])=>app.inject({method:'POST',url:'/api/hermes/progress',headers:bearer(),
+      payload:{projectId:a.id,engine:'claude',state:{title:'Etapa '+waiting.length,now:{title:'Fazendo'},tasks:[],waiting}}})
+    const submit=(waitingRevision:string)=>kind==='delegação'?delegate({waitingRevision}):app.inject({
+      method:'POST',url:'/api/projects/'+a.id+'/marks',cookies:bia,payload:{engine:'claude',quote,waitingRevision,origin:'agent_waiting',state:'done'}})
+    const first=(await publish()).json()
+    const again=(await post(['outra',quote])).json()
+    expect(first.waitingIds?.[0]).toBeTruthy()
+    expect(again.waitingIds[1]).toBe(first.waitingIds[0])
+    expect((await submit(first.waitingIds[0])).statusCode).toBe(200)
+    await post([])
+    const back=(await publish()).json()
+    expect(back.waitingIds[0]).not.toBe(first.waitingIds[0])
+    expect((await submit(first.waitingIds[0])).statusCode).toBe(409)
+  })
+
+  it('dispensar resultados da extra mantém o aviso da padrão',async()=>{
+    const {createExtraTab,resolveDefault}=await import('../src/tabs/store.js')
+    const extra=createExtraTab(db,a.id,'claude','Executor',true).tabId
+    const ids=[resolveDefault(db,a.id,'claude')!,extra].map(fromTabId=>{
+      const {id}=tasks().create(a.id,b.id,'pedido','in_progress','claude',undefined,{fromTabId})
+      tasks().setResult(id,'completed','ok')
+      return id
+    })
+    const res=await app.inject({method:'DELETE',cookies:bia,url:`/api/projects/${a.id}/terminals/claude/task-results?tabId=${extra}`})
+    expect(res.statusCode).toBe(200)
+    expect(ids.map(id=>tasks().get(id)?.notify)).toEqual(['pending','dismissed'])
+  })
+
+  it('a pendência da extra acorda só a extra de destino e reabre na origem certa', async () => {
+    const {createExtraTab, resolveDefault} = await import('../src/tabs/store.js')
+    const fromTabId = createExtraTab(db,a.id,'claude','Gestor',true).tabId
+    const toTabId = createExtraTab(db,b.id,'claude','Executor',true).tabId
+    const url = `/api/projects/${a.id}/terminals/claude/wake-request?tabId=${fromTabId}`
+    expect((await publish('claude',a.id,fromTabId)).statusCode).toBe(200)
+    const send = () => delegate({fromTabId,toTabId})
+    const click = (id:number,action:string) => app.inject({method:'POST',url,cookies:bia,
+      payload:{projectId:b.id,ids:[id],action}})
+    const id = (await send()).json().id
+    expect(tasks().get(id)).toMatchObject({fromTabId,requestedTabId:toTabId})
+    const last = () => broadcasts.filter(m=>m.type==='operator_marks').at(-1)
+    expect(last()).toMatchObject({tabId:fromTabId,marks:[{delegatedTabId:toTabId}]})
+    const limited = await app.inject({ method:'GET',url:`/api/projects/${a.id}/marks?engine=claude&tabId=${fromTabId}`,cookies:ana })
+    expect(limited.json().marks[0]).toMatchObject({delegatedTaskId:id})
+    expect(limited.body).not.toMatch(/delegated(ProjectId|Engine|TabId)/)
+    expect((await click(id,'cancel')).statusCode).toBe(200)
+    expect(last()).toMatchObject({tabId:fromTabId,marks:[]})
+    const next = (await send()).json().id
+    const foreign = await app.inject({method:'POST',url:url.replace(fromTabId,resolveDefault(db,a.id,'claude')!),cookies:bia,
+      payload:{projectId:b.id,ids:[next],action:'wake'}})
+    expect(foreign.statusCode).toBe(409)
+    expect((await click(next,'wake')).statusCode).toBe(200)
+    expect(manager.list().filter(s=>s.projectId===b.id).map(s=>s.tabId)).toEqual([toTabId])
+    expect(tasks().get(next)?.toTabId).toBe(toTabId)
+  })
 
   it('fixa o destino, não acorda sozinho, bloqueia decisões concorrentes e reabre se cancelar', async () => {
     expect((await publish()).statusCode).toBe(200)
@@ -142,7 +198,10 @@ describe('delegação pelo cartão de pendências', () => {
   it('rejeita item ausente, outra permissão, motor de origem e motor indisponível', async () => {
     expect((await delegate()).statusCode).toBe(409)
     await publish()
-    expect((await delegate({}, ana)).statusCode).toBe(403)
+    const hidden = await delegate({}, ana)
+    expect(hidden.statusCode).toBe(403)
+    const absent = await delegate({ toProjectName: '@[Inexistente]#codex[Extra]' }, ana)
+    expect([absent.statusCode,absent.body]).toEqual([hidden.statusCode,hidden.body])
     expect((await delegate({ toProjectName: 'A' })).statusCode).toBe(400)
     expect((await delegate({ toProjectName: 'B', toEngine: 'codex' })).statusCode).toBe(409)
     expect(tasks().list()).toEqual([])
@@ -170,7 +229,7 @@ describe('rota de acordar o terminal offline', () => {
     const id = await dispatch()
     expect(shown(a.id)).toMatchObject({ engine: 'claude', wakeRequests: [{ projectId: b.id, suggested: 'claude', engines: [{ id: 'claude' }], requests: [{ id }] }] })
     const list = await app.inject({ method: 'GET', url: '/api/terminals/state', cookies: ana })
-    expect(list.json()).toMatchObject([{ projectId: a.id, wakeRequests: [{ projectId: b.id }] }])
+    expect(list.json()).toMatchObject([{ projectId: a.id, wakeRequests: [{ restricted: true, requests: [{ id }] }] }])
     const res = await post({ projectId: b.id, action: 'wake', ids: [id] })
     expect([res.statusCode, res.json()]).toEqual([200, { ok: true }])
     expect(tasks().get(id)).toMatchObject({ status: 'in_progress', toEngine: 'claude' })
@@ -211,16 +270,26 @@ describe('rota de acordar o terminal offline', () => {
   it('lista e alteração de preferências filtram os detalhes do destino por usuário', async () => {
     const id = await dispatch()
     tasks().setWakeError([id], 'diagnóstico privado')
+    const pending = tasks().create(a.id,b.id,'tarefa','in_progress','claude')
+    tasks().setResult(pending.id,'completed','pronto')
+    tasks().setNotify([pending.id],'pending')
     createTerminalStateStore(db).startGoal(b.id, 'claude', 'teste')
     for (const cookies of [ana, bia, admin, ana]) {
       const list = await app.inject({ method: 'GET', url: '/api/terminals/state', cookies })
       const prefs = await app.inject({ method: 'PATCH', url: `/api/projects/${a.id}/terminals/claude/restart`, cookies, payload: { autostart: false } })
-      for (const state of [list.json().find((s: TerminalStateDto) => s.projectId === a.id), prefs.json()]) {
+      createTerminalStateStore(db).recordUsageLimit(a.id, 'claude', { resetsAt:null, origin:'operator' })
+      const limit = await app.inject({method:'POST', url:`/api/projects/${a.id}/terminals/claude/limit`,cookies,payload:{action:'cancel'}})
+      expect(limit.statusCode).toBe(200)
+      for (const state of [list.json().find((s: TerminalStateDto) => s.projectId === a.id), prefs.json(), limit.json()]) {
+        expect(state.taskResults.map((t:{id:number})=>t.id)).toEqual([pending.id])
+        if (cookies===ana) expect(state.taskResults).toEqual([{id:pending.id,restricted:true}])
         const card = state.wakeRequests[0]
         expect(card.requests[0].id).toBe(id)
         if (cookies === ana) {
           expect(card).toMatchObject({ restricted: true, engines: [], error: null, suggested: null, otherRequests: 0 })
           expect(card.revision).toBeUndefined()
+          expect(card.projectId).toBeUndefined()
+          expect(card.projectName).toBeUndefined()
         } else expect(card).toMatchObject({ error: 'diagnóstico privado', engines: [{ goal: true }] })
       }
     }

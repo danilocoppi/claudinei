@@ -397,3 +397,17 @@ describe('ligação no servidor', () => {
     expect(readFileSync(join(r.dir, 'a.txt'), 'utf8')).toBe('a\n')
   })
 })
+
+it('O1 o mesmo reenvio editado não executa a volta duas vezes',async()=>{
+  const p=createProjectsService(db).create({name:'Rascunho',path:mkdtempSync(join(tmpdir(),'o1-'))})
+  session(p.id,'alvo','s')
+  const spy=vi.spyOn(undo.rewind,'execute').mockResolvedValue({conversationRewound:true})
+  const url='/api/undo/terminals/alvo/rewind'
+  const headers={'idempotency-key':crypto.randomUUID()}
+  const body={mode:'conversation',target:{turnId:2},editedText:'ajuste'}
+  const execute=(payload:typeof body)=>app.inject({method:'POST',url,headers,payload})
+  expect((await execute(body)).statusCode).toBe(200)
+  expect((await execute(body)).json()).toMatchObject({state:'confirmed'})
+  expect((await execute({...body,editedText:'outra'})).statusCode).toBe(409)
+  expect(spy).toHaveBeenCalledTimes(1)
+})

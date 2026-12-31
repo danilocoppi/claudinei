@@ -46,7 +46,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 /** Abre o "Encerrar Kimi Code?" e confirma. */
 const endKimi = () => {
   render(<EngineTabs projectId={1} activeLocalId="c1" />)
-  fireEvent.click(screen.getByTitle(/encerrar kimi code/i))
+  fireEvent.click(screen.getByRole('button', { name: 'Opções · Kimi Code' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: /encerrar kimi code/i }))
   fireEvent.click(screen.getByRole('button', { name: /^encerrar$/i }))
 }
 

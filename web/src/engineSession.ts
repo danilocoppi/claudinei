@@ -23,8 +23,9 @@ export function sessionForEngine(
   projectId: number,
   engineId: string,
   sessions: Record<string, SessionInfo>,
+  tabId?: string,
 ): SessionInfo | undefined {
-  const candidates = Object.values(sessions).filter((s) => s.projectId === projectId && s.engine === engineId)
+  const candidates = Object.values(sessions).filter((s) => s.projectId === projectId && s.engine === engineId && (!tabId || s.tabId === tabId))
   const live = candidates.find((s) => LIVE_STATUSES.has(s.status))
   if (live) return live
   return candidates
@@ -41,16 +42,21 @@ export async function startOrReviveEngine(
   projectId: number,
   engineId: string,
   sessions: Record<string, SessionInfo>,
+  tabId?:string,
 ): Promise<string> {
   const candidates = Object.values(sessions)
-    .filter((s) => s.projectId === projectId && s.engine === engineId && (s.status === 'stopped' || s.status === 'dead'))
+    .filter((s) => s.projectId === projectId && s.engine === engineId && (tabId ? s.tabId===tabId : !s.extraTab) && (s.status === 'stopped' || s.status === 'dead'))
     .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
   const revivable = candidates[0]
   if (revivable) {
-    await reviveSession(revivable.localId)
+    try { await reviveSession(revivable.localId) }
+    catch (error) {
+      if (error instanceof Error) Object.assign(error,{stoppedSession:revivable})
+      throw error
+    }
     return revivable.localId
   }
-  const info = await startSession(projectId, { engine: engineId })
+  const info = await startSession(projectId, { engine: engineId,...(tabId && {tabId}) })
   return info.localId
 }
 

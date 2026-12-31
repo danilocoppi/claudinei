@@ -1,7 +1,8 @@
+import {sameAccess} from '../sameAccess'
 import { useCallback, useSyncExternalStore } from 'react'
 import { useStore } from '../store'
 import { fetchHistory } from '../api'
-import { groupActions } from './grouping'
+import { currentRows } from './rows'
 import { prependedNodes } from './nodes'
 
 /**
@@ -38,6 +39,20 @@ const waitingTop = new Set<string>()
 const listeners = new Set<() => void>()
 const notify = () => { for (const l of listeners) l() }
 
+// Um pedido da execução anterior não ocupa o lugar do novo, nem pode
+// aplicar uma página com o mesmo cursor depois de uma reconexão.
+useStore.subscribe((s,prev) => {
+  if (s.sessions === prev.sessions && sameAccess(s.me,prev.me) && s.authStatus === prev.authStatus) return
+  for (const id of new Set([...inFlight.keys(),...waitingTop])) {
+    if (s.me?.id === prev.me?.id && s.authStatus === prev.authStatus &&
+      s.sessions[id]?.generation === prev.sessions[id]?.generation &&
+      s.sessions[id]?.engineSessionId === prev.sessions[id]?.engineSessionId) continue
+    inFlight.delete(id)
+    waitingTop.delete(id)
+    notify()
+  }
+})
+
 /** Põe a sessão à espera do operador no topo (falha ou teto da sequência). */
 export function markOlderWaiting(localId: string): void {
   if (waitingTop.has(localId)) return
@@ -69,14 +84,14 @@ export function loadOlderPage(localId: string): Promise<OlderResult> | null {
   const before = cursor.before
   const p = fetchHistory(localId, before, OLDER_PAGE_LIMIT)
     .then((page): OlderResult => {
+      if (inFlight.get(localId) !== p) return {ok:false,topUnchanged:false}
       const st0 = useStore.getState()
-      const working = st0.sessions[localId]?.status === 'working'
-      const antes = groupActions(st0.chat[localId] ?? [], working)
+      const antes = currentRows(st0, localId)
       st0.prependHistory(localId, page, before)
       waitingTop.delete(localId)
       const st = useStore.getState()
       const topUnchanged = !page.atStart && page.before < before && st.historyCursor[localId]?.before === page.before
-        && prependedNodes(antes, groupActions(st.chat[localId] ?? [], working)) === 0
+        && prependedNodes(antes, currentRows(st, localId)) === 0
       return { ok: true, topUnchanged }
     })
     .catch((err): OlderResult => {
@@ -84,6 +99,7 @@ export function loadOlderPage(localId: string): Promise<OlderResult> | null {
       return { ok: false, topUnchanged: false }
     })
     .finally(() => {
+      if (inFlight.get(localId) !== p) return
       inFlight.delete(localId)
       notify()
     })

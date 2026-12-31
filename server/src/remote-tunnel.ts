@@ -1,3 +1,4 @@
+import {boundPhoneRequest} from './phone-deadline.js'
 import type { TunnelIssue } from '../../shared/remote.js'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { spawn } from 'node:child_process'
@@ -37,11 +38,14 @@ export function sshArgs(config: TunnelConfig, localPort: number) {
 }
 
 // Separate route table. No generic proxy, login cookies or access to the main app.
-export async function phoneGateway(origin: string, webDist: string, register: (app: FastifyInstance) => void) {
-  const app = Fastify({ logger: false, forceCloseConnections: true, requestTimeout: 10000 })
+export async function phoneGateway(origin: string, webDist: string, register: (app: FastifyInstance) => void,deadlineMs=10000) {
+  const app = Fastify({ logger: false, forceCloseConnections: true, // O prazo é por inatividade. Uma foto que continua chegando pode ultrapassar dois minutos.
+    requestTimeout: 0, connectionTimeout: deadlineMs })
+  app.server.headersTimeout=deadlineMs
   registerSecurityHeaders(app, true)
   const host = new URL(origin).host
   app.addHook('onRequest', async (req, reply) => {
+    boundPhoneRequest(req.raw,deadlineMs)
     if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== origin))
       return reply.code(403).send({})
   })

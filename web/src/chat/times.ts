@@ -1,6 +1,7 @@
+import { parseStamp } from '../coldCache'
 import type { TFunction } from 'i18next'
 import type { ChatItem } from '../types'
-import type { ChatNode } from './grouping'
+import type { ChatRow as ChatNode } from './rows'
 import { isEditableUserText } from './history'
 import { keyPos } from './reconcile'
 
@@ -17,14 +18,14 @@ export const TIME_SELECTOR = '.msg-time, .chat-day'
 const MIN_TOOK_MS = 1000
 
 /** O fim do turno vem do banco em segundos inteiros: o último texto pode ser até 1 s depois dele. */
-const STAMP_STEP_MS = 1000
+export const STAMP_STEP_MS = 1000
 
 /** Uma hora que o `Date` aceita. Fora disso (linha ruim, servidor antigo), formatar lança erro: conta como hora nenhuma. */
 export function isTime(at: number | undefined): at is number {
   return at !== undefined && Math.abs(at) <= 8.64e15
 }
 
-interface Formats { time: Intl.DateTimeFormat; full: Intl.DateTimeFormat; day: Intl.DateTimeFormat; weekday: Intl.DateTimeFormat; weekdayYear: Intl.DateTimeFormat }
+interface Formats { date: Intl.DateTimeFormat; time: Intl.DateTimeFormat; full: Intl.DateTimeFormat; day: Intl.DateTimeFormat; weekday: Intl.DateTimeFormat; weekdayYear: Intl.DateTimeFormat }
 // Criar um `Intl.DateTimeFormat` custa bem mais que usá-lo: um jogo por língua.
 const formats = new Map<string, Formats>()
 function formatsOf(lang: string): Formats {
@@ -32,6 +33,7 @@ function formatsOf(lang: string): Formats {
   if (!f) {
     const day = { day: 'numeric', month: 'long' } as const
     f = {
+      date: new Intl.DateTimeFormat(lang, { dateStyle: 'short' }),
       time: new Intl.DateTimeFormat(lang, { hour: lang.startsWith('en') ? 'numeric' : '2-digit', minute: '2-digit' }),
       full: new Intl.DateTimeFormat(lang, { dateStyle: 'long', timeStyle: 'medium' }),
       day: new Intl.DateTimeFormat(lang, day),
@@ -46,6 +48,13 @@ function formatsOf(lang: string): Formats {
 /** "14:32", ou "2:32 PM" em inglês; vazio se `at` não é uma hora. */
 export function timeLabel(at: number, lang: string): string {
   return isTime(at) ? formatsOf(lang).time.format(at) : ''
+}
+
+// As listas não têm a linha divisória de dia do chat. Mantêm a data
+// junto da hora, inclusive quando a conversão de UTC muda o dia.
+export function localStamp(stamp: string, lang: string): string {
+  const at = parseStamp(stamp)
+  return isTime(at) ? formatsOf(lang).date.format(at) + ' ' + timeLabel(at, lang) : '—'
 }
 
 /** Data e hora com segundos: "22 de dezembro de 2026 às 14:32:05"; vazio se `at` não é uma hora. */
@@ -110,8 +119,25 @@ const timeOf = (it: ChatItem | undefined) => (isTime(it?.at) ? it.at : undefined
  * a mostra onde o agente a leu, que pode já ser no dia seguinte.
  */
 function nodeTime(node: ChatNode): number | undefined {
+  if (node.kind === 'steps' && node.open) return undefined
   const daHora = (it: ChatItem) => !it.midTurn && isTime(it.at)
   return timeOf(node.kind === 'item' ? (daHora(node.item) ? node.item : undefined) : node.items.find((x) => daHora(x.item))?.item)
+}
+
+export function dayLines(nodes: ChatNode[], fromStart: boolean): Map<number, number> {
+  const days = new Map<number, number>()
+  let known = fromStart
+  let from = 0
+  let until = 0
+  nodes.forEach((node, i) => {
+    const at = nodeTime(node)
+    if (at === undefined || (at >= from && at < until)) return
+    if (known) days.set(i, at)
+    known = true
+    from = dayStart(at)
+    until = dayStart(at, 1)
+  })
+  return days
 }
 
 /**
@@ -132,19 +158,7 @@ function nodeTime(node: ChatNode): number | undefined {
  *   o último, ainda aberto, fica sem.
  */
 export function timeline(nodes: ChatNode[], items: ChatItem[], endedAt: number, fromStart: boolean): { days: Map<number, number>; took: Map<number, number> } {
-  const days = new Map<number, number>()
-  let known = fromStart
-  let from = 0
-  let until = 0
-  nodes.forEach((node, i) => {
-    const at = nodeTime(node)
-    if (at === undefined || (at >= from && at < until)) return
-    if (known) days.set(i, at)
-    known = true
-    from = dayStart(at)
-    until = dayStart(at, 1)
-  })
-
+  const days = dayLines(nodes, fromStart)
   const took = new Map<number, number>()
   let openedAt: number | undefined
   let last = -1

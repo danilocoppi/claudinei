@@ -26,7 +26,10 @@ const withBoth = (kimiStatus: SessionStatus = 'idle') => {
   })
 }
 
-const stopBtn = (label: RegExp) => screen.getByTitle(label)
+const stopBtn = (label: RegExp) => {
+  fireEvent.click(screen.getByRole('button', { name: /Opções · Kimi Code/ }))
+  return screen.getByRole('menuitem', { name: label })
+}
 
 // As abas seguem a lista de motores do terminal: aqui ela tem os dois.
 const PROJECT: Project = { id: 1, name: 'T', path: '/tmp/t', color: '#000', icon: 'x', engines: ['claude', 'kimi'] }
@@ -39,17 +42,36 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('EngineTabs — encerrar sessão por engine', () => {
+  it('abrir o ⋮ de outra aba mantém a conversa ativa e o contador de mensagens não lidas', () => {
+    withBoth()
+    useStore.setState({ view: 'chat', activeLocalId: 'c1', unread: { k1: 3 } })
+    function Header() {
+      const active = useStore(s => s.activeLocalId)
+      return <EngineTabs projectId={1} activeLocalId={active ?? ''} />
+    }
+    render(<Header />)
+    expect(stopBtn(/encerrar kimi code/i)).toBeTruthy()
+    expect(useStore.getState()).toMatchObject({ view: 'chat', activeLocalId: 'c1', unread: { k1: 3 } })
+    expect(screen.getByRole('tab', { selected: true }).textContent).toContain('Claude Code')
+  })
+
   it('oferece o botão de encerrar em cada engine viva', () => {
     withBoth()
     render(<EngineTabs projectId={1} activeLocalId="c1" />)
-    expect(stopBtn(/encerrar claude code/i)).toBeTruthy()
+    const opener = screen.getByRole('button', { name: 'Opções · Claude Code' })
+    fireEvent.click(opener)
+    expect(screen.getByRole('menuitem', { name: /encerrar claude code/i })).toBeTruthy()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(document.activeElement).toBe(opener)
     expect(stopBtn(/encerrar kimi code/i)).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Continuar noutro motor' })).toBeNull()
+    expect(opener.closest('.engine-tab')?.classList.contains('active')).toBe(true)
   })
 
   it('não oferece encerrar numa engine sem sessão viva', () => {
     useStore.setState({ engines: [CLAUDE, KIMI], sessions: { c1: sess('c1', 'claude', 'idle') } })
     render(<EngineTabs projectId={1} activeLocalId="c1" />)
-    expect(screen.queryByTitle(/encerrar kimi code/i)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Opções · Kimi Code/ })).toBeNull()
   })
 
   it('clicar pede confirmação em vez de encerrar direto', () => {
@@ -126,4 +148,61 @@ describe('EngineTabs — engine não instalada', () => {
     const kimiTab = screen.getAllByRole('tab').find((el) => el.textContent?.includes('Kimi Code'))!
     expect(kimiTab.querySelector('.status-dot')).toBeTruthy()
   })
+})
+
+it('M4: dois Claude, parar pelo menu da outra consulta os servidores e encerra somente aquela aba',async()=>{
+  const stop=vi.spyOn(api,'stopSession').mockResolvedValue(undefined)
+  useStore.setState({engines:[CLAUDE],activeLocalId:'a',sessions:{
+    a:{...sess('a','claude','idle'),tabId:'a'},
+    b:{...sess('b','claude','idle'),tabId:'b',extraTab:true},
+  }})
+  useStore.getState().applyWsMessage({type:'terminal_tabs',projectId:1,tabs:[
+    {tabId:'a',engine:'claude',name:'Gestor'}, {tabId:'b',engine:'claude',name:'Executor',extra:true},
+  ]})
+  render(<EngineTabs projectId={1} activeLocalId="a"/>)
+  fireEvent.click(screen.getByRole('button',{name:'Opções · Executor'}))
+  expect(useStore.getState().activeLocalId).toBe('a')
+  fireEvent.click(screen.getByRole('menuitem',{name:/encerrar executor/i}))
+  fireEvent.click(screen.getByRole('button',{name:/^encerrar$/i}))
+  await vi.waitFor(()=>expect(stop).toHaveBeenCalledWith('b'))
+  expect(browserApi.fetchServers).toHaveBeenCalledWith(1,'claude','b')
+})
+
+it('M5: a primeira extra exige confirmação explícita antes de iniciar', async()=>{
+  const {TabDialog}=await import('../components/TabDialog')
+  useStore.setState({engines:[CLAUDE]})
+  const bodies: any[]=[]
+  vi.spyOn(api,'req').mockImplementation(async (_url,opts)=>{
+    if(!opts?.body)return []
+    const body=JSON.parse(String(opts.body))
+    bodies.push(body)
+    if(!body.confirmLegacyRisk)throw Object.assign(new Error(),{code:'tab_confirm_legacy'})
+    return {tabId:'extra'}
+  })
+  const start=vi.fn()
+  render(<TabDialog action={{kind:'create'}} projectId={1} close={vi.fn()} start={start}>{null}</TabDialog>)
+  fireEvent.change(screen.getByRole('textbox'),{target:{value:'Executor'}})
+  fireEvent.click(screen.getByRole('button',{name:'Criar aba'}))
+  expect((await screen.findByRole('alert')).textContent).toMatch(/misturar conversas/)
+  expect(start).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Confirmar criação'}))
+  await vi.waitFor(()=>expect(start).toHaveBeenCalledWith('claude','extra'))
+  expect(bodies).toEqual([expect.objectContaining({name:'Executor'}),{...bodies[0],confirmLegacyRisk:true}])
+})
+
+it('retoma somente a extra depois de corrigir um modelo removido', async()=>{
+  useStore.setState({me:undefined as any,engines:[{...CLAUDE,models:['','atual'],catalogConfirmed:true}],activeLocalId:'a',sessions:{
+    a:{...sess('a','claude','idle'),tabId:'a'},
+    b:{...sess('b','claude','stopped'),model:'antigo',tabId:'b',extraTab:true},
+  },tabs:{1:[{tabId:'a',engine:'claude',name:'Gestor',extra:false},{tabId:'b',engine:'claude',name:'Executor',extra:true}]}})
+  const revive=vi.spyOn(api,'reviveSession').mockRejectedValueOnce(Object.assign(new Error('modelo'),{code:'model_unavailable'}))
+    .mockResolvedValue(useStore.getState().sessions.b)
+  const patch=vi.spyOn(api,'setSessionOptions').mockResolvedValue(useStore.getState().sessions.b)
+  render(<EngineTabs projectId={1} activeLocalId="a"/>)
+  fireEvent.click(screen.getByRole('button',{name:'Opções · Executor'}))
+  fireEvent.click(screen.getByRole('menuitem',{name:'Retomar'}))
+  fireEvent.change(await screen.findByLabelText('Modelo'),{target:{value:'atual'}})
+  fireEvent.click(screen.getByRole('button',{name:'Retomar'}))
+  await vi.waitFor(()=>expect(revive.mock.calls).toEqual([['b'],['b']]))
+  expect(patch).toHaveBeenCalledWith('b',expect.objectContaining({model:'atual'}))
 })

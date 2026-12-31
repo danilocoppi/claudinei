@@ -1,9 +1,11 @@
+import { deferred } from '../deferred'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { fileContentUrl, isHtmlPath } from '../files'
 import { useStore } from '../store'
 import { ConfirmDialog } from './ConfirmDialog'
-import { FileBody } from './FileViewerModal'
+
+const FileBody = deferred(() => import('./FileViewerModal').then(m => m.FileBody))
 
 // Altura do painel como PROPORÇÃO da janela (persiste entre inlines e reloads).
 const FRAC_KEY = 'claudinei:inlineFileFrac'

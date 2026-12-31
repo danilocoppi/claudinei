@@ -1,6 +1,7 @@
+import { checkAdditions } from './application.js'
 import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { git, type GitOptions } from '../checkpoint/git.js'
@@ -10,10 +11,48 @@ import type { Race } from '../../../shared/race.js'
 const run = (cwd: string, args: string[], options: GitOptions = {}) =>
   git(
     cwd,
-    ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'core.sparseCheckout=false', ...args],
+    ['--no-replace-objects', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'core.sparseCheckout=false', ...args],
     { maxBuffer: 8 * 1024 * 1024, ...options },
   )
 const read = async (cwd: string, ...args: string[]) => (await run(cwd, args)).stdout.toString().trimEnd()
+
+export async function filterConfig(path:string){
+  const result=await run(path,['config','--null','--get-regexp','^filter\\.'],{allowFail:true})
+  if(result.code!==0 && result.code!==1)throw Error('filters')
+  return createHash('sha256').update(result.stdout).digest('hex')
+}
+async function checkFilters(race:Race,path:string){
+  if(race.recipe && race.filters && await filterConfig(path)!==race.filters)throw Error('filters')
+}
+
+// Metadados de todos os arquivos, inclusive os novos. ctime detecta
+// substituição com o mesmo tamanho e mtime restaurado.
+export async function revisionStamp(race:Race,i:number){
+  const cwd=await verifyTree(race,i)
+  await checkFilters(race,cwd)
+  const head=await read(cwd,'rev-parse','--verify','HEAD^{commit}')
+  const hash=createHash('sha256').update(head)
+  // Mesmo índice inicial de withSnapshot. O Git exclui arquivos ignorados,
+  // mas inclui os que já estavam no commit mesmo após mudar .gitignore.
+  const names=await withIndex(async opts=>{
+    await run(cwd,['read-tree',head],opts)
+    return (await run(cwd,['ls-files','--cached','--others','--exclude-standard','-z'],opts)).stdout.toString().split('\0').filter(Boolean)
+  })
+  for(let i=0;i<names.length;i+=64){
+    const rows=await Promise.all(names.slice(i,i+64).map(async name=>{
+      try{
+        const st=await lstat(join(cwd,name),{bigint:true})
+        return [name,String(st.ino),String(st.ctimeNs),String(st.mtimeNs),String(st.size),String(st.mode)]
+      }catch(e){
+        if(['ENOENT','ENOTDIR'].includes((e as NodeJS.ErrnoException).code??''))return [name,null]
+        throw e
+      }
+    }))
+    hash.update(JSON.stringify(rows))
+  }
+  await checkFilters(race,cwd)
+  return hash.digest('hex')
+}
 
 export async function raceBase(path: string) {
   const repo = await resolveRepo(path)
@@ -31,6 +70,7 @@ export function lanePath(race: Pick<Race, 'top' | 'id'>, i: number) {
 }
 
 export async function checkout(race: Race, i: number) {
+  await checkFilters(race,race.top)
   await run(race.top, ['worktree', 'add', '--detach', '--', lanePath(race, i), race.head])
 }
 
@@ -56,14 +96,26 @@ export async function verifyTree(race: Race, i: number) {
 export async function removeTrees(race: Race) {
   const errors: string[] = []
   for (const [i, lane] of race.lanes.entries()) {
+    if(lane.copyRemoved)continue
     try {
       const path = lanePath(race, i)
       const existing = await lstat(path).catch((e: NodeJS.ErrnoException) => {
         if (e.code !== 'ENOENT') throw e
       })
-      if (!existing) continue
+      if (!existing) {lane.copyRemoved=true;continue}
       await verifyTree(race, i)
+      const registration=(await resolveRepo(path))!.gitDir
+      if((await readFile(join(registration,'gitdir'),'utf8')).trimEnd()!==join(path,'.git') ||
+         await lstat(join(registration,'locked')).then(()=>true,(e:NodeJS.ErrnoException)=>e.code!=='ENOENT'))
+        throw Error('Registro do worktree alterado ou bloqueado.')
+      // Conservar .git e o registro do worktree até a última etapa.
+      // Uma nova tentativa pode assim provar o vínculo mesmo sem o restante.
+      for(const name of await readdir(path)){
+        if(name!=='.git')await rm(join(path,name),{recursive:true,force:true})
+      }
+      await verifyTree(race,i)
       await run(race.top, ['worktree', 'remove', '--force', '--', path])
+      lane.copyRemoved=true
     } catch (e) {
       errors.push(lane.path + ' · ' + (e as Error).message)
     }
@@ -88,7 +140,7 @@ type Snapshot = {
   patch: Buffer
   truncated: boolean
   paths: Set<string>
-  summary: { digest: string; files: number; added: number; removed: number; tree: string }
+  summary: { head: string; digest: string; files: number; added: number; removed: number; tree: string }
 }
 
 // O Git escreve o patch em uma pasta privada. O hash e a aplicação usam todos
@@ -96,7 +148,9 @@ type Snapshot = {
 async function withSnapshot<T>(race: Race, i: number, limit: number, use: (data: Snapshot, file: string) => Promise<T>) {
   const cwd = await verifyTree(race, i)
   return withIndex(async (opts) => {
-    await run(cwd, ['read-tree', 'HEAD'], opts)
+    const head = await read(cwd, 'rev-parse', '--verify', 'HEAD^{commit}')
+    await run(cwd, ['read-tree', head], opts)
+    await checkFilters(race,cwd)
     await run(cwd, ['add', '-A', '--', '.'], opts)
     const tree = (await run(cwd, ['write-tree'], opts)).stdout.toString().trim()
     const args = [
@@ -137,7 +191,9 @@ async function withSnapshot<T>(race: Race, i: number, limit: number, use: (data:
       removed += Number(b) || 0
     }
     const digest = hash.digest('hex')
-    return use({ patch, paths, truncated, summary: { digest, files: paths.size, added, removed, tree } }, file)
+    await checkFilters(race,cwd)
+    if (head !== await read(cwd, 'rev-parse', '--verify', 'HEAD^{commit}')) throw new Error('Revisão mudou.')
+    return use({ patch, paths, truncated, summary: { head, digest, files: paths.size, added, removed, tree } }, file)
   })
 }
 
@@ -146,7 +202,8 @@ export function snapshot(race: Race, i: number) {
 }
 
 function checkReview(race: Race, i: number, data: Snapshot) {
-  if (data.summary.digest !== race.lanes[i].digest)
+  const l=race.lanes[i]
+  if (data.summary.digest !== l.digest || race.recipe && (l.tree!==data.summary.tree || l.head!==data.summary.head))
     throw new Error('A solução mudou depois da execução. Confira a pasta isolada e atualize a revisão.')
 }
 
@@ -157,14 +214,19 @@ export function reviewedPatch(race: Race, i: number) {
   })
 }
 
-export function applyWinner(race: Race, i: number) {
+export function applyWinner(race: Race, i: number, beforeWrite?:()=>void) {
   return withSnapshot(race, i, 0, async (data, file) => {
     checkReview(race, i, data)
-    if (data.paths.size) await applyPatch(race, data.paths, file)
+    const current=await raceBase(race.top)
+    if(current.top!==race.top || current.head!==race.head || current.branch!==race.branch)
+      throw Error('A origem mudou. Confira a competição.')
+    await checkAdditions(race,data.summary.tree)
+    if (data.paths.size) await applyPatch(race, data.paths, file,beforeWrite)
+    else beforeWrite?.()
   })
 }
 
-async function applyPatch(race: Race, paths: Set<string>, file: string) {
+async function applyPatch(race: Race, paths: Set<string>, file: string,beforeWrite?:()=>void) {
   const current = await raceBase(race.top)
   if (current.top !== race.top || current.head !== race.head || current.branch !== race.branch)
     throw new Error('A branch ou o commit de origem mudou. A solução continua na pasta isolada.')
@@ -194,6 +256,21 @@ async function applyPatch(race: Race, paths: Set<string>, file: string) {
     await run(race.top, ['update-index', '--refresh'], { ...opts, allowFail: true })
     const args = ['apply', '--index', '--binary', '--whitespace=nowarn']
     await run(race.top, [...args, '--check', '--', file], opts)
+    const final=await raceBase(race.top)
+    if(final.head!==race.head || final.branch!==race.branch || final.top!==race.top)throw Error('A origem mudou.')
+    beforeWrite?.()
     await run(race.top, [...args, '--', file], opts)
   })
+}
+
+// O digest vem do patch binário inteiro. O conteúdo vem da árvore identificada,
+// independentemente do tamanho da prévia ou do arquivo de histórico.
+export async function revision(race: Race, i?: number) {
+  if (i === undefined) return {
+    head: race.head,
+    tree: await read(race.top, 'rev-parse', '--verify', race.head + '^{tree}'),
+    digest: createHash('sha256').digest('hex'),
+  }
+  const { head, tree, digest } = await withSnapshot(race, i, 0, async data => data.summary)
+  return { head, tree, digest }
 }

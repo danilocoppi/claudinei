@@ -1,3 +1,4 @@
+import { isExtra } from '../tabs/store.js'
 import type { Db } from '../db.js'
 import type { SessionManager } from '../claude/manager.js'
 import { createProjectsService } from '../projects.js'
@@ -11,8 +12,8 @@ import type { Task } from '../tasks.js'
 /** Status em que a sessão está de pé (o mesmo ACTIVE do manager). */
 export const ACTIVE: ReadonlySet<string> = new Set(['starting', 'idle', 'working', 'needs_attention'])
 
-export type Terminal = { projectId: number; engine: string }
-export const keyOf = (t: Terminal): string => `${t.projectId}:${t.engine}`
+export type Terminal = { projectId: number; engine: string; tabId?:string }
+export const keyOf = (t: Terminal): string => `${t.projectId}:${t.engine}`+(t.tabId?":"+t.tabId:"")
 
 export function createOrigins(db: Db, manager: Pick<SessionManager, 'list'>) {
   const projects = createProjectsService(db)
@@ -20,7 +21,7 @@ export function createOrigins(db: Db, manager: Pick<SessionManager, 'list'>) {
   /** Sessões do projeto, da mais recente para a mais antiga (só vivas, se pedido). */
   const latestSessions = (projectId: number, onlyLive: boolean) =>
     manager.list()
-      .filter((s) => s.projectId === projectId && (!onlyLive || ACTIVE.has(s.status)))
+      .filter((s) => s.projectId === projectId && !s.extraTab && (!onlyLive || ACTIVE.has(s.status)))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 
   /**
@@ -32,9 +33,14 @@ export function createOrigins(db: Db, manager: Pick<SessionManager, 'list'>) {
     latestSessions(projectId, true)[0]?.engine ?? (fallback ? latestSessions(projectId, false)[0]?.engine ?? null : null)
 
   /** O terminal que pediu, ou null se não há quem. */
-  const originOf = (t: Pick<Task, 'fromProjectId' | 'fromEngine'>, fallback: boolean): Terminal | null => {
+  const originOf = (t: Pick<Task, 'fromProjectId' | 'fromEngine' | 'fromTabId'>, fallback: boolean): Terminal | null => {
     if (t.fromProjectId == null || !projects.get(t.fromProjectId)) return null
     const engine = t.fromEngine ?? engineForUnknown(t.fromProjectId, fallback)
+    const id=t.fromTabId??undefined
+    if (id && isExtra(db,id)) {
+      if (!engine || !db.prepare("SELECT 1 FROM terminal_tabs WHERE tab_id=? AND project_id=? AND engine=? AND state!='removed'").get(id,t.fromProjectId,engine)) return null
+      return {projectId:t.fromProjectId,engine,tabId:id}
+    }
     return engine ? { projectId: t.fromProjectId, engine } : null
   }
 

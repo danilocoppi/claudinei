@@ -11,6 +11,7 @@ import { UserError } from '../user-error.js'
 import { cutFor, type ExecLike } from './cut.js'
 import { collectHandoff, withRequest } from './handoff.js'
 import { kimiSideHome } from './engine-args.js'
+import { ensureDefault } from '../tabs/store.js'
 import { terminalMarker } from '../local-servers/marker.js'
 import { subagentModelOf } from '../subagent-model.js'
 import { COPY_PREAMBLE } from '../delegate/texts.js'
@@ -33,6 +34,7 @@ export const SIDE_EVENTS_MAX_BYTES = 2 * 1024 * 1024
 export type SideFiles = 'read_only' | 'no_edit_tools' | 'can_write'
 
 export interface SideInfo {
+  tabId?: string
   id: string
   projectId: number
   engine: string
@@ -49,6 +51,7 @@ export interface SideInfo {
 
 /** A sessão principal do terminal, como a lateral a enxerga. */
 export interface SideMain {
+  tabId?: string
   localId: string
   status: SessionStatus
   engineSessionId: string | null
@@ -58,11 +61,11 @@ export interface SideMain {
 }
 
 export interface SideService {
-  open(projectId: number, engine: string, question: string | null, opts?: { replace?: boolean }): Promise<SideInfo>
-  send(projectId: number, engine: string, text: string): void
-  interrupt(projectId: number, engine: string): Promise<void>
-  close(projectId: number, engine: string, opts?: { shutdown?: boolean }): Promise<void>
-  snapshot(projectId: number, engine: string): { side: SideInfo; events: AgentEvent[] } | null
+  open(projectId: number, engine: string, question: string | null, opts?: { replace?: boolean;tabId?:string }): Promise<SideInfo>
+  send(projectId: number, engine: string, text: string,tabId?:string): void
+  interrupt(projectId: number, engine: string,tabId?:string): Promise<void>
+  close(projectId: number, engine: string, opts?: { shutdown?: boolean;tabId?:string }): Promise<void>
+  snapshot(projectId: number, engine: string,tabId?:string): { side: SideInfo; events: AgentEvent[] } | null
   /**
    * As laterais trabalhando agora (projeto + motor) que podem escrever na pasta
    * do projeto (o Kimi pode alterar arquivos; Claude e OpenCode, pelo shell):
@@ -70,7 +73,7 @@ export interface SideService {
    * roda no sandbox só leitura e fica de fora.
    */
   working(): Array<{ projectId: number; engine: string }>
-  onSessionEnded(projectId: number, engine: string): void
+  onSessionEnded(projectId: number, engine: string,tabId?:string): void
   bootCleanup(): Promise<void>
   dispose(): Promise<void>
   /**
@@ -86,7 +89,7 @@ export interface SideService {
    * a vaga ocupada até o fechamento terminar.
    */
   answerAsCopy(projectId: number, engine: string, question: string,
-    opts: { packet: string | null; timeoutMs: number }): Promise<{ answer: string; takenAt: string }>
+    opts: { packet: string | null; timeoutMs: number; tabId?:string }): Promise<{ answer: string; takenAt: string }>
   /** A vaga da cópia escondida do terminal está ocupada (respondendo ou ainda fechando). */
   hasCopy(projectId: number, engine: string): boolean
 }
@@ -162,7 +165,7 @@ interface Side {
 export function createSideService(deps: {
   db: Db
   broadcast: (m: object) => void
-  main: (projectId: number, engine: string) => SideMain | null
+  main: (projectId: number, engine: string,tabId?:string) => SideMain | null
   projectPath: (projectId: number) => string | null
   makeSession?: (engine: string, opts: EngineSessionOptions) => EngineSession // testes
   cutFor?: typeof cutFor // testes
@@ -189,7 +192,7 @@ export function createSideService(deps: {
    * pode escrever na pasta, então o desfazer continua a contá-las.
    */
   const stopping = new Set<Side>()
-  const keyOf = (projectId: number, engine: string) => `${projectId}:${engine}`
+  const keyOf = (projectId: number, engine: string,tabId?:string) => `${projectId}:${engine}` + (tabId ? ":"+tabId : "")
   const makeSession = deps.makeSession ?? ((engine, opts) => getEngine(engine).createSession(opts))
   const cutFn = deps.cutFor ?? cutFor
   const collect = deps.collect ?? collectHandoff
@@ -201,10 +204,10 @@ export function createSideService(deps: {
 
   const publish = (side: Side) => {
     if (side.hidden) return
-    deps.broadcast({ type: 'side_state', projectId: side.info.projectId, engine: side.info.engine, side: { ...side.info } })
+    deps.broadcast({ type: 'side_state', projectId: side.info.projectId, engine: side.info.engine, ...(side.info.tabId && {tabId:side.info.tabId}), side: { ...side.info } })
   }
-  const publishNull = (projectId: number, engine: string) => {
-    deps.broadcast({ type: 'side_state', projectId, engine, side: null })
+  const publishNull = (projectId: number, engine: string,tabId?:string) => {
+    deps.broadcast({ type: 'side_state', projectId, engine, ...(tabId && {tabId}), side: null })
   }
 
   /** Publica e guarda o evento (os `stream` só passam), descartando os mais antigos acima do teto. */
@@ -213,7 +216,7 @@ export function createSideService(deps: {
     if (side.hidden) return
     // Publicado e guardado com a mesma hora: quem relê a lateral vê a de antes.
     const event = withTime(evt, Date.now())
-    deps.broadcast({ type: 'side_event', projectId: side.info.projectId, engine: side.info.engine, sideId: side.info.id, event })
+    deps.broadcast({ type: 'side_event', projectId: side.info.projectId, engine: side.info.engine, ...(side.info.tabId && {tabId:side.info.tabId}), sideId: side.info.id, event })
     if (event.kind === 'stream') return
     let size: number
     try { size = Buffer.byteLength(JSON.stringify(event), 'utf8') } catch { return }
@@ -423,7 +426,7 @@ export function createSideService(deps: {
       try { deps.db.prepare("DELETE FROM conversation_links WHERE kind='side' AND child=?").run(side.info.id) }
       catch (err) { console.warn('[lateral] Falha ao remover vínculo', err) }
     }
-    if (owned && !opts.shutdown) publishNull(side.info.projectId, side.info.engine)
+    if (owned && !opts.shutdown) publishNull(side.info.projectId, side.info.engine,side.info.tabId)
     // Quem esperava a resposta da cópia não espera o prazo (a que já respondeu não muda).
     side.answer?.reject(new Error(COPY_CLOSED_MESSAGE))
     side.closing = (async () => {
@@ -491,7 +494,7 @@ export function createSideService(deps: {
       ...(engine === 'claude' ? { sessionId: randomUUID() } : {}),
       ...(engine === 'kimi' ? { dataRoot: kimiSideHome(id) } : {}),
       // A lateral leva o marcador do terminal: o que ela subir é dele.
-      terminalMarker: terminalMarker(projectId, engine),
+      terminalMarker: terminalMarker(projectId, engine,undefined,main.tabId ?? ensureDefault(deps.db,projectId,engine)),
     }
     // E o modelo dos subagentes do perfil do terminal (só o Claude), como o chat.
     const subagentModel = engine === 'claude' ? subagentModelOf(deps.db, projectId) : undefined
@@ -502,7 +505,7 @@ export function createSideService(deps: {
     }
     if (engine === 'claude') side.threadId = side.base.sessionId!
     if (engine === 'claude' || engine === 'opencode' || engine === 'kimi') {
-      recordSideThread(deps.db, { id, projectId, engine, threadId: side.threadId })
+      recordSideThread(deps.db, { id, projectId, engine, threadId: side.threadId,tabId:side.info.tabId })
     }
   }
 
@@ -514,15 +517,16 @@ export function createSideService(deps: {
     events: [], sizes: [], bytes: 0, hidden, copyText: null,
   })
 
-  const current = (projectId: number, engine: string): Side => {
-    const side = sides.get(keyOf(projectId, engine))
+  const current = (projectId: number, engine: string,tabId?:string): Side => {
+    const side = sides.get(keyOf(projectId, engine,tabId))
     if (!side || side.opening) throw notFound()
     return side
   }
 
   return {
     async open(projectId, engine, question, opts) {
-      const key = keyOf(projectId, engine)
+      const tabId=opts?.tabId
+      const key = keyOf(projectId, engine,tabId)
       const old = sides.get(key)
       // A reserva é síncrona, antes de qualquer await: dois `/side` ao mesmo
       // tempo (dois navegadores, clique duplo) abrem um só. Uma abertura ainda
@@ -533,19 +537,20 @@ export function createSideService(deps: {
       // A principal recusa (volta da conversa pendente, sem conversa) ANTES de
       // mexer nas laterais: com `replace`, a antiga continua aberta e a coluna
       // não some. A chamada de baixo, depois de fechar a antiga, lê o estado fresco.
-      const antes = deps.main(projectId, engine)
+      const antes = deps.main(projectId, engine,tabId)
       if (!antes?.engineSessionId || !deps.projectPath(projectId)) throw noConversation()
       const q = question?.trim() ? question : null
       // Com pergunta, algo sai para o agente: o desfazer segurando a pasta (ou
       // voltando a conversa) recusa com o código dele, sem mexer em nada.
       if (q !== null) deps.holdInput?.(projectId, engine)
       const side = newSide(key, projectId, engine, q, false)
+      if (tabId) side.info.tabId=tabId
       sides.set(key, side)
       const vivo = () => { if (side.closed) throw notFound() }
       try {
         if (old) await closeSide(old)
         vivo()
-        const main = deps.main(projectId, engine)
+        const main = deps.main(projectId, engine,tabId)
         if (!main?.engineSessionId) throw noConversation()
         const projectPath = deps.projectPath(projectId)
         if (!projectPath) throw noConversation()
@@ -582,27 +587,28 @@ export function createSideService(deps: {
       }
     },
 
-    send(projectId, engine, text) {
-      const side = current(projectId, engine)
+    send(projectId, engine, text,tabId) {
+      const side = current(projectId, engine,tabId)
       // O desfazer segurando a pasta (ou voltando a conversa): nada sai, e a
       // recusa leva o código dele (a tela devolve o texto ao campo).
       deps.holdInput?.(projectId, engine)
       deliver(side, text, { echo: true })
     },
 
-    async interrupt(projectId, engine) {
-      const side = current(projectId, engine)
+    async interrupt(projectId, engine,tabId) {
+      const side = current(projectId, engine,tabId)
       await side.session?.interrupt()
     },
 
     async close(projectId, engine, opts) {
-      const side = sides.get(keyOf(projectId, engine))
+      const tabId=opts?.tabId
+      const side = sides.get(keyOf(projectId, engine,tabId))
       if (!side) return
       await closeSide(side, opts)
     },
 
-    snapshot(projectId, engine) {
-      const side = sides.get(keyOf(projectId, engine))
+    snapshot(projectId, engine,tabId) {
+      const side = sides.get(keyOf(projectId, engine,tabId))
       if (!side || side.opening) return null
       return { side: { ...side.info }, events: [...side.events] }
     },
@@ -615,9 +621,9 @@ export function createSideService(deps: {
         .map((s) => ({ projectId: s.info.projectId, engine: s.info.engine }))
     },
 
-    onSessionEnded(projectId, engine) {
+    onSessionEnded(projectId, engine,tabId) {
       // A cópia escondida sai junto: quem perguntou recebe o erro na hora.
-      for (const side of [sides.get(keyOf(projectId, engine)), copies.get(keyOf(projectId, engine))]) {
+      for (const side of [sides.get(keyOf(projectId, engine,tabId)), copies.get(keyOf(projectId, engine,tabId))]) {
         if (!side) continue
         void closeSide(side).catch((err) => console.error(`[lateral] falha ao fechar ${side.info.id}`, err))
       }
@@ -647,11 +653,12 @@ export function createSideService(deps: {
       if (!copySupported(engine)) {
         throw new UserError('copy_unsupported', 'este motor não tem cópia escondida')
       }
-      const key = keyOf(projectId, engine)
+      const key = keyOf(projectId, engine,opts.tabId)
       // A reserva é síncrona, antes de qualquer await: duas perguntas ao mesmo
       // tempo não abrem duas cópias.
       if (copies.has(key)) throw new UserError('copy_busy', 'a cópia escondida deste terminal já responde outra pergunta')
       const side = newSide(key, projectId, engine, question, true)
+      if (opts.tabId) side.info.tabId=opts.tabId
       copies.set(key, side)
       const vivo = () => { if (side.closed) throw new Error(COPY_CLOSED_MESSAGE) }
       const resposta = new Promise<string>((resolve, reject) => { side.answer = { resolve, reject } })
@@ -659,7 +666,7 @@ export function createSideService(deps: {
       resposta.catch(() => {})
 
       const trabalho = async (): Promise<string> => {
-        const main = deps.main(projectId, engine)
+        const main = deps.main(projectId, engine,opts.tabId)
         const projectPath = deps.projectPath(projectId)
         if (!main?.engineSessionId || !projectPath) throw noConversation()
         side.projectPath = projectPath

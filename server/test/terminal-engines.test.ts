@@ -22,9 +22,16 @@ const pasta = (): string => mkdtempSync(join(tmpdir(), 'motores-p-'))
  * Leva o banco ao estado de antes desta funcionalidade (sem a coluna) e abre de
  * novo com `openDb`: é o caminho real da migração numa instalação existente.
  */
+function removeEngines(old: Database.Database) {
+  // A instalação anterior a engines também não tinha os gatilhos que leem NEW.engines.
+  old.exec(`DROP TRIGGER IF EXISTS tabs_project_insert;
+    DROP TRIGGER IF EXISTS tabs_project_update;
+    ALTER TABLE projects DROP COLUMN engines`)
+}
+
 function reabrirSemAColuna(dbPath: string): Db {
   const old = new Database(dbPath)
-  old.exec('ALTER TABLE projects DROP COLUMN engines')
+  removeEngines(old)
   old.close()
   return openDb(dbPath)
 }
@@ -186,7 +193,7 @@ describe('migração', () => {
     // preenchimento falhar (as linhas já têm sort_order, então nenhum outro
     // UPDATE de projects do openDb o dispara).
     const old = new Database(dbPath)
-    old.exec('ALTER TABLE projects DROP COLUMN engines')
+    removeEngines(old)
     old.exec(`CREATE TRIGGER falha_backfill BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'falha simulada'); END`)
     old.close()
 

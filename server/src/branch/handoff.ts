@@ -138,6 +138,8 @@ export function textoDoOperador(evt: AgentEvent): string {
   return textosDoUser(evt).map(visibleUserText).filter((t) => t && !INTERRUPCAO.test(t)).join('\n')
 }
 
+export const reviewedBlock=(text:string)=>'=== earlier summary '+text.length+' ===\n'+text
+
 const REQUEST_TAG = '=== request ==='
 const ROLE_OF_TAG = new Map<string, HandoffMessage['role']>(
   (Object.entries(TAG) as Array<[HandoffMessage['role'], string]>).map(([role, tag]) => [tag, role]),
@@ -148,8 +150,7 @@ const ROLE_OF_TAG = new Map<string, HandoffMessage['role']>(
  * as mensagens do corpo dele, na ordem, e o `=== request ===`, se houver, vira
  * mensagem do operador. Sem isso, o pacote seguinte o contaria como uma
  * mensagem enorme do operador, que não cabe, e sobraria só a confirmação.
- * O pedido é o que vem depois do ÚLTIMO `=== request ===` (como na web). Fora
- * do formato, null (o texto fica como mensagem do operador).
+ * Fora do formato, null (o texto fica como mensagem do operador).
  */
 function desdobrarPacote(texto: string): Piece[] | null {
   // As notas do desfazer na frente do pacote saem antes de reconhecer o selo
@@ -158,7 +159,47 @@ function desdobrarPacote(texto: string): Piece[] | null {
   if (!texto.startsWith(`${HANDOFF_PREFIX}:`)) return null
   const ini = texto.indexOf('\n\n')
   if (ini < 0) return null
-  let corpo = texto.slice(ini + 2)
+  const corpo = texto.slice(ini + 2)
+  if(!/^=== earlier summary \d+ ===$/m.test(corpo))return unpackLegacy(corpo)
+  const out:Piece[]=[]
+  let pos=0
+  // Só interpretamos cabeçalhos nas bordas externas. O comprimento é em
+  // unidades UTF-16, a mesma unidade de String.slice no emissor e no leitor.
+  const tag=/=== (operator|agent|earlier summary|request)(?: (\d+))? ===(?:\n|$)/y
+  while(pos<corpo.length){
+    tag.lastIndex=pos
+    const m=tag.exec(corpo)
+    if(!m)return null
+    pos=tag.lastIndex
+    if(m[1]==='request'){
+      const pedido=corpo.slice(pos).trim()
+      out.push(pedido?{t:'operator',text:pedido}:{t:'turn',text:''})
+      return out
+    }
+    const role=ROLE_OF_TAG.get('=== '+m[1]+' ===')
+    if(!role)return null
+    let end=corpo.length
+    if(m[2]!==undefined && role==='summary'){
+      const limit=pos+Number(m[2])
+      tag.lastIndex=limit+2
+      if(limit<end && corpo.startsWith('\n\n',limit) && tag.test(corpo))end=limit
+    }else{
+      let next=pos
+      while((next=corpo.indexOf('\n\n=== ',next))>=0){
+        tag.lastIndex=next+2
+        if(tag.test(corpo)){end=next;break}
+        next+=2
+      }
+    }
+    out.push({t:role,text:corpo.slice(pos,end),embutido:true})
+    pos=end+2
+  }
+  if(!out.length)return null
+  out.push({t:'turn',text:''})
+  return out
+}
+
+function unpackLegacy(corpo:string):Piece[] | null {
   let pedido: string | null = null
   const sep = corpo.lastIndexOf(`\n\n${REQUEST_TAG}`)
   const fimDaTag = sep + 2 + REQUEST_TAG.length

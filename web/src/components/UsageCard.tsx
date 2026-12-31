@@ -98,8 +98,9 @@ function resetText(resetsAt: string, locale: string): string {
   return d.toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
-export function UsageCard() {
+export function UsageCard({ page = false }: { page?: boolean } = {}) {
   const { t, i18n } = useTranslation()
+  const [denied, setDenied] = useState(false)
   const [limits, setLimits] = useState<UsageLimit[]>([])
   const [credits, setCredits] = useState<CodexCredits>()
   const [threshold, setThreshold] = useState(() => localStorage.getItem(ALERT_KEY) ?? '')
@@ -129,7 +130,13 @@ export function UsageCard() {
         .then((r) => {
           if (!alive || id !== request) return
           setStale(false)
-          setLimits(Array.isArray(r?.limits) ? r.limits : [])
+          const windows = new Map<string, UsageLimit>()
+          for (const l of Array.isArray(r?.limits) ? r.limits : []) {
+            const key = JSON.stringify([l.provider ?? 'claude', l.kind, l.group, l.label, l.windowMinutes])
+            if ((windows.get(key)?.updatedAt ?? '') <= (l.updatedAt ?? '')) windows.set(key, l)
+          }
+          setLimits([...windows.values()])
+          setDenied(!!r.codexLimitsUnavailable)
           setCredits(r.codexCredits)
           setTokens(r?.tokens && typeof r.tokens === 'object' ? r.tokens : {})
           setActive(Array.isArray(r?.active) ? r.active : null)
@@ -142,12 +149,26 @@ export function UsageCard() {
     return () => { alive = false; clearInterval(timer); window.removeEventListener('focus', load) }
   }, [])
 
+  if (page) return <section className="usage-page__block" data-testid="usage-account">
+    <h3 className="eyebrow">{t('billing.subscription')}</h3>
+    {stale && <small>{t('usage.stale')}</small>}
+    <div className="usage-page__grid">
+      {limits.map((l,i) => <PlanWindow key={i} limit={l} page />)}
+      {denied && <span role="status">Codex · {t('usage.limitsUnavailable')}</span>}
+      {!denied && !limits.length && <span className="usage-page__dim">{t('billing.unavailable')}</span>}
+    </div>
+    <div className="usage-page__row-head"><span>{t('billing.balance')}</span>
+      <strong>{credits?.unlimited ? t('usage.unlimited') : credits?.balance?.toLocaleString(i18n.language) ?? '—'}</strong>
+    </div>
+    {credits?.blocked && <small>{t('usage.spendBlocked')}</small>}
+  </section>
+
   // Só engines que já reportaram tokens (ex.: Codex; o Claude reporta limites, não tokens).
   const tokenEntries = Object.entries(tokens).filter(([, v]) => v?.total && v.total.total > 0)
   // Sem limites nem tokens (ou o /api/usage falhou) o cartão encolhe para só o
   // "Ver detalhes": a página de uso lê o índice local, não depende disto, e no
   // celular este botão é a única entrada para ela.
-  if (!credits && limits.length === 0 && tokenEntries.length === 0) {
+  if (!denied && !credits && limits.length === 0 && tokenEntries.length === 0) {
     return (
       <div className="usage-card usage-card--empty glass">
         <button type="button" className="usage-card__details" onClick={openUsage}>{t('usagePage.viewDetails')}</button>
@@ -156,7 +177,6 @@ export function UsageCard() {
   }
 
   const now = Date.now()
-  const paceFormat = new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   // modo simples: só a barra da sessão (fallback: a primeira, se a API mudar)
   const visible = advanced ? limits : simpleView(limits)
   // Barras de OUTRO provedor (Kimi) vão para o bloco da engine correspondente:
@@ -175,7 +195,7 @@ export function UsageCard() {
   // O cartão só mostra o que está em uso; a página de uso (Ctrl+U) segue com todos.
   const alert = credits && (credits.blocked || (credits.balance !== null && credits.balance <= Math.max(0, Number(threshold))))
   const shown = (id: string) => active === null || active.includes(id) || (id === 'codex' && alert)
-  const engineIds = [...new Set([...tokenEntries.map(([id]) => id), ...barsByEngine.keys(), ...(credits ? ['codex'] : [])])].filter(shown)
+  const engineIds = [...new Set([...tokenEntries.map(([id]) => id), ...barsByEngine.keys(), ...(credits || denied ? ['codex'] : [])])].filter(shown)
   const claudeBars = shown('claude') ? visibleClaudeBars : []
   if (claudeBars.length === 0 && engineIds.length === 0) {
     return (
@@ -210,30 +230,7 @@ export function UsageCard() {
           {staleSince && <span className="usage-card__stale">{t('usage.updatedAt', { time: staleSince })}</span>}
         </div>
       )}
-      {claudeBars.map((l) => {
-        const win = windowFor(l.group, l.windowMinutes)
-        const ratio = win ? paceRatio(l.percent, expectedPercent(l.resetsAt, win.windowMs, win.chunkMs, now)) : null
-        const color = paceColor(ratio)
-        const pace = ratio !== null && Number.isFinite(ratio) ? paceFormat.format(ratio) : null
-        const tip = pace !== null
-          ? t('usage.pace', { percent: l.percent, ratio: pace })
-          : `${l.percent}%`
-        return (
-          <div key={l.kind + (l.label ?? '')} className="usage-row" title={tip}>
-            <div className="usage-row__head">
-              <div className="usage-row__name">
-                <span className="usage-row__label" title={labelFor(l, t)}>{labelFor(l, t)}</span>
-                {pace !== null && <span className="usage-row__pace"> ({pace}×)</span>}
-              </div>
-              <span className="usage-row__pct">{l.percent}%</span>
-            </div>
-            <div className="usage-bar">
-              <div className="usage-bar__fill" style={{ width: `${Math.min(100, l.percent)}%`, background: color }} />
-            </div>
-            <div className="usage-row__reset">{t('usage.resets', { when: resetText(l.resetsAt, i18n.language) })}</div>
-          </div>
-        )
-      })}
+      {claudeBars.map((l,i) => <PlanWindow key={i} limit={l}/>)}
       {engineIds.map((id) => {
         const meta = engines.find((e) => e.id === id)
         const tk = tokens[id]
@@ -244,32 +241,10 @@ export function UsageCard() {
               {meta?.icon && <EngineIcon icon={meta.icon} />}
               {meta?.label ?? id}
             </div>
-            {bars.map((l) => {
-              const win = windowFor(l.group, l.windowMinutes)
-              const ratio = win ? paceRatio(l.percent, expectedPercent(l.resetsAt, win.windowMs, win.chunkMs, now)) : null
-              const color = paceColor(ratio)
-              const pace = ratio !== null && Number.isFinite(ratio) ? paceFormat.format(ratio) : null
-              const tip = pace !== null
-                ? t('usage.pace', { percent: l.percent, ratio: pace })
-                : `${l.percent}%`
-              return (
-                <div key={l.kind + (l.label ?? '')} className="usage-row" title={tip}>
-                  <div className="usage-row__head">
-                    <div className="usage-row__name">
-                      <span className="usage-row__label" title={labelFor(l, t)}>{labelFor(l, t)}</span>
-                      {pace !== null && <span className="usage-row__pace"> ({pace}×)</span>}
-                    </div>
-                    <span className="usage-row__pct">{l.percent}%</span>
-                  </div>
-                  <div className="usage-bar">
-                    <div className="usage-bar__fill" style={{ width: `${Math.min(100, l.percent)}%`, background: color }} />
-                  </div>
-                  <div className="usage-row__reset">{t('usage.resets', { when: resetText(l.resetsAt, i18n.language) })}</div>
-                </div>
-              )
-            })}
+            {bars.map((l,i) => <PlanWindow key={i} limit={l}/>)}
             {id === 'codex' && advanced && (bars.length > 0 || credits) && !bars.some(l => l.windowMinutes === 300) &&
               <div className="usage-row__reset">{t('usage.noFiveHours')}</div>}
+            {id === 'codex' && denied && <div role="status" className="usage-row__reset">{t('usage.limitsUnavailable')}</div>}
             {id === 'codex' && stale && <div role="status" className="usage-credit-warning">{t('usage.stale')}</div>}
             {id === 'codex' && credits && <CreditBalance credits={credits} advanced={advanced} threshold={threshold} setThreshold={setThreshold} />}
             {tk && (
@@ -292,4 +267,38 @@ export function UsageCard() {
       {showInfo && <UsageInfo onClose={() => setShowInfo(false)} />}
     </div>
   )
+}
+
+function PlanWindow({ limit: l, page }: { limit: UsageLimit; page?: boolean }) {
+  const { t, i18n } = useTranslation()
+  const now = Date.now()
+  const reset = Date.parse(l.resetsAt)
+  const expired = !Number.isFinite(reset) || reset <= now
+  const age = l.updatedAt ? now - Date.parse(l.updatedAt) : NaN
+  const win = windowFor(l.group, l.windowMinutes)
+  const ratio = !expired && win ? paceRatio(l.percent, expectedPercent(l.resetsAt, win.windowMs, win.chunkMs, now)) : null
+  const pace = ratio != null && Number.isFinite(ratio)
+    ? ratio.toLocaleString(i18n.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : null
+  const title = pace ? t('usage.pace', { percent:l.percent, ratio:pace }) : l.percent + '%'
+  const period = l.group === 'weekly' ? t('usage.weekly') : l.group === 'session' ? '5h' : ''
+  const provider = l.provider === 'codex' ? 'Codex' : l.provider && l.provider !== 'claude' ? l.provider : 'Claude'
+  const label = page ? [provider, l.provider === 'codex' && (l.windowMinutes || l.group === 'weekly') ? '' : period, labelFor(l, t)].filter(Boolean).join(' · ') : labelFor(l,t)
+  return <div className="usage-row" title={title}>
+    <div className="usage-row__head">
+      <div className="usage-row__name">
+        <span className="usage-row__label" title={label}>{label}</span>
+        {pace && <span className="usage-row__pace"> ({pace}×)</span>}
+      </div>
+      <span className="usage-row__pct">{l.percent}%</span>
+    </div>
+    <div className="usage-bar">
+      <div className="usage-bar__fill" style={{width: Math.min(100,l.percent)+'%', background:paceColor(ratio)}} />
+    </div>
+    <div className="usage-row__reset">
+      {expired && <strong>{t('billing.expired')} · </strong>}
+      {Number.isFinite(reset) && t('usage.resets', { when: resetText(l.resetsAt, i18n.language) })}
+      {page && <> · {Number.isFinite(age) ? t('billing.readAt', { n: Math.max(0,Math.floor(age/60000)) }) : t('billing.ageUnknown')}
+        {age > STALE_MS && ' · ' + t('usage.stale')}</>}
+    </div>
+  </div>
 }

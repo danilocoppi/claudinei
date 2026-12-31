@@ -14,27 +14,37 @@ import { binAvailableCached } from '../engine/available.js'
  *  com as NÃO INSTALADAS por último. O sort é estável, então a ordem canônica se
  *  mantém dentro de cada grupo. */
 export function registerEngineRoutes(app: FastifyInstance): void {
-  let cached: Promise<unknown> | undefined
+  let cached: Promise<{ id: string; version: string | null }[]> | undefined
   let until = 0
   app.get('/api/engine-diagnostics', async (req, reply) => {
     if (!requireAdmin(req, reply)) return
-    if (cached && Date.now() < until) return cached
-    until = Date.now() + 10000
-    cached = Promise.all(listEngines().map(async engine => {
-      const bin = engine.bin()
-      const version = !binAvailableCached(bin) ? null : await new Promise<string | null>(resolve => {
-        execFile(bin, ['--version'], { timeout: 4000, maxBuffer: 16384, encoding: 'utf8' }, (err, stdout) =>
-          resolve(err ? null : stdout.match(/\b\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?\b/)?.[0] ?? null))
-      })
-      return { id: engine.id, version, ...(engine.id === 'codex' ? { ...codexMetadata.diagnostics(), unknown: unknownItems() } : {}) }
+    // Só a sondagem de versão é cara. A identidade e a idade podem mudar
+    // enquanto ela está pendente, inclusive nos dez segundos de cache.
+    if (!cached || Date.now() >= until) {
+      until = Date.now() + 10000
+      cached = Promise.all(listEngines().map(async engine => {
+        const bin = engine.bin()
+        const version = !binAvailableCached(bin) ? null : await new Promise<string | null>(resolve => {
+          execFile(bin, ['--version'], { timeout: 4000, maxBuffer: 16384, encoding: 'utf8' }, (err, stdout) =>
+            resolve(err ? null : stdout.match(/\b\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?\b/)?.[0] ?? null))
+        })
+        return { id: engine.id, version }
+      }))
+    }
+    return (await cached).map(row => ({
+      ...row, ...(row.id === 'codex'
+        ? { ...codexMetadata.diagnostics(), unknown: unknownItems() }
+        : { source: row.id === 'claude' ? 'fallback' : 'unavailable', account: false, readAt: null, validUntil: null, ageMs: null }),
     }))
-    return cached
   })
   app.get('/api/engines', async () => {
     const engines = listEngines()
     await Promise.allSettled(engines.map((e) => e.refreshCapabilities?.()))
     return engines
-      .map((e) => ({ id: e.id, available: binAvailableCached(e.bin()), ...e.capabilities() }))
+      .map((e) => ({ id: e.id, available: binAvailableCached(e.bin()),
+        // Aliases Claude, config Kimi e providers OpenCode não comprovam acesso pela conta.
+        ...(e.id === 'codex' && { catalogRevision:codexMetadata.revision(), allowUnlisted:!codexMetadata.selection().identified }),
+        catalogConfirmed: false, ...e.capabilities() }))
       .sort((a, b) => Number(a.available === false) - Number(b.available === false))
   })
 }

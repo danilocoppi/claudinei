@@ -1,3 +1,6 @@
+import { attemptWriter } from '../usage-index/attribution.js'
+import { migrated, isExtra, extraOfSession, resolveDefault } from '../tabs/store.js'
+import { defaultRows } from '../tabs/migrate.js'
 import { createHash } from 'node:crypto'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import type { Db } from '../db.js'
@@ -159,6 +162,7 @@ function union(a: string[], b: string[]): string[] {
 }
 
 export function createUndoStore(db: Db) {
+  const attempts=attemptWriter(db)
   const q = {
     nextN: db.prepare(`SELECT COALESCE(MAX(n), 0) + 1 AS n FROM undo_marks WHERE repo_key = ?`),
     insertMark: db.prepare(`INSERT INTO undo_marks
@@ -171,8 +175,8 @@ export function createUndoStore(db: Db) {
     putListing: db.prepare(`INSERT OR IGNORE INTO undo_listings (hash, data) VALUES (?, ?)`),
     listing: db.prepare(`SELECT data FROM undo_listings WHERE hash = ?`),
     openTurn: db.prepare(`INSERT INTO undo_turns
-      (local_id, project_id, engine, born_session_id, conversation_id, origin, text_key, mid_turn, anchor, repo_key, repo_top, snapshot)
-      VALUES (@localId, @projectId, @engine, @bornSessionId, @conversationId, @origin, @textKey, @midTurn, @anchor, @repoKey, @repoTop, @snapshot)`),
+      (${migrated(db) ? "tab_id," : ""}local_id, project_id, engine, born_session_id, conversation_id, origin, text_key, mid_turn, anchor, repo_key, repo_top, snapshot)
+      VALUES (${migrated(db) ? "@tabId," : ""}@localId, @projectId, @engine, @bornSessionId, @conversationId, @origin, @textKey, @midTurn, @anchor, @repoKey, @repoTop, @snapshot)`),
     turn: db.prepare(`SELECT * FROM undo_turns WHERE id = ?`),
     // O turno marcado como tardio (ferramenta antes de o marco de início
     // terminar) continua tardio quando o marco chega bem.
@@ -196,15 +200,15 @@ export function createUndoStore(db: Db) {
     markRewound: db.prepare(`UPDATE undo_turns SET rewound_at = datetime('now') WHERE id = ?`),
     setConversation: db.prepare(`UPDATE undo_turns SET conversation_id = ? WHERE id = ?`),
     insertRun: db.prepare(`INSERT INTO undo_runs
-      (project_id, engine, kind, turn_ids, repo_key, pre_mark, post_mark, files, redo_of)
-      VALUES (@projectId, @engine, @kind, @turnIds, @repoKey, @preMark, @postMark, @files, @redoOf)`),
+      (${migrated(db) ? "tab_id," : ""}project_id, engine, kind, turn_ids, repo_key, pre_mark, post_mark, files, redo_of)
+      VALUES (${migrated(db) ? "@tabId," : ""}@projectId, @engine, @kind, @turnIds, @repoKey, @preMark, @postMark, @files, @redoOf)`),
     run: db.prepare(`SELECT * FROM undo_runs WHERE id = ?`),
     // O último desfazer que levou o turno; o refazer marca esse com redone_at.
     lastRunFor: db.prepare(`SELECT r.* FROM undo_runs r
       WHERE r.kind = 'undo' AND EXISTS (SELECT 1 FROM json_each(r.turn_ids) j WHERE j.value = ?)
       ORDER BY r.id DESC LIMIT 1`),
     setRedone: db.prepare(`UPDATE undo_runs SET redone_at = datetime('now') WHERE id = ?`),
-    note: db.prepare(`SELECT files FROM undo_notes WHERE project_id = ? AND engine = ?`),
+    note: db.prepare(`SELECT files FROM ${defaultRows(db, 'undo_notes')} WHERE project_id = ? AND engine = ?`),
     putNote: db.prepare(`INSERT INTO undo_notes (project_id, engine, files) VALUES (?, ?, ?)
       ON CONFLICT (project_id, engine) DO UPDATE SET files = excluded.files`),
     dropNote: db.prepare(`DELETE FROM undo_notes WHERE project_id = ? AND engine = ?`),
@@ -215,12 +219,38 @@ export function createUndoStore(db: Db) {
     if (!row) return
     q.setDeclared.run(JSON.stringify(union(JSON.parse(row.declared) as string[], paths)), id)
   })
-  const addNote = db.transaction((projectId: number, engine: string, files: string[]) => {
+  const tabForTurn = (id:number): string | undefined =>
+    (q.turn.get(id) as {tab_id?:string}|undefined)?.tab_id
+  // A pasta é compartilhada. Um retrato que pode incluir escrita de
+  // outra aba não é uma base segura, mesmo com confirmação manual.
+  function mixedTabs(ids:number[]) {
+    if (!migrated(db) || !ids.length) return false
+    const first = tabForTurn(ids[0])
+    if (ids.some(id => tabForTurn(id) !== first)) return true
+    return !!db.prepare(`SELECT 1 FROM undo_turns a JOIN undo_turns b
+      ON b.project_id=a.project_id AND b.engine=a.engine AND b.tab_id IS NOT a.tab_id
+      WHERE a.id=? AND (b.id>a.id OR b.ended_at IS NULL OR b.end_mark>=a.start_mark
+        OR (b.end_mark IS NULL AND b.ended_at>a.started_at)) LIMIT 1`)
+      .get(Math.min(...ids))
+  }
+  const addNote = db.transaction((projectId: number, engine: string, files: string[], tabId?:string) => {
+    if (isExtra(db,tabId)) {
+      const row=db.prepare('SELECT files FROM undo_notes_v2 WHERE tab_id=?').get(tabId) as {files:string}|undefined
+      db.prepare(`INSERT INTO undo_notes_v2(tab_id,project_id,engine,files) VALUES(?,?,?,?)
+        ON CONFLICT(tab_id) DO UPDATE SET files=excluded.files`)
+        .run(tabId,projectId,engine,JSON.stringify(union(row?JSON.parse(row.files):[],files)))
+      return
+    }
     const row = q.note.get(projectId, engine) as { files: string } | undefined
     const prev = row ? JSON.parse(row.files) as string[] : []
     q.putNote.run(projectId, engine, JSON.stringify(union(prev, files)))
   })
-  const takeNote = db.transaction((projectId: number, engine: string): string[] | null => {
+  const takeNote = db.transaction((projectId: number, engine: string, tabId?:string): string[] | null => {
+    if (isExtra(db,tabId)) {
+      const row = db.prepare('DELETE FROM undo_notes_v2 WHERE tab_id=? AND project_id=? AND engine=? RETURNING files')
+        .get(tabId,projectId,engine) as {files:string}|undefined
+      return row ? JSON.parse(row.files) : null
+    }
     const row = q.note.get(projectId, engine) as { files: string } | undefined
     if (!row) return null
     q.dropNote.run(projectId, engine)
@@ -272,12 +302,14 @@ export function createUndoStore(db: Db) {
     },
 
     openTurn(t: NewTurn): number {
-      return Number(q.openTurn.run({
-        localId: t.localId, projectId: t.projectId, engine: t.engine, origin: t.origin,
+      const turn=Number(q.openTurn.run({
+        tabId:extraOfSession(db,t.localId) ?? null, localId: t.localId, projectId: t.projectId, engine: t.engine, origin: t.origin,
         bornSessionId: t.bornSessionId ?? null, conversationId: t.conversationId ?? null, textKey: t.textKey ?? null,
         midTurn: t.midTurn ? 1 : 0, anchor: t.anchor ?? null, repoKey: t.repoKey ?? null, repoTop: t.repoTop ?? null,
         snapshot: t.snapshot ?? 'pending',
       }).lastInsertRowid)
+      if(t.origin==='task') attempts?.start(turn)
+      return turn
     },
     turn(id: number): TurnRow | undefined {
       const r = q.turn.get(id) as TurnDb | undefined
@@ -301,10 +333,15 @@ export function createUndoStore(db: Db) {
       const saved = db.prepare('UPDATE undo_turns SET usage_json=? WHERE id=? AND usage_json IS NULL').run(json, id)
       if (saved.changes && row.origin === 'task') {
         db.prepare(`UPDATE tasks SET usage_json=? WHERE id=(SELECT id FROM tasks WHERE to_project_id=?
-          AND to_engine=? AND status='in_progress' ORDER BY id DESC LIMIT 1) AND usage_json IS NULL`).run(json, row.project_id, row.engine)
+          AND to_engine=? ${migrated(db)?'AND to_tab_id IS ?':''} AND status='in_progress' ORDER BY id DESC LIMIT 1) AND usage_json IS NULL`)
+          .run(json,row.project_id,row.engine,...(migrated(db)?[tabForTurn(id)??null]:[]))
       }
     },
-    setAnchor(id: number, anchor: string): void { q.setAnchor.run(anchor, id) },
+    setAnchor(id: number, anchor: string): void {
+      q.setAnchor.run(anchor, id)
+      attempts?.anchor(id,anchor)
+    },
+    usageMessage(id:number,message:string){ attempts?.anchor(id,message) },
     addDeclared(id: number, paths: string[]): void { addDeclared(id, paths) },
     setSummary(id: number, s: TurnSummary): void { q.setSummary.run(JSON.stringify(s), id) },
     setSnapshot(id: number, s: SnapshotState, error?: string): void { q.setSnapshot.run(s, error ?? null, id) },
@@ -313,7 +350,10 @@ export function createUndoStore(db: Db) {
     /** Turnos sem fim registrado, em qualquer terminal. */
     openTurns(): TurnRow[] { return (q.openTurns.all() as TurnDb[]).map(toTurn) },
     /** Por id. */
-    terminalTurns(projectId: number, engine: string): TurnRow[] {
+    terminalTurns(projectId: number, engine: string, tabId?:string): TurnRow[] {
+      const target = tabId ?? resolveDefault(db,projectId,engine)
+      if (target) return (db.prepare('SELECT * FROM undo_turns WHERE project_id=? AND engine=? AND tab_id=? ORDER BY id')
+        .all(projectId,engine,target) as TurnDb[]).map(toTurn)
       return (q.terminalTurns.all(projectId, engine) as TurnDb[]).map(toTurn)
     },
     markRewound(ids: number[]): void { markRewound(ids) },
@@ -321,7 +361,10 @@ export function createUndoStore(db: Db) {
 
     insertRun(r: NewRun): number {
       return Number(q.insertRun.run({
-        projectId: r.projectId, engine: r.engine, kind: r.kind, turnIds: JSON.stringify(r.turnIds), repoKey: r.repoKey,
+        tabId:migrated(db) && r.turnIds.length ? (db.prepare(
+          'SELECT tab_id FROM undo_turns WHERE id=? AND project_id=? AND engine=?'
+        ).get(r.turnIds[0],r.projectId,r.engine) as {tab_id?:string}|undefined)?.tab_id ?? null : null,
+         projectId: r.projectId, engine: r.engine, kind: r.kind, turnIds: JSON.stringify(r.turnIds), repoKey: r.repoKey,
         preMark: r.preMark, postMark: r.postMark, files: JSON.stringify(r.files), redoOf: r.redoOf ?? null,
       }).lastInsertRowid)
     },
@@ -336,10 +379,8 @@ export function createUndoStore(db: Db) {
     },
     setRedone(id: number): void { q.setRedone.run(id) },
 
-    /** Une com a nota que já espera no terminal. */
-    addNote(projectId: number, engine: string, files: string[]): void { addNote(projectId, engine, files) },
-    /** Devolve e apaga a nota do terminal; null se não há. */
-    takeNote(projectId: number, engine: string): string[] | null { return takeNote(projectId, engine) },
+    addNote, takeNote, tabForTurn, mixedTabs,
+    extraFor: (localId:string) => extraOfSession(db,localId),
   }
 }
 

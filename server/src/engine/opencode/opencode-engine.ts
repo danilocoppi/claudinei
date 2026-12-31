@@ -82,9 +82,13 @@ function cacheKey(projectPath: string, exclude?: ReadonlySet<string>): string {
 }
 
 /** Normaliza um `opencode export <id>` ({info, messages}) para AgentEvent[]. */
-export function parseExport(json: string): AgentEvent[] {
+export function parseExport(json: string, strict = false): AgentEvent[] {
   let d: any
-  try { d = JSON.parse(json) } catch { return [] }
+  try { d = JSON.parse(json) } catch (err) {
+    if (strict) throw err
+    return []
+  }
+  if (strict && !Array.isArray(d?.messages)) throw new Error('invalid_export')
   const events: AgentEvent[] = []
   for (const m of Array.isArray(d.messages) ? d.messages : []) {
     const role = m.info?.role ?? m.role
@@ -111,15 +115,19 @@ export function parseExport(json: string): AgentEvent[] {
 
 export const openCodeEngine: Engine = {
   id: 'opencode',
+  historyWindow: 'index',
   bin,
   createSession(opts: EngineSessionOptions): EngineSession { return new OpenCodeSession(opts) },
-  async readHistory(_projectPath: string, sessionId: string): Promise<AgentEvent[]> {
+  async readHistory(_projectPath: string, sessionId: string, signal?: AbortSignal): Promise<AgentEvent[]> {
     // Async: o export pode levar até 8 s — a versão síncrona congelava o event
     // loop inteiro (WS/PTYs de todos) a cada carga de histórico.
     try {
-      const { stdout } = await execFileP(bin(), ['export', sessionId], { timeout: 8000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-      return parseExport(stdout)
-    } catch { return [] }
+      const { stdout } = await execFileP(bin(), ['export', sessionId], { timeout: 8000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, signal })
+      return parseExport(stdout, !!signal)
+    } catch (err) {
+      if (signal) throw err
+      return []
+    }
   },
   latestConversationId(projectPath: string, exclude?: ReadonlySet<string>): string | null {
     // Lê direto do SQLite do opencode (read-only, sem subprocesso). Antes rodava
@@ -168,4 +176,28 @@ export const openCodeEngine: Engine = {
       fork: 'native',
     }
   },
+}
+
+// Na busca entre terminais, inclusive ao abrir o resultado, não se executa
+// opencode export. Bancos incompatíveis ou grandes demais ficam indisponíveis.
+export function readSearchIndex(projectPath: string, id: string, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const db = new Database(opencodeDbPath(), { readonly: true, fileMustExist: true, timeout: 20 })
+  try {
+    return db.transaction(() => {
+      if (!db.prepare('SELECT 1 FROM session WHERE id=? AND directory=?').get(id, projectPath)) throw Error('missing')
+      let budget = 8 * 1024 * 1024
+      for (const table of ['message', 'part']) {
+        budget -= Number(db.prepare(`SELECT sum(length(CAST(data AS BLOB))+128) FROM ${table} WHERE session_id=?`).pluck().get(id))
+        if (budget < 0) throw Error('large')
+      }
+      const messages = new Map<string, {info: unknown; parts: unknown[]}>()
+      type Row = {id: string; data: string}
+      for (const row of db.prepare('SELECT id,data FROM message WHERE session_id=? ORDER BY time_created,id').iterate(id) as Iterable<Row>)
+        messages.set(row.id, {info: JSON.parse(row.data), parts: []})
+      for (const row of db.prepare('SELECT message_id AS id,data FROM part WHERE session_id=? ORDER BY id').iterate(id) as Iterable<Row>)
+        messages.get(row.id)?.parts.push(JSON.parse(row.data))
+      return parseExport(JSON.stringify({ messages: [...messages.values()] }), true)
+    })()
+  } finally { db.close() }
 }

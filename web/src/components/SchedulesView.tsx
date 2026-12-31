@@ -1,10 +1,10 @@
+import { withSibling } from '../../../shared/terminal-tabs'
+import { SCHEDULE_RUN_TEXTS } from '../../../shared/schedule-run'
 import { runErrorLabel } from '../scheduleRunText'
-import { useShallow } from 'zustand/react/shallow'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import rehypeHighlight from 'rehype-highlight'
 import {
   createSchedule, deleteSchedule, fetchProjectSchedules, fetchRunContent, fetchScheduleRuns,
   runScheduleNow, updateSchedule, type Schedule, type ScheduleRun, deleteScheduleRuns } from '../api'
@@ -20,7 +20,7 @@ import { Icon } from './Icon'
 function ResultBody({ text }: { text: string }) {
   return (
     <div className="markdown sched-result__body">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ pre: MarkdownPre }}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ pre: MarkdownPre }}>
         {text}
       </ReactMarkdown>
     </div>
@@ -134,6 +134,7 @@ function ScheduleCard({ schedule, onChanged }: { schedule: Schedule; onChanged: 
       .catch(() => setConfirmingRuns(false))
   }
 
+  const tabs=useStore(s=>s.tabs[schedule.projectId])
   return (
     <div data-testid="sched-card"
          className={`sched-card glass ${schedule.enabled ? '' : 'paused'} ${schedule.consecutiveFailures >= 2 ? 'failing' : ''}`}>
@@ -144,12 +145,14 @@ function ScheduleCard({ schedule, onChanged }: { schedule: Schedule; onChanged: 
           <span className="sched-card__failing">⚠ {t('schedules.failures', { count: schedule.consecutiveFailures })}</span>
         )}
         <div className="sched-card__actions">
+          {!schedule.removedTab && <>
           <button className="ghost" title={t('schedules.runNow')} onClick={act(() => runScheduleNow(schedule.id))}>▶</button>
           <button className="ghost"
                   title={schedule.enabled ? t('schedules.pause') : t('schedules.resume')}
                   onClick={act(() => updateSchedule(schedule.id, { enabled: !schedule.enabled }))}>
             {schedule.enabled ? '⏸' : '⏵'}
           </button>
+          </>}
           <button className="ghost" title={t('schedules.edit')} onClick={() => setEditing(true)}>✎</button>
           <button className="ghost" title={t('schedules.delete')} onClick={() => setConfirming(true)}>🗑</button>
         </div>
@@ -160,11 +163,17 @@ function ScheduleCard({ schedule, onChanged }: { schedule: Schedule; onChanged: 
         {schedule.enabled && schedule.nextRunAt && <span>· {t('schedules.next', { when: fmtTime(schedule.nextRunAt) })}</span>}
         {!schedule.enabled && <span>· {t('schedules.paused')}</span>}
         {!schedule.expectsResult && <span>· {t('schedules.fireOnly')}</span>}
-        {schedule.engine && <span className="sched-chip">{schedule.engine}</span>}
+        {schedule.engine && <span className="sched-chip">{withSibling(schedule.engine,tabs,schedule.engine,schedule.tabId)}</span>}
         {schedule.model && <span className="sched-chip">{schedule.model}</span>}
         {schedule.effort && <span className="sched-chip">{schedule.effort}</span>}
       </div>
 
+      {!schedule.enabled && (schedule.removedTab || last?.error === SCHEDULE_RUN_TEXTS.invalidSelection) && (
+        <div className="notice-warn">
+          <span>{schedule.removedTab ? t('tabs.agendaPaused') : runErrorLabel(t, SCHEDULE_RUN_TEXTS.invalidSelection)}</span>
+          <button className="ghost" onClick={() => setEditing(true)}>{t('schedules.edit')}</button>
+        </div>
+      )}
       {/* Sem retorno, um feed vazio faria esperar um resultado que nunca vem: a tira
           de carimbos diz de longe que este agendamento é de outra natureza. */}
       {!schedule.expectsResult ? (
@@ -198,7 +207,8 @@ function ScheduleCard({ schedule, onChanged }: { schedule: Schedule; onChanged: 
               )}
             </div>
           ) : (
-            <div className="sched-result__empty">{last ? last.error ?? t('schedules.noContent') : t('schedules.neverRan')}</div>
+            (schedule.enabled || last?.error !== SCHEDULE_RUN_TEXTS.invalidSelection) &&
+            <div className="sched-result__empty">{last ? (last.error ? runErrorLabel(t,last.error) : t('schedules.noContent')) : t('schedules.neverRan')}</div>
           )}
           {older.length > 0 && (
             <div className="sched-older">
@@ -267,10 +277,10 @@ function ScheduleCard({ schedule, onChanged }: { schedule: Schedule; onChanged: 
  */
 export function SchedulesView() {
   const { t } = useTranslation()
-  const { sessions, activeLocalId, projects } = useStore(useShallow((s) => ({ sessions: s.sessions, activeLocalId: s.activeLocalId, projects: s.projects })))
-  const openSession = useStore((s) => s.openSession)
-  const session = activeLocalId ? sessions[activeLocalId] : undefined
-  const project = projects.find((p) => p.id === session?.projectId)
+  // O cartão da lateral pode pertencer a outro projeto ou nem ter sessão.
+  const project = useStore(s => s.projects.find(p => p.id === s.schedulesProjectId))
+  const activeLocalId = useStore(s => s.activeLocalId)
+  const openSession = useStore(s => s.openSession)
 
   const [items, setItems] = useState<Schedule[]>([])
   const [creating, setCreating] = useState(false)
@@ -279,6 +289,7 @@ export function SchedulesView() {
     if (!project) return
     void fetchProjectSchedules(project.id)
       .then((list) => {
+        if (useStore.getState().schedulesProjectId !== project.id) return
         setItems(list)
         // Mantém o ⏱ da sidebar em dia sem esperar o próximo boot.
         const others = useStore.getState().schedules.filter((s) => s.projectId !== project.id)

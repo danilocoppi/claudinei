@@ -82,6 +82,13 @@ describe('rotas dos servidores locais', () => {
     expect(calls).toEqual([])
   })
 
+  it('reconhece o marcador por par mesmo com pasta compartilhada',async()=>{
+    db.prepare('UPDATE projects SET path=? WHERE id=?').run(p1.path+'/',p2.id)
+    expect((await app.inject({url:listUrl(p1.id),cookies:adminCookie})).json().servers).toHaveLength(1)
+    expect((await app.inject({method:'POST',url:stopUrl(p1.id,300),cookies:adminCookie,payload:{startTime:'5555'}})).statusCode).toBeLessThan(300)
+    expect(calls.length).toBeGreaterThan(0)
+  })
+
   it('GET devolve a lista', async () => {
     const res = await app.inject({ method: 'GET', url: listUrl(p1.id), cookies: anaCookie })
     expect(res.statusCode).toBe(200)
@@ -162,4 +169,27 @@ describe('o app registra as rotas', () => {
       expect(Array.isArray(res.json().servers)).toBe(true)
     } finally { await real.close() }
   })
+})
+
+it.each([false,true])('lista e encerra somente o servidor da aba, ordem invertida=%s',async reverse=>{
+  const {createExtraTab,resolveDefault}=await import('../src/tabs/store.js')
+  db.prepare('UPDATE projects SET engines=? WHERE id=?').run('["claude","codex"]',p1.id)
+  const ids=[resolveDefault(db,p1.id,'codex')!,createExtraTab(db,p1.id,'codex','Executor',true).tabId]
+  if(reverse) ids.reverse()
+  for(const [i,id] of [...ids,null].entries()){
+    const pid=400+i
+    fp.proc({pid,ppid:1,pgrp:pid,startTime:'42',env:{CLAUDINEI_TERMINAL:
+      [markerInstance(),p1.id,'codex',...(id?[id]:[])].join(':')}})
+    fp.listen(pid,5200+i)
+  }
+  const list=(id:string)=>app.inject({url:listUrl(p1.id,'codex')+'?tabId='+id,cookies:adminCookie})
+  const stop=(pid:number)=>app.inject({method:'POST',url:stopUrl(p1.id,pid,'codex'),cookies:adminCookie,payload:{tabId:ids[1],startTime:'42'}})
+  expect((await app.inject({url:listUrl(p1.id,'codex'),cookies:adminCookie})).statusCode).toBe(409)
+  expect((await list(ids[1])).json().servers.map((s:any)=>s.pid)).toEqual([401])
+  expect((await stop(400)).statusCode).toBe(409)
+  expect((await stop(402)).statusCode).toBe(409)
+  expect(calls).toEqual([])
+  expect((await stop(401)).statusCode).toBe(200)
+  expect(calls).toEqual([[-401,'SIGTERM']])
+  expect((await list(ids[0])).json().servers.map((s:any)=>s.pid)).toEqual([400])
 })

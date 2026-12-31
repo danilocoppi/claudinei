@@ -42,12 +42,12 @@ export async function startBridge(opts: {
   const accept = async (s: Socket) => {
     const nonce = randomBytes(32).toString('hex')
     s.write(nonce + '\n')
-    const parts = /^([1-9]\d{0,15}) ([012]) ([0-9a-f]{64})$/.exec(await line(s))
+    const parts = /^([1-9]\d{0,15}) ([012])(?: ([0-9a-f-]{36}))? ([0-9a-f]{64})$/.exec(await line(s))
     if (!parts) throw Error()
     const projectId = Number(parts[1])
-    const challenge = nonce + ' ' + parts[1] + ' ' + parts[2]
+    const challenge = nonce + ' ' + parts[1] + ' ' + parts[2] + (parts[3] ? ' '+parts[3] : '')
     if (
-      !matches(proof(opts.serviceTokenFile, challenge), parts[3]) ||
+      !matches(proof(opts.serviceTokenFile, challenge), parts[4]) ||
       !Number.isSafeInteger(projectId) ||
       !opts.hasProject(projectId)
     )
@@ -60,7 +60,7 @@ export async function startBridge(opts: {
       api: opts.api,
       serviceTokenFile: opts.serviceTokenFile,
       engine: parts[2] === '2' ? 'claude' : 'codex',
-      projectId,
+      projectId, tabId:parts[3],
       compactCatalog: parts[2] === '1',
       input,
       output: s,

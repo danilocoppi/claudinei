@@ -18,11 +18,11 @@ export function createAnswering(manager: Pick<SessionManager, 'list'>) {
     },
 
     /** O nível da pergunta que o terminal responde; sem motor, o maior do projeto. */
-    levelOf(projectId: number | undefined, engine: string | undefined): number | undefined {
+    levelOf(projectId: number | undefined, engine: string | undefined, tabId?:string): number | undefined {
       if (projectId == null) return undefined
       let level: number | undefined
       for (const s of manager.list()) {
-        if (s.projectId !== projectId || (engine && s.engine !== engine)) continue
+        if (s.projectId !== projectId || (tabId && s.tabId!==tabId) || (engine && s.engine !== engine)) continue
         const l = levels.get(s.localId)?.level
         if (l !== undefined && (level === undefined || l > level)) level = l
       }

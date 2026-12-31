@@ -206,10 +206,10 @@ describe('modo Zen', () => {
     expect(screen.getByTestId('appearance-panel')).toBeTruthy()
   })
 
-  it('Alt+Z com o Novo terminal aberto mantém o que foi digitado', () => {
+  it('Alt+Z com o Novo terminal aberto mantém o que foi digitado', async () => {
     render(<App />)
     fireEvent.click(screen.getByTitle('+ Terminal'))
-    const nome = screen.getByPlaceholderText('Nome do projeto') as HTMLInputElement
+    const nome = await screen.findByPlaceholderText('Nome do projeto') as HTMLInputElement
     fireEvent.change(nome, { target: { value: 'meio digitado' } })
     altZ(nome)
     expect(useStore.getState().zen).toBe(true)

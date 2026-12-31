@@ -146,7 +146,7 @@ export interface ServerScannerOptions {
 }
 
 export function createServerScanner(o: ServerScannerOptions): {
-  forTerminal(projectId: number, engine: string, projectPath: string): LocalServer[]
+  forTerminal(projectId: number, engine: string, projectPath: string, tabId?: string, legacy?: boolean, allowCwd?: boolean): LocalServer[]
   /** Descarta a varredura guardada (depois de um Parar). */
   invalidate(): void
 } {
@@ -222,9 +222,10 @@ export function createServerScanner(o: ServerScannerOptions): {
   }
 
   return {
-    forTerminal(projectId, engine, projectPath) {
-      const marker = terminalMarker(projectId, engine, inst())
-      const byCwd = filtering.has(engine)
+    forTerminal(projectId, engine, projectPath, tabId, legacy = true, allowCwd = legacy) {
+      const marker = terminalMarker(projectId, engine, inst(),tabId)
+      const old = terminalMarker(projectId, engine, inst())
+      const byCwd = allowCwd && filtering.has(engine)
       // O `cwd` do /proc é o caminho real: a pasta do projeto também, se for um link.
       let root = projectPath
       if (byCwd) { try { root = realpathSync(projectPath) } catch { /* fica o caminho cadastrado */ } }
@@ -232,7 +233,7 @@ export function createServerScanner(o: ServerScannerOptions): {
       for (const s of current(byCwd ? root : undefined)) {
         const base = { pid: s.pid, port: s.port, host: s.host, label: s.label, startTime: s.startTime }
         // O marcador conta só se for exatamente o do terminal nesta instância: `…:4:claude` ≠ `…:42:claude`.
-        if (s.marker === marker) out.push({ ...base, marker: 'exact' })
+        if ((tabId && s.marker === marker) || (legacy && s.marker === old)) out.push({ ...base, marker: 'exact' })
         else if (byCwd && s.marker === null && s.cwd !== null && isInside(root, s.cwd)) out.push({ ...base, marker: 'cwd' })
       }
       return out

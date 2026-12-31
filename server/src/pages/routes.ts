@@ -88,7 +88,7 @@ export function registerPageRoutes(
     if (!engine) return reply.code(400).send({ error: 'engine is required' })
     try {
       const r = deps.pages.publish({
-        projectId, engine, html: body.html, path: body.path, title: body.title, height: body.height,
+        projectId, engine, tabId:body.tabId as string|undefined, html: body.html, path: body.path, title: body.title, height: body.height,
       })
       return reply.code(201).send(r)
     } catch (err) {
@@ -134,7 +134,7 @@ export function registerPageRoutes(
     const info = deps.manager.get(localId)
     if (!info) return reply.code(404).send({ error: 'session not found' })
     if (!requireProjectAccess(req, reply, info.projectId)) return
-    return deps.pages.store.listConversation(info.projectId, info.engine, info.engineSessionId ?? null, localId)
+    return deps.pages.store.listConversation(info.projectId, info.engine, info.engineSessionId ?? null, localId,info.tabId)
   })
 
   app.get('/api/pages/:id', async (req, reply) => {

@@ -56,7 +56,7 @@ describe('proteção e consumo', () => {
     const db = openDb(':memory:')
     ensureUsageSchema(db)
     db.exec("INSERT INTO projects(name,path,subagent_model) VALUES ('A','/a','adaptive')")
-    const save = db.prepare("INSERT INTO usage_index_claude VALUES (?,strftime('%Y-%m-%dT%H','now'),?,'sonnet','sub',0,100,10,200,20,0)")
+    const save = db.prepare("INSERT INTO usage_v2_claude(file,hour,cwd,model,kind,cold,input,output,cache_read,write_5m,write_1h) VALUES (?,strftime('%Y-%m-%dT%H','now'),?,'sonnet','sub',0,100,10,200,20,0)")
     for (let i = 1; i <= 4; i++) save.run(i, '/a')
     save.run(5, '/b')
     expect(subagentModelOf(db, 1)).toBe('sonnet')

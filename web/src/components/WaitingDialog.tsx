@@ -1,3 +1,5 @@
+import { type TabLabel } from '../tabDirectory'
+import { ReviewedInput, ReviewedTextarea } from './ReviewedField'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -11,7 +13,7 @@ import { EngineIcon } from './EngineIcon'
 
 export type WaitingSubmission =
   | { kind: 'conditional'; conditions: string }
-  | { kind: 'delegate'; targetId: number; targetEngine: string; note: string }
+  | { kind: 'delegate'; targetId: number; tab?:TabLabel; targetEngine: string; note: string }
 
 type Props = {
   projectId: number; engine: string; item: string; kind: WaitingSubmission['kind']
@@ -47,12 +49,12 @@ function Actions({ onClose, disabled, submit, label }: Pick<Props, 'onClose' | '
   </footer>
 }
 
-function Conditions({ onSubmit, onClose, disabled, pending }: Props) {
+function Conditions({ projectId, engine, onSubmit, onClose, disabled, pending }: Props) {
   const { t } = useTranslation()
   const [conditions, setConditions] = useState('')
   return <>
     <label>{t('progress.conditions')}
-      <textarea rows={4} maxLength={3000} required disabled={pending} placeholder={t('progress.conditionHint')}
+      <ReviewedTextarea pasteField="condition" reviewKey={[projectId, engine].join(':')} rows={4} maxLength={3000} required disabled={pending} placeholder={t('progress.conditionHint')}
                 value={conditions} onChange={e => setConditions(e.target.value)} />
     </label>
     <Actions onClose={onClose} disabled={disabled || !conditions.trim()} label={t('progress.approveConditional')}
@@ -65,6 +67,8 @@ function Delegate({ projectId, engine, pending, disabled, onClose, onSubmit }: P
   const { t } = useTranslation()
   const projects = useStore(s => s.projects)
   const engines = useStore(s => s.engines)
+  const tabs=useStore(s=>s.tabs)
+  const active=useStore(s=>s.activeLocalId)
   const sessions = useStore(s => s.sessions)
   const [query, setQuery] = useState('')
   const [choice, setChoice] = useState('')
@@ -77,41 +81,45 @@ function Delegate({ projectId, engine, pending, disabled, onClose, onSubmit }: P
     return projects.flatMap(project => {
       const listed = listedOf(project)
       return engines.flatMap(meta => {
-        const key = project.id + ':' + meta.id
-        const session = live.get(key)
-        if ((project.id === projectId && meta.id === engine) || session?.status === 'in_terminal') return []
-        if (!session && (meta.available === false || !listed.includes(meta.id))) return []
-        return [{ key, project, meta, session }]
+        const pair=project.id + ':' + meta.id
+        const same=project.id===projectId && meta.id===engine
+        const choices=tabs[project.id]?.filter(t=>t.engine===meta.id && !t.archived)
+        return (choices?.length?choices:[undefined]).flatMap(tab=>{
+          const session=tab?Object.values(sessions).find(s=>s.tabId===tab.tabId && isLive(s)):live.get(pair)
+          if ((same && (!tab || !active || !sessions[active]?.tabId || sessions[active].tabId===tab.tabId)) || session?.status==='in_terminal') return []
+          if (!session && (meta.available===false || !listed.includes(meta.id))) return []
+          return [{key:tab?.tabId??pair,project,meta,session,tab}]
+        })
       })
     }).sort((a, b) => Number(!!b.session) - Number(!!a.session))
-  }, [projects, engines, sessions, projectId, engine])
-  const rows = options.filter(({ project, meta }) =>
-    matchesSearch(`${project.name} #${project.id} ${meta.label} ${meta.id}`, query))
+  }, [projects, engines, sessions, projectId, engine,tabs,active])
+  const rows = options.filter(({ project, meta,tab }) =>
+    matchesSearch(`${project.name} #${project.id} ${meta.label} ${meta.id} ${tab?.name??''}`, query))
   const chosen = rows.find(row => row.key === choice)
 
   return <>
-    <input type="search" aria-label={t('progress.targetSearch')} placeholder={t('progress.targetSearch')}
+    <ReviewedInput pasteField="target" reviewKey={[projectId, engine].join(':')} type="search" aria-label={t('progress.targetSearch')} placeholder={t('progress.targetSearch')}
            disabled={pending} value={query} onChange={e => { setChoice(''); setQuery(e.target.value) }} />
     <div className="waiting-targets" role="radiogroup" aria-label={t('progress.delegateTitle')}>
       {!rows.length && <small>{t('progress.targetEmpty')}</small>}
-      {rows.map(({ key, project, meta, session }) =>
+      {rows.map(({ key, project, meta, session,tab }) =>
         <label key={key} className={choice === key ? 'selected' : undefined} title={project.path}>
           <input type="radio" name="waiting-destination" checked={choice === key} disabled={pending}
                  onChange={() => setChoice(key)} />
           <span>{project.name} <small>#{project.id}</small></span>
-          <span><EngineIcon icon={meta.icon} /> {meta.label}</span>
+          <span><EngineIcon icon={meta.icon} /> {meta.label}{tab && ' · '+tab.name}</span>
           <small>{session ? t(`status.${displayStatusKey(session)}`, { defaultValue: session.status }) : t('chat.mentionOffline')}</small>
         </label>)}
     </div>
     {chosen && <div className="waiting-target" role="status">
-      <strong>{chosen.project.name} #{chosen.project.id} · {chosen.meta.label}</strong>
+      <strong>{chosen.project.name} #{chosen.project.id} · {chosen.meta.label}{chosen.tab && ' · '+chosen.tab.name}</strong>
       {!chosen.session && <small>{t('progress.targetOffline')}</small>}
     </div>}
     <label>{t('progress.targetNote')}
-      <textarea rows={2} maxLength={3000} value={note} disabled={pending} onChange={e => setNote(e.target.value)} />
+      <ReviewedTextarea pasteField="delegation" reviewKey={[projectId, engine, choice].join(':')} rows={2} maxLength={3000} value={note} disabled={pending} onChange={e => setNote(e.target.value)} />
     </label>
     <small>{t('progress.targetHint')}</small>
     <Actions onClose={onClose} disabled={disabled || !chosen} label={t('progress.delegateSend')}
-             submit={() => chosen && onSubmit({ kind: 'delegate', targetId: chosen.project.id, targetEngine: chosen.meta.id, note: note.trim() })} />
+             submit={() => chosen && onSubmit({ kind: 'delegate', targetId: chosen.project.id, targetEngine: chosen.meta.id, tab:chosen.tab, note: note.trim() })} />
   </>
 }

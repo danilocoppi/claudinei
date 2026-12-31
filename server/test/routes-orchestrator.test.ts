@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { fakeProbes } from './fake-probes.js'
+import { denyLimits } from './denied-limits.js'
+import { onTestFinished, describe, it, expect, beforeEach, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { openDb, type Db } from '../src/db.js'
 import { loadConfig } from '../src/config.js'
@@ -6,7 +8,8 @@ import { createSessionManager } from '../src/claude/manager.js'
 import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
 import { CodexSession } from '../src/engine/codex/codex-session.js'
 import { goalContinueText } from '../src/goal/texts.js'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { setImmediate as afterDispatch } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +19,8 @@ import type { OperatorQueueService } from '../src/queue/operator-queue.js'
 import { createTasksService } from '../src/tasks.js'
 import { createTerminalStateStore } from '../src/restart/terminal-state.js'
 import { offlineQuestionText, offlineTaskNote, TASK_CONTRACT } from '../src/delegate/texts.js'
+
+fakeProbes('metadata')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
@@ -28,16 +33,16 @@ let codex = false
 let subidas = 0
 const fakeFactory = (opts: SessionOptions) => {
   subidas++
-  if (codex) return new CodexSession({ ...opts, binOverride: process.execPath, extraArgsOverride: [FAKE_CODEX] })
+  if (codex) return new CodexSession({ ...opts, binOverride: process.execPath, extraArgsOverride: [FAKE_CODEX,...(opts.terminalMarker?.split(':').length===4?['--thread='+opts.terminalMarker.split(':')[3]]:[])] })
   return new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: cliArgs })
 }
 
-const waitUntil = async (cond: () => boolean, ms = 5000) => {
-  const start = Date.now()
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('timeout')
-    await new Promise((r) => setTimeout(r, 20))
-  }
+const waitUntil = (cond: () => boolean) => vi.waitUntil(cond, { timeout: 5000, interval: 20 })
+
+function holdSlowTurn() {
+  const release = join(mkdtempSync(join(tmpdir(), 'turn-')), 'release')
+  cliArgs.push('--release-file=' + release)
+  return () => writeFileSync(release, '')
 }
 
 let app: Awaited<ReturnType<typeof buildApp>>
@@ -77,6 +82,14 @@ beforeEach(async () => {
     onOrchestratorReady: (o) => { orchestrator = o },
     onNextSendReady: (n) => { nextSend = n },
     onQueueReady: (q) => { queue = q },
+  })
+
+  onTestFinished(async () => {
+    await manager.stopAll()
+    // onStarted e o novo dreno depois de uma falha usam setImmediate.
+    await afterDispatch()
+    await app.close()
+    db.close()
   })
 
   const from = await app.inject({
@@ -252,6 +265,7 @@ describe('rotas orchestrator', () => {
   })
 
   it('fila: duas tarefas para o mesmo alvo drenam em sequência (FIFO), a 2ª só entrega após a 1ª concluir', async () => {
+    const release = holdSlowTurn()
     const sessionRes = await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })
     const { localId } = sessionRes.json()
     await waitUntil(() => (db.prepare('SELECT status FROM sessions WHERE local_id=?').get(localId) as any)?.status === 'idle')
@@ -259,9 +273,7 @@ describe('rotas orchestrator', () => {
     manager.send(localId, 'tarefa demorada')
     await waitUntil(() => (db.prepare('SELECT status FROM sessions WHERE local_id=?').get(localId) as any)?.status === 'working')
 
-    // a 1ª usa "devagar" (fake responde só depois de 300ms) — abre uma janela
-    // observável em que ela está in_progress e a 2ª ainda precisa estar queued,
-    // provando que o dreno não entrega as duas de uma vez.
+    // A primeira só termina quando já observamos a segunda na fila.
     const res1 = await app.inject({
       method: 'POST', url: '/api/orchestrator/dispatch',
       payload: { fromProjectId: fromId, toProjectName: 'Destino', description: 'devagar primeira' },
@@ -281,7 +293,7 @@ describe('rotas orchestrator', () => {
     await waitUntil(() => (db.prepare('SELECT status FROM tasks WHERE id=?').get(id1) as any)?.status === 'in_progress')
     expect((db.prepare('SELECT status FROM tasks WHERE id=?').get(id2) as any).status).toBe('queued')
 
-    // a 1ª conclui
+    release()
     await waitUntil(() => (db.prepare('SELECT status FROM tasks WHERE id=?').get(id1) as any)?.status === 'completed')
 
     // agora a 2ª é entregue sozinha (encadeado pelo status do alvo) e completa
@@ -371,9 +383,21 @@ describe('drain e o árbitro do próximo envio', () => {
     const { localId } = (await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })).json()
     await waitUntil(() => statusOf(localId) === 'idle')
     // O "livre" do arranque já passou pelo árbitro.
-    await new Promise((r) => setTimeout(r, 20))
+    await afterDispatch()
     return localId as string
   }
+
+  it('uma recusa passageira antes do envio conserva a tarefa sem repetir o despacho',async()=>{
+    const {UserError}=await import('../src/user-error.js')
+    const id=await startIdle()
+    const send=vi.spyOn(manager.liveSession(id)!,'send').mockImplementation(()=>{throw new UserError('engine_missing','temporário')})
+    const tasks=createTasksService(db)
+    const task=tasks.create(fromId,toId,'aguarda','queued',null)
+    expect(orchestrator!.drain(toId)).toBe(false)
+    await afterDispatch()
+    expect(tasks.get(task.id)?.status).toBe('queued')
+    expect(send).toHaveBeenCalledTimes(1)
+  })
 
   it('drain devolve true quando entrega e false quando não há nada', async () => {
     expect(orchestrator).toBeDefined()
@@ -397,6 +421,7 @@ describe('drain e o árbitro do próximo envio', () => {
   })
 
   it('tarefa de outro agente espera a fila do operador (lugar 3 antes do 5)', async () => {
+    const release = holdSlowTurn()
     const localId = await startIdle()
     manager.send(localId, 'devagar primeiro')
     expect(statusOf(localId)).toBe('working')
@@ -409,6 +434,7 @@ describe('drain e o árbitro do próximo envio', () => {
     })).json()
     expect((db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as any).status).toBe('queued')
 
+    release()
     await waitUntil(() => (db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as any)?.status === 'completed')
     const texts = userTexts(localId)
     expect(texts.indexOf('da fila')).toBeGreaterThan(-1)
@@ -423,7 +449,7 @@ describe('drain e o árbitro do próximo envio', () => {
       method: 'POST', url: '/api/orchestrator/dispatch',
       payload: { fromProjectId: fromId, toProjectName: 'Destino', description: 'tarefa' },
     })).json()
-    await new Promise((r) => setTimeout(r, 50))
+    await afterDispatch()
     expect((db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as any).status).toBe('queued')
     expect(statusOf(localId)).toBe('idle')
     expect(userTexts(localId)).toEqual([])
@@ -437,7 +463,7 @@ describe('drain e o árbitro do próximo envio', () => {
       method: 'POST', url: '/api/orchestrator/dispatch',
       payload: { fromProjectId: fromId, toProjectName: 'Destino', description: 'tarefa' },
     })).json()
-    await new Promise((r) => setTimeout(r, 50))
+    await afterDispatch()
     expect((db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as any).status).toBe('queued')
     expect(statusOf(localId)).toBe('idle')
 
@@ -464,7 +490,6 @@ describe('terminal que sobe recebe o que espera por ele', () => {
   const revive = (localId: string) => app.inject({ method: 'POST', url: `/api/sessions/${localId}/revive` })
 
   beforeEach(() => { cliArgs = [FAKE, '--init-tardio'] })
-  afterEach(async () => { await manager.stopAll() })
 
   it('revive entrega o pedido deixado na fila sem ninguém escrever', async () => {
     const localId = stopped()
@@ -490,11 +515,18 @@ describe('terminal que sobe recebe o que espera por ele', () => {
     const localId = stopped()
     const id = queued('tarefa')
     createTerminalStateStore(db).recordUsageLimit(toId, 'claude', { resetsAt: Math.floor(Date.now() / 1000) + 3600, origin: 'operator' })
-    expect((await revive(localId)).statusCode).toBe(200)
-    await new Promise((r) => setTimeout(r, 80))
-    expect(statusOfTask(id)).toBe('queued')
-    expect(userTexts()).toEqual([])
-    expect(manager.get(localId)?.status).toBe('starting')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      expect((await revive(localId)).statusCode).toBe(200)
+      await afterDispatch()
+      // Inclui as entregas que a subida pode agendar para depois do primeiro ciclo.
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(statusOfTask(id)).toBe('queued')
+      expect(userTexts()).toEqual([])
+      expect(manager.get(localId)?.status).toBe('starting')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('goal ativo: o Claude revivido recebe um continue só; pausado, nada', async () => {
@@ -504,7 +536,7 @@ describe('terminal que sobe recebe o que espera por ele', () => {
     goal.setGoalStatus(toId, 'claude', 'paused', 'operator')
     const localId = stopped()
     expect((await revive(localId)).json().status).toBe('starting')
-    await new Promise((r) => setTimeout(r, 150))
+    await afterDispatch()
     expect(userTexts()).toEqual([])
     expect(manager.get(localId)?.status).toBe('starting')
 
@@ -513,11 +545,12 @@ describe('terminal que sobe recebe o que espera por ele', () => {
     goal.setGoalStatus(toId, 'claude', 'active')
     expect((await revive(localId)).json().status).toBe('starting')
     await waitUntil(() => manager.get(localId)?.status === 'working' && userTexts().length > 0)
-    await new Promise((r) => setTimeout(r, 150))
+    await afterDispatch()
     expect(userTexts()).toEqual([goalContinueText('a tarefa demorada', 1)])
   })
 
   it('Codex com conversa guardada: revivido, retoma a conversa e recebe o pedido uma vez só', async () => {
+    await denyLimits()
     const home = process.env.CODEX_HOME
     process.env.CODEX_HOME = mkdtempSync(join(tmpdir(), 'codexhome-'))
     try {
@@ -526,7 +559,7 @@ describe('terminal que sobe recebe o que espera por ele', () => {
       const id = queued('pedido guardado')
       expect((await revive('cx')).statusCode).toBe(200)
       await waitUntil(() => statusOfTask(id) === 'completed')
-      await new Promise((r) => setTimeout(r, 150))
+      await afterDispatch()
       expect(userTexts()).toEqual([`[Task from Origem]: pedido guardado${TASK_CONTRACT}`])
       expect(manager.get('cx')?.engineSessionId).toBe('THREAD-SALVA')
       expect(subidas).toBe(1)
@@ -536,13 +569,135 @@ describe('terminal que sobe recebe o que espera por ele', () => {
     }
   })
 
+  it.each([1,3])('401 em tarefa, %i vez(es): guarda as duas em ordem, sem navegador', async count=>{
+    codex=true
+    const {codexMetadata}=await import('../src/engine/codex/codex-metadata.js')
+    const read=vi.spyOn(codexMetadata,'afterRefusal').mockResolvedValue()
+    vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']})
+    try {
+      const a=queued(count===1?'__once401__':'__three401__'), b=queued('seguinte')
+      const start=await app.inject({method:'POST',url:'/api/projects/'+toId+'/sessions',payload:{engine:'codex'}})
+      expect(start.statusCode).toBe(201)
+      const {localId}=start.json()
+      for(let n=0;n<count;n++){
+        await waitUntil(()=>userTexts().length===n+1 && manager.get(localId)?.status==='needs_attention')
+        const retry=manager.get(localId)?.codexWait
+        expect(retry?.reason).toBe('refused')
+        expect(retry!.until-Date.now()).toBeGreaterThan(60000*2**n-5000)
+        await vi.advanceTimersByTimeAsync(retry!.until-Date.now()-1)
+        expect(statusOfTask(a)).toBe('queued')
+        expect(statusOfTask(b)).toBe('queued')
+        expect(userTexts()).toHaveLength(n+1)
+        await vi.advanceTimersByTimeAsync(1)
+      }
+      await waitUntil(()=>statusOfTask(b)==='completed')
+      expect(statusOfTask(a)).toBe('completed')
+      expect(userTexts()).toHaveLength(count+2)
+      expect(userTexts().filter(t=>t.includes('seguinte'))).toHaveLength(1)
+      expect(manager.get(localId)?.codexWait).toBeUndefined()
+    } finally {read.mockRestore(); vi.useRealTimers()}
+  })
+
+  it.each(['agora','reabrir','relógio'])('401: fila e pergunta esperam sem duplicar, saída via %s',async mode=>{
+    codex=true
+    vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']})
+    try {
+      const start=await app.inject({method:'POST',url:'/api/projects/'+toId+'/sessions',payload:{engine:'codex'}})
+      const {localId}=start.json()
+      manager.send(localId,'__login__')
+      await waitUntil(()=>manager.get(localId)?.status==='needs_attention')
+      const deadline=manager.get(localId)!.codexWait!.until
+      const url='/api/projects/'+toId+'/terminals/codex/queue'
+      const item=(await app.inject({method:'POST',url,payload:{text:'da fila'}})).json().items[0]
+      const ask=await app.inject({method:'POST',url:'/api/hermes/ask',payload:{
+        fromProjectId:fromId,fromEngine:'claude',toProjectName:'Destino',toEngine:'codex',question:'recebeu?'}})
+      expect(ask.statusCode).toBe(200)
+      const task=createTasksService(db).list()[0]
+      expect(task).toMatchObject({kind:'question',status:'queued'})
+      expect(userTexts()).toHaveLength(0)
+      if(mode==='agora') expect((await app.inject({method:'POST',url:url+'/'+item.id+'/send-now'})).statusCode).toBe(200)
+      if(mode==='reabrir'){
+        await manager.stop(localId)
+        expect((await revive(localId)).statusCode).toBe(200)
+      }
+      if(mode==='relógio'){
+        await vi.advanceTimersByTimeAsync(deadline-Date.now()-1)
+        expect(userTexts()).toHaveLength(0)
+        await vi.advanceTimersByTimeAsync(1)
+      }
+      await waitUntil(()=>statusOfTask(task.id)==='completed')
+      await vi.advanceTimersByTimeAsync(120000)
+      expect(userTexts()).toEqual(['da fila',expect.stringContaining('recebeu?')])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('401 libera a continuação do objetivo uma vez só no horário previsto',async()=>{
+    codex=true
+    vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']})
+    try {
+      const start=await app.inject({method:'POST',url:'/api/projects/'+toId+'/sessions',payload:{engine:'codex'}})
+      const {localId}=start.json()
+      const goals=createTerminalStateStore(db)
+      manager.send(localId,'__login__')
+      goals.startGoal(toId,'codex','__goalhang__')
+      await waitUntil(()=>manager.get(localId)?.status==='needs_attention')
+      await vi.advanceTimersByTimeAsync(manager.get(localId)!.codexWait!.until-Date.now()-1)
+      expect(userTexts()).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(userTexts()).toEqual([goalContinueText('__goalhang__',1)])
+      goals.setGoalStatus(toId,'codex','paused','operator')
+    } finally {vi.useRealTimers()}
+  })
+
+  it('401 não barra uma mensagem de orientação durante o turno seguinte',async()=>{
+    codex=true
+    const start=await app.inject({method:'POST',url:'/api/projects/'+toId+'/sessions',payload:{engine:'codex'}})
+    const {localId}=start.json()
+    manager.send(localId,'__login__')
+    await waitUntil(()=>manager.get(localId)?.status==='needs_attention')
+    const steer=vi.fn()
+    manager.send(localId,'__wait_for_steer__')
+    await waitUntil(()=>!!manager.get(localId)?.engineSessionId)
+    await waitUntil(()=>{
+      if(!steer.mock.calls.length || steer.mock.lastCall?.[0]==='wait')manager.send(localId,'instrução',{onSteer:steer})
+      return steer.mock.lastCall?.[0]==='confirmed'
+    })
+    expect(steer.mock.calls.filter(c=>c[0]==='confirmed')).toHaveLength(1)
+  })
+
+  it('401 depois de uma ação não duplica o que já rodou', async()=>{
+    codex=true
+    const id=queued('__worked401__')
+    const start=await app.inject({method:'POST',url:'/api/projects/'+toId+'/sessions',payload:{engine:'codex'}})
+    await waitUntil(()=>statusOfTask(id)==='failed')
+    expect(manager.get(start.json().localId)?.codexWait?.reason).toBe('refused')
+    expect(userTexts()).toHaveLength(1)
+  })
+
+  it('401 na fila conserva o item, sem pausa por erro, e o operador pode mandar agora',async()=>{
+    codex=true
+    const start=await app.inject({method:'POST',url:'/api/projects/'+toId+'/sessions',payload:{engine:'codex'}})
+    const {localId}=start.json()
+    const url='/api/projects/'+toId+'/terminals/codex/queue'
+    await app.inject({method:'POST',url,payload:{text:'__once401__'}})
+    await waitUntil(()=>manager.get(localId)?.status==='needs_attention')
+    const queue=(await app.inject({method:'GET',url})).json()
+    expect(queue.paused).toBe(false)
+    expect(queue.items.map((x:any)=>x.text)).toEqual(['__once401__'])
+    await app.inject({method:'POST',url,payload:{text:'depois'}})
+    expect(userTexts()).toHaveLength(1)
+    manager.send(localId,'envio humano')
+    await waitUntil(()=>userTexts().includes('depois'))
+    expect(userTexts().filter(t=>t==='__once401__')).toHaveLength(2)
+  })
+
   it('sessão que morre com o pedido, sem responder: ele volta à fila e nada sobe de novo sozinho', async () => {
     cliArgs = ['-e', `process.stdin.once('data', () => { console.error('conversa inválida'); process.exit(1) })`]
     const localId = stopped()
     const id = queued('tarefa')
     expect((await revive(localId)).statusCode).toBe(200)
     await waitUntil(() => manager.get(localId)?.status === 'dead')
-    await new Promise((r) => setTimeout(r, 80))
+    await waitUntil(() => statusOfTask(id) === 'queued')
     expect(createTasksService(db).get(id)).toMatchObject({ status: 'queued', wakeError: expect.stringContaining('conversa inválida') })
     expect(userTexts()).toHaveLength(1)
     expect(subidas).toBe(1)
@@ -551,6 +706,7 @@ describe('terminal que sobe recebe o que espera por ele', () => {
 
 describe('pergunta guardada e a profundidade das perguntas', () => {
   it('a pergunta em andamento conta para a profundidade até o turno acabar', async () => {
+    const release = holdSlowTurn()
     const { localId } = (await app.inject({ method: 'POST', url: `/api/projects/${toId}/sessions` })).json()
     await waitUntil(() => manager.get(localId)?.status === 'idle')
     const tasks = createTasksService(db)
@@ -561,6 +717,7 @@ describe('pergunta guardada e a profundidade das perguntas', () => {
       payload: { fromProjectId: toId, fromEngine: 'claude', toProjectName: 'Origem', question: 'e você?' },
     })
     expect((await ask()).json()).toMatchObject({ refused: true, reason: 'depth' })
+    release()
     await waitUntil(() => tasks.get(id)?.status === 'completed')
     // Origem está offline: a pergunta fica guardada no nível 1, e não é recusada por profundidade.
     const depois = await ask()
@@ -614,7 +771,7 @@ describe('dispatch a um terminal offline', () => {
       })
       const [q] = createTasksService(db).list()
       expect([res.statusCode, res.json()]).toEqual([200, { answer: offlineQuestionText('Destino', q.id) }])
-      await new Promise((r) => setTimeout(r, 5))
+      await waitUntil(() => errors.mock.calls.length > 0)
       expect(errors).toHaveBeenCalled()
     } finally {
       errors.mockRestore()
@@ -735,4 +892,574 @@ describe('cadeia de tarefas no dispatch', () => {
     expect(createTasksService(db).get(id)?.description).toBe('faça algo')
     await manager.stop(localId)
   })
+})
+
+it.each([false,true])('uma tarefa não muda de aba e o retorno não acorda a vizinha (inverso=%s)',async (reverse)=>{
+  const {createExtraTab,resolveDefault}=await import('../src/tabs/store.js')
+  const {createProjectsService}=await import('../src/projects.js')
+  db.prepare('UPDATE projects SET engines=? WHERE id=?').run('["claude","codex"]',toId)
+  const p=createProjectsService(db).get(toId)!
+  const a=resolveDefault(db,toId,'codex')!
+  const b=createExtraTab(db,toId,'codex','Executor',true).tabId
+  const c=resolveDefault(db,toId,'claude')!
+  const tasks=createTasksService(db)
+  const send=(fromTabId:string|undefined,toTabId:string|undefined,description:string,toProjectName='Destino',toEngine='codex')=>
+    app.inject({method:'POST',url:'/api/orchestrator/dispatch',payload:{fromProjectId:toId,fromEngine:'codex',fromTabId,toProjectName,toEngine,toTabId,description}})
+  const ids=new Map<string,string>()
+  codex=true
+  for (const tabId of reverse?[b,a]:[a,b]) ids.set(tabId,manager.start(p,{engine:'codex',tabId}).localId)
+  codex=false
+  const claude=manager.start(p,{engine:'claude'})
+  const first=ids.get(a)!, second=ids.get(b)!
+  manager.send(first,'__hang__')
+  await waitUntil(() => manager.get(claude.localId)?.status === 'idle' &&
+    mgrBroadcasts.some(m => m.localId === first && m.event?.subtype === 'turn_started'))
+  const legacy=tasks.create(fromId,toId,'fixada na padrão','queued','claude',undefined,{requestedEngine:'codex'})
+  expect(orchestrator!.drain(toId)).toBe(false)
+  const freeExtra = [{tabId:b,engine:'codex',extra:true}]
+  expect(tasks.nextForTabs(toId,freeExtra)).toBeUndefined()
+  const own=tasks.create(fromId,toId,'da extra','queued','claude',undefined,{requestedEngine:'codex',requestedTabId:b})
+  expect(tasks.nextForTabs(toId,freeExtra)?.id).toBe(own.id)
+  tasks.cancelQueued(own.id)
+  expect(tasks.markInProgress(legacy.id,'codex',b)).toBe(false)
+  expect(tasks.get(legacy.id)?.status).toBe('queued')
+  tasks.cancelQueued(legacy.id)
+  const ambiguous=await send(a,undefined,'escolha')
+  expect(ambiguous.statusCode).toBe(409)
+  expect(ambiguous.body).toContain('Executor')
+  expect((await send(b,b,'auto')).statusCode).toBe(400)
+  const received=vi.spyOn(manager,'sendAsClaudinei')
+  const root=(await send(b,a,'faça')).json()
+  expect(tasks.get(root.id)).toMatchObject({fromTabId:b,requestedTabId:a,status:'queued'})
+  db.prepare("UPDATE terminal_tabs SET name='Gestor' WHERE tab_id=?").run(a)
+  await manager.interrupt(first)
+  await waitUntil(()=>tasks.get(root.id)?.status==='completed')
+  expect(tasks.get(root.id)).toMatchObject({toTabId:a,notify:'delivered'})
+  expect(received.mock.calls.map(args=>args[0])).toEqual([second])
+  await waitUntil(()=>manager.get(second)?.status!=='working')
+  const askStart=mgrBroadcasts.length
+  const ask=await app.inject({method:'POST',url:'/api/hermes/ask',payload:{fromProjectId:toId,fromEngine:'codex',fromTabId:a,toProjectName:'@[Destino]#codex[Executor]',question:'como?'}})
+  expect(ask.json().answer).toBeTruthy()
+  expect(mgrBroadcasts.slice(askStart).filter(m=>m.event?.kind==='result').map(m=>m.localId)).toEqual([second])
+  const mother=tasks.create(toId,toId,'mãe','in_progress','codex',undefined,{fromTabId:a,requestedEngine:'codex',requestedTabId:b})
+  tasks.setToEngine(mother.id,'codex',b)
+  expect((await send(b,a,'voltar')).json().reason).toBe('ancestor')
+  const back=await app.inject({method:'POST',url:'/api/hermes/ask',payload:{
+    fromProjectId:toId,fromEngine:'codex',fromTabId:b,toProjectName:'Destino',toEngine:'codex',toTabId:a,question:'voltar?'}})
+  expect(back.json().answer).toBeTruthy()
+  const child=(await send(b,c,'continuar','Destino','claude')).json()
+  expect(tasks.get(child.id)).toMatchObject({parentTaskId:mother.id,requestedTabId:c})
+  await waitUntil(()=>tasks.get(child.id)?.status==='completed')
+  tasks.setResult(mother.id,'completed','ok')
+  await manager.stop(first)
+  const offline=(await send(b,a,'offline')).json()
+  expect(tasks.get(offline.id)?.status).toBe('queued')
+  const q=await app.inject({method:'POST',url:'/api/hermes/ask',payload:{fromProjectId:toId,fromEngine:'codex',fromTabId:b,toProjectName:'Destino',toEngine:'codex',toTabId:a,question:'offline?'}})
+  expect(q.json().answer).toBeTruthy()
+  expect(tasks.queuedTo(toId).map(t=>t.requestedTabId)).toEqual([a,a])
+  const spare=createExtraTab(db,toId,'codex','Executor',true).tabId
+  const pending=(await send(b,spare,'offline')).json()
+  expect(pending.id).not.toBe(offline.id)
+  const states=(await app.inject({method:'GET',url:'/api/terminals/state'})).json()
+  const cards=states.find((s:any)=>s.tabId===b).wakeRequests
+  expect(cards.map((card:any)=>card.requests.length)).toEqual([2,1])
+  expect(cards[1].requestedTabId).toBe(spare)
+  expect((await app.inject({method:'DELETE',url:`/api/projects/${toId}/tabs/${spare}`})).statusCode).toBe(204)
+  expect(tasks.get(pending.id)).toMatchObject({status:'failed',result:expect.stringMatching(/removed/)})
+  expect((await send(b,spare,'nova')).statusCode).toBe(409)
+  expect(tasks.get(offline.id)?.status).toBe('queued')
+})
+
+it('vincula o envio à tentativa exata e mantém histórico se a aba desaparecer',async()=>{
+  const {localId}=(await app.inject({method:'POST',url:'/api/projects/'+toId+'/sessions'})).json()
+  await waitUntil(()=>manager.get(localId)?.status==='idle')
+  const {id}=(await app.inject({method:'POST',url:'/api/orchestrator/dispatch',
+    payload:{fromProjectId:fromId,toProjectName:'Destino',description:'conferir'}})).json()
+  const url='/api/orchestrator/tasks?id='+id
+  const task=(await app.inject({url})).json()[0]
+  expect(task.executor).toMatchObject({localId,tabId:task.toTabId,generation:manager.get(localId)!.generation})
+  const open='/api/orchestrator/tasks/'+id+'/execution?attempt='
+  expect((await app.inject({url:open+'antiga'})).statusCode).toBe(404)
+  await waitUntil(()=>createTasksService(db).get(id)?.status==='completed')
+  const link=open+task.executor.attempt
+  expect((await app.inject({url:link})).json()).toMatchObject({kind:'live',localId,tabId:task.toTabId})
+  const native=manager.get(localId)!.engineSessionId
+  await app.inject({method:'POST',url:'/api/sessions/'+localId+'/stop'})
+  const {getEngine}=await import('../src/engine/index.js')
+  const read=vi.spyOn(getEngine('claude') as Required<ReturnType<typeof getEngine>>,'readHistoryPage').mockResolvedValue({events:[],start:0,atStart:true})
+  try {
+    expect((await app.inject({url:link})).json()).toMatchObject({kind:'archive',page:{events:[]}})
+    expect(read).toHaveBeenCalledWith(expect.any(String),native,expect.any(Object))
+  } finally {read.mockRestore()}
+})
+
+it.each(['fim','natimorta'])('o %s de uma tentativa velha não altera a entrega nova',async kind=>{
+  const {localId}=(await app.inject({method:'POST',url:'/api/projects/'+toId+'/sessions'})).json()
+  await waitUntil(()=>manager.get(localId)?.status==='idle')
+  const spy=vi.spyOn(manager,'dispatchTask').mockReturnValue('claude')
+  try{
+    const {id}=(await app.inject({method:'POST',url:'/api/orchestrator/dispatch',
+      payload:{fromProjectId:fromId,toProjectName:'Destino',description:'provar'}})).json()
+    const call=spy.mock.calls[0]!
+    const tasks=createTasksService(db)
+    const {executionLinks}=await import('../src/routes/execution-links.js')
+    const links=executionLinks(db)
+    expect(links.get(id)).toBeTruthy()
+    links.start(tasks.get(id)!,manager.get(localId))
+    if(kind==='fim') call[3]('completed','antiga')
+    else call[5]!.onStillborn!('antiga')
+    expect(tasks.get(id)).toMatchObject({status:'in_progress',result:null})
+  } finally {spy.mockRestore()}
+})
+it('distingue conversa indisponível e revalida a tentativa após ler o histórico',async()=>{
+  const {localId}=(await app.inject({method:'POST',url:'/api/projects/'+toId+'/sessions'})).json()
+  await waitUntil(()=>manager.get(localId)?.status==='idle')
+  const {id}=(await app.inject({method:'POST',url:'/api/orchestrator/dispatch',
+    payload:{fromProjectId:fromId,toProjectName:'Destino',description:'provar'}})).json()
+  await waitUntil(()=>createTasksService(db).get(id)?.status==='completed')
+  const {executionLinks}=await import('../src/routes/execution-links.js')
+  const links=executionLinks(db)
+  const link=links.get(id)!
+  const url='/api/orchestrator/tasks/'+id+'/execution?attempt='+link.attempt
+  const {getEngine}=await import('../src/engine/index.js')
+  const read=vi.spyOn(getEngine('claude') as Required<ReturnType<typeof getEngine>>,'readHistoryPage')
+  const live=manager.get(localId)!
+  const get=vi.spyOn(manager,'get')
+  try {
+    read.mockRejectedValue(Error('ausente'))
+    for(const patch of [{generation:'trocada'},{engineSessionId:'outra'}]){
+      get.mockReturnValue({...live,...patch})
+      expect((await app.inject({url})).json()).toEqual({kind:'unavailable',attempt:link.attempt})
+    }
+    read.mockImplementation(async()=>{
+      links.start(createTasksService(db).get(id)!,live)
+      return {events:[],start:0,atStart:true}
+    })
+    expect((await app.inject({url})).statusCode).toBe(404)
+  }finally{read.mockRestore();get.mockRestore()}
+})
+
+const guide=(payload:object)=>app.inject({method:'POST',url:'/api/orchestrator/guidance',payload})
+async function guidedTask(){
+  async function start(id:number){
+    const {localId}=(await app.inject({method:'POST',url:'/api/projects/'+id+'/sessions'})).json()
+    await waitUntil(()=>manager.get(localId)?.status==='idle')
+    return localId as string
+  }
+  const managerId=await start(fromId), localId=await start(toId)
+  const dispatch=vi.spyOn(manager,'dispatchTask').mockReturnValue('claude')
+  const {id}=(await app.inject({method:'POST',url:'/api/orchestrator/dispatch',
+    payload:{fromProjectId:fromId,fromEngine:'claude',toProjectName:'Destino',description:'pedido original'}})).json()
+  const {executionLinks}=await import('../src/routes/execution-links.js')
+  const links=executionLinks(db), tasks=createTasksService(db)
+  // O dispatch simulado acima não inicia a CLI. Reproduza o turno que o vínculo representa.
+  Object.assign(manager.liveSession(localId)!,{status:'working'})
+  const source={task:id,attempt:links.get(id)!.attempt}
+  const result=await guide({action:'resolve',source})
+  expect(result.statusCode).toBe(200)
+  const targets=result.json()
+  const send=vi.spyOn(manager,'send').mockReturnValue(true)
+  const command={action:'send',source,target:'executor',binding:targets.executor.binding,text:'validar também a versão anterior',operationId:crypto.randomUUID()}
+  return {source,id,dispatch,links,localId,managerId,targets,send,tasks,command}
+}
+it('F2a uma intervenção, nenhuma delegação nova, somente um resultado final',async()=>{
+  const {source,id,dispatch,localId,targets,send,tasks,command}=await guidedTask()
+  expect(targets.executor.capability).toBe('send_executor')
+  expect(targets.manager.capability).toBe('guide_manager')
+  const replies=await Promise.all([guide(command),guide(command)])
+  for(const r of replies) expect(r.json()).toEqual({operationId:command.operationId,state:'confirmed'})
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(send).toHaveBeenCalledWith(localId,expect.stringContaining(command.text),{echo:true})
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  expect(tasks.get(id)).toMatchObject({status:'in_progress',result:null,description:'pedido original'})
+  expect((await guide({...command,text:'outro'})).statusCode).toBe(409)
+  expect((await guide({...command,target:'manager',binding:targets.manager.binding})).statusCode).toBe(409)
+  const done=dispatch.mock.calls[0]![3]
+  done('completed','resultado oficial')
+  done('completed','repetido')
+  expect(tasks.get(id)?.result).toBe('resultado oficial')
+  expect(broadcasts.filter((x:any)=>x.type==='task_update' && x.task.status==='completed')).toHaveLength(1)
+  expect((await guide(command)).json().state).toBe('confirmed')
+  expect((await guide({...command,operationId:crypto.randomUUID()})).statusCode).toBe(409)
+  expect((await guide({action:'resolve',source})).json().executor).toMatchObject({capability:'view',reason:'finished'})
+  expect(send).toHaveBeenCalledTimes(1)
+})
+it.each(['tentativa','geração','conversa','pausa','ordem'])('F2a revalida %s ao retirar da fila',async kind=>{
+  const {id,links,localId,send,tasks,command}=await guidedTask()
+  const base='/api/projects/'+toId+'/terminals/claude/queue'
+  await app.inject({method:'POST',url:base+'/pause'})
+  if(kind==='ordem') await app.inject({method:'POST',url:base,payload:{text:'primeiro'}})
+  expect((await guide({...command,binding:'x'.repeat(64)})).statusCode).toBe(409)
+  expect((await guide(command)).json().state).toBe('accepted')
+  expect((await guide(command)).json().state).toBe('accepted')
+  expect(send).not.toHaveBeenCalled()
+  if(kind==='tentativa')links.start(tasks.get(id)!,manager.get(localId))
+  if(kind==='geração'||kind==='conversa'){
+    const get=manager.get.bind(manager)
+    vi.spyOn(manager,'get').mockImplementation(id=>id!==localId?get(id):{...get(id)!,[kind==='geração'?'generation':'engineSessionId']:'outra'})
+  }
+  if(kind==='ordem')Object.assign(manager.liveSession(localId)!,{status:'idle'})
+  await app.inject({method:'POST',url:base+'/resume'})
+  if(kind==='ordem')expect(send.mock.calls.map(c=>c[1])).toEqual(['primeiro'])
+  else if(kind==='pausa')expect(send).toHaveBeenCalledTimes(1)
+  else expect(send).not.toHaveBeenCalled()
+})
+it('F2a só orienta o gestor escolhido e uma falha depois do envio não repete',async()=>{
+  const {managerId,targets,send,command,source}=await guidedTask()
+  send.mockImplementation((_id,_text,opts)=>{opts?.delivery?.written();throw Error('queda')})
+  const payload={...command,target:'manager',binding:targets.manager.binding}
+  expect((await guide(payload)).json().state).toBe('uncertain')
+  expect((await guide(payload)).json().state).toBe('uncertain')
+  expect((await guide({action:'receipt',target:'manager',source,operationId:command.operationId})).json().state).toBe('uncertain')
+  expect(send.mock.calls.map(c=>c[0])).toEqual([managerId])
+})
+it('F2a filho nativo só permite orientar o pai da geração atual',async()=>{
+  const {localId,send}=await guidedTask()
+  const get=manager.get.bind(manager)
+  let runId='1'
+  vi.spyOn(manager,'get').mockImplementation(id=>id!==localId?get(id):{...get(id)!,subagentProgress:[{id:'filho',runId,steps:[],recent:[]}]})
+  const source={localId,generation:get(localId)!.generation,childId:'filho'}
+  const targets=(await guide({action:'resolve',source})).json()
+  expect(targets.executor).toMatchObject({capability:'view',reason:'native'})
+  const payload={source,action:'send',target:'manager',binding:targets.manager.binding,text:'verifique',operationId:crypto.randomUUID()}
+  expect((await guide({...payload,target:'executor'})).statusCode).toBe(409)
+  expect((await guide(payload)).json().state).toBe('confirmed')
+  runId='2'
+  expect((await guide({...payload,operationId:crypto.randomUUID()})).statusCode).toBe(409)
+  expect(send.mock.calls.map(c=>c[0])).toEqual([localId])
+})
+
+it('F2a intervenção na segunda aba durante o turno chega uma vez e só o resultado do pedido fecha a tarefa',async()=>{
+  const {createExtraTab}=await import('../src/tabs/store.js')
+  const {createProjectsService}=await import('../src/projects.js')
+  const {executionLinks}=await import('../src/routes/execution-links.js')
+  const project=createProjectsService(db).get(toId)!
+  const tabId=createExtraTab(db,toId,'claude','Segunda',true).tabId
+  const {resolveDefault}=await import('../src/tabs/store.js')
+  const first=manager.start(project,{engine:'claude',tabId:resolveDefault(db,toId,'claude')!}).localId
+  cliArgs=[FAKE,'--session-id','sessao-secundaria']
+  const release = holdSlowTurn()
+  const second=manager.start(project,{engine:'claude',tabId}).localId
+  await waitUntil(()=>[first,second].every(id=>manager.get(id)?.status==='idle'))
+  const {id}=(await app.inject({method:'POST',url:'/api/orchestrator/dispatch',payload:{
+    fromProjectId:fromId,fromEngine:'claude',toProjectName:'Destino',toEngine:'claude',toTabId:tabId,description:'pedido devagar'}})).json()
+  const tasks=createTasksService(db)
+  const source={task:id,attempt:executionLinks(db).get(id)!.attempt}
+  const binding=(await guide({action:'resolve',source})).json().executor.binding
+  // A CLI sintética emite atividade sem um segundo result quando lê "demorada".
+  const text='verificação demorada'
+  const send={source,action:'send',target:'executor',binding,operationId:crypto.randomUUID(),text}
+  for(let i=0;i<2;i++)expect((await guide(send)).json().state).toBe('confirmed')
+  expect(mgrBroadcasts.filter(m=>m.type==='session_event' && m.event?.kind==='user' &&
+    JSON.stringify(m.event).includes(text)).map(m=>m.localId)).toEqual([second])
+  expect(tasks.get(id)?.status).toBe('in_progress')
+  release()
+  await waitUntil(()=>tasks.get(id)?.status==='completed')
+  expect(tasks.get(id)?.result).toContain('pedido devagar')
+  expect(tasks.get(id)?.result).not.toContain(text)
+  expect(broadcasts.filter((x:any)=>x.type==='task_update' && x.task.status==='completed')).toHaveLength(1)
+})
+
+it('F2a retém por tentativa e oferece a próxima mensagem',async()=>{
+  const {command,send,id,tasks,links,localId}=await guidedTask()
+  const url='/api/projects/'+toId+'/terminals/claude/queue'
+  await app.inject({method:'POST',url:url+'/pause'})
+  expect((await guide(command)).json()).toMatchObject({state:'accepted',paused:true})
+  await app.inject({method:'POST',url,payload:{text:'seguinte'}})
+  links.start(tasks.get(id)!,manager.get(localId))
+  Object.assign(manager.liveSession(localId)!,{status:'idle'})
+  const q=(await app.inject({method:'POST',url:url+'/resume'})).json()
+  expect(send.mock.calls.map(c=>c[1])).toEqual(['seguinte'])
+  expect(q.items).toMatchObject([{text:expect.stringContaining(command.text),guidance:{state:'held',reason:'changed'}}])
+  const {operationId,source,target}=command
+  expect((await guide({operationId,source,target,action:'receipt'})).json()).toMatchObject({state:'rejected',reason:'changed'})
+})
+it('F2a fila cheia dá 409 sem reservar o id',async()=>{
+  const {command}=await guidedTask()
+  const url='/api/projects/'+toId+'/terminals/claude/queue'
+  await app.inject({method:'POST',url:url+'/pause'})
+  for(let i=0;i<20;i++) await app.inject({method:'POST',url,payload:{text:'item '+i}})
+  const full=await guide(command)
+  expect(full.statusCode).toBe(409)
+  expect(full.json().reason).toBe('queue_full')
+  expect(full.json().code).toBe('queue_full')
+  expect(db.prepare('SELECT id FROM operation_receipts WHERE id=?').get(command.operationId)).toBeUndefined()
+})
+it('F2a orientações do turno preservam ordem e passam à frente de mensagens comuns',async()=>{
+  const {command,localId,send}=await guidedTask()
+  const real=manager.get.bind(manager)
+  vi.spyOn(manager,'get').mockImplementation(id=>id!==localId?real(id):{...real(id)!,status:'working'})
+  const url='/api/projects/'+toId+'/terminals/claude/queue'
+  await app.inject({method:'POST',url:url+'/pause'})
+  await app.inject({method:'POST',url,payload:{text:'espera'}})
+  for(const text of ['agora 1','agora 2'])expect((await guide({...command,text,operationId:crypto.randomUUID()})).json().state).toBe('accepted')
+  await app.inject({method:'POST',url:url+'/resume'})
+  await waitUntil(()=>send.mock.calls.length===2)
+  expect(send.mock.calls.map(c=>c[1].split('\n').at(-1))).toEqual(['agora 1','agora 2'])
+  expect((await app.inject(url)).json().items.map((i:any)=>i.text)).toEqual(['espera'])
+})
+it.each(['pendingQuestion','pendingPermissions','compactingSince'])('F2a espera %s sem consumir o texto',async kind=>{
+  const {command,send,localId}=await guidedTask()
+  const real=manager.get.bind(manager)
+  let blocked=true
+  vi.spyOn(manager,'get').mockImplementation(id=>id!==localId||!blocked?real(id):{...real(id)!,[kind]:kind==='pendingPermissions'?[{}]:1})
+  expect((await guide(command)).json().state).toBe('accepted')
+  expect(send).not.toHaveBeenCalled()
+  blocked=false
+  await waitUntil(()=>send.mock.calls.length===1)
+})
+it('F2a desliga antes do envio e rejeita a geração alheia do pai',async()=>{
+  const {command,localId,send}=await guidedTask()
+  expect((await guide({action:'resolve',source:{localId,generation:'errada',childId:'f'}})).statusCode).toBe(404)
+  vi.stubEnv('CLAUDINEI_GUIDANCE_DISABLED','1')
+  try {
+    const options = await guide({action:'resolve',source:command.source})
+    expect(options.statusCode).toBe(200)
+    expect(options.json().executor).toMatchObject({capability:'view',reason:'disabled'})
+    const rejected = await guide(command)
+    expect(rejected.statusCode).toBe(409)
+    expect(rejected.json().reason).toBe('disabled')
+    expect(send).not.toHaveBeenCalled()
+  }
+  finally{vi.unstubAllEnvs()}
+})
+
+it('F2a reabre o vínculo da mesma tentativa, preserva a orientação e espera o aviso fechar',async()=>{
+  const {command,localId,send,id,links}=await guidedTask()
+  const url='/api/projects/'+toId+'/terminals/claude/queue'
+  await app.inject({method:'POST',url:url+'/pause'})
+  expect((await guide(command)).json().state).toBe('accepted')
+  expect(JSON.stringify(db.prepare('SELECT * FROM queued_guidance').all())).not.toContain(command.text)
+  const old=manager.get(localId)!
+  const get=manager.get.bind(manager)
+  vi.spyOn(manager,'get').mockImplementation(key=>key===localId?{...old,generation:'nova'}:get(key))
+  vi.spyOn(manager,'watchTurn').mockReturnValue(true)
+  expect(orchestrator!.reattach(id,localId)).toBe(true)
+  expect(links.get(id)).toMatchObject({generation:'nova',attempt:command.source.attempt})
+  const {createOperatorQueueService,createOperatorQueueStore}=await import('../src/queue/operator-queue.js')
+  const {registerGuidance}=await import('../src/routes/guidance.js')
+  const temp=(await import('fastify')).default()
+  let blocked=true
+  const validate=registerGuidance(temp,{db,manager},()=>queue)
+  const queue=createOperatorQueueService({store:createOperatorQueueStore(db),manager,liveLocalId:()=>localId,
+    holds:()=>blocked,broadcast:()=>{},acceptsMidTurn:()=>true,checkGuidance:validate})
+  try{
+    queue.resume(toId,'claude')
+    expect(send).not.toHaveBeenCalled()
+    blocked=false
+    queue.retryGuidance(toId,'claude')
+    expect(send).toHaveBeenCalledOnce()
+  }finally{await temp.close()}
+})
+it('F2a usa a aba exata do gestor, mesmo com outra aba do mesmo motor',async()=>{
+  const {managerId,send,command,targets}=await guidedTask()
+  const list=manager.list.bind(manager)
+  const original=manager.get(managerId)!
+  vi.spyOn(manager,'list').mockImplementation(()=>[{...original,tabId:'outra',localId:'outra'},...list()])
+  expect((await guide({...command,target:'manager',binding:targets.manager.binding})).json().state).toBe('confirmed')
+  expect(send.mock.calls[0][0]).toBe(managerId)
+})
+
+it.each(['starting','idle','working'])('F2a gestor Codex em %s recebe uma mensagem normal, sem steer restrito',async status=>{
+  const {managerId,send}=await guidedTask()
+  const real=manager.get.bind(manager)
+  const source={localId:managerId,generation:real(managerId)!.generation,childId:'nativo'}
+  vi.spyOn(manager,'get').mockImplementation(id=>id===managerId?{...real(id)!,status,engine:'codex',
+    subagentProgress:[{id:'nativo',runId:'filho',steps:[],recent:[]}]} as never:real(id))
+  const {manager:choice}=(await guide({action:'resolve',source})).json()
+  const result=await guide({action:'send',source,target:'manager',binding:choice.binding,text:'gerir',operationId:crypto.randomUUID()})
+  expect(result.json().state).toBe('confirmed')
+  expect(send).toHaveBeenCalledWith(managerId,expect.stringContaining('gerir'),{echo:true})
+})
+it('F2a um filho trocado durante a pausa retém o texto, sem prender as mensagens seguintes',async()=>{
+  const {managerId,send}=await guidedTask()
+  const real=manager.get.bind(manager)
+  const source={localId:managerId,generation:real(managerId)!.generation,childId:'nativo'}
+  let runId='primeira'
+  vi.spyOn(manager,'get').mockImplementation(id=>id===managerId?{...real(id)!,subagentProgress:[{id:'nativo',runId,steps:[],recent:[]}]}:real(id))
+  const {manager:choice}=(await guide({action:'resolve',source})).json()
+  const url='/api/projects/'+fromId+'/terminals/claude/queue'
+  await app.inject({method:'POST',url:url+'/pause'})
+  const payload={action:'send',source,target:'manager',binding:choice.binding,text:'não encaminhar',operationId:crypto.randomUUID()}
+  expect((await guide(payload)).json().state).toBe('accepted')
+  runId='outra'
+  await app.inject({method:'POST',url:url+'/resume'})
+  expect((await guide({action:'receipt',source,target:'manager',operationId:payload.operationId})).json()).toMatchObject({state:'rejected',held:true,reason:'changed'})
+  await app.inject({method:'POST',url,payload:{text:'só esta'}})
+  expect(send.mock.calls.map(c=>c[1])).toEqual(['só esta'])
+})
+it('F2a um turno trocado antes da retirada não recebe a orientação',async()=>{
+  const {localId,send,command,source}=await guidedTask()
+  const real=manager.get.bind(manager)
+  vi.spyOn(manager,'get').mockImplementation(id=>id===localId?{...real(id)!,status:'working'}:real(id))
+  const turn=vi.spyOn(manager,'turnStartedAt').mockReturnValue(33)
+  const {executor}=(await guide({action:'resolve',source})).json()
+  const url='/api/projects/'+toId+'/terminals/claude/queue'
+  await app.inject({method:'POST',url:url+'/pause'})
+  await guide({...command,binding:executor.binding})
+  turn.mockReturnValue(34)
+  const q=(await app.inject({method:'POST',url:url+'/resume'})).json()
+  expect(q.items[0].guidance).toEqual({state:'held',reason:'finished'})
+  expect(send).not.toHaveBeenCalled()
+})
+it('F2a filho já terminado só envia ao principal com ação nova e na geração original',async()=>{
+  const {managerId,send}=await guidedTask()
+  const source={localId:managerId,generation:manager.get(managerId)!.generation,childId:'antigo',parentMessage:true}
+  const {manager:choice}=(await guide({action:'resolve',source})).json()
+  expect(choice?.capability).toBe('guide_manager')
+  const payload={action:'send',source,target:'manager',binding:choice.binding,text:'para o principal',operationId:crypto.randomUUID()}
+  expect((await guide({...payload,source:{...source,generation:'outra'}})).statusCode).toBe(404)
+  expect((await guide(payload)).json().state).toBe('confirmed')
+  expect(send.mock.calls.map(c=>c[0])).toEqual([managerId])
+})
+
+it('F2a a escolha do executor vale só para o turno observado no formulário',async()=>{
+  const {localId,send,command,source}=await guidedTask()
+  const turn=vi.spyOn(manager,'turnStartedAt').mockReturnValue(11)
+  const {executor}=(await guide({action:'resolve',source})).json()
+  turn.mockReturnValue(12)
+  expect((await guide({...command,binding:executor.binding})).statusCode).toBe(409)
+  Object.assign(manager.liveSession(localId)!,{status:'idle'})
+  expect((await guide({action:'resolve',source})).json().executor.reason).toBe('finished')
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('F2a mensagem comum ao gestor sobrevive à conclusão da tarefa',async()=>{
+  const {managerId,send,command,targets,dispatch,id}=await guidedTask()
+  const url='/api/projects/'+fromId+'/terminals/claude/queue'
+  await app.inject({method:'POST',url:url+'/pause'})
+  const payload={...command,target:'manager',binding:targets.manager.binding}
+  expect((await guide(payload)).json().state).toBe('accepted')
+  expect((await app.inject(url)).json().items[0].guidance).toBeUndefined()
+  dispatch.mock.calls[0]![3]('completed','resposta')
+  // O gestor já pode estar trabalhando sobre o resultado. Simule a liberação.
+  Object.assign(manager.liveSession(managerId)!,{status:'idle'})
+  await app.inject({method:'POST',url:url+'/resume'})
+  expect(send.mock.calls.filter(c=>c[0]===managerId&&c[1].includes('tarefa #'+id)&&c[1].includes(command.text))).toHaveLength(1)
+})
+it('F2a conversa do pai aceita nova geração com vínculo comprovado',async()=>{
+  const {managerId,send}=await guidedTask()
+  const get=manager.get.bind(manager)
+  const before=get(managerId)!
+  const source={localId:managerId,generation:before.generation,childId:'f',parentMessage:true,tabId:before.tabId,conversation:before.engineSessionId}
+  const {manager:choice}=(await guide({action:'resolve',source})).json()
+  expect(choice?.binding).toBeTruthy()
+  vi.spyOn(manager,'get').mockImplementation(id=>id===managerId?{...before,generation:'nova'}:get(id))
+  const cmd={action:'send',source,target:'manager',binding:choice.binding,text:'sobre f',operationId:crypto.randomUUID()}
+  expect((await guide(cmd)).json().state).toBe('confirmed')
+  expect(send).toHaveBeenCalledOnce()
+  expect((await guide({action:'resolve',source:{...source,conversation:'outra'}})).statusCode).toBe(404)
+  expect((await guide({action:'resolve',source:{...source,conversation:undefined}})).statusCode).toBe(404)
+})
+
+it('gestor reaberto que morre sem resposta deixa a orientação na frente da fila',async()=>{
+  const {managerId,send,command,targets}=await guidedTask()
+  send.mockRestore()
+  const payload={...command,text:'crash',target:'manager',binding:targets.manager.binding}
+  expect((await guide(payload)).json().state).not.toBe('confirmed')
+  await waitUntil(()=>manager.get(managerId)?.status==='dead')
+  const queue=(await app.inject('/api/projects/'+fromId+'/terminals/claude/queue')).json()
+  expect(queue).toMatchObject({paused:true,items:[{text:expect.stringContaining('crash')}]})
+  expect((await guide({source:command.source,target:'manager',action:'receipt',operationId:command.operationId})).json().state).toBe('accepted')
+})
+
+it('não exibe o protocolo do ditado no texto da fila do gestor',async()=>{
+  const {targets,command}=await guidedTask()
+  const {withDictation}=await import('../../shared/speech.js')
+  const url='/api/projects/'+fromId+'/terminals/claude/queue'
+  await app.inject({method:'POST',url:url+'/pause'})
+  await guide({...command,text:withDictation('ditado',true),target:'manager',binding:targets.manager.binding})
+  expect((await app.inject(url)).json().items[0]).toMatchObject({dictated:true,text:expect.stringMatching(/#.+\]\nditado$/)})
+})
+
+it('F2a espera o pai sem entrada durante o turno e conserva a conversa',async()=>{
+  const {managerId,send}=await guidedTask()
+  const get=manager.get.bind(manager)
+  const s=get(managerId)!
+  vi.spyOn(manager,'get').mockImplementation(id=>id!==managerId?get(id):{...s,status:'working',engine:'kimi'})
+  const source={localId:managerId,generation:s.generation,childId:'filho',parentMessage:true,tabId:s.tabId,conversation:s.engineSessionId}
+  const {manager:choice}=(await guide({action:'resolve',source})).json()
+  const command={source,action:'send',target:'manager',binding:choice.binding,text:'esperar',operationId:crypto.randomUUID()}
+  expect((await guide(command)).json().state).toBe('accepted')
+  expect(send).not.toHaveBeenCalled()
+  expect(db.prepare('SELECT text FROM operator_queue WHERE project_id=?').pluck().get(fromId)).toContain('esperar')
+  const child={...source,parentMessage:undefined}
+  vi.spyOn(manager,'get').mockImplementation(id=>id!==managerId?get(id):{...s,status:'working',engine:'kimi',
+    subagentProgress:[{id:'filho',runId:'atual',recent:[],steps:[]}]} as never)
+  const binding=(await guide({action:'resolve',source:child})).json().manager.binding
+  expect((await guide({...command,source:child,binding,operationId:crypto.randomUUID()})).json().state).toBe('accepted')
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('gestor Claude entrega na escrita e confirma na primeira resposta',async()=>{
+  const {managerId,send,command,targets}=await guidedTask()
+  send.mockRestore()
+  const payload={...command,target:'manager',text:'devagar',binding:targets.manager.binding}
+  const consult=async()=> (await guide({action:'receipt',operationId:command.operationId,source:command.source,target:'manager'})).json()
+  expect((await guide(payload)).json()).toMatchObject({delivered:true})
+  expect(await consult()).toMatchObject({delivered:true})
+  await waitUntil(()=>manager.get(managerId)?.status==='needs_attention')
+  expect(await consult()).toEqual({operationId:command.operationId,state:'confirmed'})
+})
+
+it.each([false,true])('o término da orientação devolve o lugar à tarefa seguinte na aba (extra=%s)',async extra=>{
+  await denyLimits()
+  onTestFinished(async()=>{await manager.stopAll();await app.close()})
+  const {createExtraTab,resolveDefault}=await import('../src/tabs/store.js')
+  const {createProjectsService}=await import('../src/projects.js')
+  const {executionLinks}=await import('../src/routes/execution-links.js')
+  db.prepare("UPDATE projects SET engines=? WHERE id=?").run(JSON.stringify(["codex"]),toId)
+  const tabId=extra?createExtraTab(db,toId,'codex','Executor',true).tabId:resolveDefault(db,toId,'codex')!
+  codex=true
+  const {localId}=manager.start(createProjectsService(db).get(toId)!,{engine:'codex',tabId})
+  const live=manager.liveSession(localId)!
+  const tasks=createTasksService(db)
+  Object.assign(live,{status:'working'})
+  const {id}=tasks.create(fromId,toId,'primeira','in_progress','claude')
+  tasks.setToEngine(id,'codex',tabId)
+  const {attempt}=executionLinks(db).start(tasks.get(id)!,manager.get(localId))!
+  const source={task:id,attempt}
+  const binding=(await guide({action:'resolve',source})).json().executor.binding
+  let done!:(state:'rejected')=>void
+  vi.spyOn(manager,'send').mockImplementation((_id,_text,opts)=>{done=opts!.onSteer!;return true})
+  const r=await guide({action:'send',source,target:'executor',binding,operationId:crypto.randomUUID(),text:'chegou no final'})
+  expect(r.json()).toMatchObject({sending:true})
+  tasks.setResult(id,'completed','fim')
+  const second=tasks.create(null,toId,'segunda','queued',null,undefined,{requestedEngine:'codex',requestedTabId:tabId})
+  const dispatch=vi.spyOn(manager,'dispatchTask').mockReturnValue('codex')
+  Object.assign(live,{status:'idle'})
+  expect(tasks.get(second.id)?.status).toBe('queued')
+  done('rejected')
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect(tasks.get(second.id)).toMatchObject({status:'in_progress',toTabId:tabId})
+})
+it('gestor Claude não confunde a escrita no processo com a primeira resposta',async()=>{
+  const {send,command,targets,managerId}=await guidedTask()
+  send.mockRestore()
+  const cli=manager.liveSession(managerId)!
+  const sendCli=vi.spyOn(cli,'send').mockImplementation((_text,opts)=>opts?.onWritten?.())
+  const response=await guide({...command,target:'manager',binding:targets.manager.binding})
+  expect(response.json()).toMatchObject({delivered:true})
+  expect(sendCli).toHaveBeenCalledOnce()
+})
+
+it('gestor sem conversa aceita o primeiro ID só na mesma execução',async()=>{
+  const {managerId,source,command,send}=await guidedTask()
+  const s=manager.get(managerId)!
+  const list=manager.list.bind(manager)
+  let conversation:string|null=null
+  let generation=s.generation
+  vi.spyOn(manager,'list').mockImplementation(()=>list().map(x=>x.localId===managerId?
+    {...x,engineSessionId:conversation,generation}:x))
+  const resolve=async()=> (await guide({action:'resolve',source})).json().manager.binding
+  const initial=await resolve()
+  const submit=(binding:string)=>guide({...command,target:'manager',binding,operationId:crypto.randomUUID()})
+  conversation='nova'
+  expect((await submit(initial)).statusCode).toBe(200)
+  const bound=await resolve()
+  conversation='outra'
+  expect((await submit(bound)).statusCode).toBe(409)
+  generation='substituida'
+  expect((await submit(initial)).statusCode).toBe(409)
+  expect(send).toHaveBeenCalledOnce()
 })

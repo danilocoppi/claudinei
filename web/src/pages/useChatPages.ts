@@ -1,4 +1,5 @@
 import { createElement, useEffect, useMemo, type ReactNode } from 'react'
+import { useStore } from '../store'
 import { usePagesStore } from './pagesStore'
 import { placePages } from './anchors'
 import { PageCard } from '../components/PageCard'
@@ -19,11 +20,12 @@ const NONE = (): ReactNode => null
  */
 export function useChatPages(localId: string | null, engineSessionId: string | null, items: ChatItem[],
   turns: TurnDto[] | undefined, atStart: boolean): (afterIndex: number) => ReactNode {
+  const generation = useStore(s => localId ? s.sessions[localId]?.generation : undefined)
   // Conversa nova no mesmo terminal (engineSessionId) também recarrega.
   useEffect(() => {
     if (!localId) return
     usePagesStore.getState().load(localId).catch((e) => console.warn('[páginas] a lista não carregou', localId, e))
-  }, [localId, engineSessionId])
+  }, [localId, engineSessionId, generation])
 
   // Trocar de terminal descarrega: a viva e a tela cheia só ficam se forem deste terminal.
   useEffect(() => {

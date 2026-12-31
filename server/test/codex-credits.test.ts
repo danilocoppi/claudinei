@@ -40,3 +40,36 @@ describe('Créditos do Codex', () => {
     expect(service.getCodexCredits()).toBeUndefined()
   })
 })
+
+it('uso coleta saldo e cota da mesma leitura mesmo esperando outro provedor', async () => {
+  const { default: Fastify } = await import('fastify')
+  const { registerUsageRoutes } = await import('../src/routes/usage.js')
+  let value = 21
+  const service = createCodexMetadataService({ cacheMs: 0, read: async () => ({
+    accountHash: String(value),
+    rateLimits: { rateLimits: { credits: { balance: value }, primary: { usedPercent: value, resetsAt: 1800000000 } } },
+  }) })
+  const app = Fastify()
+  await registerUsageRoutes(app, { extraUsage: [service], usage: { getLimits: async () => {
+    await service.refresh()
+    value = 42
+    await service.refresh()
+    return []
+  } } })
+  const body = (await app.inject('/api/usage')).json()
+  expect(body).toMatchObject({ limits: [{ percent: 42 }], codexCredits: { balance: 42 } })
+  await app.close()
+})
+
+it('recusa dos limites mantém o aviso de cotas mesmo sem tokens', async () => {
+  const { default: Fastify } = await import('fastify')
+  const { registerUsageRoutes } = await import('../src/routes/usage.js')
+  const service = createCodexMetadataService({read:async()=>({limitsFailed:true})})
+  const app=Fastify()
+  try {
+    await registerUsageRoutes(app,{extraUsage:[service],usage:{getLimits:async()=>[]}})
+    expect((await app.inject('/api/usage')).json()).toEqual({
+      limits:[],tokens:{},active:['codex'],codexLimitsUnavailable:true,
+    })
+  } finally { await app.close() }
+})

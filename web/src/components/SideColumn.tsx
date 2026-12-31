@@ -1,4 +1,10 @@
-import { splitDictation } from '../../../shared/speech'
+import { useTemporaryText } from '../temporaryText'
+import { useChatKey } from '../tabScope'
+import { ReviewedTextarea } from './ReviewedField'
+import { useTranscript } from '../speech/useTranscript'
+import { useDictation } from '../speech/dictation'
+import { MicButton } from './MicButton'
+import { withDictation, splitDictation } from '../../../shared/speech'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { progressKey, useStore } from '../store'
@@ -43,7 +49,8 @@ type Props = {
 
 /** A coluna, só enquanto a lateral do terminal existe no store (assinada aqui, não no ChatView). */
 export function SideColumn(props: Props) {
-  const side = useSideStore((s) => s.sides[progressKey(props.projectId, props.engine)])
+  const key = useChatKey(props.projectId, props.engine)
+  const side = useSideStore((s) => s.sides[key])
   return side ? <SideColumnView {...props} side={side} /> : null
 }
 
@@ -52,7 +59,11 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
   const { info, items } = side
   const meta = useStore((s) => s.engines.find((e) => e.id === engine))
   const ask = useSideStore((s) => (s.replaceAsk?.projectId === projectId && s.replaceAsk.engine === engine ? s.replaceAsk : null))
-  const [text, setText] = useState('')
+  const { draft, setText, setDraft, dictated } = useDictation(() => ({ text: '' }))
+  const { text } = draft
+  useTemporaryText('side', !!text)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const [dictating, setDictating] = useState(false)
   const attachments = useRef(new Map<string, string>())
   const [uploading, setUploading] = useState(0)
   const [sending, setSending] = useState(false)
@@ -67,6 +78,7 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
   const working = info.status === 'working'
   // Motor sem entrada no meio do turno (Kimi, OpenCode): a lateral não tem fila, o campo espera.
   const fieldDisabled = working && !meta?.midTurnInput
+  const voice = useTranscript({ name: 'side:' + engine, projectId, localId, draft, change: setDraft, field, disabled: fieldDisabled || sending })
   const answer = useMemo(() => lastAnswer(items), [items])
   const cut = info.cutAt ? hhmm(info.cutAt) : ''
 
@@ -89,13 +101,13 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
 
   const send = async () => {
     const trimmed = text.trim()
-    if (!trimmed || fieldDisabled || sending || uploading > 0) return
+    if (!trimmed || dictating || fieldDisabled || sending || uploading > 0) return
     let out = trimmed
     for (const [tok, path] of attachments.current) out = out.split(tok).join(path)
     setSending(true)
     setError(null)
     try {
-      await sendSide(projectId, engine, out)
+      await sendSide(projectId, engine, withDictation(out, dictated))
       setText('')
       attachments.current.clear()
     } catch (err) {
@@ -134,7 +146,7 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
     openSide(projectId, engine, ask.text.trim() ? ask.text : undefined, true)
       .then((opened) => {
         // O `side_state` da nova costuma chegar antes da resposta, e é mais novo que ela.
-        if (useSideStore.getState().sides[progressKey(projectId, engine)]?.info.id !== opened.id) setSideInfo(opened)
+        if (useSideStore.getState().sides[progressKey(projectId, engine, opened.tabId)]?.info.id !== opened.id) setSideInfo(opened)
       })
       .catch((err: Error) => {
         setError(err.message)
@@ -180,9 +192,11 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
       </div>
       {error && <p className="side-col__error" role="alert">{error}</p>}
       <footer className="side-col__foot">
-        <textarea className="side-col__area" rows={2} value={text}
+        {voice.controls}
+        {dictated && <small>🎤 {t('mic.dictated')}</small>}
+        <ReviewedTextarea ref={field} pasteField="side" reviewKey={[localId, info.id].join(':')} className="side-col__area" rows={2} value={voice.value}
                   placeholder={t('branch.side.placeholder')} disabled={fieldDisabled}
-                  onChange={(e) => setText(e.target.value)}
+                  onChange={(e) => setText(voice.manual(e.target.value, e.target.selectionStart).value)}
                   onPaste={(e) => {
                     const files = e.clipboardData?.files
                     if (files && files.length) { e.preventDefault(); void attach(files) }
@@ -194,6 +208,9 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
                     if (isSendKey(e)) { e.preventDefault(); void send() }
                   }} />
         <div className="side-col__actions">
+          <MicButton field={field} shortcutInFieldOnly disabled={fieldDisabled || sending}
+            capture={voice.capture} onStart={() => { setError(null); setDictating(true) }}
+            onError={setError} onDone={() => setDictating(false)} />
           <input ref={fileRef} type="file" multiple hidden data-testid="side-attach-input"
                  onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = '' }} />
           <button className="ghost" aria-label={t('branch.side.attach')} title={t('branch.side.attach')}
@@ -211,7 +228,7 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
                   }}>
             {t('branch.side.bringBack')}
           </button>
-          <button className="side-col__send" disabled={fieldDisabled || sending || uploading > 0 || !text.trim()}
+          <button className="side-col__send" disabled={dictating || fieldDisabled || sending || uploading > 0 || !text.trim()}
                   onClick={() => void send()}>{t('common.send')}</button>
         </div>
       </footer>

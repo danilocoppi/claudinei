@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { LOCALES } from '../i18n'
+import { LOCALES, selectLocale } from '../i18n'
 
 export function LanguageSwitcher() {
   const { i18n, t } = useTranslation()
@@ -34,7 +34,7 @@ export function LanguageSwitcher() {
             {LOCALES.map((l) => (
               <div key={l.code}
                    className={`lang-menu__item ${l.code === current.code ? 'active' : ''}`}
-                   onClick={() => { void i18n.changeLanguage(l.code); setOpen(false) }}>
+                   onClick={() => { void selectLocale(l.code); setOpen(false) }}>
                 <span className="lang-menu__flag">{l.flag}</span>
                 <span className="lang-menu__name">{l.name}</span>
                 {l.code === current.code && <span className="lang-menu__check">✓</span>}

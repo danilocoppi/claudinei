@@ -37,6 +37,7 @@ function optionArgs(opts: TurnArgs): string[] {
     } else if (opts.hermes.serviceToken) {
       args.push('-c', `mcp_servers.hermes.env.CLAUDINEI_SERVICE_TOKEN=${tomlStr(opts.hermes.serviceToken)}`)
     }
+    if (opts.hermes.tabId) args.push('-c', `mcp_servers.hermes.env.CLAUDINEI_TAB_ID=${tomlStr(opts.hermes.tabId)}`)
     if (opts.hermes.engine) {
       args.push('-c', `mcp_servers.hermes.env.CLAUDINEI_ENGINE=${tomlStr(opts.hermes.engine)}`)
     }

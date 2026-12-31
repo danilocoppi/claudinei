@@ -1,3 +1,4 @@
+import { fakeProbes } from './fake-probes.js'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { openDb, type Db } from '../src/db.js'
@@ -19,6 +20,8 @@ import { offlineQuestionText, TASK_RESULT_PREFIX } from '../src/delegate/texts.j
 import Fastify from 'fastify'
 import { registerHermesRoutes } from '../src/routes/hermes.js'
 import { COPY_EMPTY_MESSAGE } from '../src/branch/side.js'
+
+fakeProbes('metadata')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
@@ -279,7 +282,8 @@ describe('ask_agent: a cópia responde ao ocupado', () => {
     let nextSend: NextSend | undefined
     let taskWake: TaskWake | undefined
     mgr = createSessionManager({
-      db, sessionFactory: fakeFactory, broadcast: (m) => mgrBroadcasts.push(m),
+      db, sessionFactory: (opts:SessionOptions) => new ClaudeSession({...opts,claudeBin:process.execPath,
+        extraArgsOverride:[FAKE,'--session-id',opts.terminalMarker!.split(':')[3]]}), broadcast: (m) => mgrBroadcasts.push(m),
       onSessionAvailable: (projectId, ctx) => { if (ctx && nextSend) nextSend.onSessionAvailable({ projectId, ...ctx }) },
       onTurnResult: (projectId, engine, info) => taskWake?.onTurnResult(projectId, engine, info),
       onSessionEnded: (projectId, engine) => taskWake?.onSessionEnded(projectId, engine),
@@ -340,6 +344,23 @@ describe('ask_agent: a cópia responde ao ocupado', () => {
     payload: { fromProjectId: from.id, toProjectName: to, question, ...extra },
   })
   const temAviso = (localId: string) => userTexts(localId).some((t) => t.startsWith('[Claudinei: question answered by a copy]'))
+
+  it('ao perguntar à extra ocupada, a cópia usa a conversa dela mesmo com a padrão livre',async()=>{
+    const {createExtraTab}=await import('../src/tabs/store.js')
+    const normal=await startIdle(b)
+    const tabId=createExtraTab(db,b.id,'claude','Executor',true).tabId
+    const extra=mgr.start(b,{engine:'claude',tabId}).localId
+    await waitUntil(()=>mgr.get(extra)?.status==='idle')
+    mgr.send(extra,'demorada')
+    await waitUntil(()=>mgr.get(extra)?.status==='working')
+    const response=ask(a,'@[B]#claude[Executor]','qual porta?',{fromEngine:'claude'})
+    await waitUntil(()=>fakes[0]?.sends.length===1)
+    const source=fakes[0].opts.forkFrom?.sourceId
+    fakes[0].answer('8080')
+    expect((await response).json().answer).toContain('8080')
+    expect(source).toBe(mgr.get(extra)?.engineSessionId)
+    expect(source).not.toBe(mgr.get(normal)?.engineSessionId)
+  })
 
   it('alvo ocupado: a cópia responde com o selo e a hora da pergunta', async () => {
     await startBusy(b)
@@ -414,11 +435,11 @@ describe('ask_agent: a cópia responde ao ocupado', () => {
     expect((await primeira).statusCode).toBe(200)
   }, 20000)
 
-  it('o terminal ocupado é o próprio que pergunta: falha como hoje, sem cópia', async () => {
+  it('o único terminal ocupado é o próprio que pergunta: recusa sem cópia', async () => {
     await startBusy(b)
     const r = await ask(b, 'B', 'eu mesmo?', { fromEngine: 'claude' })
     expect(r.statusCode).toBe(400)
-    expect(r.json().error).toBe('target agent is busy; try again shortly')
+    expect(r.json().error).toMatch(/no other engine or tab/i)
     expect(fakes).toHaveLength(0)
   }, 20000)
 
@@ -444,6 +465,17 @@ describe('ask_agent: a cópia responde ao ocupado', () => {
     expect(fakes).toHaveLength(0)
     expect(temAviso(lb)).toBe(false)
   }, 20000)
+
+  it('a pergunta offline feita durante outra guarda o nível seguinte', async()=>{
+    const id=await startIdle(b)
+    pendentes.push(ask(a,b.name,'demorada',{fromEngine:'claude'}))
+    await waitUntil(()=>mgr.get(id)?.status==='working')
+    const c=projects.create({name:'C',path:pasta('c')})
+    const response=await ask(b,c.name,'pendente?',{fromEngine:'claude'})
+    expect(response.json().answer).toContain('offline')
+    expect(createTasksService(db).list()).toMatchObject([{kind:'question',askLevel:2,status:'queued'}])
+    await endTurn(id)
+  })
 
   it('pergunta de nível 5: recusada com o texto de profundidade', async () => {
     // P1 → P2 → P3 → P4 → P5 em cadeia (níveis 1 a 4): cada um responde num turno
@@ -485,7 +517,7 @@ describe('ask_agent: a cópia responde ao ocupado', () => {
  * O app real com o manager e a CLI falsa, os ganchos ligados como em index.ts.
  */
 describe('terminal offline: a pergunta guardada e o último motor', () => {
-  const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CLAUDINEI_CLAUDE_BIN', 'CLAUDINEI_CODEX_BIN'] as const
+  const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CLAUDINEI_CLAUDE_BIN', 'CLAUDINEI_CODEX_BIN', 'CLAUDINEI_KIMI_BIN'] as const
   let envAntes: Record<string, string | undefined>
   let tmp: string
   let mgr: SessionManager
@@ -550,6 +582,118 @@ describe('terminal offline: a pergunta guardada e o último motor', () => {
       else process.env[k] = envAntes[k]
     }
     rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it.each([undefined,'claude'])('executor pode perguntar ao solicitante, motor %s', async toEngine=>{
+    const mother = tasks().create(b.id,a.id,'pedido','in_progress','claude')
+    tasks().setToEngine(mother.id,'claude')
+    const q = await ask('esclareça',{toEngine})
+    expect(q.json().answer).toContain('offline')
+    const target = mgr.start(b,{engine:'claude'}).localId
+    await waitUntil(()=>tasks().list().some(t=>t.kind==='question' && t.status==='completed'))
+    expect((await ask('agora?',{toEngine})).json().answer).toContain('agora?')
+  })
+
+  const sameDispatch = (source: Project, engine='claude') => app.inject({
+    method:'POST',url:'/api/orchestrator/dispatch',
+    payload:{fromProjectId:source.id,fromEngine:engine,toProjectName:source.name,description:'revisar'},
+  })
+
+  it('não delega à própria origem quando não veio motor de destino', async()=>{
+    const source=mgr.start(a,{engine:'claude'}).localId
+    await waitUntil(()=>mgr.get(source)?.status==='idle')
+    const res=await sameDispatch(a)
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error).toMatch(/no other engine or tab/i)
+    expect(tasks().list()).toEqual([])
+  })
+
+  it('não enfileira pergunta ao próprio terminal offline sem motor de destino',async()=>{
+    const res=await ask('eu?',{toProjectName:a.name})
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error).toMatch(/no other engine or tab/i)
+    expect(tasks().list()).toEqual([])
+  })
+
+  it.each([true,false])('escolhe o último outro instalado, Codex ausente=%s',async absent=>{
+    process.env.CLAUDINEI_KIMI_BIN=process.execPath
+    if(absent) process.env.CLAUDINEI_CODEX_BIN=join(tmp,'sem-codex')
+    const p=createProjectsService(db).create({name:'Três',path:pasta('t'),engines:['claude','codex','kimi']})
+    session(p,'kimi','stopped','2026-12-02 10:00:00')
+    session(p,'codex','stopped',absent?'2026-12-04 10:00:00':'2026-12-01 10:00:00')
+    session(p,'claude','stopped','2026-12-05 10:00:00')
+    const task=await sameDispatch(p)
+    expect(tasks().get(task.json().id)?.requestedEngine).toBe('kimi')
+    const q=await ask('aguarde',{fromProjectId:p.id,toProjectName:p.name})
+    expect(q.json().answer).toContain('(kimi)')
+    expect(tasks().list().every(t=>t.requestedEngine==='kimi')).toBe(true)
+  })
+
+  it('motor parado que saiu da lista do projeto não é destino, duas abas do destino exigem escolha',async()=>{
+    const {createExtraTab}=await import('../src/tabs/store.js')
+    session(b,'codex')
+    db.prepare('UPDATE projects SET engines=? WHERE id=?').run('["claude"]',b.id)
+    expect((await sameDispatch(b)).statusCode).toBe(400)
+    db.prepare('UPDATE projects SET engines=? WHERE id=?').run('["claude","codex"]',b.id)
+    createExtraTab(db,b.id,'codex','Outro',true)
+    expect((await sameDispatch(b)).statusCode).toBe(409)
+    expect(tasks().list()).toEqual([])
+  })
+
+  it('pula um livre retido por aviso e prefere um ocupado vivo ao último parado',async()=>{
+    process.env.CLAUDINEI_KIMI_BIN=process.execPath
+    const p=createProjectsService(db).create({name:'Três',path:pasta('t'),engines:['claude','codex','kimi']})
+    const first=mgr.start(p,{engine:'codex'}).localId
+    const second=mgr.start(p,{engine:'kimi'}).localId
+    await waitUntil(()=>[first,second].every(id=>mgr.get(id)?.status==='idle'))
+    createTerminalStateStore(db).recordUsageLimit(p.id,'codex',{resetsAt:null,origin:'operator'})
+    const free=await sameDispatch(p)
+    expect(tasks().get(free.json().id)?.requestedEngine).toBe('kimi')
+    await waitUntil(()=>tasks().get(free.json().id)?.status==='completed')
+    await mgr.stop(first)
+    db.prepare("UPDATE sessions SET turn_ended_at='2099-12-01' WHERE local_id=?").run(first)
+    mgr.send(second,'demorada')
+    await waitUntil(()=>mgr.get(second)?.status==='working')
+    const busy=await app.inject({method:'POST',url:'/api/orchestrator/dispatch',
+      payload:{fromProjectId:p.id,fromEngine:'claude',toProjectName:p.name,description:'outra tarefa'}})
+    expect(tasks().get(busy.json().id)).toMatchObject({status:'queued',requestedEngine:'kimi'})
+  })
+
+  it('só a origem livre: pergunta e tarefa esperam pelo outro motor',async()=>{
+    const source=mgr.start(b,{engine:'codex'}).localId
+    await waitUntil(()=>mgr.get(source)?.status==='idle')
+    const res=await ask('revisão?',{fromProjectId:b.id,fromEngine:'codex'})
+    expect(res.json().answer).toContain('offline')
+    expect((await sameDispatch(b,'codex')).statusCode).toBe(200)
+    expect(tasks().list()).toMatchObject(Array(2).fill({requestedEngine:'claude',status:'queued'}))
+    expect(sent.some(x=>x.localId===source)).toBe(false)
+  })
+
+  it('com ambos ocupados, o primeiro a ficar livre é a origem e não recebe nada',async()=>{
+    const codex=mgr.start(b,{engine:'codex'}).localId
+    const claude=mgr.start(b,{engine:'claude'}).localId
+    await waitUntil(()=>[claude,codex].every(id=>mgr.get(id)?.status==='idle'))
+    mgr.send(codex,'demorada')
+    mgr.send(claude,'demorada')
+    await waitUntil(()=>[claude,codex].every(id=>mgr.get(id)?.status==='working'))
+    expect((await sameDispatch(b,'codex')).statusCode).toBe(200)
+    const res=await ask('revisão?',{fromProjectId:b.id,fromEngine:'codex'})
+    expect(res.json().answer).toContain('busy')
+    mgr.send(codex,'encerra')
+    await waitUntil(()=>mgr.get(codex)?.status!=='working')
+    expect(tasks().list()).toMatchObject(Array(2).fill({requestedEngine:'claude',status:'queued'}))
+    mgr.send(claude,'encerra')
+    await waitUntil(()=>tasks().list().every(t=>t.status==='completed'))
+    expect(tasks().list().every(t=>t.toEngine==='claude')).toBe(true)
+  })
+
+  it('sem motor, usa o outro motor livre do projeto para pergunta e tarefa', async()=>{
+    const target = mgr.start(b,{engine:'claude'}).localId
+    await waitUntil(()=>mgr.get(target)?.status==='idle')
+    const payload={fromProjectId:b.id,fromEngine:'codex',toProjectName:b.name}
+    expect((await ask('outra?',payload)).json().answer).toContain('outra?')
+    const res = await app.inject({method:'POST',url:'/api/orchestrator/dispatch',payload:{...payload,description:'teste'}})
+    expect(tasks().get(res.json().id)?.toEngine).toBe('claude')
   })
 
   it('pergunta entre motores do mesmo projeto aguarda o indicado, mesmo com a origem livre', async () => {

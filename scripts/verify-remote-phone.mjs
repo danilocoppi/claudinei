@@ -2,7 +2,8 @@
 import { chromium, webkit } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { resolve, sep } from 'node:path'
-import { existsSync } from 'node:fs'
+import { existsSync,mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 
 const root = resolve(process.argv[2] || 'web/dist')
 const webkitPath = process.env.WEBKIT_PATH
@@ -13,6 +14,20 @@ try {
   page.setDefaultTimeout(8500)
   const errors = [], sent = [], parts = []
   const actions = []
+  const images=mkdtempSync(resolve(tmpdir(),'perguntas-qr-'))
+  const submissions=[]
+  let uploads=0, rejected=false, revoked=false
+  const png=Buffer.from(await page.evaluate(()=>{
+    const canvas=document.createElement('canvas')
+    canvas.width=canvas.height=96
+    const ctx=canvas.getContext('2d')
+    ctx.fillStyle='#06786c'
+    ctx.fillRect(0,0,96,96)
+    ctx.fillStyle='#fff'
+    ctx.font='bold 35px sans-serif'
+    ctx.fillText('API',18,60)
+    return canvas.toDataURL().split(',')[1]
+  }),'base64')
   let phase = 'working'
   let offline = false
   page.on('pageerror', e => errors.push(e.message))
@@ -27,17 +42,40 @@ try {
     const req = route.request()
     const { pathname, hostname } = new URL(req.url())
     assert.equal(hostname, 'phone.invalid')
+    if (pathname === '/api/remote/phone/questions'){
+      assert.equal(req.headers()['x-remote-token'],'y'.repeat(43))
+      if(req.headers()['x-question']){
+        uploads++
+        assert.equal(JSON.parse(decodeURIComponent(req.headers()['x-question'])).binding.id,'b')
+        assert.deepEqual(req.postDataBuffer(),png)
+        if(revoked) return route.fulfill({status:403,json:{}})
+        if(uploads===1) return route.abort()
+        return route.fulfill({status:201,json:{name:'foto.png',id:'opaque'}})
+      }
+      const body=req.postDataJSON()
+      submissions.push(body)
+      phase='working'
+      return route.fulfill({status:rejected?409:200,json:{operationId:body.operationId,state:rejected?'rejected':'confirmed'}})
+    }
     if (pathname === '/api/remote/phone') {
       const body = req.postDataJSON()
       assert((req.postDataBuffer()?.length ?? 0) < 65536)
       assert.equal(req.headers()['x-remote-token'], (body.action === 'pair' ? 'x' : 'y').repeat(43))
       if (body.action === 'pair') return route.fulfill({ json: { token: 'y'.repeat(43) } })
       if (body.action === 'read') {
+        if(revoked) return route.fulfill({status:401,json:{}})
+        const media=phase.startsWith('media')
+        const draftId=media?phase.padEnd(64,'x'):undefined
+        targets[0].questionOwner='paired'
+        Object.assign(targets[1],{questionDraftId:draftId,questionOwner:'paired',status:media?'question':'working',blocked:media})
         if (offline) return route.fulfill({ status: 503, json: {} })
         return route.fulfill({ json: {
           selected: body.id || 'a', targets, expires: Date.now() + 86400000, speech: true, revision: 2,
           controls: { turn: ['working', 'question', 'permission'].includes(phase) ? 101 : undefined, ready: ['full', 'done'].includes(phase),
-            question: phase === 'question' ? { toolUseId: 'q1', questions: [
+            question: media ? {transport:true,draftId,questionOwner:'paired',toolUseId:phase,
+              capabilities:{freeText:true,files:true,dictation:true},questions:[{
+                header:'Teste',question:'Que ajuste fazer?',multiSelect:false,options:[]}]
+            } : phase === 'question' ? { toolUseId: 'q1', questions: [
               { header: 'Teste', question: 'Qual cor?', multiSelect: false, options: [{ label: 'Azul', description: 'Primeira cor' }] },
             ] } : undefined,
             permission: phase === 'permission' ? { requestId: 'p1', tool: 'Bash', input: '{"command":"echo teste"}', expiresAt: Date.now() + 60000 } : undefined,
@@ -53,7 +91,7 @@ try {
         assert.equal(body.index, parts.length)
         parts.push(Buffer.from(body.data, 'base64'))
       }
-      if (body.action === 'voiceResult') return route.fulfill({ json: { text: 'Minha mensagem' } })
+      if (body.action === 'voiceResult') return route.fulfill({ json: { text: 'Minha mensagem',changes:[] } })
       if (body.action === 'send') sent.push(body)
       if (body.action === 'question' || body.action === 'permission') {
         actions.push(body)
@@ -82,7 +120,7 @@ try {
       return dest.stream
     } } })
   })
-  await page.goto('https://phone.invalid/remote#' + 'x'.repeat(43) + '.pt-BR')
+  await page.goto('https://phone.invalid:9196/remote#' + 'x'.repeat(43) + '.pt-BR')
   await page.locator('.rc-chat table').waitFor()
   assert.equal(await page.locator('.rc-chat h2').count(), 1)
   assert.equal(await page.locator('.rc-chat .copy-btn').count(), 1)
@@ -171,6 +209,65 @@ try {
     { action: 'question', id: 'b', toolUseId: 'q1', answers: { 'Qual cor?': 'Azul' } },
     { action: 'permission', id: 'b', requestId: 'p1', decision: 'once' },
   ])
+  const media=async name=>{
+    phase=name
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+    await tap('Responder')
+    await page.locator('.qpanel__free').waitFor()
+  }
+  const initialBlocks=parts.length
+  parts.length=0
+  await media('media1')
+  const question=page.locator('.qpanel')
+  const press=name=>question.getByRole('button',{name,exact:true}).tap()
+  await press('Gravar áudio')
+  await page.waitForTimeout(1200)
+  await press('Parar gravação')
+  await page.waitForFunction(()=>document.querySelector('.qpanel__free')?.value==='Minha mensagem')
+  assert(parts.length>0)
+  const photo={name:'foto.png',mimeType:'image/png',buffer:png}
+  await question.locator('input[capture]').setInputFiles(photo)
+  await press('Tentar de novo')
+  await question.locator('img').waitFor().catch(async error=>{
+    console.log('Falha de prévia',uploads,await question.innerText())
+    throw error
+  })
+  for(const [width,height] of [[320,640],[390,844],[768,1024],[768,320],[390,340]]){
+    await page.setViewportSize({width,height})
+    await question.locator('textarea').focus()
+    await question.locator('textarea').scrollIntoViewIfNeeded()
+    assert(await question.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    await page.screenshot({path:resolve(images,width+'x'+height+'.png')})
+    for(const el of [question.locator('textarea'),question.locator('.qpanel__actions button').last()]){
+      await el.scrollIntoViewIfNeeded()
+      assert(await el.evaluate(e=>{
+        const b=e.getBoundingClientRect()
+        return b.height>=40 && e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))
+      }))
+    }
+  }
+  assert.equal(submissions.length,0)
+  await press('Enviar respostas')
+  await page.locator('.qpanel').waitFor({state:'hidden'})
+  assert.deepEqual(submissions[0].answers,[{picked:[],text:'Minha mensagem',dictated:true,files:['opaque']}])
+  rejected=true
+  await media('media2')
+  await question.locator('textarea').fill('Outra janela')
+  await press('Enviar respostas')
+  await page.locator('.qpanel').waitFor({state:'hidden'})
+  await page.getByRole('button',{name:'Copiar o que escrevi'}).waitFor()
+  assert.equal(submissions.length,2)
+  rejected=false
+  await media('media3')
+  await press('Responder pelo chat')
+  await page.locator('.qpanel').waitFor({state:'hidden'})
+  assert.equal(submissions.at(-1).action,'dismiss')
+  await media('media4')
+  revoked=true
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+  await page.locator('.qpanel').waitFor({state:'hidden'})
+  assert.equal(submissions.length,3)
+  console.log('Anexos, áudio, recusa, dispensa e revogação',images)
   assert.deepEqual(errors, [])
-  console.log(webkitPath ? 'WebKit' : 'Chrome', 'OK', parts.length, 'audio blocks', wav.length, 'bytes')
+  console.log(webkitPath ? 'WebKit' : 'Chrome', 'OK', initialBlocks, 'audio blocks,', parts.length, 'question blocks,', wav.length, 'bytes')
 } finally { await browser.close() }

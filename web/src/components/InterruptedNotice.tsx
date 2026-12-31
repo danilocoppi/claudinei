@@ -1,7 +1,8 @@
+import { useChatKey } from '../tabScope'
 import { memo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { continueTerminal, dismissInterruption } from '../api'
-import { progressKey, useStore } from '../store'
+import { useStore } from '../store'
 import type { TerminalState } from '../types'
 
 /**
@@ -19,7 +20,7 @@ import type { TerminalState } from '../types'
  */
 export function InterruptedNotice({ projectId, engine }: { projectId: number; engine: string }) {
   const { t } = useTranslation()
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine)
   const state = useStore((s) => s.terminalStates[key])
   const [busy, setBusy] = useState(false)
   // O erro é da interrupção em que aconteceu: uma interrupção nova começa sem ele.

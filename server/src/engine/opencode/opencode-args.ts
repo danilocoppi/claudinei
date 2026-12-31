@@ -24,6 +24,7 @@ export function hermesConfigEnv(hermes?: HermesOptions): Record<string, string> 
           ...(hermes.serviceTokenFile
             ? { CLAUDINEI_SERVICE_TOKEN_FILE: hermes.serviceTokenFile }
             : hermes.serviceToken ? { CLAUDINEI_SERVICE_TOKEN: hermes.serviceToken } : {}),
+          ...(hermes.tabId ? { CLAUDINEI_TAB_ID: hermes.tabId } : {}),
           ...(hermes.engine ? { CLAUDINEI_ENGINE: hermes.engine } : {}),
         },
       },

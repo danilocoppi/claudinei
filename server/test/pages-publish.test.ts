@@ -66,6 +66,16 @@ const publish = (over: Record<string, unknown> = {}) =>
   service.publish({ projectId, engine: 'claude', title: 'Gráfico', html: '<h1>oi</h1>', ...over })
 
 describe('publicar página', () => {
+  it('a aba extra não publica na conversa da padrão',async()=>{
+    const {createExtraTab,resolveDefault}=await import('../src/tabs/store.js')
+    const a=resolveDefault(db,projectId,'claude')!
+    const b=createExtraTab(db,projectId,'claude','Outra',true).tabId
+    publish({tabId:b})
+    expect(rows()[0].tab_id).toBe(b)
+    expect(service.store.listConversation(projectId,'claude','conv-1','loc-1',a)).toEqual([])
+    expect(()=>publish()).toThrow()
+  })
+
   it('html publicado: arquivo em <dir>/<id>.html, linha com conversa, turn_id e turn_key do trecho aberto, broadcast visual_page com projectId, engine, localId e page', () => {
     const r = publish({ height: 480 })
     expect(r.id).toMatch(/^pg_[0-9a-f]{16}$/)

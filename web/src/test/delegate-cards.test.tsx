@@ -202,6 +202,13 @@ describe('cartões do Claudinei', () => {
 })
 
 describe('TaskResultNotice', () => {
+  it('resultado restrito preserva o aviso e as ações sem identificar o destino',()=>{
+    poe(pendente({taskResults:[{id:7,restricted:true}]}))
+    render(<TaskResultNotice projectId={1} engine="claude" />)
+    expect(screen.getByText('A tarefa #7 tem resultado em um terminal com acesso restrito.')).toBeTruthy()
+    expect(screen.getByRole('button',{name:'Continuar'})).toBeTruthy()
+    expect(screen.getByRole('button',{name:/dispensar/i})).toBeTruthy()
+  })
   it('TaskResultNotice: só aparece com pendentes e sessão sem processo de pé; Continuar chama a API; × dispensa', async () => {
     // sem pendentes: nada
     poe(estado())
@@ -304,8 +311,8 @@ describe('TaskResultNotice', () => {
   })
 
   it('montado no ChatView, acima do campo', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async url =>
+      Response.json(String(url).includes('/history') ? { events: [], atStart: true, before: 0 } : []))
     window.HTMLElement.prototype.scrollIntoView = vi.fn()
     useStore.setState({
       projects: [{ id: 1, name: 'P', path: '/tmp', color: '#fff', icon: '📁', engines: ['claude'] }],

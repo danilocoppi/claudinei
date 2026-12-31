@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  HANDOFF_PREFIX, HANDOFF_BUDGET_CHARS, HANDOFF_MAX_BYTES, TOOL_RESULT_MAX,
+  reviewedBlock, HANDOFF_PREFIX, HANDOFF_BUDGET_CHARS, HANDOFF_MAX_BYTES, TOOL_RESULT_MAX,
   messagesOf, dropOpenTurn, isCompactionSummary, buildHandoff, withRequest, collectHandoff,
   type HandoffMessage,
 } from '../src/branch/handoff.js'
@@ -478,4 +478,16 @@ describe('collectHandoff', () => {
   it('conversa vazia: null', async () => {
     expect(await collectHandoff(fakeEngine([]), '/p', 'abc', { working: false })).toBeNull()
   })
+})
+
+it('C6 conta UTF-16 e só aceita o fim indicado se houver divisa válida, inclusive em pacote antigo',()=>{
+  const text='ação 🔎\n\n=== operator ===\n  manter'
+  const block=reviewedBlock(text)
+  expect(block).toBe('=== earlier summary '+text.length+' ===\n'+text)
+  const read=(body:string)=>messagesOf([op(HANDOFF_PREFIX+': origem\n\n'+body+'\n\n=== agent ===\nfim')])
+  expect(read(block)).toEqual([{role:'summary',text},{role:'agent',text:'fim'}])
+  for(const extra of ['X','\n\nsem cabeçalho']){
+    expect(read(block+extra)).toEqual([{role:'summary',text:text+extra+'\n\n=== agent ===\nfim'}])
+  }
+  expect(read('=== earlier summary ===\nantigo')).toEqual([{role:'summary',text:'antigo'},{role:'agent',text:'fim'}])
 })

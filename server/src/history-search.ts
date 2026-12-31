@@ -1,5 +1,6 @@
 import type { AgentEvent } from './engine/types.js'
 import type { PositionedEvent } from './history-page.js'
+import { eventPositions } from '../../shared/history-target.js'
 import { stripNotes } from '../../shared/undo.js'
 
 /**
@@ -10,7 +11,7 @@ import { stripNotes } from '../../shared/undo.js'
  */
 
 export type SearchField = 'text' | 'thinking' | 'tool_input' | 'tool_output'
-export interface SearchHit { pos: number; toolUseId?: string; field: SearchField; snippet: string }
+export interface SearchHit { pos: number; eventIndex?: number; blockIndex?: number; toolUseId?: string; field: SearchField; snippet: string }
 export interface SearchableText { field: SearchField; text: string; toolUseId?: string }
 
 /** Bytes lidos por pedido de busca: o cliente encadeia os pedidos pelo `before`. */
@@ -86,18 +87,23 @@ export function visibleUserText(text: string): string {
 
 /** Os textos pesquisáveis de um evento, na ordem em que aparecem nele. */
 export function searchableTexts(evt: AgentEvent, tools: boolean): SearchableText[] {
-  const out: SearchableText[] = []
+  return searchableBlocks(evt, tools).map(({ blockIndex, ...text }) => text)
+}
+
+/** Preserva a posição no content original, inclusive quando um bloco fica oculto. */
+export function searchableBlocks(evt: AgentEvent, tools: boolean) {
+  const out: (SearchableText & { blockIndex: number })[] = []
   if (evt.kind === 'assistant') {
     const content = evt.message?.content
     if (typeof content === 'string') {
-      if (content) out.push({ field: 'text', text: content })
+      if (content) out.push({ blockIndex: 0, field: 'text', text: content })
       return out
     }
-    for (const b of Array.isArray(content) ? content : []) {
-      if (b.type === 'text' && b.text) out.push({ field: 'text', text: b.text })
-      else if (tools && b.type === 'thinking' && b.thinking) out.push({ field: 'thinking', text: b.thinking })
+    for (const [blockIndex, b] of (Array.isArray(content) ? content : []).entries()) {
+      if (b.type === 'text' && b.text) out.push({ blockIndex, field: 'text', text: b.text })
+      else if (tools && b.type === 'thinking' && b.thinking) out.push({ blockIndex, field: 'thinking', text: b.thinking })
       else if (tools && b.type === 'tool_use' && b.id) {
-        out.push({ field: 'tool_input', text: JSON.stringify(b.input ?? {}), toolUseId: b.id })
+        out.push({ blockIndex, field: 'tool_input', text: JSON.stringify(b.input ?? {}), toolUseId: b.id })
       }
     }
     return out
@@ -111,16 +117,16 @@ export function searchableTexts(evt: AgentEvent, tools: boolean): SearchableText
   // que a web usa para o `fromEngine`) — exceto o resumo da compactação, que a
   // tela mostra.
   const injetado = !!(evt.fromEngine || raw?.isMeta || raw?.isSynthetic)
-  for (const b of blocks) {
+  for (const [blockIndex, b] of blocks.entries()) {
     if (b.type === 'tool_result' && b.tool_use_id) {
       if (!tools) continue
       const text = toolOutputText(b.content)
-      if (text) out.push({ field: 'tool_output', text, toolUseId: b.tool_use_id })
+      if (text) out.push({ blockIndex, field: 'tool_output', text, toolUseId: b.tool_use_id })
     } else if (b.type === 'text' && b.text) {
       const resumo = raw?.isCompactSummary === true || COMPACT_PREAMBLE.test(b.text)
       if (injetado && !resumo) continue
       const text = visibleUserText(b.text)
-      if (text) out.push({ field: 'text', text })
+      if (text) out.push({ blockIndex, field: 'text', text })
     }
   }
   return out
@@ -241,12 +247,13 @@ function snippetAround(s: string, ini: number, fim: number): string {
 const isLowSurrogate = (c: number) => c >= 0xdc00 && c <= 0xdfff
 
 /** Ocorrências `[início, fim)` no dobrado, só as últimas `max` (as de baixo). */
-function ultimasOcorrencias(d: Dobrado, agulha: string, agulhaAscii: boolean, max: number): Array<[number, number]> {
+function ultimasOcorrencias(d: Dobrado, agulha: string, agulhaAscii: boolean, max: number): Array<[number, number, number]> {
   // Texto ASCII não tem como casar consulta com letra acentuada.
   if (!d.oInicio && !agulhaAscii) return []
-  let achados: Array<[number, number]> = []
+  let occurrence = 0
+  let achados: Array<[number, number, number]> = []
   for (let at = d.h.indexOf(agulha); at !== -1; at = d.h.indexOf(agulha, at + agulha.length)) {
-    achados.push([at, at + agulha.length])
+    achados.push([at, at + agulha.length, ++occurrence])
     // Só as de baixo interessam: não acumula além do necessário.
     if (achados.length > 4 * max + 64) achados = achados.slice(-max)
   }
@@ -258,16 +265,23 @@ function ultimasOcorrencias(d: Dobrado, agulha: string, agulhaAscii: boolean, ma
  * decrescente e, dentro de um evento, de baixo para cima. Uma por ocorrência,
  * sem sobreposição. Para no `limit` (as mais novas ficam).
  */
-export function searchEvents(events: PositionedEvent[], q: string, tools: boolean, limit = Infinity): SearchHit[] {
+export function searchEvents(events: PositionedEvent[], q: string, tools: boolean, limit = Infinity,
+  global?: { since?: number; locate(hit: SearchHit, text: string, start: number, end: number, occurrence: number, at?: number): void }
+): SearchHit[] {
   const agulha = normalizeForSearch(q.trim())
   if (!agulha || limit <= 0) return []
   const agulhaAscii = !NAO_ASCII.test(agulha)
-  // Os eventos vêm na ordem do arquivo; a ordenação estável garante o pos
-  // decrescente mesmo se não vierem.
-  const ordem = events.map((e, i) => ({ e, i })).sort((x, y) => y.e.pos - x.e.pos || y.i - x.i)
+  // O parser já entrega a sequência crescente. Entradas antigas fora de
+  // ordem preservam a ordem relativa de cada posição ao reconstruí-la.
+  const sequence = events.some((e, i) => i > 0 && e.pos < events[i - 1].pos)
+    ? events.slice().sort((a, b) => a.pos - b.pos) : events
+  const positions = eventPositions(sequence)
   const hits: SearchHit[] = []
-  for (const { e } of ordem) {
-    const textos = searchableTexts(e, tools)
+  for (let i = sequence.length - 1; i >= 0; i--) {
+    const e = sequence[i]
+    const at = 'at' in e ? e.at : undefined
+    if (global?.since && (!at || at < global.since)) continue
+    const textos = searchableBlocks(e, tools)
     for (let t = textos.length - 1; t >= 0; t--) {
       const { field, text, toolUseId } = textos[t]
       const d = dobrar(text)
@@ -275,13 +289,15 @@ export function searchEvents(events: PositionedEvent[], q: string, tools: boolea
       if (!achados.length) continue
       // Em ordem crescente (o mapeador só anda para a frente), depois invertidos.
       const mapa = mapeador(text, d)
-      const trechos = achados.map(([hIni, hFim]) => {
+      const trechos = achados.map(([hIni, hFim, occurrence]) => {
         const ini = mapa(hIni)[0]
         const fim = mapa(hFim - 1)[1]
-        return snippetAround(text, ini, fim)
+        const hit = { ...positions[i], blockIndex: textos[t].blockIndex, ...(toolUseId ? { toolUseId } : {}), field, snippet: snippetAround(text, ini, fim) }
+        global?.locate(hit, text, ini, fim, occurrence, at)
+        return hit
       })
       for (let k = trechos.length - 1; k >= 0; k--) {
-        hits.push({ pos: e.pos, ...(toolUseId ? { toolUseId } : {}), field, snippet: trechos[k] })
+        hits.push(trechos[k])
       }
       if (hits.length >= limit) return hits
     }

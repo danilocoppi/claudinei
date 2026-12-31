@@ -1,8 +1,9 @@
+import { useChatKey } from '../tabScope'
 import { memo, useEffect, useReducer, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { usageLimitAction } from '../api'
-import { progressKey, useStore } from '../store'
+import { useStore } from '../store'
 import type { TerminalState, UsageLimit } from '../types'
 
 /** A retomada armada sai esta folga depois da reabertura (como `graceMs` do servidor). */
@@ -48,9 +49,10 @@ const futureReset = (limit: UsageLimit, nowMs: number): number | null =>
  * Estático de propósito: a interface precisa andar sem GPU (AGENTS.md). O "daqui
  * a X min" é recalculado a cada 30 s, só enquanto o aviso em `none` tem hora.
  */
-export function UsageLimitNotice({ projectId, engine }: { projectId: number; engine: string }) {
+export function UsageLimitNotice({ projectId, engine, localId }: { projectId: number; engine: string; localId?:string }) {
   const { t, i18n } = useTranslation()
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine, localId)
+  const tabId = useStore(s=>localId ? s.sessions[localId]?.tabId : undefined)
   const limit = useStore((s) => s.terminalStates[key]?.usageLimit ?? null)
   // Resultados de tarefa guardados até o terminal voltar a trabalhar depois do limite.
   const waiting = useStore((s) => s.terminalStates[key]?.taskResults?.length ?? 0)
@@ -80,7 +82,7 @@ export function UsageLimitNotice({ projectId, engine }: { projectId: number; eng
   const run = async (action: 'arm' | 'snooze' | 'cancel' | 'continue') => {
     setBusy(true); setError(null)
     try {
-      const saved = await usageLimitAction(projectId, engine, action)
+      const saved = await usageLimitAction(projectId, engine, action, ...((tabId ? [tabId] : []) as [string] | []))
       applyLimit(saved.usageLimit)
     } catch (err) {
       const e = err as Error & { code?: string }

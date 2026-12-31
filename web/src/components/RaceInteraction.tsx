@@ -1,4 +1,6 @@
-import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ReviewedTextarea } from './ReviewedField'
+import { lazy } from '../deferred'
+import { memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -7,7 +9,8 @@ import { useStore } from '../store'
 import { kindOfPath } from '../files'
 import { req } from '../api'
 import { isSendKey } from '../shortcuts/active'
-import { dictate, useDictation, type Draft } from '../speech/dictation'
+import { useTranscript } from '../speech/useTranscript'
+import { useDictation } from '../speech/dictation'
 import { micSupported } from '../speech/recorder'
 import { MicButton, type MicButtonHandle } from './MicButton'
 import { MarkdownPre } from './MarkdownPre'
@@ -110,6 +113,7 @@ export function RaceConversation({ lane, label, url, done }: {
 }
 
 interface Props {
+  projectId: number
   lane: RaceLane
   label: string
   url: string
@@ -120,7 +124,7 @@ interface Props {
   recording: (active: boolean) => void
 }
 
-export function RaceInteraction({ lane, label, url, busy, canSend, action, micLocked, recording }: Props) {
+export function RaceInteraction({ projectId, lane, label, url, busy, canSend, action, micLocked, recording }: Props) {
   const { t } = useTranslation()
   const [mode, select] = useState<RaceMode>('test')
   const { draft, setText: edit, setDraft, dictated } = useDictation(() => ({ text: '' }))
@@ -131,9 +135,10 @@ export function RaceInteraction({ lane, label, url, busy, canSend, action, micLo
   const [dictating, setDictating] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
   const mic = useRef<MicButtonHandle>(null)
-  const base = useRef<{ draft: Draft; start: number; end: number }>()
+  const voice = useTranscript({ name: JSON.stringify(['race', url]), projectId,
+    field, draft, change: setDraft, disabled: busy || micLocked })
   const [pending, sendAfterVoice] = useState(false)
-  const change = (el: HTMLTextAreaElement) => { edit(el.value, el.selectionStart); fail('') }
+  const change = (el: HTMLTextAreaElement) => { const { value, cursor } = voice.manual(el.value, el.selectionStart); edit(value, cursor); fail('') }
   useEffect(() => {
     if (!lane.shellOpen) show(false)
   }, [lane.shellOpen])
@@ -175,9 +180,9 @@ export function RaceInteraction({ lane, label, url, busy, canSend, action, micLo
         </div>
         <small id={hint}>{t(mode === 'resume' ? 'race.resumeHint' : 'race.testHint')}</small>
         <div className="race-composer">
-          <textarea ref={field} rows={2} value={prompt} maxLength={MAX_RACE_PROMPT}
+          <ReviewedTextarea pasteField="raceMessage" fieldDetail={label} reviewKey={url} ref={field} rows={2} value={voice.value} maxLength={MAX_RACE_PROMPT}
             aria-label={t('race.message', { label })} aria-describedby={hint}
-            readOnly={dictating} onChange={e => change(e.target)} placeholder={t('race.message', { label })}
+            onChange={e => change(e.target)} placeholder={t('race.message', { label })}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing || !isSendKey(e)) return
               e.preventDefault()
@@ -187,18 +192,9 @@ export function RaceInteraction({ lane, label, url, busy, canSend, action, micLo
             <small>{dictated && '🎤 ' + t('mic.dictated') + ' · '}{canSend ? t(mode === 'test' ? 'race.paused' : 'race.timed') : t(`race.${lane.status}`)}</small>
             {micSupported() ? <MicButton ref={mic} field={field} shortcutInFieldOnly disabled={micLocked || pending}
               onOpening={active => { setOpening(active); recording(active) }}
-              onStart={() => {
-                const el = field.current!
-                base.current = { draft, start: el.selectionStart, end: el.selectionEnd }
-                fail('')
-                recording(true)
-                setDictating(true)
-              }}
-              onText={tx => {
-                const origin = base.current!
-                setDraft(dictate(origin.draft, origin.start, origin.end, tx))
-                fail('')
-              }}
+              onStart={() => { fail(''); recording(true); setDictating(true) }}
+              capture={voice.capture}
+              onDeferred={() => sendAfterVoice(false)}
               onError={message => { sendAfterVoice(false); fail(message) }}
               onDone={() => {
                 recording(false)
@@ -211,6 +207,7 @@ export function RaceInteraction({ lane, label, url, busy, canSend, action, micLo
             </button>
           </div>
         </div>
+        {voice.controls}
         {tooLong && <small role="alert">{prompt.length} / {MAX_RACE_PROMPT}</small>}
         {error && <div role="alert">{error}</div>}
       </form>

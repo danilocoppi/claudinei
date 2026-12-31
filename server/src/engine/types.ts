@@ -4,6 +4,7 @@ import type { EventEmitter } from 'node:events'
 import type { ClaudeEvent } from '../claude/events.js'
 import type { SessionStatus, HermesOptions, PendingQuestion, PendingPermission, PermissionDecision } from '../claude/session.js'
 import type { ModelCatalog } from '../../../shared/engine-options.js'
+import type { LogSource } from '../history-window.js'
 import type { HistoryPage, HistoryPageOptions } from '../history-page.js'
 
 /** Id de engine — aberto; a validade é "está registrado no registry?", nunca um union fechado. */
@@ -59,6 +60,8 @@ export interface EngineSessionOptions {
   /** Só o Claude: modelo dos subagentes do perfil do terminal (CLAUDE_CODE_SUBAGENT_MODEL). Ausente = herdar. */
   subagentModel?: string
 }
+
+export type SendReceipt = { onAuthRetry?: () => void; onWritten?:()=>void; onAccepted?:()=>void; onRejected?:(stage?:'rpc')=>void }
 
 /**
  * Uma sessão viva. EventEmitter: o manager assina 'status' e 'event' e chama start().
@@ -122,7 +125,7 @@ export interface EngineSession extends EventEmitter {
    * terminal): nenhuma engine devolve a mensagem que recebe, e a UI só desenha o que
    * ela própria inseriu ao digitar — sem o eco, a mensagem só aparece num refresh.
    */
-  send(text: string, opts?: { echoToClients?: boolean }): void
+  send(text: string, opts?: SendReceipt & { onSteer?:(state:'confirmed'|'uncertain'|'rejected'|'wait')=>void; echoToClients?: boolean; onModelResult?: (refused: boolean, authRetry?: boolean) => void }): void
   markRead(): void
   interrupt(): Promise<void>
   setModel(model: string): Promise<void>
@@ -160,7 +163,9 @@ export interface Engine {
   bin(): string
   createSession(opts: EngineSessionOptions): EngineSession
   /** Pode ser assíncrono: históricos grandes (transcript de 30 MB, `opencode export`) não podem bloquear o event loop. */
-  readHistory(projectPath: string, engineSessionId: string): AgentEvent[] | Promise<AgentEvent[]>
+  readHistory(projectPath: string, engineSessionId: string, signal?: AbortSignal): AgentEvent[] | Promise<AgentEvent[]>
+  /** 'index' exige a materialização completa da conversa. */
+  historyWindow?: ((projectPath: string, engineSessionId: string, signal?: AbortSignal, mode?: 'cached') => LogSource | null | Promise<LogSource | null>) | 'index'
   /**
    * Uma página do histórico, lida de trás para a frente a partir de um byte do
    * arquivo da engine, com a posição de cada evento. Opcional: sem ela, quem

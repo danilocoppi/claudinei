@@ -18,6 +18,7 @@ const contaLinhas = (text: string): number => {
 
 /** Grande demais para o campo: mais de 10 240 bytes em UTF-8 ou mais de 100 linhas. */
 export function isLargePaste(text: string): boolean {
+  if (text.length > PASTE_MAX_BYTES) return true
   if (contaLinhas(text) > PASTE_MAX_LINES) return true
   // atalho barato: cada caractere UTF-16 vira no máximo 3 bytes
   if (text.length * 3 <= PASTE_MAX_BYTES) return false

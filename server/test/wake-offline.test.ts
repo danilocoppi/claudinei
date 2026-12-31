@@ -1,3 +1,4 @@
+import { fakeProbes } from './fake-probes.js'
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
@@ -23,6 +24,8 @@ import { TASK_RESULT_PREFIX } from '../src/delegate/texts.js'
 import type { EngineSession } from '../src/engine/index.js'
 import { UserError } from '../src/user-error.js'
 import '../src/engine/index.js'
+
+fakeProbes('help')
 
 /**
  * O cartão "B está offline, posso acordar?": calculado da fila de pedidos e da

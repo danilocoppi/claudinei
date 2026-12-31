@@ -1,18 +1,22 @@
+import { closeVisit, useVisit } from '../chat/historyVisit'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Overlap } from './WorkSignals'
 import { ContextTools } from './ContextMap'
-import { listenReview } from '../reviewDraft'
+import { liveKey } from '../chat/applyEvent'
+import { ReturnedSends } from './ReturnedSends'
+import { trackSend } from '../chat/restoreSend'
+import { listenReview, reviewDraft } from '../reviewDraft'
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WsContext } from '../wsContext'
-import { queueSeqOf, useStore, useEngineFor, useSessionSlashCommands, type FileMenuAction } from '../store'
+import { conversationTitle, queueSeqOf, useStore, useEngineFor, useSessionSlashCommands, type FileMenuAction } from '../store'
 import { addToQueue, checkUploads, interruptAndSend, uploadFile } from '../api'
 import type { QueueVia } from '../types'
-import { SessionControls } from './SessionControls'
+import { SessionButton } from './SessionButton'
 import { GOAL_COMMAND, filterCommands, isSlashCommand } from '../slash'
 import { parseBranchCommand, runBranchCommand } from '../branch/commands'
 import { useSideStore } from '../branch/sideStore'
-import { readDraft, readDraftState, saveDraft } from '../drafts'
+import { readDraftState, saveDraft } from '../drafts'
 import { readStash, pushStash, takeStash, stashKey, type StashEntry } from '../stash'
 import { StashMenu } from './StashMenu'
 import { SlashMenu } from './SlashMenu'
@@ -22,8 +26,9 @@ import { applyFileMention, applyMention, dropFileMention, mentionAt } from '../m
 import { MicButton, type MicButtonHandle, type MicDeps } from './MicButton'
 import { inShortcutScope, isSendKey, matchShortcut, useShortcutLabel } from '../shortcuts/active'
 import { modalOpen } from '../keyboard'
-import { isLargePaste, pasteFileName } from '../paste'
-import { dictate, editDraft, joinDrafts, useDictation, type Draft } from '../speech/dictation'
+import { usePasteReview } from './usePasteReview'
+import { useTranscript } from '../speech/useTranscript'
+import { editDraft, joinDrafts, useDictation } from '../speech/dictation'
 import { withDictation } from '../../../shared/speech'
 import { lastUserMessages, historyStep } from '../chat/history'
 import { coldCacheIdleMs } from '../coldCache'
@@ -75,13 +80,23 @@ const APOS_COMPACTAR_MS = 30_000
  * a fila); `now` é a combinação de enviar, no campo ou de qualquer ponto da
  * tela (entra no turno atual); `queue` é a combinação da fila (sempre na fila).
  */
+const footHeights = new Map<HTMLElement,number>()
+function updateFootHeight(){
+  const root=document.documentElement.style
+  if(footHeights.size)root.setProperty('--chat-foot-h',Math.max(...footHeights.values())+'px')
+  else root.removeProperty('--chat-foot-h')
+}
+
 type Modo = 'enter' | 'now' | 'queue' | 'interrupt'
 
 export function ChatInput({
   localId,
   disabled,
   micDeps,
+  parallel = false, onSent,
 }: {
+  parallel?: boolean
+  onSent?: () => void
   localId: string
   disabled: boolean
   /** Override de teste para as dependências do MicButton (deps reais por default). */
@@ -92,6 +107,8 @@ export function ChatInput({
   const ws = useContext(WsContext)
   const addLocalUserText = useStore((s) => s.addLocalUserText)
   const session = useStore((s) => s.sessions[localId])
+  const split = useStore(s=>!!s.beside)
+  const destination = useStore(s=>s.beside ? conversationTitle(s,localId) : '')
   // Começa no que ficou escrito da última vez neste terminal. O componente é
   // remontado a cada troca (key={localId} no ChatView), então é aqui que o
   // rascunho volta.
@@ -103,9 +120,9 @@ export function ChatInput({
   const [uploading, setUploading] = useState(0)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [micError, setMicError] = useState<string | null>(null)
-  const micBase = useRef<{ draft: Draft; start: number; end: number } | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const areaRef = useRef<HTMLTextAreaElement>(null)
+  const voice = useTranscript({ name: 'chat', localId, draft, change: setDraft, field: areaRef, disabled })
   useEffect(() => listenReview(localId, note => {
     // Não anexar uma sugestão a um comando de shell ou a um comando de barra.
     setText(old => {
@@ -124,7 +141,7 @@ export function ChatInput({
    * + motor), não a sessão: um /clear ou uma retomada trocam a sessão, e o
    * guardado fica.
    */
-  const termKey = session ? stashKey(session.projectId, session.engine) : null
+  const termKey = session ? stashKey(session.projectId, session.engine,session.extraTab ? session.tabId : undefined) : null
   const [stash, setStash] = useState<StashEntry[]>(() => (termKey ? readStash(termKey) : []))
   useEffect(() => { setStash(termKey ? readStash(termKey) : []) }, [termKey])
   const [stashOpen, setStashOpen] = useState(false)
@@ -138,7 +155,7 @@ export function ChatInput({
   const atalhoGuardar = useShortcutLabel('chat.stash')
   const dicaEnviar = [
     t('chat.sendHintEnter'),
-    atalhoEnviar !== null && t('chat.sendHintAnywhere', { combo: atalhoEnviar }),
+    !split && atalhoEnviar !== null && t('chat.sendHintAnywhere', { combo: atalhoEnviar }),
     atalhoFila !== null && t('chat.sendHintQueue', { combo: atalhoFila }),
   ].filter(Boolean).join(' · ')
   const dicaGuardados = atalhoGuardar === null
@@ -206,7 +223,7 @@ export function ChatInput({
     const el = areaRef.current
     if (!el) return
     if ('fieldSizing' in el.style) return
-    if (!text.includes('\n') && text.length < 80) {
+    if (!voice.value.includes('\n') && voice.value.length < 80) {
       el.style.height = ''
       el.style.overflowY = 'hidden'
       return
@@ -216,7 +233,7 @@ export function ChatInput({
     const h = el.scrollHeight
     el.style.height = `${Math.min(h, max)}px`
     el.style.overflowY = h > max ? 'auto' : 'hidden'
-  }, [text])
+  }, [voice.value])
   // Fonte da lista dirigida pela engine da sessão: protocolo (Claude), curada
   // (ex.: Codex) ou nenhuma — ver useSessionSlashCommands (store.ts).
   const slashCommands = useSessionSlashCommands(session)
@@ -251,6 +268,18 @@ export function ChatInput({
   }, [text, fileCursor, mencaoAberta])
   const [slashDismissed, setSlashDismissed] = useState(false)
 
+  const pasteReview = usePasteReview({
+    area: areaRef, localId, termKey, text, disabled,
+    attach: file => { void attachFiles([file]) },
+    insert: (next, cursor) => {
+      const edit = voice.manual(next, cursor)
+      referenceSelection.current = edit.cursor
+      setText(edit.value, edit.cursor)
+      setFileCursor(null); setMencaoAberta(null); histIdxRef.current = null
+      setStashError(null); setQueueError(null)
+    },
+  })
+
   const addLocalItem = useStore((s) => s.addLocalItem)
 
   /**
@@ -282,50 +311,66 @@ export function ChatInput({
    * Campo vazio APAGA o rascunho (ver drafts.ts), então enviar já limpa sozinho:
    * o envio zera o texto, e isto grava o zerado.
    */
-  useEffect(() => { saveDraft(localId, text, spoken) }, [localId, text, spoken])
+  useEffect(() => {
+    // O mapa dos marcadores vive só neste campo. Salvar os caminhos junto
+    // dos intervalos ditados para a remontagem da aba não perder o anexo.
+    const saved=originalDraft()
+    saveDraft(localId,saved.text,saved.spoken)
+  }, [localId, text, spoken])
+
+  // O texto enviado à API pode estar aparado ou incluir citações. Para
+  // recuperar, preservar o original, inclusive o espaço que escapa um "!".
+  const originalDraft = () => {
+    let original = draft
+    for (const [token, path] of attachments.current) {
+      let pos = original.text.lastIndexOf(token)
+      while (pos >= 0) {
+        const text = original.text.slice(0,pos) + path + original.text.slice(pos + token.length)
+        original = editDraft(original, text, pos)
+        pos = pos > 0 ? text.lastIndexOf(token,pos-1) : -1
+      }
+    }
+    return original
+  }
 
   /**
    * Põe na fila do terminal o texto já pronto (tokens trocados pelos caminhos).
    * `via`: a combinação da fila (de propósito) ou Enter com o agente
    * trabalhando (sai como mensagem do operador e pausa o goal). Vindo do campo
    * (`fromField`), o campo limpa na hora e, se a fila recusar, o texto e os
-   * anexos voltam; vindo do menu do trecho, o campo nem é tocado, e a recusa
+   * anexos ficam na lista de devoluções; vindo do menu do trecho, o campo nem é tocado, e a recusa
    * só mostra o motivo. `refs`: as etiquetas que foram no texto (do campo);
    * saem junto com o texto e, na recusa, voltam com ele.
    */
-  const enqueue = (out: string, via: QueueVia, fromField = true, refs: RefChip[] = SEM_ETIQUETAS, interrupt = false) => {
+  type Receipt=(result:'confirmed'|'uncertain')=>void
+  const enqueue = (out: string, via: QueueVia, fromField = true, refs: RefChip[] = SEM_ETIQUETAS, interrupt = false, receipt?:Receipt) => {
     if (!session) return
     const { projectId, engine: motor } = session
-    const antes = { ...draft, anexos: [...attachments.current] }
+    const pending = fromField ? trackSend(localId, undefined, originalDraft(), refs) : undefined
     setQueueError(null)
     if (fromField) {
-      setText('')
+      onSent?.(); setText('')
       histIdxRef.current = null
       setUploadError(null); setStashError(null)
       attachments.current.clear()
       if (refs.length) useRefChips.getState().clear(localId)
     }
     // Um `operator_queue` que chegue antes da resposta é mais novo que ela: a resposta fica de fora.
-    const seq = queueSeqOf(projectId, motor)
-    const voice: [true] | [] = fromField && dictated && !isSlashCommand(text) ? [true] : []
+    const seq = queueSeqOf(projectId, motor,session.extraTab ? session.tabId : undefined)
+    const spoken = fromField && dictated && !isSlashCommand(text)
+    const voice: [true?,string?] = session.tabId ? [spoken ? true : undefined,session.tabId] : spoken ? [true] : []
     const result = interrupt ? interruptAndSend(projectId, motor, out, localId, ...voice) : addToQueue(projectId, motor, out, via, ...voice)
-    result.then((q) => useStore.getState().applyQueueReply({ ...q, projectId, engine: motor }, seq))
-      .catch((err) => {
-        if (!fromField) {
-          if (vivo.current) setQueueError((err as Error).message)
-          return
-        }
-        // As etiquetas moram no store (e no navegador): voltam mesmo com o campo desmontado.
-        useRefChips.getState().restore(localId, refs)
-        // Campo desmontado no meio: o texto volta como rascunho, para não se perder.
-        if (!vivo.current) {
-          if (!readDraft(localId).trim()) saveDraft(localId, antes.text, antes.spoken)
-          return
-        }
-        for (const [tok, path] of antes.anexos) attachments.current.set(tok, path)
-        setDraft(atual => joinDrafts(draft, atual))
-        setQueueError((err as Error).message)
-      })
+    pending?.transmitted()
+    result.then(q => {
+      receipt?.('confirmed')
+      pending?.accepted()
+      useStore.getState().applyQueueReply({ ...q, projectId, engine: motor }, seq)
+    }, err => {
+      receipt?.('uncertain')
+      const status=(err as {status?:number})?.status
+      pending?.(status && status>=400 && status<500?'unsent':'uncertain')
+      if (vivo.current) setQueueError((err as Error).message)
+    })
   }
 
   /** `modo`: de onde veio o envio (ver `Modo`). */
@@ -343,9 +388,14 @@ export function ChatInput({
     if (out.startsWith('!')) {
       const comando = trimmed.slice(1).trim()
       if (!comando) return
-      ws?.send({ type: 'shell', localId, command: comando })
-      addLocalItem(localId, { kind: 'local_command', command: comando })
-      setText('')
+      if (!parallel) closeVisit()
+      if (!ws) return
+      const request = { type: 'shell' as const, localId, command: comando }
+      const key = liveKey()
+      addLocalItem(localId, { kind: 'local_command', command: comando, key })
+      if (ws.sendText) ws.sendText(request,trackSend(localId,key,originalDraft(),[]))
+      else ws.send(request)
+      onSent?.(); setText('')
       histIdxRef.current = null
       setStashError(null)
       attachments.current.clear()
@@ -357,21 +407,17 @@ export function ChatInput({
     // turno: a rota é chamada na hora, mesmo no meio do turno e com Alt+Enter.
     // Sem balão otimista: a conversa lateral abre na coluna; o ramo, noutro terminal.
     const branchCmd = session && trimmed ? parseBranchCommand(trimmed) : null
+    if (branchCmd && parallel) { setQueueError(t('split.mainOnly')); return }
     if (branchCmd && session) {
-      const antes = { ...draft, anexos: [...attachments.current] }
+      if (!parallel) closeVisit()
+      const pending = trackSend(localId, undefined, originalDraft(), [])
+      pending.transmitted()
       if (branchCmd.kind === 'side') branchCmd.text = withDictation(branchCmd.text, dictated)
       void runBranchCommand(branchCmd, { localId, projectId: session.projectId, engine: session.engine }).then((ok) => {
-        if (ok) return
-        // Falhou: o texto volta, só se o campo ainda estiver vazio (o que o
-        // operador digitou depois fica). Campo desmontado: vira o rascunho.
-        if (!vivo.current) {
-          if (!readDraft(localId).trim()) saveDraft(localId, antes.text, antes.spoken)
-          return
-        }
-        for (const [tok, path] of antes.anexos) if (!attachments.current.has(tok)) attachments.current.set(tok, path)
-        setDraft(atual => atual.text.trim() ? atual : draft)
+        if (ok) pending.accepted()
+        else pending('unsent')
       })
-      setText('')
+      onSent?.(); setText('')
       histIdxRef.current = null
       setUploadError(null); setStashError(null)
       attachments.current.clear()
@@ -399,7 +445,7 @@ export function ChatInput({
    * Qualquer envio por aqui desarma a ação que esperava a compactação: o turno
    * que começar é deste envio, não do `/compact`.
    */
-  const dispatchText = (out: string, { modo, fromField }: { modo: Modo; fromField: boolean }) => {
+  const dispatchText = (out: string, { modo, fromField,receipt }: { modo: Modo; fromField: boolean;receipt?:Receipt }) => {
     desarmarAposCompactar()
     // Cache frio: segura o envio (texto, anexos e etiquetas ficam) e pergunta na
     // faixa. Comando de barra (`/compact`, `/clear`…) nunca é segurado. Do campo,
@@ -407,27 +453,35 @@ export function ChatInput({
     const digitado = fromField ? text : out
     const barra = isSlashCommand(digitado)
     if (!barra && frioAgora() !== null) {
+      receipt?.('uncertain')
       setColdAsk(fromField ? { modo } : { modo, held: out })
       return
     }
+    if (!parallel) closeVisit()
     const refs = fromField && !barra ? refChips : SEM_ETIQUETAS
     const msg = refs.length ? expandRefs(refs, out) : out
     if (modo === 'interrupt') { enqueue(msg, 'enter-busy', fromField, refs, true); return }
-    if (modo === 'queue') { enqueue(msg, 'alt-enter', fromField, refs); return }
+    if (modo === 'queue') { enqueue(msg, 'alt-enter', fromField, refs,false,receipt); return }
     // O Enter com o agente trabalhando vai para a fila, salvo quando o turno
     // espera o operador (pergunta ou licença pendente: a fila só sairia depois
     // da resposta, e o campo convida a orientar o agente) e no `/goal`, comando
     // do Claudinei que vale na hora, como `/side` e `!comando`.
     const enterNaFila = modo === 'enter' && session?.status === 'working'
       && !session.pendingQuestion && !session.pendingPermissions?.length && !GOAL_COMMAND.test(msg)
-    if (enterQueues || enterNaFila) { enqueue(msg, 'enter-busy', fromField, refs); return }
+    if (enterQueues || enterNaFila) { enqueue(msg, 'enter-busy', fromField, refs,false,receipt); return }
     const voice = fromField && dictated && !barra
-    ws?.send({ type: 'send_message', localId, text: msg, ...(voice && { dictated: true }) })
-    // O `/goal` é do Claudinei: o servidor o intercepta antes do agente, e nada
-    // vai à conversa. Um balão otimista aqui seria falso (e sumiria no reload).
-    if (!GOAL_COMMAND.test(msg)) addLocalUserText(localId, msg, voice)
+    const request = { type: 'send_message' as const, localId, text: msg, ...(voice && { dictated: true }) }
+    if (!ws) return
+    const key = GOAL_COMMAND.test(msg) ? undefined : liveKey()
+    if (key) addLocalUserText(localId, msg, voice, key)
+    if (ws.sendText && fromField) {
+      // Caminhos expandidos sobrevivem à remontagem e não colidem com tokens novos.
+      ws.sendText(request,trackSend(localId,key,originalDraft(),refs))
+    } else if (receipt && ws.sendDecision) {
+      ws.sendDecision(request,Object.assign(()=>receipt('uncertain'),{accepted:()=>receipt('confirmed')}))
+    } else {ws.send(request);receipt?.('uncertain')}
     if (!fromField) return
-    setText('')
+    onSent?.(); setText('')
     histIdxRef.current = null
     setUploadError(null); setStashError(null)
     attachments.current.clear()
@@ -447,6 +501,10 @@ export function ChatInput({
     const req = useStore.getState().fieldRequests[localId]
     if (!req) return
     useStore.getState().consumeFieldRequest(localId, req.id)
+    if (req.kind === 'review') {
+      reviewDraft(localId, req.text)
+      return
+    }
     if (req.kind === 'quote') {
       setText((atual) => acrescentar(atual, `${toQuote(req.text)}\n\n`))
       histIdxRef.current = null
@@ -455,8 +513,8 @@ export function ChatInput({
       return
     }
     const out = req.text.trim()
-    if (!out || disabled) return
-    dispatchText(out, { modo: req.mode === 'queue' ? 'queue' : 'now', fromField: false })
+    if (!out || disabled) {req.receipt?.('uncertain');return}
+    dispatchText(out, { modo: req.mode === 'queue' ? 'queue' : 'now', fromField: false,receipt:req.receipt })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `dispatchText` é recriado a cada render; o que importa é o pedido novo
   }, [fieldReqId, localId])
 
@@ -601,8 +659,9 @@ export function ChatInput({
   const submitRef = useRef(submit)
   submitRef.current = submit
   useEffect(() => {
+    if (parallel) return
     const onKey = (e: KeyboardEvent) => {
-      if (!matchShortcut(e, 'chat.send')) return
+      if (useStore.getState().beside || !matchShortcut(e, 'chat.send')) return
       const campo = areaRef.current
       if (e.target === campo || !inShortcutScope('chat.send', e.target, campo)) return
       e.preventDefault()
@@ -626,6 +685,16 @@ export function ChatInput({
         const isPastedImage = file.name === 'image.png' || file.name === ''
         const name = isPastedImage ? `colado-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.png` : undefined
         const saved = await uploadFile(file, name)
+        if (!vivo.current) {
+          // O upload pode terminar quando outra aba já está montada.
+          const now=useStore.getState()
+          if (now.sessions[localId]?.generation===session?.generation && now.sessions[localId] && !reviewDraft(localId,saved.path)) {
+            const old=readDraftState(localId)
+            const next=old.text?old.text+'\n'+saved.path:saved.path
+            saveDraft(localId,/^[!\/]/.test(next)?'> '+next:next,old.spoken)
+          }
+          continue
+        }
         const tok = token(saved.name)
         attachments.current.set(tok, saved.path)
         setText((t) => {
@@ -652,9 +721,9 @@ export function ChatInput({
   const todosProjetos = useStore((s) => s.projects)
   const meuProjeto = session?.projectId
 
-  const escolheMencao = (nome: string, motor?: string, projectId?: number) => {
+  const escolheMencao = (nome: string, motor?: string, projectId?: number, tab?:import('../tabDirectory').TabLabel) => {
     if (!mencaoAberta) return
-    const next = applyMention(areaRef.current?.value ?? text, mencaoAberta.cursor, nome, motor, projectId)
+    const next = applyMention(text, mencaoAberta.cursor, nome, motor, projectId, tab)
     referenceSelection.current = next.cursor
     setText(next.text)
     setMencaoAberta(null)
@@ -666,8 +735,7 @@ export function ChatInput({
   }
   const chooseFile = (path: string) => {
     if (fileCursor === null) return
-    const el = areaRef.current
-    const next = applyFileMention(el?.value ?? text, fileCursor, path)
+    const next = applyFileMention(text, fileCursor, path)
     referenceSelection.current = next.cursor
     setText(next.text)
     setFileCursor(null)
@@ -675,8 +743,7 @@ export function ChatInput({
   /** Abriu ou copiou o arquivo pelo seletor: nada foi referenciado, o `@!` sai. */
   const fileActionDone = (action: FileMenuAction) => {
     if (fileCursor === null) return
-    const el = areaRef.current
-    const next = dropFileMention(el?.value ?? text, fileCursor)
+    const next = dropFileMention(text, fileCursor)
     // O popup leva o foco; nos outros casos o cursor volta para onde estava o `@!`.
     if (action !== 'popup') referenceSelection.current = next.cursor
     setText(next.text)
@@ -702,30 +769,8 @@ export function ChatInput({
     areaRef.current?.focus()
   }
 
-  // captura a base (texto + cursor) a partir do valor VIVO do textarea — evita
-  // base stale entre gravações rápidas (o MicButton reabilita antes do onDone
-  // anterior) e é usada tanto no início de cada gravação quanto no fallback
-  // defensivo de applyTranscript (nunca a partir do `text` do closure, que pode
-  // estar desatualizado).
-  const captureMicBase = () => {
-    const el = areaRef.current
-    const val = el?.value ?? text
-    const pos = el?.selectionStart ?? val.length
-    micBase.current = { draft: editDraft(draft, val), start: pos, end: el?.selectionEnd ?? pos }
-  }
-  const startMic = () => { captureMicBase(); setMicError(null); setMicBusy(true) }
-
-  // Os trechos transcritos substituem a mesma região da base, crescendo ao vivo.
-  // A base normalmente já foi fixada por startMic (onStart); o guard abaixo é só
-  // um fallback defensivo caso, por algum motivo, onStart não tenha rodado.
-  // endMic zera para a próxima gravação.
-  const applyTranscript = (tx: string) => {
-    if (!micBase.current) captureMicBase() // fallback defensivo, também do valor vivo
-    const base = micBase.current!
-    setDraft(dictate(base.draft, base.start, base.end, tx))
-    setMicError(null)
-  }
-  const endMic = () => { micBase.current = null; setMicBusy(false) }
+  const startMic = () => { setMicError(null); setMicBusy(true) }
+  const endMic = () => setMicBusy(false)
 
   /**
    * O rodapé publica a própria altura para quem flutua por cima da tela.
@@ -737,21 +782,27 @@ export function ChatInput({
    * está por cima se afasta na medida certa, e acompanha o campo crescendo.
    */
   const footRef = useRef<HTMLDivElement>(null)
+  const hidden = useStore(s=>s.hiddenChatId===localId)
   useEffect(() => {
     const el = footRef.current
-    if (!el) return
-    const publica = () => document.documentElement.style.setProperty('--chat-foot-h', `${el.offsetHeight}px`)
+    if (!el || hidden) return
+    const publica = () => {
+      footHeights.set(el,el.offsetHeight)
+      updateFootHeight()
+    }
     publica()
     const obs = new ResizeObserver(publica)
     obs.observe(el)
     // Some ao desmontar: fora do chat não há rodapé, e uma altura fantasma deixaria
     // a pílula flutuando no meio do nada.
-    return () => { obs.disconnect(); document.documentElement.style.removeProperty('--chat-foot-h') }
-  }, [])
+    return () => { obs.disconnect(); footHeights.delete(el); updateFootHeight() }
+  }, [hidden])
 
   return (
     <div ref={footRef} className="chat-foot">
       <Overlap localId={localId} />
+      <ReturnedSends localId={localId} draft={draft} uploading={uploading > 0}
+        restore={next => { histIdxRef.current = null; setDraft(next) }} focus={() => areaRef.current?.focus()} />
       {coldAsk && coldIdle !== null && session && (
         <ColdCacheBanner
           session={session}
@@ -776,9 +827,11 @@ export function ChatInput({
           onClose={() => { setColdAsk(null); areaRef.current?.focus() }}
         />
       )}
+      {destination && <small className="split-destination" title={destination}>{destination}</small>}
       <RefChips localId={localId} />
+      {voice.controls}
       {dictated && !text.startsWith('!') && !isSlashCommand(text) && <small className="dictation-label">🎤 {t('mic.dictated')}</small>}
-      {session && !disabled && <ContextTools key={localId} localId={localId} projectId={session.projectId} text={text} append={v=>setText(prev=>{
+      {!parallel && session && !disabled && <ContextTools key={localId} localId={localId} projectId={session.projectId} text={text} append={v=>setText(prev=>{
         const next=acrescentar(prev,v)
         return next.startsWith('!')||isSlashCommand(next)?'> '+next:next
       })}/>}
@@ -794,6 +847,7 @@ export function ChatInput({
           {confirmInterrupt && <ConfirmDialog title={t('studio.interrupt')} message={t('studio.interruptHint')}
             onClose={() => confirm(false)} onConfirm={() => { confirm(false); submit('interrupt') }} />}
         </div>}
+      {pasteReview.warning}
       {/* Classe, não `style` inline: no celular esta linha precisa QUEBRAR (campo
           em cima, botões embaixo), e regra inline vence media query — com o
           estilo aqui dentro o mobile não tinha como reorganizar nada. */}
@@ -817,6 +871,7 @@ export function ChatInput({
             localId={localId} anchorRef={areaRef} onPick={chooseFile} onAction={fileActionDone} onClose={closeFiles} />
         )}
         <textarea
+          data-paste-field="chat"
           ref={areaRef}
           className={`chat-compose__area ${dragOver ? 'drag-over' : ''}`}
           rows={1}
@@ -838,17 +893,18 @@ export function ChatInput({
               ? (atalhoEnviar === null ? t('chat.placeholderWorkingNoKey') : t('chat.placeholderWorking', { combo: atalhoEnviar }))
             : t(telaEstreita ? 'chat.placeholderShort' : 'chat.placeholder', { engine: engine?.label ?? 'Claude Code' })
           }
-          value={text}
+          value={voice.value}
           disabled={disabled}
           onChange={(e) => {
-            setText(e.target.value, e.target.selectionStart)
+            const { value, cursor } = voice.manual(e.target.value, e.target.selectionStart)
+            setText(value, cursor)
             setSlashDismissed(false); setActiveIndex(0); histIdxRef.current = null
             setStashError(null); setQueueError(null)
             // `@@` abre terminais, `@#` motores locais e `@!` arquivos. A conferência é pela
             // POSIÇÃO DO CURSOR, não pelo texto inteiro: um gatilho mais atrás
             // na frase já foi resolvido ou foi descartado, e reabrir a lista por
             // causa dele atrapalharia quem só está escrevendo.
-            if (!(e.nativeEvent as InputEvent).isComposing) openReference(e.target.value, e.target.selectionStart ?? 0)
+            if (!(e.nativeEvent as InputEvent).isComposing) openReference(value, cursor)
           }}
           onCompositionEnd={(e) => openReference(e.currentTarget.value, e.currentTarget.selectionStart)}
           // clicar fora fecha o menu; a seleção usa onMouseDown+preventDefault,
@@ -856,6 +912,9 @@ export function ChatInput({
           onBlur={() => setSlashDismissed(true)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key === 'Escape' && pasteReview.warning) {
+              e.preventDefault(); e.stopPropagation(); pasteReview.cancel(); return
+            }
             // Guardar: sempre barra a tecla (no padrão, o "salvar página"), mesmo quando ignorado.
             if (matchShortcut(e, 'chat.stash')) {
               e.preventDefault(); guardarOuTrazer(); return
@@ -883,6 +942,12 @@ export function ChatInput({
                 return
               }
             }
+            if (!parallel && e.key === 'Escape' && (useVisit.getState().visit || useVisit.getState().pending || useVisit.getState().notice)) {
+              e.preventDefault()
+              if (useStore.getState().find) useStore.getState().closeFind()
+              else closeVisit()
+              return
+            }
             if (e.key === 'Escape' && session?.status === 'working') { e.preventDefault(); stopTurn(); return }
             // A combinação da fila: para a fila, em qualquer motor. Com upload em
             // andamento o send ignora (o texto ainda teria token sem caminho), como o Enter.
@@ -899,14 +964,10 @@ export function ChatInput({
           onPaste={(e) => {
             const comoTexto = Date.now() <= colarComoTexto.current
             colarComoTexto.current = 0 // vale para um paste só
-            if (e.clipboardData?.files?.length) { e.preventDefault(); void attachFiles(e.clipboardData.files); return }
-            if (comoTexto) return
-            // texto grande vira anexo .txt; o campo recebe só o token
-            const colado = e.clipboardData?.getData('text/plain') ?? ''
-            if (isLargePaste(colado)) {
-              e.preventDefault()
-              void attachFiles([new File([colado], pasteFileName(), { type: 'text/plain' })])
-            }
+            if (pasteReview.warning) pasteReview.dismiss()
+            if (e.clipboardData?.files?.length) { pasteReview.markPaste(); e.preventDefault(); void attachFiles(e.clipboardData.files); return }
+            const colado = pasteReview.inspect(e, comoTexto)
+            if (colado !== null && !comoTexto && pasteReview.attachLarge(colado)) e.preventDefault()
           }}
           onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
           onDragLeave={() => setDragOver(false)}
@@ -943,17 +1004,19 @@ export function ChatInput({
             onClose={() => { setStashOpen(false); areaRef.current?.focus() }}
           />
         )}
-        <MicButton
+        <MicButton shortcutInFieldOnly={split}
           ref={micRef}
           disabled={disabled}
-          onText={applyTranscript}
+          capture={voice.capture}
+          onDeferred={() => setEnviarAposDitado(false)}
           onDone={endMic}
           onError={(msg) => { setMicError(msg); setEnviarAposDitado(false) }}
           onStart={startMic}
           field={areaRef}
           deps={micDeps}
         />
-        {session && <SessionControls session={session} draft={text} />}
+        {session && <SessionButton session={session} draft={text} uploading={uploading>0}
+          racePrompt={()=>expandRefs(refChips,originalDraft().text)}/>}
         <button className="chat-send" onClick={() => submit('enter')} disabled={disabled || uploading > 0}
                 title={dicaEnviar}>{t('common.send')}</button>
       </div>

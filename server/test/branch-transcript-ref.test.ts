@@ -1,3 +1,4 @@
+import { fakeProbes } from './fake-probes.js'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,6 +8,8 @@ import { codexEngine } from '../src/engine/codex/codex-engine.js'
 import { kimiEngine } from '../src/engine/kimi/kimi-engine.js'
 import { openCodeEngine } from '../src/engine/opencode/opencode-engine.js'
 import { kimiHomeFor } from '../src/engine/kimi/kimi-home.js'
+
+fakeProbes('models')
 
 // Nunca os diretórios reais do usuário: tudo aponta para temporários.
 const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'KIMI_CODE_HOME', 'CLAUDINEI_KIMI_HOMES'] as const

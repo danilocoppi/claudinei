@@ -16,15 +16,16 @@ const stack: object[] = []
  *
  * Devolve o `onKeyDown` do elemento do diálogo.
  */
-export function useDialogKeys(ref: RefObject<HTMLElement | null>, onClose: () => void) {
+export function useDialogKeys(ref: RefObject<HTMLElement | null>, onClose: () => void, enabled=true) {
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
   useEffect(() => {
+    if(!enabled)return
     const me = {}
     stack.push(me)
     const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    ref.current?.focus({ preventScroll: true })
+    if (!ref.current?.contains(prev)) ref.current?.focus({ preventScroll: true })
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || stack[stack.length - 1] !== me) return
       e.preventDefault()
@@ -37,10 +38,10 @@ export function useDialogKeys(ref: RefObject<HTMLElement | null>, onClose: () =>
       if (i >= 0) stack.splice(i, 1)
       if (prev?.isConnected) prev.focus({ preventScroll: true })
     }
-  }, [ref])
+  }, [ref,enabled])
 
   return useCallback((e: ReactKeyboardEvent) => {
-    if (e.key === 'Tab') { trapTab(e, ref.current); return }
+    if (e.key === 'Tab') { e.stopPropagation(); trapTab(e, ref.current); return }
     if (e.key !== 'Escape') return
     e.preventDefault()
     e.stopPropagation()

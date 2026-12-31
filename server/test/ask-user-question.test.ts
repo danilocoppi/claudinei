@@ -96,3 +96,37 @@ describe('perguntas do agente (AskUserQuestion) no manager', () => {
     await mgr.stopAll()
   })
 })
+
+it('correlaciona confirmação com o canal do processo Claude vivo',async()=>{
+  const {mgr,localId}=await askAndWait()
+  const {registerQuestions}=await import('../src/routes/questions.js')
+  const {default:Fastify}=await import('fastify')
+  const {randomUUID}=await import('node:crypto')
+  const app=Fastify()
+  try{
+    registerQuestions(app,mgr,project.path)
+    const s=mgr.get(localId)!
+    const binding={id:localId,user:0,project:project.id,tab:s.tabId,generation:s.generation,
+      conversation:s.engineSessionId,toolUseId:s.pendingQuestion!.toolUseId}
+    const operationId=randomUUID()
+    const post=(payload:object)=>app.inject({method:'POST',url:'/api/questions',payload:{binding,operationId,...payload}})
+    const answers=s.pendingQuestion!.questions.map(()=>({text:'Resposta',picked:[-1],dictated:false,files:[]}))
+    const r=await post({action:'answer',answers})
+    expect(['accepted','confirmed']).toContain(r.json().state)
+    await waitUntil(()=>resultsOf(localId).length===1)
+    expect((await post({action:'receipt'})).json()).toMatchObject({operationId,state:'confirmed'})
+    expect((await post({action:'answer',answers})).json()).toMatchObject({operationId,state:'confirmed'})
+    expect(resultsOf(localId)).toHaveLength(1)
+  }finally{await app.close();await mgr.stopAll()}
+})
+it('a sessão recusa o mapa acima de 64 mil sem consumir a pergunta',async()=>{
+  const {mgr,localId}=await askAndWait()
+  try {
+    const map={'Qual cor você prefere?':'Verde','Quais frutas você gosta?':''}
+    map['Quais frutas você gosta?']='a'.repeat(64000-JSON.stringify(map).length)
+    expect(()=>mgr.answerQuestion(localId,{...map,'Qual cor você prefere?':'Verdes'})).toThrow(/grande/)
+    expect(mgr.get(localId)?.pendingQuestion).toBeTruthy()
+    mgr.answerQuestion(localId,map)
+    expect(mgr.get(localId)?.pendingQuestion).toBeUndefined()
+  }finally{await mgr.stopAll()}
+})

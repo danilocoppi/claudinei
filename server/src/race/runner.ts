@@ -116,8 +116,12 @@ export async function runLane(
     const tokens = measured?.tokens
     const turn = lane.turns?.at(-1)
     for (const target of turn ? (turn.mode === 'test' ? [turn] : [lane, turn]) : [lane]) {
+      target.results = (target.results ?? 0) + 1
       if (tokens != null) target.tokens = (target.tokens ?? 0) + tokens
-      if (e.costUsd > 0) target.costUsd = (target.costUsd ?? 0) + e.costUsd
+      if (e.costUsd > 0 && Number.isFinite(e.costUsd)) {
+        target.costUsd = (target.costUsd ?? 0) + e.costUsd
+        target.priced = (target.priced ?? 0) + 1
+      } else target.partialCost = true // o adaptador também usa 0 para preço ausente
     }
     if (e.tokens && record) {
       try {

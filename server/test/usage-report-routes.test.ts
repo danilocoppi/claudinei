@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -148,6 +148,81 @@ describe('GET /api/usage/report', () => {
     expect(res.json().index.running).toBe(true)
     await passada
     expect(indexer.status().running).toBe(false)
+    await app.close()
+  })
+})
+
+describe('publicação de tarifas', () => {
+  const rate = { provider: 'openai', model: 'teste', prices: { input: 0, output: 5 }, revision: 'r1',
+    source: 'https://example.test/prices', consultedOn: '2026-01-01', effectiveFrom: '2026-01-01T00:00:00Z' }
+  const url = '/api/usage/tariffs'
+  it('exige administrador na listagem, prévia e publicação', async () => {
+    const app = await montar()
+    for (const endpoint of ['', '/preview', '/publish']) {
+      const response = await app.inject({ url: url + endpoint, method: endpoint ? 'POST' : 'GET', cookies: anaCookie })
+      expect(response.statusCode).toBe(403)
+    }
+    await app.close()
+  })
+  it('recusa prévia alheia e vencida mesmo para administradores com confirmação', async () => {
+    auth.users.create({ username:'bia', password:'abcd1234', isAdmin:true })
+    const app = await montar()
+    const other = cookieOf(await app.inject({method:'POST',url:'/api/auth/login',payload:{username:'bia',password:'abcd1234'}}))
+    const get = async () => (await app.inject({ url, cookies:adminCookie })).json()
+    const before = await get()
+    const { token } = (await app.inject({method:'POST',url:url+'/preview',cookies:adminCookie,
+      payload:{rate,revision:before.revision,period:'24h',tz:0}})).json()
+    expect(token).toBeTruthy()
+    const publish = (cookies:Record<string,string>) => app.inject({method:'POST',url:url+'/publish',cookies,payload:{token,confirmPast:true}})
+    expect((await publish(other)).statusCode).toBe(409)
+    expect(await get()).toEqual(before)
+    const clock = vi.spyOn(Date,'now').mockReturnValue(Date.now()+601000)
+    try {
+      expect((await publish(adminCookie)).statusCode).toBe(409)
+      expect(await get()).toEqual(before)
+    } finally { clock.mockRestore(); await app.close() }
+  })
+  it('simula o período sem gravar e só retifica o passado com confirmação separada', async () => {
+    const app = await montar()
+    const hour = new Date().toISOString().slice(0,13)
+    createUsageIndexStore(db).commitSlice({ path:'s', engine:'codex', size:1, mtimeMs:1, offset:1, parser:null },
+      [{row:{ hour, engine:'codex', model:'teste', cwd:projPath, input:1e6, output:1e6, cacheWrite:0, cacheRead:0, reasoning:0 }}], [])
+    const post = (path: string, payload: object) => app.inject({ method:'POST', url:url+path, cookies:adminCookie, payload })
+    const get = async () => (await app.inject({ url, cookies:adminCookie })).json()
+    const before = await get()
+    const draft = { rate, revision: before.revision, period:'7d', tz:180 }
+    const preview = (await post('/preview', draft)).json()
+    expect(preview).toMatchObject({ past:true, before:{ unpricedTokens:2e6 }, after:{ knownUsd:5, zeroTokens:1e6 } })
+    expect(await get()).toEqual(before)
+    expect((await post('/publish', { token:preview.token })).statusCode).toBe(409)
+    expect(await get()).toEqual(before)
+    const other = (await post('/preview', draft)).json()
+    expect((await post('/publish', { token:preview.token, confirmPast:true })).statusCode).toBe(200)
+    expect((await post('/publish', { token:other.token, confirmPast:true })).statusCode).toBe(409)
+    expect((await post('/preview', draft)).statusCode).toBe(409)
+    const after = await get()
+    expect(after.rates.at(-1)).toMatchObject({ ...rate, publishedBy:{ username:'root', id:expect.any(Number) },
+      publishedAt:expect.stringMatching(/Z$/), fallback:false })
+    const updated = (await app.inject({ url:'/api/usage/report?period=7d', cookies:adminCookie })).json()
+    expect(updated.pricing.knownUsd).toBe(5)
+    expect(updated.terminals[0].engineCoverage.codex.zeroTokens).toBe(1e6)
+    await app.close()
+  })
+  it('rejeita preço negativo, autor forjado e revisão repetida, mantém histórico ao restaurar', async () => {
+    const app = await montar()
+    const get = async () => (await app.inject({ url, cookies:adminCookie })).json()
+    const post = (path: string, payload: object) => app.inject({ method:'POST', url:url+path, cookies:adminCookie, payload })
+    const preview = async (patch: object) => post('/preview', { period:'24h', tz:-240, revision:(await get()).revision,
+      rate:{ ...rate, effectiveFrom:'2099-01-01T00:00:00Z', ...patch } })
+    for (const patch of [{ prices:{input:-1} }, { publishedBy:'root' }, {source:'javascript:alert(1)'}, {prices:{}}])
+      expect((await preview(patch)).statusCode).toBe(400)
+    for (const [revision, output] of [['r1',5],['r2',7],['r3',5]] as const) {
+      const p = (await preview({ revision, prices:{output} })).json()
+      expect(p.past).toBe(false)
+      expect((await post('/publish',{token:p.token})).statusCode).toBe(200)
+      expect((await preview({revision})).statusCode).toBe(400)
+    }
+    expect((await get()).rates.slice(-3).map((r:any) => r.prices.output)).toEqual([5,7,5])
     await app.close()
   })
 })

@@ -65,13 +65,14 @@ const historyCalls = () =>
 
 const esperar = (ms = 300) => act(async () => { await new Promise((r) => setTimeout(r, ms)) })
 
-function preparar(items: ChatItem[], cursor = { before: TOPO, atStart: false, conv: 'c' }, status: SessionInfo['status'] = 'idle') {
+// Os ensaios originais usam uma fala por linha e medem os índices do modo sem dobra.
+function preparar(items: ChatItem[], cursor = { before: TOPO, atStart: false, conv: 'c' }, status: SessionInfo['status'] = 'idle', collapseSteps = false) {
   useStore.setState({
     projects: [{ id: 1, name: 'Alpha', path: '/a', color: '#fff', icon: '📁' }],
     groups: [], sectors: [], schedules: [], sessions: { s1: { ...sess, status } },
     chat: { s1: items }, unread: {}, streaming: {}, historyLoadedFor: { s1: 'c' },
     historyCursor: { s1: cursor }, folds: {}, orphanResults: {},
-    view: 'chat', activeLocalId: 's1', engines: [CLAUDE], appearance: DEFAULT_APPEARANCE,
+    view: 'chat', activeLocalId: 's1', engines: [CLAUDE], appearance: { ...DEFAULT_APPEARANCE, collapseSteps },
     me: { setupRequired: false, id: 1, username: 'u', isAdmin: true },
   })
 }
@@ -592,4 +593,129 @@ describe('a largura da rolagem que muda', () => {
     cleanup()
     expect(observados.some((o) => o.alvo === el), 'o observador ficou ligado depois de desmontar').toBe(false)
   })
+})
+
+describe('passos concluídos', () => {
+  const cursor = { before: 0, atStart: true, conv: 'c' }
+  const finish = () => act(() => useStore.setState({ sessions: { s1: sess } }))
+  it('adiar enquanto lê acima, recolher ao voltar ao fim', async () => {
+    preparar(conversa(30), cursor, 'working', true)
+    await montar()
+    act(() => lista.avisaFim!(false))
+    finish()
+    await esperar()
+    expect(chaves()).toContain('p100280')
+    act(() => lista.avisaFim!(true))
+    await esperar()
+    expect(chaves()).toEqual(['s:p100000', 'p100290'])
+  })
+
+  it('adiar com seleção de texto, inclusive na confirmação das chaves', async () => {
+    preparar(conversa(4).map((x, i) => ({ ...x, key: 'l' + i })), cursor, 'working', true)
+    await montar()
+    const sel = document.getSelection()!
+    sel.selectAllChildren(caixa().querySelector('[data-msg-text]')!)
+    finish()
+    await esperar()
+    expect(chaves()).toHaveLength(4)
+    act(() => useStore.setState({ chat: { s1: conversa(4) } }))
+    expect(chaves()).toHaveLength(4)
+    sel.removeAllRanges()
+    fireEvent(document, new Event('selectionchange'))
+    await esperar()
+    expect(chaves()).toEqual(['s:p100000', 'p100030'])
+  })
+
+  it('a releitura aguarda a seleção antes de substituir a chave ao vivo', async () => {
+    preparar(conversa(4).map((x, i) => ({ ...x, key: 'l' + i })), cursor, 'working', true)
+    const events = Array.from({ length: 4 }, (_, i) => ({
+      ...evFala(10 + i), message: { role: 'assistant', content: [{ type: 'text', text: 'fala ' + (TOPO + 10 * i) }] },
+    }))
+    vi.mocked(globalThis.fetch).mockImplementation(async url =>
+      json(String(url).includes('/history') ? { events, before: 0, atStart: true } : []))
+    await montar()
+    const sel = document.getSelection()!
+    sel.selectAllChildren(caixa().querySelector('[data-msg-text]')!)
+    act(() => useStore.getState().applyWsMessage({
+      type: 'session_status', localId: 's1', engineSessionId: 'c', status: 'idle',
+    }))
+    await esperar()
+    expect(historyCalls()).toHaveLength(0)
+    expect(sel.toString()).toContain('fala')
+    sel.removeAllRanges()
+    fireEvent(document, new Event('selectionchange'))
+    await esperar()
+    expect(historyCalls()).toHaveLength(1)
+    expect(chaves()).toEqual(['s:p10', 'p13'])
+  })
+
+  it('fechar a ferramenta herdada não fecha a sequência que estou lendo', async () => {
+    preparar([acao(1), ...conversa(3)], cursor, 'working', true)
+    useStore.getState().setFold('s1', 'p1:tool', true)
+    await montar()
+    finish()
+    await esperar()
+    expect(chaves()).toContain('p1')
+    act(() => useStore.getState().setFold('s1', 'p1:tool', false))
+    expect(chaves()).toContain('p1')
+    expect(screen.getByRole('button', { name: /3 passos/ }).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('o cabeçalho mantém foco e limpa as dobras herdadas, abrir 500 não monta todos', async () => {
+    preparar([acao(1), ...conversa(500)], cursor, 'idle', true)
+    useStore.setState({ folds: { s1: { 'p1:group': true, 'p1:tool': true, 'p100000:thinking': true, 'outra:tool': true } } })
+    await montar()
+    await rolar(0)
+    const button = screen.getByRole('button', { name: /500 passos/ })
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    button.focus()
+    fireEvent.click(button)
+    await esperar()
+    expect(useStore.getState().folds.s1).toEqual({ 'outra:tool': true })
+    expect(document.activeElement).toBe(button)
+    fireEvent.click(button)
+    await esperar()
+    expect(document.activeElement).toBe(button)
+    expect(chaves().length).toBeLessThan(60)
+    expect(chaves()).toContain('p1')
+    await rolar(12000)
+    expect(chaves()).not.toContain('p1')
+    await rolar(0)
+    expect(chaves()).toContain('p1')
+    expect(screen.getByRole('button', { name: /500 passos/ }).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('páginas de 200 textos que só aumentam a dobra param no teto e oferecem o botão', async () => {
+    preparar(conversa(100), undefined, 'idle', true)
+    vi.mocked(globalThis.fetch).mockImplementation(async url => {
+      if (!String(url).includes('/history')) return json([])
+      const before = Number(new URL(String(url), 'http://x').searchParams.get('before')) - 200
+      return json({ events: Array.from({ length: 200 }, (_, i) => evFala(before + i)), before, atStart: false })
+    })
+    await montar()
+    await esperar()
+    expect(historyCalls()).toHaveLength(5)
+    expect(screen.getByTestId('chat-load-older')).toBeTruthy()
+    expect(screen.getByText('1099 passos')).toBeTruthy()
+  })
+})
+
+it.each([true,false])('restaura a âncora apenas entre abas do mesmo projeto (%s)',async same=>{
+  const scroll=await import('../chat/scrollTarget')
+  const spy=vi.spyOn(scroll,'settleScroll').mockImplementation(()=>()=>{})
+  const anchor=vi.spyOn(scroll,'anchor').mockReturnValue({key:'p100100',offset:4})
+  const cursor={before:TOPO,atStart:true,conv:'c'}
+  preparar(conversa(100),cursor)
+  useStore.setState(s=>({historyCursor:{s1:cursor,s2:cursor},sessions:{s1:{...sess,tabId:'um'},s2:{...sess,localId:'s2',tabId:'dois',projectId:same?1:2}},
+    projects:[...s.projects,{...s.projects[0],id:2,name:'Beta'}],historyLoadedFor:{s1:'c',s2:'c'},chat:{...s.chat,s2:conversa(100)}}))
+  await montar()
+  act(()=>lista.avisaFim!(false))
+  act(()=>useStore.getState().openSession('s2'))
+  await esperar()
+  expect(anchor.mock.calls.length).toBe(same?1:0)
+  spy.mockClear()
+  act(()=>useStore.getState().openSession('s1'))
+  await esperar()
+  expect(spy.mock.calls.length).toBe(same?1:0)
+  if(same)expect(spy.mock.calls[0][1]).toMatchObject({key:'p100100',offset:4})
 })

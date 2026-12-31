@@ -1,5 +1,7 @@
+import {sendTracked} from '../chat/restoreSend'
 import { localProtocol, isWebHref, normalizeHref, linkHrefCandidates } from '../../../shared/file-references'
-import { useContext, useEffect, useMemo, useState, memo } from 'react'
+import type { Root, Parents } from 'hast'
+import { createContext, useContext, useEffect, useMemo, useState, memo } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import i18next from 'i18next'
@@ -7,8 +9,6 @@ import { useShallow } from 'zustand/react/shallow'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import rehypeHighlight from 'rehype-highlight'
-import 'highlight.js/styles/github-dark.css'
 import type { ChatItem, ClaudineiTaskResult } from '../types'
 import { ToolCallCard } from './ToolCallCard'
 import { PageCard } from './PageCard'
@@ -17,7 +17,7 @@ import { HandoffCard } from './HandoffCard'
 import { MessageTime } from './MessageTime'
 import { fullLabel, isTime } from '../chat/times'
 import { useStore } from '../store'
-import { COLLAPSE_LINES, useFold } from '../chat/folds'
+import { COLLAPSE_LINES, useFold, VisitFolds } from '../chat/folds'
 import { WsContext } from '../wsContext'
 import { extractCandidatePaths, fileContentUrl, kindOfPath, resolveFiles, resolvedKey, splitCandidatePaths, type ScopeResult } from '../files'
 import { isInterruptMarker, isToolUseInterrupt } from '../chat/history'
@@ -38,9 +38,9 @@ const TIME_ON_HOVER: ReadonlySet<ChatItem['kind']> = new Set(['tool_call', 'thin
 /**
  * Memoizado, e as props foram desenhadas para o memo VALER.
  *
- * O `react-markdown` reconstrói o pipeline inteiro a cada render (sem cache —
- * confirmado no código da lib), e o `rehype-highlight` re-registra 37 linguagens
- * junto. Sem memo, cada render do ChatView refazia isso em cada bloco — e o
+ * O `react-markdown` reconstrói o pipeline a cada render. Só o realce de
+ * código é compartilhado (paintCode). Sem memo, cada render do ChatView
+ * refazia o processamento em cada bloco — e o
  * ChatView re-renderiza a cada mensagem do WebSocket. Apareceu no CPU profile numa
  * segunda visita, com histórico em cache: nada tinha mudado, e tudo foi refeito.
  *
@@ -61,14 +61,14 @@ export const MessageBlock = memo(function MessageBlock({ item, currentLocalId, e
   const edit = editable && onEdit && item.kind === 'user_text' ? () => onEdit(item.text, item.key) : undefined
   // Ocorrência atual da busca (Ctrl+F): seletor estreito, só este booleano —
   // ir a outra ocorrência re-renderiza o bloco que perde e o que ganha a marca.
-  const hit = useStore((s) => !!item.key && s.find?.currentKey === item.key)
+  const hit = useStore((s) => !!item.key && s.find?.currentKey === item.key && (!currentLocalId || s.find.localId === currentLocalId))
   // Fronteira de compactação solta: não desenha nada (nem o invólucro).
   if (item.kind === 'compact_boundary') return null
   const content = <MessageContent item={item} currentLocalId={currentLocalId} onEdit={edit} took={took} />
   // O invólucro existe sempre (sem padding nem borda: as margens do bloco
   // passam por ele como antes), para a marca não remontar o conteúdo.
   return (
-    <div className={hit ? 'chat-hit' : undefined}
+    <div data-message-key={item.key} className={hit ? 'chat-hit' : undefined}
          title={isTime(item.at) && TIME_ON_HOVER.has(item.kind) ? fullLabel(item.at, i18n.language) : undefined}>
       {item.fromSubagent ? <SubagentWrapper>{content}</SubagentWrapper> : content}
     </div>
@@ -139,8 +139,34 @@ function useResolvedFor(paths: string[], projectId?: number): Record<string, Sco
  * lado do assistente não a alcança — sem isto o anexo que o envio transforma em
  * caminho (`[📎 nome]` → /home/.../uploads/x.png) fica como texto morto.
  */
+type Occurrence = {offset:number; match:string}
+export const VisitOccurrence = createContext<Occurrence | undefined>(undefined)
+
+// Apenas na mensagem encontrada. Procura a posição de origem antes que
+// realce de sintaxe e links quebrem o texto em vários nós.
+function highlightOccurrence({offset, match}:Occurrence) {
+  return () => (tree:Root) => {
+    function paint(parent:Parents):boolean {
+      for (const [i,node] of parent.children.entries()) {
+        if (node.type === 'element' && paint(node)) return true
+        if (node.type !== 'text' || !node.position) continue
+        const pos = offset - (node.position.start.offset ?? Infinity)
+        if (pos < 0 || node.value.slice(pos,pos+match.length) !== match) continue
+        parent.children.splice(i,1,{type:'text',value:node.value.slice(0,pos)},
+          {type:'element',tagName:'mark',properties:{'data-occurrence':''},children:[{type:'text',value:match}]},
+          {type:'text',value:node.value.slice(pos+match.length)})
+        return true
+      }
+      return false
+    }
+    paint(tree)
+  }
+}
+
 function TextWithFileLinks({ text, projectId, localId }: { text: string; projectId?: number; localId?: string }) {
   const openFileMenu = useStore((s) => s.openFileMenu)
+  const hit = useContext(VisitOccurrence)
+  let start = 0
   const segments = useMemo(() => splitCandidatePaths(text), [text])
   const candidates = useMemo(
     () => [...new Set(segments.filter((s) => s.path).map((s) => s.path!))],
@@ -153,10 +179,15 @@ function TextWithFileLinks({ text, projectId, localId }: { text: string; project
   return (
     <div data-msg-text="" style={{ whiteSpace: 'pre-wrap' }}>
       {segments.map((seg, i) => {
+        const pos = hit ? hit.offset - start : -1
+        start += seg.text.length
+        const part = hit && pos >= 0 && seg.text.slice(pos,pos+hit.match.length) === hit.match
+          ? <span key={i}>{seg.text.slice(0,pos)}<mark data-occurrence="">{hit.match}</mark>{seg.text.slice(pos+hit.match.length)}</span>
+          : seg.text
         const resolved = seg.path ? fileResolved[resolvedKey(seg.path, projectId)] : undefined
         // Só vira link quando o servidor confirma que existe e está no escopo —
         // mesma regra do texto do assistente (nada de link quebrado na prosa).
-        if (!seg.path || !resolved?.exists || !resolved.inScope || !resolved.kind) return seg.text
+        if (!seg.path || !resolved?.exists || !resolved.inScope || !resolved.kind) return part
         const kind = resolved.kind
         return (
           <a
@@ -168,7 +199,7 @@ function TextWithFileLinks({ text, projectId, localId }: { text: string; project
               openFileMenu({ x: e.clientX, y: e.clientY, path: seg.path!, kind, projectId, localId })
             }}
           >
-            {seg.text}
+            {part}
           </a>
         )
       })}
@@ -713,6 +744,7 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
   const openFileMenu = useStore((s) => s.openFileMenu)
   const openExternalLink = useStore((s) => s.openExternalLink)
 
+  const hit = useContext(VisitOccurrence)
   const { candidates, citations } = useMemo(() => {
     const parsed = text.includes(':codex-') ? fileCitations(text) : undefined
     const plain = parsed?.plain ?? text
@@ -786,7 +818,7 @@ export function AssistantMarkdown({ text, currentLocalId }: { text: string; curr
   return (
     <ReactMarkdown
       remarkPlugins={citations?.size ? [remarkGfm, [remarkFileCitations, citations]] : [remarkGfm]}
-      rehypePlugins={text.includes('![') ? [rehypeHighlight, rehypeFilePaths, rehypeImageLinks] : [rehypeHighlight, rehypeFilePaths]}
+      rehypePlugins={[...(hit ? [highlightOccurrence(hit)] : []), rehypeFilePaths, ...(text.includes('![') ? [rehypeImageLinks] : [])]}
       components={components}
       // Ambos os componentes interceptam caminhos locais antes de chegar ao DOM.
       urlTransform={(url, key) => (key === 'href' || key === 'src') && localProtocol.test(url) ? url : defaultUrlTransform(url)}
@@ -827,10 +859,11 @@ function ForwardButton({ text, currentLocalId }: { text: string; currentLocalId?
   const [open, setOpen] = useState(false)
   const [sentTo, setSentTo] = useState<string | null>(null)
 
-  if (!currentLocalId) return null
+  const visit = useContext(VisitFolds)
+  if (!currentLocalId || visit?.readOnly) return null
 
   const forward = (targetLocalId: string, name: string) => {
-    ws?.send({ type: 'send_message', localId: targetLocalId, text })
+    sendTracked(ws,targetLocalId,text)
     addLocalUserText(targetLocalId, text)
     setOpen(false)
     setSentTo(name)

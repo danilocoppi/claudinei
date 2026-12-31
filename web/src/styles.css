@@ -779,7 +779,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); }
    (min-width: auto do flexbox) — numa janela estreita ela vazava para fora e a
    última engine ficava inacessível. Encolhendo, o excesso vira rolagem horizontal
    (era o comportamento só do mobile; agora vale em qualquer largura). */
-.engine-tabs { display: flex; gap: 6px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
+.engine-bar { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.engine-tabs { position: relative; display: flex; gap: 4px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
 .engine-tab { flex: none; }
 .engine-tab {
   display: flex; align-items: center; gap: 2px; border-radius: var(--radius-md);
@@ -792,15 +793,30 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); }
 }
 .engine-tab.active { background: var(--surface-strong); border-color: var(--accent); }
 .engine-tab__main {
-  display: flex; align-items: center; gap: 6px; background: transparent; border: 0;
-  color: var(--text-dim); font-weight: 500; font-size: 12.5px; padding: 6px 10px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: stretch; gap: 2px; background: transparent; border: 0;
+  color: var(--text-dim); font-weight: 500; font-size: 12px; padding: 5px 6px 6px; cursor: pointer;
+  line-height: 16px; max-width: 156px; min-width: 0;
+}
+.engine-tab__name, .engine-tab__info { display: flex; align-items: center; gap: 5px; }
+.engine-tab__info { font-size: 11px; font-weight: 400; }
+.engine-tab__info .status-dot { flex: none; }
+.engine-tab__info .ctx-meter { margin-left: auto; }
+.engine-tab__info .ctx-meter__pct { margin-left: 0; }
+.engine-tab__label, .engine-tab__status, .engine-tab__missing {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.engine-tab__icon { flex: none; }
+.engine-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+button.engine-tab__more {
+  align-self: stretch; width: 24px; padding: 0; flex: none; background: transparent;
+  color: var(--text-dim); border: none; border-left: 1px solid var(--border);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0; font-size: 17px; line-height: 1;
 }
 .engine-tab__main:hover:not(:disabled) { filter: none; color: var(--text); }
 .engine-tab__main:disabled { cursor: default; opacity: .7; filter: none; }
 .engine-tab.active .engine-tab__main { color: var(--text); font-weight: 600; }
 .engine-tab__icon { font-family: var(--emoji); font-size: 14px; line-height: 1; }
-.engine-tab__label { white-space: nowrap; }
-.engine-tab__status { color: var(--text-dim); white-space: nowrap; }
+button.engine-tab__more:hover { background: var(--surface-strong); color: var(--text); filter: none; }
 button.engine-tab__play {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; margin-right: 4px; padding: 0; flex: none;
@@ -809,26 +825,6 @@ button.engine-tab__play {
 }
 button.engine-tab__play:hover:not(:disabled) { background: var(--surface-strong); filter: none; }
 
-/* Encerrar a sessão DESTA engine. Discreto por padrão (fica ao lado de cada aba
-   viva, não é ação de rotina) e vermelho só no hover, quando o gesto é
-   deliberado — mesma geometria do ▶ para as abas não dançarem. */
-button.engine-tab__stop {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; margin-right: 4px; padding: 0; flex: none;
-  border: none; border-radius: var(--radius-xs); background: transparent; color: var(--text-dim);
-  line-height: 0; cursor: pointer; opacity: .65;
-  transition: background .15s ease, color .15s ease, opacity .15s ease;
-}
-button.engine-tab__stop:hover { background: var(--surface-strong); color: var(--err); opacity: 1; filter: none; }
-/* ⇄ Continuar noutro motor: a geometria do ⏻, só na aba ativa e viva. Sem
-   transição (a interface roda sem GPU). */
-button.engine-tab__swap {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; margin-right: 2px; padding: 0; flex: none;
-  border: none; border-radius: var(--radius-xs); background: transparent; color: var(--text-dim);
-  line-height: 0; cursor: pointer; opacity: .65; transition: none;
-}
-button.engine-tab__swap:hover { background: var(--surface-strong); color: var(--accent); opacity: 1; filter: none; }
 /* Destino do ⇄: nome, estado e pendências em linhas, à direita do ícone. */
 .handoff-target { align-items: flex-start; }
 /* Pelo teclado (setas e Tab): o destino em foco tem o mesmo fundo do hover. */
@@ -841,7 +837,7 @@ button.engine-tab__swap:hover { background: var(--surface-strong); color: var(--
    não parecer mais uma aba; sem transição (a interface roda sem GPU). */
 button.engine-tabs__add {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 30px; padding: 0; border: 1px dashed var(--border); border-radius: var(--radius-md);
+  width: 28px; height: 32px; padding: 0; border: 1px dashed var(--border); border-radius: var(--radius-md);
   background: transparent; color: var(--text-dim); line-height: 0; cursor: pointer; transition: none;
 }
 button.engine-tabs__add:hover { background: var(--surface-strong); color: var(--text); filter: none; }
@@ -911,7 +907,7 @@ button.engine-tabs__add:hover { background: var(--surface-strong); color: var(--
 /* Terminal embutido (xterm.js) */
 .terminal-view { display: flex; flex-direction: column; height: 100%; }
 .terminal-view__bar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 8px; }
-.terminal-view__bar .engine-tabs { margin-right: auto; }
+.terminal-view__bar .engine-bar { margin-right: auto; }
 /* flex: none no "voltar ao chat". Sem isto ele encolhia junto com a barra e o
    rótulo quebrava em três linhas numa tela de celular — um botão de 160px de
    altura no canto, que foi como apareceu na revisão. Quem cede espaço é a barra
@@ -1513,6 +1509,9 @@ button.usage-page__row--link:hover { filter: none; background: var(--surface-str
   background: transparent; font: inherit; font-size: 12.5px; color: var(--text-dim); text-align: left;
 }
 .chat-activity__toggle { display: flex; width: 100%; white-space: nowrap; }
+.step-header { user-select: none; -webkit-user-select: none; }
+.step-header strong { white-space: normal; overflow-wrap: anywhere; }
+.step-header button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .chat-activity__toggle:hover, .msg-forward:hover, .msg-forward[aria-expanded="true"] {
   color: var(--text); background: var(--surface); filter: none;
 }
@@ -1642,14 +1641,14 @@ button.sess-pop__info:is(:hover, :focus-visible, [aria-expanded=true]) { backgro
 /* Ícone + nome do projeto viraram um bloco só (para o celular escondê-los de uma
    vez); o gap que eles tinham como filhos diretos do flex vive aqui agora. */
 /* `overflow: hidden`: o selo do ramo (nowrap) não vaza sobre as abas de motor. */
-.chat-header__project { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }
-/* Botões do cabeçalho não encolhem — o rótulo "Abrir no terminal" quebrava em
+.chat-header__project { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 28%; flex-shrink: 0; overflow: hidden; }
+/* Botões do cabeçalho não encolhem — o rótulo do terminal quebrava em
    duas linhas e engordava o cabeçalho inteiro assim que a barra de engines
    enchia. Quem cede espaço é a barra, que já rola (ver .engine-tabs). */
 .chat-header > .ghost { flex: none; }
 /* O `display` do cabeçalho mora aqui, e não no style inline do ChatView, para o
    `.app.zen .chat-header` ter a palavra final. */
-.chat-header { display: flex; }
+.chat-header { display: flex; container: chat-header / inline-size; }
 /* O nome do terminal tem prioridade sobre o selo do ramo: cede menos e nunca some.
    O piso é o menor entre 6ch e o próprio nome (nome curto não alarga nem empurra
    os selos); `min(6ch, max-content)` é inválido, daí o `calc-size`. Sem suporte a
@@ -1693,6 +1692,9 @@ button.subagent__chip {
 }
 button.subagent__chip:hover { background: color-mix(in srgb, var(--subagent-violet) 20%, transparent); filter: none; }
 button.subagent__chip[aria-expanded="true"] { border-color: var(--subagent-violet); }
+.subagent__body { min-width: 0; text-align: start; }
+.subagent__line { display: flex; align-items: center; gap: 7px; }
+.subagent__age { display: block; color: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
 .subagent__label, .subagent__hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subagent__hint {
   border-left: 1px solid var(--border); padding-left: 7px; max-width: 34ch;
@@ -1816,6 +1818,15 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
 .chat-foot { padding: 16px; border-top: 1px solid var(--glass-border); }
 .chat-compose { position: relative; display: flex; gap: 8px; align-items: flex-end; }
 
+.paste-review {
+  margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--accent); border-radius: var(--radius-md);
+  color: var(--text); background: var(--surface-strong); font-size: 13px; line-height: 1.45;
+}
+.paste-review__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.paste-review button { padding: 7px 12px; font-size: inherit; min-height: 40px; white-space: normal; max-width: 100%; }
+.paste-review button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 /* Etiquetas de "Conversar sobre", acima do campo. Sem vidro nem animação. */
 .ref-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .ref-chip {
@@ -1902,6 +1913,8 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
 .file-mention button.ghost { min-height: 34px; padding: 5px 9px; }
 .file-mention__root { min-width: 0; overflow-wrap: anywhere; text-align: left; }
 .file-mention__path { padding: 0 6px; font-family: var(--font-code); color: var(--text-dim); overflow-wrap: anywhere; max-height: 64px; overflow-y: auto; }
+.file-mention__search { flex-wrap: wrap; }
+.file-mention__search .paste-review { flex: 1 0 100%; min-width: 0; order: 1; }
 .file-mention__search input { flex: 1; min-width: 0; font-size: 16px; }
 .file-mention__results { height: 240px; flex: none; display: flex; flex-direction: column; }
 .file-mention__list { flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
@@ -2074,7 +2087,7 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 .users-revoke { background: transparent; border: 1px solid color-mix(in srgb, var(--err) 40%, transparent); color: var(--err); }
 
 /* Engine sem CLI instalada no servidor: badge no lugar do ▶ (abas) e nos pickers. */
-.engine-tab__missing { font-size: 11px; color: var(--warn); padding: 0 8px; white-space: nowrap; cursor: help; }
+.engine-tab__missing { color: var(--warn); cursor: help; }
 .engine-picker__missing { font-size: 11px; color: var(--warn); white-space: nowrap; }
 /* Terminal sem nenhum motor da lista instalado: aviso no lugar das abas, com o
    "editar" como link para o formulário do terminal. Sem animação. */
@@ -2185,7 +2198,7 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 .working-strip__row:hover { background: var(--surface-strong); filter: none; }
 .working-strip__icon { flex: none; }
 .working-strip__name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.working-strip__engine { flex: none; color: var(--text-dim); font-size: 11px; }
+.working-strip__engine { flex: none; max-width:50%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color: var(--text-dim); font-size: 11px; }
 .working-strip__state {
   flex: 0 1 auto; min-width: 0; max-width: 45%; color: var(--text-dim); font-size: 11px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -2483,11 +2496,8 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
   .chat-header { flex-wrap: nowrap; padding: 8px 10px !important; gap: 8px !important; }
   .chat-header__project { display: none; }
   .chat-header .btn-label { display: none; }
-  .chat-header .engine-tabs { flex: 1 1 auto; }
-  /* A aba da engine traz o status por extenso ("waiting for you"). Numa
-     tela de 390px ela sozinha estoura o cabeçalho e aparece cortada no meio de
-     uma palavra; o pontinho de status ao lado já diz a mesma coisa. */
-  .engine-tab__status { display: none; }
+  .chat-header .engine-bar { flex: 1 1 auto; }
+  .engine-tab__main { max-width: 122px; }
   /* No toque a barra de rolagem é dispensável (arrasta com o dedo) e rouba altura. */
   .engine-tabs { max-width: 100%; scrollbar-width: none; }
   .engine-tabs::-webkit-scrollbar { display: none; }
@@ -2531,6 +2541,13 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
   /* Página de uso: os blocos empilham e o recuo encolhe. */
   .usage-page { padding: 12px; }
   .usage-page__grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 360px) {
+  .chat-header { padding-inline: 6px !important; gap: 4px !important; }
+  .engine-tab__main { max-width: 116px; padding-inline: 4px; font-size: 11.5px; }
+  .engine-tab__info { font-size: 10.5px; gap: 3px; }
+  .engine-tab__info .ctx-meter__pct { font-size: 10px; }
 }
 
 /* Piso de 16px no campo de mensagem em QUALQUER tela de toque.
@@ -4205,13 +4222,22 @@ html[data-page-hidden="true"] *::after { animation-play-state: paused !important
 .chat-layout { flex: 1; display: flex; min-height: 0; overflow: hidden; }
 .chat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .chat-header .progress-btn { margin-left: auto; position: relative; }
-/* Os botões da direita do cabeçalho (Acompanhamento, Navegador, Agendamentos,
-   Abrir no terminal): compactos e da mesma altura, ícone SVG de 15px. */
+/* Os botões da direita do cabeçalho (Acompanhamento, Navegador, Terminal Raw): compactos e da mesma altura, ícone SVG de 15px. */
 .chat-header .hdr-btn {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
   height: 30px; padding: 0 10px; font-size: 12.5px; line-height: 1; white-space: nowrap;
 }
 .chat-header .hdr-btn svg { flex: none; }
+/* A lateral e o acompanhamento podem deixar o chat tão estreito quanto no celular. */
+@container chat-header (max-width: 840px) {
+  .chat-header .btn-label { display: none; }
+}
+@container chat-header (max-width: 460px) {
+  .chat-header .chat-header__project { display: none; }
+}
+@container chat-header (max-width: 345px) {
+  .chat-header .hdr-btn { padding-inline: 6px; }
+}
 .chat-header .progress-btn[aria-pressed="true"] { color: var(--accent-2); border-color: var(--accent); }
 .progress-btn__dot {
   position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%;
@@ -4472,6 +4498,10 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
 .browser-annot__stage[hidden] { display: none; }
 .browser-annot__canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 .browser-annot__canvas--text { cursor: text; }
+.browser-annot__stage .paste-review {
+  position: absolute; z-index: 2; inset: 4px 4px auto; max-height: calc(100% - 8px);
+  overflow: auto; background: var(--surface-solid);
+}
 .browser-annot__text { position: absolute; z-index: 1; min-width: 120px; padding: 2px 6px; font-size: 13px; transform: translateY(-2px); }
 
 /* As superfícies opacas dispensam o desfoque no modo padrão. */
@@ -4798,11 +4828,11 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
 [data-preview="palette"] [data-mascot="kite"] { --rest: var(--shape-kite-preview); }
 
 
-button.ghost.race-shortcut, button.ghost.race-menu {
+button.ghost.race-shortcut, button.ghost.terminal-menu-action {
   width: 100%; border: 0; padding-block: 7px; justify-content: flex-start;
 }
 button.ghost.race-shortcut { justify-content: center; margin: 2px 0; font-size: 13px; }
-button.ghost.race-shortcut:is(:hover, .active), button.ghost.race-menu:hover { background: var(--surface-strong); }
+button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-action:hover { background: var(--surface-strong); }
 
 /* Decisões do cartão de acompanhamento. O diálogo só existe enquanto estiver aberto. */
 .waiting-overlay {
@@ -4856,3 +4886,310 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.race-menu:hover { b
   .waiting-targets input[type=radio] { grid-row: span 2; }
   .waiting-targets label > span:first-of-type { grid-column: 2 / -1; }
 }
+
+/* Visita ao histórico. A lista ativa conserva as medidas e a âncora sob a visita. */
+.chat-live { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
+.chat-live[aria-hidden] { visibility: hidden; pointer-events: none; }
+.history-visit { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
+.visit-banner, .visit-edge {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
+  font-size: 12px; padding: 6px 14px; overflow-wrap: anywhere;
+}
+.visit-banner { border-block: 1px solid var(--border); background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.visit-banner > span { flex: 1 1 140px; font-weight: 600; }
+.visit-banner small { flex-basis: 100%; font-size: inherit; }
+.visit-edge { color: var(--text-dim); justify-content: center; min-height: 36px; }
+.visit-notice { position: absolute; inset: 0 0 auto; z-index: 2; background: var(--bg); }
+.visit-banner button, .visit-edge button { min-height: 34px; white-space: normal; color: var(--accent); }
+.visit-omitted { border-block: 1px dashed var(--border); color: var(--text-dim); padding: 10px 6px; font-size: 13px; }
+.visit-omitted pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); max-height: 40vh; overflow: auto; }
+.history-visit .chat-entry { min-height: 1px; padding-block: 5px; }
+.history-visit :focus-visible, .visit-edge button:focus-visible,
+.history-visit .visit-target:not(:has(.chat-hit)) {
+  outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-sm);
+}
+@container chat-scroll (max-width: 400px) {
+  .visit-banner { gap: 2px 6px; padding-inline: 8px; }
+  .visit-banner > span { flex-basis: 110px; }
+  .visit-banner button { max-width: 55%; }
+}
+
+/* Reservar a faixa e parte da lista mesmo quando chega um painel alto. */
+.chat-scroll-wrap[data-visiting] { min-height: 132px; }
+.chat-scroll-wrap[data-visiting] ~ :is(.qpanel, .pcard-stack) { max-height: 48dvh; }
+/* Com as duas decisões ao mesmo tempo, os rodapés podem ocupar mais que
+   cada metade da área livre. Cada painel passa a rolar por inteiro. */
+.chat-scroll-wrap[data-visiting] ~ .qpanel:has(~ .pcard-stack) { overflow-y: auto; }
+.chat-scroll-wrap[data-visiting] ~ .qpanel:has(~ .pcard-stack) .qpanel__body { flex: none; }
+.chat-scroll-wrap[data-visiting] ~ .qpanel ~ .pcard-stack .pcard { flex: none; max-height: none; }
+@media (max-width: 420px) {
+  .chat-scroll-wrap[data-visiting] ~ :is(.qpanel, .pcard-stack) { margin-inline: 8px; }
+  .chat-scroll-wrap[data-visiting] ~ :is(.qpanel, .pcard-stack) .qpanel__actions { gap: 4px; }
+  .chat-scroll-wrap[data-visiting] ~ :is(.qpanel, .pcard-stack) .qpanel__actions button {
+    font-size: 12px; padding: 7px 8px; white-space: normal;
+  }
+}
+
+/* Envios devolvidos permanecem separados do texto em edição. */
+.queue-panel.returned-sends {
+  list-style: none; margin: 0 0 8px; max-height: min(32dvh, 240px); overflow: auto;
+}
+.returned-sends li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.returned-sends li + li { border-top: 1px solid var(--border); padding-top: 6px; }
+.returned-sends__detail { flex: 1 1 250px; min-width: 0; overflow-wrap: anywhere; }
+.returned-sends strong { color: var(--warn); }
+.returned-sends .queue-panel__actions { flex-wrap: wrap; max-width: 100%; }
+.returned-sends button { font-size: 13px; padding: 4px 8px; }
+.returned-sends button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 480px), (pointer: coarse) {
+  .returned-sends .queue-panel__actions { flex: 1 0 100%; }
+  .returned-sends button { min-height: 44px; }
+}
+
+/* B3 · perguntas do agente */
+.qpanel .qpanel__repeat { white-space: pre-wrap; overflow-wrap: anywhere; }
+.qpanel > :is([role="alert"], [role="status"]) { padding: 4px 12px; color: var(--text); }
+.qpanel .qpanel__opts, .qpanel .qpanel__tabs, .qpanel .qpanel__q { flex: none; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .qpanel { margin-inline: 6px; max-height: 68dvh; overflow-y: auto; }
+  .qpanel .qpanel__body { min-height: 96px; }
+  .qpanel :is(button, .qpanel__opt, .qpanel__free) { min-height: 40px; }
+  .qpanel .qpanel__foot { flex-wrap: wrap; padding: 6px; gap: 4px; }
+  .qpanel :is(.qpanel__nav, .qpanel__actions) { width: 100%; gap: 4px; margin: 0; flex-wrap: nowrap; }
+  .qpanel .qpanel__foot button { flex: 1; padding: 4px; font-size: 12px; white-space: normal; }
+  .qpanel .qpanel__free { font-size: 16px; }
+}
+
+/* F1b · Evidências por execução */
+.execution-facts {
+  display: grid; grid-template-columns: fit-content(40%) minmax(0,1fr);
+  gap: 5px 12px; margin: 9px 0; line-height: 1.45;
+}
+.execution-facts dt { color: var(--text-dim); }
+.execution-facts dd { margin: 0; }
+.execution-toggle { min-width: 0; }
+.execution-toggle > button { min-height: 40px; overflow-wrap: anywhere; white-space: normal; }
+.subagent__detail:focus-visible, .execution-toggle button:focus-visible,
+.subagent__chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 600px) {
+  button.subagent__chip { min-height: 40px; }
+  button.subagent__stop { min-height: 40px; min-width: 40px; }
+  .subagent__detail { max-height: 46dvh; }
+  .subagent__heading { flex-wrap: wrap; }
+  .background-processes li:has(.execution-toggle) { flex-wrap: wrap; }
+  .background-processes .execution-toggle:has(.subagent__detail) { flex-basis: 100%; }
+}
+
+/* Recuperação de respostas na mesma janela */
+.question-recovery { flex-wrap: wrap; max-width: calc(100vw - 24px); }
+.question-recovery .undo-toast__label { flex: 1 1 220px; white-space: normal; overflow-wrap: anywhere; }
+.question-recovery button { min-height: 40px; min-width: 40px; }
+
+/* F1c · visita à execução */
+.execution-nav { min-height: 40px; white-space: normal; }
+.execution-archive { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); width: min(94vw, 800px); max-height: 90dvh; overflow: auto; overflow-wrap: anywhere; }
+
+/* B7 · decisões */
+.advance-toggle { display: flex; align-items: center; gap: .6em; min-height: 40px; font-size: 13px; color: var(--text-dim); }
+.advance-toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+.decisions :is(h2,h3):focus, .rc-popup h3:focus, .waiting-return:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.decision-detail h3 { font-size: 15px; margin: 6px 0 10px; }
+.decisions button, .waiting-return { min-height: 40px; white-space: normal; }
+.qpanel .qpanel__actions:has(.advance-action) { flex-wrap: wrap; }
+.qpanel .qpanel__actions .advance-action { white-space: normal; color: var(--accent); border: 1px solid var(--accent); }
+@media(max-width:600px) {
+  .decision-detail { padding-inline: 4px; }
+  .decision-head .decision-row { grid-template-columns: minmax(0,1fr) minmax(0,1.5fr); gap: 6px; padding-inline: 8px; }
+  .decision-head .decision-row__open { grid-column: 1/-1; }
+  .decisions .qpanel .qpanel__actions:has(.advance-action) { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .qpanel .qpanel__actions:has(.advance-action) button { flex: 1 1 88px; min-width: 0; }
+}
+/* M4 · Abas do terminal */
+.engine-bar--tabs { flex: 1 1 auto; }
+.engine-bar--tabs .engine-tabs { flex: 0 1 auto; }
+.engine-bar--tabs .engine-tab { max-width: min(190px,100%); }
+.engine-bar--tabs .engine-tab__main { min-width: 0; flex: 1; }
+.engine-bar--tabs .engine-tab__name, .engine-bar--tabs .engine-tab__info { min-width: 0; max-width: 100%; }
+.engine-bar--tabs .engine-tab__info { overflow: hidden; }
+.engine-bar--tabs .engine-tab__more, .engine-bar--tabs .engine-tabs__add { min-width: 30px; min-height: 36px; flex: none; }
+.engine-bar--tabs .tab-warning { color: var(--warn); padding: 3px; }
+.tab-dialog { overflow-wrap: anywhere; }
+.tab-dialog select { width: 100%; min-width: 0; }
+.tab-dialog .tab-choice { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; text-align: left; white-space: normal; min-height: 42px; }
+.tab-dialog .tab-choice[aria-current="true"] { border-color: var(--accent); }
+.tab-dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab-dialog p { white-space: pre-wrap; }
+@media(max-width: 480px) {
+  .chat-header:has(.engine-bar--tabs), .terminal-view__bar:has(.engine-bar--tabs) { flex-wrap: wrap; }
+  .chat-header .engine-bar--tabs, .terminal-view__bar .engine-bar--tabs { order: 10; flex: 1 0 100%; max-width: 100%; }
+  .engine-bar--tabs .engine-tab__more, .engine-bar--tabs .engine-tabs__add { min-width: 34px; min-height: 40px; }
+  .tab-dialog .tab-choice { grid-template-columns: minmax(0,1fr); }
+}
+
+/* V1 · Duas conversas. O painel oculto mantém as medidas da lista virtual. */
+.main.main--split {
+  container: conversations / inline-size;
+  display: grid;
+  grid-template: auto minmax(0,1fr) / minmax(0,var(--split-ratio)) 10px minmax(0,1fr);
+  min-width: 0;
+}
+.main--split > .chat-layout, .main--split > .parallel-chat { grid-area: 2 / 1; min-width: 0; min-height: 0; }
+.main--split > .parallel-chat, .main--split.split-swapped > .chat-layout { grid-column: 3; }
+.main--split.split-swapped > .parallel-chat { grid-column: 1; }
+.split-bar, .split-status, .split-search { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--glass-border); }
+.split-bar { grid-area: 1 / 1 / 2 / 4; }
+.split-bar button, .split-status button { min-width: 36px; min-height: 36px; font-size: 17px; }
+.split-bar .split-name, .split-status span { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.split-name[aria-pressed=true] { box-shadow: inset 0 -2px var(--accent); }
+.split-handle { grid-area: 2 / 2; cursor: col-resize; touch-action: none; background: var(--glass-border); }
+.split-handle:hover, .split-handle:focus-visible { background: var(--accent); }
+.split-search { flex-wrap: wrap; font-size: 12px; }
+.split-search input { flex: 1; min-width: 70px; }
+.split-preview { width: 100%; max-height: 28dvh; overflow: auto; overflow-wrap: anywhere; }
+.split-stream { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; }
+@container conversations (max-width: 859px) {
+  .main--split > .chat-layout, .main--split > .parallel-chat, .main--split.split-swapped > .chat-layout,
+  .main--split.split-swapped > .parallel-chat { grid-column: 1 / 4; }
+  .split-handle { display: none; }
+  .main--split.split-secondary > .chat-layout, .main--split:not(.split-secondary) > .parallel-chat { visibility: hidden; pointer-events: none; }
+}
+
+/* X2 · Um aviso por dupla, inclusive em alterações em lote. */
+.conflict-groups { max-height: 24dvh; overflow: auto; }
+.conflict-groups .conflict { padding: 6px 10px; gap: 4px; }
+.conflict button { font-size: 12px; padding: 4px 8px; }
+.conflict summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.studio.conflict-dialog { background: var(--surface-solid); max-height: 88dvh; overflow: auto; width: min(760px,92vw); padding: 16px; }
+
+.modal-overlay.conflict-overlay { backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+/* Busca entre terminais */
+.open-wide-search { width:100%; margin:0 0 6px; font-size:12px; }
+.wide-search-mask { position:fixed; inset:0; background:var(--scrim); display:grid; place-items:center; z-index:5000; }
+.wide-search { box-sizing:border-box; width:min(700px,96vw); max-height:93dvh; overflow:auto; background:var(--surface-solid); color:var(--text); border:1px solid var(--border); border-radius:var(--radius); padding:18px; }
+.wide-search header,.wide-search-query { display:flex; align-items:center; gap:8px; margin-bottom:12px; }
+.wide-search h2 { flex:1; margin:0; font-size:18px; }
+.wide-search-query input { flex:1; min-width:0; }
+.wide-search-filters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.wide-search label,.wide-search [role=status] { font-size:13px; color:var(--text-dim); }
+.wide-search label { display:grid; gap:4px; min-width:0; }
+.wide-search select { min-width:0; width:100%; text-overflow:ellipsis; color:var(--text); background:var(--surface-solid); border:1px solid var(--border); padding:7px; border-radius:var(--radius-sm); }
+.wide-search .wide-search-tools { display:flex; align-items:center; gap:6px; }
+.wide-search [role=status] { margin:14px 0 0; }
+.wide-search section { margin-top:8px; }
+.wide-search .wide-hit { width:100%; box-sizing:border-box; display:block; padding:12px 8px; text-align:left; white-space:normal; overflow-wrap:anywhere; font-size:14px; color:var(--text); border-top:1px solid var(--border); border-radius:0; }
+.wide-hit b { color:var(--accent); }
+.wide-hit time { color:var(--text-dim); margin-inline-start:8px; font-size:12px; }
+.wide-hit span { display:block; margin-top:5px; line-height:1.45; }
+.wide-search :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media(max-width:540px) {
+  .wide-search { padding:12px; }
+  .wide-search-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .wide-search select,.wide-search button,.wide-search-query input { min-height:40px; }
+  .wide-search-query input { font-size:16px; }
+  .wide-hit time { display:block; margin:3px 0; }
+}
+
+/* V1 · avisos da conversa adicional */
+.parallel-chat .chat-scroll-wrap { min-height: 64px; }
+.split-notices { flex: 0 1 auto; max-height: 48dvh; overflow: auto; }
+.split-notices:empty { display:none; }
+
+/* Leitura de uma ocorrência da busca entre conversas (S2). */
+.wide-reading { overflow-wrap:anywhere; }
+.wide-reading header { position:sticky; top:-1px; padding:6px 0; background:var(--surface-solid); }
+.wide-reading h2 { font-size:14px; text-align:center; }
+.wide-reading time { display:block; font-size:13px; color:var(--text-dim); margin:6px 0 14px; }
+.wide-reading h3 { font-size:14px; color:var(--text-dim); }
+.wide-passage:not(.wide-inline) { font-size:15px; white-space:pre-wrap; line-height:1.55; }
+.wide-passage mark, .history-visit mark[data-occurrence] { background:var(--accent); color:var(--on-accent); }
+@media(min-width:860px) {
+  .wide-search[data-panel] { width:min(700px,48vw); margin:1vw; justify-self:start; }
+  .wide-search[data-panel=secondary],
+  body:has(.main--split.split-swapped) .wide-search[data-panel=primary] { justify-self:end; }
+  body:has(.main--split.split-swapped) .wide-search[data-panel=secondary] { justify-self:start; }
+}
+
+/* C6 */
+.transfer-dialog fieldset { border: 0; padding: 0; margin: 0; display: grid; min-width: 0; gap: 10px; }
+.transfer-dialog :is(fieldset, label, details) { min-width: 0; }
+.transfer-dialog footer { flex-wrap: wrap; }
+.transfer-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 26dvh; overflow: auto; font-size: 13px; }
+.transfer-dialog summary { cursor: pointer; }
+.transfer-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+
+/* C4b */
+.tab-cost { overflow-wrap: anywhere; }
+.tab-cost summary { cursor: pointer; }
+.tab-cost section { display: grid; gap: 4px; margin-block: 12px; }
+
+/* S2 · A janela usa a mesma lista virtual na leitura e dentro da conversa. */
+.wide-search-mask[hidden] { display:none; }
+.wide-context { height: min(62dvh, 680px); }
+.wide-embedded { position:absolute; inset:0; background:var(--surface-solid); z-index:4; }
+.chat-scroll-wrap:has(> .wide-embedded) > :not(.wide-embedded) { visibility:hidden; pointer-events:none; }
+.wide-passage:not(.wide-inline) { padding:6px; border-inline-start:3px solid var(--accent); overflow-wrap:anywhere; }
+.wide-reading .visit-banner [role=status] { margin:0; }
+.wide-reading .chat-entry { text-align:start; }
+.wide-reading .visit-target { box-sizing:border-box; padding-inline:10px; }
+
+/* F2b */
+.executor-list,.executor-native { display:flex; gap:6px; align-items:center; overflow:auto; font-size:12px; }
+.executor-list { padding:4px 16px; }
+@media (max-width:768px) { .executor-list { padding-inline:12px; } }
+.executor-list:empty { display:none; }
+.executor-open { flex:none; font-size:13px; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-height:38px; }
+.executor-compose { border-top:1px solid var(--border); padding:8px; display:grid; gap:5px; min-width:0; font-size:13px; overflow:auto; max-height:40dvh; }
+.executor-compose strong,.executor-compose small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.executor-compose small { color:var(--text-dim); }
+.executor-compose button { min-height:40px; white-space:normal; }
+.executor-compose .chat-compose { flex-wrap:wrap; min-width:0; }
+.executor-compose textarea { min-width:min(100%,160px); flex:1; }
+
+/* V2 · Destino do campo, inclusive quando as duas abas têm o mesmo motor. */
+.split-destination { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-dim); margin-bottom:4px; }
+.chat-foot:focus-within .split-destination { color:var(--text); font-weight:600; }
+.split-status .hdr-btn { flex:none; }
+.split-status .hdr-btn .btn-label { display:none; }
+
+/* F2a · orientação avulsa no detalhe da execução */
+.execution-guidance {
+  display:flex; flex-wrap:wrap; gap:6px; width:100%; min-width:0;
+  overflow-wrap:anywhere;
+}
+.execution-guidance textarea { width:100%; min-width:0; box-sizing:border-box; resize:vertical; }
+.execution-guidance p { width:100%; margin:0; }
+.execution-guidance button { white-space:normal; min-height:40px; }
+.execution-guidance :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+/* F2a · orientação vinculada ao turno */
+.queue-guidance { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; white-space:pre-wrap; flex:1 1 220px; }
+.queue-panel__item:has(.queue-guidance) { flex-wrap:wrap; }
+.queue-guidance small { color:var(--text-dim); }
+
+/* D4 · conferência sob pedido na origem */
+.race-evidence-files { max-height: 36dvh; overflow: auto; overflow-wrap: anywhere; padding-inline-start: 1.3rem; }
+.race-evidence-files code { white-space: pre-wrap; }
+
+.executor-compose small, .execution-guidance p, .queue-guidance small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+.queue-panel__item:has(.queue-guidance) .queue-panel__actions { flex-wrap: wrap; }
+.queue-panel__item:has(.queue-guidance) button { white-space: normal; }
+
+/* Abertura e módulos sob demanda */
+/* A faixa participa do fluxo e reserva a altura real, inclusive quando quebra linha. */
+.chunk-notice {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+  gap: 6px 12px; padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+  max-height: 34dvh; overflow: auto; font-size: 14px; line-height: 1.4;
+  background: var(--surface-solid); color: var(--text); border-bottom: 1px solid var(--border);
+}
+.chunk-notice span { flex: 0 1 auto; max-width: 72ch; }
+.chunk-notice button { min-height: 40px; }
+@media (max-width: 768px) {
+  .chunk-notice ~ .app .sidebar, .chunk-notice ~ .app .mobile-backdrop { top: var(--notice-height, 0px); }
+}
+.chunk-notice ~ .app, .chunk-notice ~ .auth-screen { height: calc(100dvh - var(--notice-height, 0px)); }

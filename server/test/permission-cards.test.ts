@@ -1,20 +1,29 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
 import type { ClaudeEvent } from '../src/claude/events.js'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { setTimeout as poll } from 'node:timers/promises'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
 const waitUntil = async (cond: () => boolean, ms = 4000) => {
-  const t0 = Date.now()
-  while (!cond()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise((r) => setTimeout(r, 15)) }
+  const start = performance.now()
+  while (!cond()) {
+    if (performance.now() - start > ms) throw new Error('timeout esperando a CLI')
+    await poll(15)
+  }
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+// A CLI é um processo real. Só o prazo que o servidor dá à pessoa é simulado.
+const freezeDeadline = () => vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
 let live: ClaudeSession[] = []
-afterEach(async () => { for (const s of live) await s.stop(); live = [] })
+afterEach(async () => {
+  vi.useRealTimers()
+  for (const s of live) await s.stop()
+  live = []
+})
 const start = (opts: Partial<SessionOptions> = {}) => {
   const s = new ClaudeSession({
     projectPath: mkdtempSync(join(tmpdir(), 'tm-')),
@@ -142,11 +151,15 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
     expect(s.pendingPermissions.map((p) => p.requestId)).toEqual(['p-req-1', 'p-req-2'])
     expect(s.pendingPermissions[1]).toMatchObject({ toolName: 'Edit', input: { file_path: '/tmp/x/a.ts' }, rules: [{ toolName: 'Edit' }] })
     const w = writesOf(s)
+    let answered = false
+    s.on('event', (e: ClaudeEvent) => {
+      if (e.kind === 'assistant' && JSON.stringify(e.message).includes('eco: permitido Edit')) answered = true
+    })
     s.answerPermission('p-req-2', 'once')
     expect(s.pendingPermissions.map((p) => p.requestId)).toEqual(['p-req-1'])
     expect(respostas(w).map((m) => m.response.request_id)).toEqual(['p-req-2'])
     // O turno segue aberto esperando o p-req-1.
-    await sleep(100)
+    await waitUntil(() => answered)
     expect(rs).toEqual([])
     expect(s.status).toBe('working')
     s.answerPermission('p-req-1', 'once')
@@ -155,6 +168,7 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
   })
 
   it('prazo vencido nega com a mensagem do prazo e tira o cartão', async () => {
+    freezeDeadline()
     const s = start({ permissionMode: 'default', permissionTimeoutMs: () => 50 })
     const rs = results(s)
     // Quantos cartões havia a cada 'status': o que vem logo depois do que pôs o cartão é o do prazo.
@@ -162,6 +176,10 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
     s.on('status', () => cartoes.push(s.pendingPermissions.length))
     await idle(s)
     s.send('pede-bash')
+    await waitUntil(() => s.pendingPermissions.length === 1)
+    await vi.advanceTimersByTimeAsync(49)
+    expect(s.pendingPermissions).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
     await waitUntil(() => rs.length === 1)
     expect(rs[0]).toBe('eco: negado Ninguém respondeu ao pedido de permissão em 1 min; siga sem esta ação e diga na resposta o que ficou faltando.')
     expect(s.pendingPermissions).toEqual([])
@@ -169,18 +187,19 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
   })
 
   it('responder depois do prazo lança "pedido de permissão não está pendente" e não escreve nada na CLI', async () => {
+    freezeDeadline()
     const { s, rs, errs } = await ask('pede-bash', 1, { permissionTimeoutMs: () => 50 })
+    await vi.advanceTimersByTimeAsync(50)
     await waitUntil(() => rs.length === 1)
     const w = writesOf(s)
     expect(() => s.answerPermission('p-req-1', 'once')).toThrow('pedido de permissão não está pendente')
     expect(() => s.answerPermission('nunca-existiu', 'deny')).toThrow('pedido de permissão não está pendente')
     expect(w).toEqual([])
-    await sleep(100)
     expect(errs.join('')).not.toContain('resposta-fora')
   })
 
   it('control_cancel_request da CLI tira só aquele pedido e cancela o temporizador', async () => {
-    // O 1º pedido vence em 2 s (folga para o cancel chegar antes, mesmo com a máquina carregada); o 2º, em 1 min.
+    freezeDeadline()
     const prazos = [2000, 60_000]
     const { s, errs } = await ask('pede-dois', 2, { permissionTimeoutMs: () => prazos.shift() ?? 60_000 })
     const venceEm = s.pendingPermissions[0].expiresAt
@@ -193,7 +212,7 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
     // Um único 'status', o do cancel, já sem o p-req-1.
     expect(cartoes).toEqual([1])
     // Passado o prazo do p-req-1, nenhum deny dele: o temporizador foi junto.
-    await sleep(Math.max(0, venceEm - Date.now()) + 300)
+    await vi.advanceTimersByTimeAsync(venceEm - Date.now())
     expect(respostas(w)).toEqual([])
     expect(errs.join('')).not.toContain('resposta-fora')
     expect(() => s.answerPermission('p-req-1', 'once')).toThrow('pedido de permissão não está pendente')
@@ -209,7 +228,7 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
   })
 
   it('morte da CLI limpa as pendências e os temporizadores', async () => {
-    // Prazo de 2 s: a morte chega antes dele mesmo com a máquina carregada.
+    freezeDeadline()
     const { s, errs } = await ask('pede-dois', 2, { permissionTimeoutMs: () => 2000 })
     const venceEm = Math.max(...s.pendingPermissions.map((p) => p.expiresAt))
     const cartoes: Record<string, number> = {}
@@ -221,7 +240,7 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
     // O 'dead' já sai sem cartões.
     expect(cartoes.dead).toBe(0)
     // Passado o prazo, ninguém tenta negar num processo morto.
-    await sleep(Math.max(0, venceEm - Date.now()) + 300)
+    await vi.advanceTimersByTimeAsync(venceEm - Date.now())
     expect(respostas(w)).toEqual([])
     expect(errs.join('')).not.toMatch(/EPIPE|write after end/i)
     expect(() => s.answerPermission('p-req-1', 'once')).toThrow('pedido de permissão não está pendente')
@@ -233,8 +252,7 @@ describe('cartões de permissão (sessão fora do bypass)', () => {
     await s.interrupt()
     expect(s.pendingPermissions).toEqual([])
     await waitUntil(() => s.status === 'needs_attention')
-    // Dá tempo de os control_cancel_request da CLI chegarem e serem tratados.
-    await sleep(150)
+    // A CLI falsa manda os cancelamentos no mesmo fluxo antes do result.
     const controles = w.filter((m) => m.type === 'control_response' || m.type === 'control_request')
     expect(controles.map((m) => m.type === 'control_request' ? m.request.subtype : m.response.request_id))
       .toEqual(['p-req-1', 'p-req-2', 'interrupt'])

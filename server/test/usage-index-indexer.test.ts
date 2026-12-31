@@ -83,8 +83,8 @@ const tokenCount = (input: number, total: number): string =>
 
 const soma = (engine?: 'claude' | 'codex'): number =>
   (engine
-    ? db.prepare('SELECT COALESCE(SUM(input), 0) AS n FROM usage_index_hourly WHERE engine = ?').get(engine) as { n: number }
-    : db.prepare('SELECT COALESCE(SUM(input), 0) AS n FROM usage_index_hourly').get() as { n: number }).n
+    ? db.prepare('SELECT COALESCE(SUM(input), 0) AS n FROM usage_v2_hourly WHERE engine = ?').get(engine) as { n: number }
+    : db.prepare('SELECT COALESCE(SUM(input), 0) AS n FROM usage_v2_hourly').get() as { n: number }).n
 
 const immediate = (): Promise<void> => new Promise((r) => setImmediate(r))
 
@@ -399,7 +399,7 @@ describe('createUsageIndexer', () => {
     writeFileSync(f, tokenCount(90, 90) + tokenCount(90, 90) + turnContext('/p/nova', 'gpt-novo') + tokenCount(7, 97))
     expect(statSync(f).size).toBeLessThan(store.file(f)!.offset)
     await ix.runPass()
-    const linhas = db.prepare('SELECT model, cwd, SUM(input) AS input FROM usage_index_hourly GROUP BY model, cwd ORDER BY model').all()
+    const linhas = db.prepare('SELECT model, cwd, SUM(input) AS input FROM usage_v2_hourly GROUP BY model, cwd ORDER BY model').all()
     expect(linhas).toEqual([
       { model: 'desconhecido', cwd: '', input: 90 },
       { model: 'gpt-novo', cwd: '/p/nova', input: 7 },

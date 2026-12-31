@@ -121,3 +121,128 @@ describe('UsagePage com custo', () => {
   })
 })
 
+
+it('não apresenta o consumo inteiro sem tarifa como custo zero nem atribui a ausência a um provedor', async () => {
+  body = () => report({ cost: { ...C(0, 0, 0, 0), byType: { read: 0, write: 0, output: 0, input: 0 } },
+    pricing: { coverage: 0, partial: true, parts: [] }, unpriced: { tokens: 1300, models: ['x'] } })
+  render(<UsagePage />)
+  expect((await screen.findByTestId('usage-total-cost')).textContent).toMatch(/sem preço/i)
+  expect(screen.getByTestId('usage-unpriced').textContent).not.toContain('Codex')
+  expect(screen.queryByTestId('usage-cost-types')).toBeNull()
+})
+
+it('informa a estimativa por validade desconhecida e preserva históricos já indexados', async () => {
+  body = () => report({ period: '90d', pricing: { coverage: 1, estimatedTokens: 100, estimatedUsd: 2, parts: [{ reason: 'assumed5m' }] } })
+  render(<UsagePage />)
+  expect((await screen.findByTestId('usage-deleted-note')).textContent).toMatch(/já indexad/)
+  expect(screen.getByTestId('usage-price-coverage').textContent).toMatch(/5 min/)
+})
+
+it('separa a conta, a vigência, o preço zero e a parcela sem preço do Codex', async () => {
+  body = () => report({ pricing: { coverage: .5, knownUsd:2, estimatedUsd:1, estimatedTokens:50, knownTokens:50,
+    zeroTokens:30, unpricedTokens:100, grossReadUsd:.9, writeUsd:1, netUsd:null, rates:[{provider:'openai',model:'sol',revision:'r',prices:{input:1},id:1,
+      effectiveFrom:'2026-12-30T00:00:00Z',consultedOn:'2026-11-28',source:'https://example.test'}], parts:[
+      { engine:'codex', model:'sol', category:'input', tokens:100, usd:null, status:'unpriced', reason:'notEffective' },
+      { engine:'codex', model:'sol', category:'input', tokens:50, usd:1, status:'estimated', reason:'contextUnknown' },
+      { engine:'claude', model:'opus', category:'output', tokens:20, usd:2, status:'known' },
+      { engine:'claude', model:'opus', category:'input', tokens:30, usd:0, status:'known' },
+    ] } })
+  render(<UsagePage />)
+  const details = await screen.findByTestId('usage-pricing')
+  expect(details.textContent).toMatch(/Codex.*ainda não val/i)
+  expect(details.textContent).toContain('30/12/2026')
+  expect(details.textContent).toContain('28/11/2026')
+  expect(details.textContent).not.toMatch(/2026-\d\d-/)
+  expect(details.textContent).toMatch(/30 tokens.*zero/i)
+  expect(details.textContent).toMatch(/tamanho.*pedido/i)
+  expect(details.textContent).toMatch(/0,90/)
+  expect(details.textContent).not.toMatch(/diferença líquida/i)
+})
+
+it('mostra a conta uma vez, distingue leitura velha de janela vencida e separa saldo', async () => {
+  const stamp = (minutes: number) => new Date(Date.now()+minutes*60000).toISOString()
+  const limit = {provider:'codex',kind:'session',group:'session',windowMinutes:300,percent:36,resetsAt:stamp(45),updatedAt:stamp(-40)}
+  vi.stubGlobal('fetch',vi.fn(async u => String(u) === '/api/usage' ? json({limits:[limit,limit,
+    {...limit,kind:'weekly',group:'weekly',windowMinutes:10080,resetsAt:stamp(-10),percent:99}],
+    codexCredits:{balance:17}}) : json(report())))
+  render(<UsagePage />)
+  const account = await screen.findByTestId('usage-account')
+  expect(account.textContent?.match(/36%/g)).toHaveLength(1)
+  expect(account.textContent).toMatch(/40 min/)
+  expect(account.textContent).toMatch(/vencida/i)
+  expect(account.textContent).toMatch(/saldo.*17/i)
+})
+
+it('não consulta nem revela tarifas sem acesso', async () => {
+  useStore.setState({ me: { id:83, isAdmin:false, setupRequired:false } })
+  try {
+    render(<UsagePage />)
+    expect(screen.getByRole('alert')).toBeTruthy()
+    expect(fetch).not.toHaveBeenCalled()
+  } finally { cleanup(); useStore.setState({me:null}) }
+})
+
+it('exige confirmação do passado e invalida a prévia ao editar um preço', async () => {
+  const { fireEvent } = await import('@testing-library/react')
+  const rate = { provider:'openai', model:'sol', revision:'old', id:'5', prices:{input:4}, effectiveFrom:'2026-01-01T00:00:00Z',
+    source:'https://example.test/prices', consultedOn:'2026-01-01' }
+  const data = { revision:'base', rates:[rate] }
+  const spy = vi.fn(async (url: string) => {
+    if (url.endsWith('/preview')) return json({token:'ticket',past:true,before:{knownUsd:4,knownTokens:1e6},after:{knownUsd:0,knownTokens:1e6}})
+    if (url.includes('/tariffs')) return json(data)
+    if (url === '/api/usage') return json({limits:[]})
+    return json(report({pricing:{revision:'base', coverage:1, parts:[],rates:[rate]}}))
+  })
+  vi.stubGlobal('fetch',spy)
+  render(<UsagePage/>)
+  fireEvent.click(await screen.findByText('Administrar tarifas'))
+  fireEvent.change(await screen.findByLabelText('Usar uma tarifa anterior como base'),{target:{value:'5'}})
+  fireEvent.change(screen.getByLabelText('Revisão'),{target:{value:'nova'}})
+  fireEvent.change(screen.getByLabelText('Vigência em UTC'),{target:{value:'2026-01-01T00:00'}})
+  fireEvent.click(screen.getByText('Ver efeito'))
+  const publish = await screen.findByText('Publicar tarifa') as HTMLButtonElement
+  expect(publish.disabled).toBe(true)
+  fireEvent.click(screen.getByLabelText(/Confirmo o recálculo/))
+  expect(publish.disabled).toBe(false)
+  fireEvent.change(screen.getByLabelText('Entrada'),{target:{value:'0'}})
+  expect(screen.queryByText('Publicar tarifa')).toBeNull()
+  fireEvent.click(screen.getByText('Ver efeito'))
+  fireEvent.click(await screen.findByLabelText(/Confirmo o recálculo/))
+  fireEvent.click(screen.getByText('Publicar tarifa'))
+  await screen.findByText(/Tarifa publicada/)
+  expect(spy.mock.calls.filter(([url])=>url.endsWith('/publish'))).toHaveLength(1)
+})
+
+it('mostra preço gratuito e hipótese líquida só na conta completa', async () => {
+  body = () => report({ pricing: { coverage:1, knownUsd:0, knownTokens:300, zeroTokens:300,
+    estimatedTokens:0, unpricedTokens:0, grossReadUsd:0, writeUsd:0, netUsd:0, rates:[], parts:[
+      {engine:'codex',model:'free',category:'input',tokens:300,usd:0,status:'known'}] },
+      cost:{ ...C(0,0,0,0), byType:{read:0,write:0,input:0,output:0} } })
+  render(<UsagePage/>)
+  expect((await screen.findByTestId('usage-total-cost')).textContent).toMatch(/0,00/)
+  expect(screen.getByTestId('usage-price-coverage').textContent).toMatch(/Conhecido.*0,00/)
+  expect(screen.getByTestId('usage-pricing').textContent).toMatch(/Diferença líquida.*mesma saída/)
+  expect(screen.queryByTestId('usage-cost-split')).toBeNull()
+})
+
+it('mostra o motor, identifica a aba removida e só desempata nomes repetidos',async()=>{
+  useStore.setState({engines:[{id:'claude',label:'Claude Code'}] as any})
+  body=()=>report({byTab:['claude','Extra','Extra'].map((name,i)=>({
+    name,project:'Loja',engine:'claude',tabId:'abcdefg'+i+'-long',totals:T(1,2,3,4),parts:[],removed:i===2
+  }))})
+  render(<UsagePage/>)
+  ;(await screen.findByText('Consumo por aba')).click()
+  expect(await screen.findByText('Loja · Claude Code')).toBeTruthy()
+  expect(screen.getByText('Loja · Extra · Claude Code · abcdefg2').parentElement?.textContent).toContain('Aba removida')
+  expect(screen.queryByText(/abcdefg0/)).toBeNull()
+})
+
+it('mostra a faixa que precificou cada parte do pedido e o preço por milhão',async()=>{
+  body=()=>report({pricing:{coverage:1,parts:[
+    {engine:'codex',model:'sol',category:'input',tokens:120000,usd:1.2,status:'known',band:'long',usdPerMillion:10,rateId:'7'}
+  ],rates:[{id:'7',provider:'openai',model:'sol',revision:'r',source:'https://example.test',
+    consultedOn:'2026-12-31',effectiveFrom:'2026-12-31T00:00:00Z',prices:{input:5},longPrices:{input:10},maxInput:272000}]}})
+  render(<UsagePage/>)
+  const details=await screen.findByTestId('usage-pricing')
+  expect(details.querySelector('details p')?.textContent).toMatch(/#7.*> 272.000.*10 USD\/1M/)
+})

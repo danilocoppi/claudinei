@@ -181,3 +181,17 @@ describe('TerminalManager', () => {
     expect(tm.refreshToken('l1')).toBeNull()
   })
 })
+
+it('socket de um Raw encerrado não escreve nem redimensiona a nova execução do mesmo localId', () => {
+  const {tm,fakes}=setup()
+  const old=makeSocket()
+  tm.attach('l1',old,tm.open('l1',OPTS))
+  fakes[0].exit()
+  const current=makeSocket()
+  tm.attach('l1',current,tm.open('l1',OPTS))
+  tm.write('l1','antigo',old)
+  tm.resize('l1',99,99,old)
+  tm.write('l1','atual',current)
+  expect(fakes[1].writes).toEqual(['atual'])
+  expect(fakes[1].resizes).toEqual([])
+})

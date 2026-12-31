@@ -1,12 +1,19 @@
-import { useContext, useEffect, useState } from 'react'
+import {QuestionInput} from './QuestionInput'
+import {binding,newOperation,questionChannel,transmit,type QuestionChannel} from '../questionChannel'
+import { useContext, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WsContext } from '../wsContext'
+import { useStore } from '../store'
+import { answerCapabilities, questionAnswers } from '../../../shared/questions'
+import { matchShortcut } from '../shortcuts/active'
+import { busyCapture, changeAnswer, emptyAnswer, expired, expireQuestion, failDelivery, finishDelivery, followDelivery, keyOf,
+  origin, selectQuestion, startDelivery, useQuestions, type Origin } from '../questionDrafts'
 import type { PendingQuestion } from '../types'
 
 /** Marcador interno da linha "Outra resposta…". Nunca vai para a engine — só o texto digitado vai. */
 const OTHER = '__other__'
 
-interface Draft { picked: Set<string>; other: string }
+interface Draft { picked: Set<string>; other: string; freeText?:boolean }
 
 /**
  * Resposta final de UMA pergunta no formato que a CLI espera: rótulos separados
@@ -15,93 +22,181 @@ interface Draft { picked: Set<string>; other: string }
  */
 export function answerOf(d: Draft | undefined, multi: boolean): string {
   if (!d) return ''
-  const labels = [...d.picked].filter((l) => l !== OTHER)
-  const free = d.picked.has(OTHER) ? d.other.trim() : ''
-  if (!multi) return d.picked.has(OTHER) ? free : (labels[0] ?? '')
+  const labels = [...d.picked].filter(l=> d.freeText!==undefined || l!==OTHER)
+  const writing = d.freeText ?? d.picked.has(OTHER)
+  const free = writing ? d.other.trim() : ''
+  if (writing && !free) return ''
+  if (!multi) return writing ? free : (labels[0] ?? '')
   return [...labels, ...(free ? [free] : [])].join(', ')
 }
 
-/**
- * A pergunta do agente (AskUserQuestion), acima da caixa de mensagem — o mesmo
- * lugar do diálogo no terminal. Três faixas: cabeçalho (título + progresso),
- * corpo (um passo numerado por pergunta, a pergunta em destaque, opções com
- * descrição e a linha de resposta livre) e rodapé (Anterior/Próxima à esquerda,
- * Responder pelo chat/Enviar à direita). Enviar só quando todas foram respondidas.
- *
- * Não há "erro inline": o servidor confirma pelo session_status (a pendência
- * some e o painel com ela). Se nada voltar em 5 s — pergunta já respondida em
- * outra aba, WS caiu —, os botões destravam para tentar de novo.
- */
-export function QuestionPanel({ localId, pending, onChat, respond }: {
-  localId: string; pending: PendingQuestion; onChat?: () => void; respond?: (answers?: Record<string, string>) => void
-}) {
+type Props = {
+  decide?:import('../decisionFlow').Begin
+  advance?:boolean
+  localId: string
+  pending: PendingQuestion & { draftId?:string }
+  channel?:QuestionChannel
+  onChat?: () => void
+  respond?: (answers?: Record<string, string>) => void | Promise<boolean>
+}
+
+export function QuestionNotice({owner}:{owner?:string}={}) {
+  const { t } = useTranslation()
+  const notice = useQuestions(s=>s.notice)
+  const recovery=useQuestions(s=>s.recovery)
+  const me=useStore(s=>s.authStatus==='ready'?s.me?.id:undefined)
+  const [failed,fail]=useState(false)
+  if (!notice || recovery && (owner ? recovery.questionOwner!==owner : me==null || recovery.user!==me)) return null
+  const copy=async()=>{
+    try { await navigator.clipboard.writeText(recovery!.text); fail(false) }
+    catch { fail(true) }
+  }
+  return <div className="undo-toast question-recovery" role="status">
+    <span className="undo-toast__label">{t(`answerDraft.${notice}`)}</span>
+    {recovery && <button type="button" onClick={copy}>{t('answerDraft.copy')}</button>}
+    {failed && recovery && <span role="alert">{t('answerDraft.copyFailed')}</span>}
+    <button type="button" aria-label={t('common.close')} onClick={()=>{fail(false);useQuestions.setState({notice:undefined,recovery:undefined})}}>×</button>
+  </div>
+}
+
+export function QuestionPanel(props: Props) {
+  const {localId,pending,respond} = props
+  const id = useId()
+  const me = useStore(s=>s.me?.id)
+  const live = useStore(s=>s.sessions[localId])
+  const remote = respond && pending.draftId
+  const temporary = (respond ? !remote : me==null || !live) ? id : undefined
+  const o = origin(pending,localId,respond ? undefined : me,respond ? undefined : live,remote,temporary)
+  const key = keyOf(o)
+  useEffect(()=>()=>{ if (temporary) expireQuestion(o) },[key])
+  if (!pending.questions.length) return null
+  if (!respond && me!=null && (!live?.pendingQuestion ||
+      keyOf(origin(live.pendingQuestion,localId,me,live)) !== key ||
+      ['dead','stopped','in_terminal'].includes(live.status))) return null
+  return <Answers key={key} {...props} o={o} engine={respond ? 'claude' : live?.engine ?? 'claude'}/>
+}
+
+function Answers({localId,pending,onChat,respond,o,decide,advance,engine,channel=questionChannel}: Props & {o:Origin;engine:string}) {
   const { t } = useTranslation()
   const ws = useContext(WsContext)
-  const [tab, setTab] = useState(0)
-  const [drafts, setDrafts] = useState<Record<number, Draft>>({})
-  const [busy, setBusy] = useState(false)
-
-  // Pergunta nova (outro toolUseId): rascunhos e passo voltam ao zero.
-  useEffect(() => { setTab(0); setDrafts({}); setBusy(false) }, [pending.toolUseId])
-  useEffect(() => {
-    if (!busy) return
-    const timer = setTimeout(() => setBusy(false), 5000)
-    return () => clearTimeout(timer)
-  }, [busy])
-
+  const key = keyOf(o)
+  const sheet = useQuestions(s=>s.rows[key])
+  const unsaved = useQuestions(s=>s.unsaved)
+  const [ended,end] = useState(()=>expired(o))
+  const free = useRef<HTMLTextAreaElement>(null)
+  const group = useId()
   const qs = pending.questions
-  const idx = Math.min(tab, qs.length - 1)
+  const idx = Math.min(sheet?.tab ?? 0,qs.length-1)
   const q = qs[idx]
-  // Defesa: `questions` vem inteiro da engine (wire data) — um array vazio não
-  // pode derrubar o componente com `q` undefined.
-  if (!q) return null
-  const answers = qs.map((qq, i) => answerOf(drafts[i], qq.multiSelect))
+  const d = sheet?.answers[idx] ?? emptyAnswer
+  const {freeText,dictation,files} = answerCapabilities(engine,pending,q)
+  const supported=!!pending.transport && (!respond || !!o.remote && channel!==questionChannel)
+  const writing = freeText && (d.picked.includes(-1) || q.options.length===0)
+  const answers = qs.map((question,i)=>{
+    const item = sheet?.answers[i] ?? emptyAnswer
+    const labels = item.picked.flatMap(n=>n<0 ? [] : [question.options[n]?.label]).filter(Boolean)
+    const useText = answerCapabilities(engine,pending,question).freeText &&
+      (item.picked.includes(-1) || !question.options.length)
+    return answerOf({picked:new Set(labels),other:item.text || (supported ? item.attachments.map(a=>a.name).join(', '):''),freeText:useText},question.multiSelect)
+  })
+  const {answers:map,duplicates} = questionAnswers(qs,answers)
   const done = answers.filter(Boolean).length
   const complete = done === qs.length
   const last = idx === qs.length - 1
-  const d = drafts[idx]
   const title = qs.length === 1 ? t('question.titleOne') : t('question.titleMany', { count: qs.length })
-
-  const go = (i: number) => setTab(Math.max(0, Math.min(qs.length - 1, i)))
-  const toggle = (label: string) => setDrafts((all) => {
-    const cur = all[idx] ?? { picked: new Set<string>(), other: '' }
-    const picked = new Set(q.multiSelect ? cur.picked : [])
-    if (q.multiSelect && cur.picked.has(label)) picked.delete(label)
-    else picked.add(label)
-    return { ...all, [idx]: { ...cur, picked } }
-  })
-  const setOther = (text: string) => setDrafts((all) => {
-    const cur = all[idx] ?? { picked: new Set<string>(), other: '' }
-    return { ...all, [idx]: { other: text, picked: new Set([...cur.picked, OTHER]) } }
-  })
-
-  const submit = () => {
-    if (!complete || busy) return
-    const map: Record<string, string> = {}
-    qs.forEach((qq, i) => { map[qq.question] = answers[i] })
-    setBusy(true)
-    if (respond) respond(map)
-    else ws?.send({ type: 'answer_question', localId, toolUseId: pending.toolUseId, answers: map })
+  const capturing = Object.values(sheet?.answers ?? {}).find(busyCapture)
+  const sending = sheet?.delivery==='sending'||sheet?.delivery==='confirmed'
+  const busy = !!capturing || sending
+  useEffect(()=>{
+    if (!busy || respond) return
+    const block = (e:KeyboardEvent)=>{
+      if (useStore.getState().activeLocalId===localId && matchShortcut(e,'chat.send')) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+      }
+    }
+    window.addEventListener('keydown',block,true)
+    return ()=>window.removeEventListener('keydown',block,true)
+  },[busy,respond,localId])
+  useEffect(()=>{
+    if (o.expires==null) return
+    let timer:ReturnType<typeof setTimeout>
+    function check() {
+      if (expired(o)) { expireQuestion(o); end(true) }
+      else timer = setTimeout(check, Math.min(2147483647,o.expires!-Date.now()))
+    }
+    check()
+    return ()=>clearTimeout(timer)
+  },[key])
+  if (ended) return <div role="status">{t('answerDraft.obsolete')}</div>
+  const go = (i:number) => selectQuestion(o,Math.max(0, Math.min(qs.length-1,i)))
+  const toggle = (n:number) => {
+    if (sending || busyCapture(d)) return
+    const picked = !q.multiSelect ? [n] : d.picked.includes(n) ? d.picked.filter(i=>i!==n) : [...d.picked,n]
+    changeAnswer(o,idx,d.revision,{picked})
+    if (n===-1) queueMicrotask(()=>free.current?.focus())
   }
-  const dismiss = () => {
-    if (busy) return
-    setBusy(true)
-    if (respond) respond()
-    else ws?.send({ type: 'dismiss_question', localId, toolUseId: pending.toolUseId })
-    onChat?.()
+  const deliver = (dismiss:boolean,next=false) => {
+    if ((!dismiss && !complete) || busy) return
+    const finish=decide?.(next)
+    if(decide && !finish) return
+    const operationId=supported?newOperation():undefined
+    const id = startDelivery(o,dismiss,operationId)
+    if (!id) {finish?.('failed');return}
+    const fail = ()=>{failDelivery(id);finish?.('uncertain')}
+    try {
+      if(operationId){
+        const before=useStore.getState()
+        const answers=qs.map((question,index)=>{
+          const item=sheet?.answers[index]??emptyAnswer
+          const writing=!question.options.length || item.picked.includes(-1)
+          return {picked:item.picked,text:writing?item.text:'',dictated:writing&&!!item.spoken.length,
+            files:writing?item.attachments.map(a=>a.id):[]}
+        })
+        void transmit(channel,{binding:binding(o),operationId,action:dismiss?'dismiss':'answer',
+          ...(!dismiss && {answers})}).then(reason=>{
+          const ours=finishDelivery(id,reason)
+          finish?.(ours && reason==='confirmed'?(dismiss?'dismissed':'confirmed'):reason==='uncertain'?'uncertain':'failed')
+          if(reason==='uncertain')followDelivery(id,o,async()=>{
+            const r=await channel.send({action:'receipt',binding:binding(o),operationId})
+            return r.operationId===operationId && r.state==='confirmed'
+          },()=>finish?.(dismiss?'dismissed':'confirmed'))
+          const current=useStore.getState()
+          const live=current.sessions[localId]
+          // O status sem a pergunta costuma chegar antes do recibo HTTP.
+          if(ours && reason==='confirmed' && dismiss && !next && live &&
+             before.activeLocalId===current.activeLocalId && before.view===current.view &&
+             current.me?.id===o.user && current.authStatus==='ready' &&
+             live.generation===o.generation && live.projectId===o.project && live.tabId===o.tab &&
+             (!live.pendingQuestion || live.pendingQuestion.toolUseId===o.tool)) onChat?.()
+          channel.refresh?.()
+        },fail)
+        return
+      }
+      if (respond) {
+        const result = respond(dismiss ? undefined : map)
+        if (result) void result.then(ok=>{if (!ok) fail();else finish?.(dismiss?'dismissed':'confirmed')},fail)
+      } else if (ws) {
+        const msg={type:dismiss?'dismiss_question':'answer_question',localId,toolUseId:pending.toolUseId,...(!dismiss && {answers:map})}
+        if(finish && ws.sendDecision) ws.sendDecision(msg,Object.assign(fail,{accepted:()=>finish(dismiss?'dismissed':'confirmed')}))
+        else {ws.send(msg);if (finish) finish('uncertain')}
+      } else { fail(); return }
+      if (dismiss && !next) onChat?.()
+    } catch { fail() }
   }
-  // Enter no campo livre: segue para a próxima pergunta; na última, envia.
+  const submit = () => deliver(false)
+  const dismiss = () => deliver(true)
   const onFreeEnter = () => { if (last) submit(); else go(idx + 1) }
 
   const kind = q.multiSelect ? 'checkbox' : 'radio'
   return (
-    <div className="qpanel" role="group" data-testid="question-panel" aria-label={title}>
+    <div className="qpanel" onKeyDownCapture={e=>{if(e.key==='Enter' && e.repeat){e.stopPropagation();e.preventDefault()}}} onKeyDown={e=>{ if (matchShortcut(e.nativeEvent,'chat.send')) e.stopPropagation() }} role="group" data-testid="question-panel" aria-label={title}>
       <div className="qpanel__head">
         <span className="qpanel__badge" aria-hidden="true">?</span>
         <span className="qpanel__title">{title}</span>
         {qs.length > 1 && <span className="qpanel__progress">{t('question.progress', { done, total: qs.length })}</span>}
       </div>
-      <div className="qpanel__body">
+      <div className="qpanel__body" key={idx}>
         {qs.length > 1 && (
           <div className="qpanel__tabs" role="tablist">
             {qs.map((qq, i) => (
@@ -115,7 +210,7 @@ export function QuestionPanel({ localId, pending, onChat, respond }: {
         )}
         <div className="qpanel__q">
           <div className="qpanel__question">{q.question}</div>
-          <div className="qpanel__hint">{q.multiSelect ? t('question.pickMany') : t('question.pickOne')}</div>
+          {q.options.length>0 && <div className="qpanel__hint">{q.multiSelect ? t('question.pickMany') : t('question.pickOne')}</div>}
         </div>
         <ul className="qpanel__opts">
           {q.options.map((o, i) => (
@@ -123,7 +218,7 @@ export function QuestionPanel({ localId, pending, onChat, respond }: {
             // (o.label não é garantidamente único).
             <li key={i}>
               <label className="qpanel__opt">
-                <input type={kind} name={`q-${idx}`} checked={!!d?.picked.has(o.label)} onChange={() => toggle(o.label)} />
+                <input type={kind} name={group} disabled={sending || busyCapture(d)} checked={d.picked.includes(i)} onChange={() => toggle(i)} />
                 <span>
                   <span className="qpanel__opt-label">{o.label}</span>
                   {o.description && <div className="qpanel__opt-desc">{o.description}</div>}
@@ -131,21 +226,25 @@ export function QuestionPanel({ localId, pending, onChat, respond }: {
               </label>
             </li>
           ))}
-          <li>
-            <label className="qpanel__opt">
-              <input type={kind} name={`q-${idx}`} checked={!!d?.picked.has(OTHER)} onChange={() => toggle(OTHER)} />
-              <span style={{ flex: 1 }}>
-                <span className="qpanel__opt-label">{t('question.other')}</span>
-                {d?.picked.has(OTHER) && (
-                  <input className="qpanel__free" autoFocus value={d.other} placeholder={t('question.otherPlaceholder')}
-                         onChange={(e) => setOther(e.target.value)}
-                         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onFreeEnter() } }} />
-                )}
-              </span>
-            </label>
-          </li>
+          {freeText && <li>
+            {q.options.length>0 && <label className="qpanel__opt">
+              <input type={kind} name={group} disabled={sending || busyCapture(d)} checked={writing} onChange={() => toggle(-1)} />
+              <span className="qpanel__opt-label">{t('question.other')}</span>
+            </label>}
+            {writing && <QuestionInput key={idx} o={o} index={idx} channel={channel} field={free} d={d}
+              files={supported&&files} dictation={supported&&dictation} sending={sending} enter={onFreeEnter}/>}
+            {!writing && (!!d.text || !!d.attachments.length) && <small>{t('answerDraft.hidden')}</small>}
+          </li>}
         </ul>
+        {duplicates.length>0 && <div className="qpanel__repeat">
+          <strong>{t('answerDraft.repeat')}</strong>
+          {duplicates.map((text,i)=><div key={i}>{text}</div>)}
+        </div>}
       </div>
+      {unsaved && <div role="alert">{t('answerDraft.storage')}</div>}
+      {sheet?.delivery==='error' && <div role="alert">{t(sheet.reason==='length'?'answerMedia.length':sheet.reason==='rejected'?'answerMedia.refused':'answerDraft.error')}</div>}
+      {d.capture==='error' && <div role="alert">{t('answerDraft.interrupted')}</div>}
+      {busy && <div role="status">{t(sheet?.delivery==='confirmed'?'answerMedia.confirmed':`answerDraft.${capturing?.capture ?? 'sending'}`)}</div>}
       <div className="qpanel__foot">
         {qs.length > 1 && (
           <div className="qpanel__nav">
@@ -159,6 +258,10 @@ export function QuestionPanel({ localId, pending, onChat, respond }: {
         )}
         <div className="qpanel__actions">
           <button type="button" className="ghost" disabled={busy} onClick={dismiss}>{t('question.answerInChat')}</button>
+          {advance && decide && !respond && <button type="button" className="ghost"
+            disabled={busy} onClick={()=>deliver(true,true)}>{t('advance.dismiss')}</button>}
+          {advance && decide && <button type="button" className="ghost advance-action"
+            disabled={!complete || busy} onClick={()=>deliver(false,true)}>{t('advance.answer')}</button>}
           <button type="button" disabled={!complete || busy} onClick={submit}>{t('question.submit')}</button>
         </div>
       </div>

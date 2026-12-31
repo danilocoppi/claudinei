@@ -1,6 +1,7 @@
 // O app real (buildApp) com o host do navegador montado sobre o dublê do
 // Chromium, auth multiusuário e um hub falso que guarda os broadcasts. Usado
 // pelos testes das rotas do hermes e do operador do navegador.
+import { onTestFinished, vi } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,7 +41,8 @@ const cookieOf = (res: any): Record<string, string> => {
 
 export async function browserApp(): Promise<BrowserAppFixture> {
   // O host resolve o Chromium antes do launch: aponta para um arquivo que existe.
-  process.env.CLAUDINEI_CHROMIUM = process.execPath
+  vi.stubEnv('CLAUDINEI_CHROMIUM', process.execPath)
+  onTestFinished(() => { vi.unstubAllEnvs() })
   const fl = fakeLaunch()
   const host = createBrowserHost({ log: () => {}, launch: fl.launch })
   const db = openDb(':memory:')
@@ -71,6 +73,7 @@ export async function browserApp(): Promise<BrowserAppFixture> {
     async close() {
       await host.shutdown()
       await app.close()
+      db.close()
     },
   }
 }

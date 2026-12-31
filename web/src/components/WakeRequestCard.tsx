@@ -2,7 +2,8 @@ import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { wakeRequest } from '../api'
 import { lastUsedLabel } from '../lastUsed'
-import { progressKey, useStore } from '../store'
+import { useChatKey } from '../tabScope'
+import { useStore } from '../store'
 import type { WakeCard } from '../types'
 
 type Action = 'wake' | 'leave' | 'cancel'
@@ -12,10 +13,10 @@ type Action = 'wake' | 'leave' | 'cancel'
  * motor), logo acima do campo do chat: um por destino e motor solicitado.
  */
 export function WakeRequestCards({ projectId, engine }: { projectId: number; engine: string }) {
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine)
   const cards = useStore((s) => s.terminalStates[key]?.wakeRequests)
   // A key leva quem pediu: ao trocar de aba, a escolha de motor não passa ao cartão de outro terminal.
-  return <>{cards?.map((card) => <WakeRequestCard key={`${key}:${card.projectId}:${card.restricted ? card.requests[0]?.id : card.requestedEngine ?? 'any'}`} from={{ projectId, engine }} card={card} />)}</>
+  return <>{cards?.map((card) => <WakeRequestCard key={`${key}:${card.projectId}:${card.restricted ? card.requests[0]?.id : card.requestedTabId ?? card.requestedEngine ?? 'any'}`} from={{ projectId, engine }} card={card} />)}</>
 }
 
 /**
@@ -28,7 +29,7 @@ export function WakeRequestCards({ projectId, engine }: { projectId: number; eng
  *
  * Estático de propósito: a interface precisa andar sem GPU (AGENTS.md).
  */
-export function WakeRequestCard({ from, card }: { from: { projectId: number; engine: string }; card: WakeCard }) {
+export function WakeRequestCard({ from, card, decide }: { from: { projectId: number; engine: string;tabId?:string }; card: WakeCard; decide?:import('../decisionFlow').Begin }) {
   const { t, i18n } = useTranslation()
   const blockedId = useId()
   const engines = useStore((s) => s.engines)
@@ -47,7 +48,7 @@ export function WakeRequestCard({ from, card }: { from: { projectId: number; eng
 
   const ids = card.requests.map((r) => r.id)
   const project = card.requestedEngine ? `${card.projectName} · ${labelOf(card.requestedEngine)}` : card.projectName
-  const title = t('wakeRequest.title', { project })
+  const title = card.restricted ? t('wakeRequest.restricted') : t('wakeRequest.title', { project })
   const otherRequests = chosen?.otherRequests ?? card.otherRequests
   // Na ordem em que o servidor entrega ao subir.
   const also = [
@@ -62,12 +63,18 @@ export function WakeRequestCard({ from, card }: { from: { projectId: number; eng
   const sameError = callError != null && card.error != null && callError.raw.trim().endsWith(card.error)
 
   const run = async (action: Action) => {
+    if (!canAct || card.projectId == null) return
+    const finish=decide?.(false)
+    if (decide && !finish) return
     setBusy(true); setFailure(null)
     try {
-      await wakeRequest(from.projectId, from.engine, {
+      const response=await wakeRequest(from.projectId, from.engine, {
         projectId: card.projectId, action, ids, revision: card.revision, ...(action === 'wake' && chosen ? { engine: chosen.id } : {}),
-      })
+      },...(from.tabId?[from.tabId] as const:[]))
+      finish?.('ok' in response && response.ok || 'cancelled' in response && ids.every(id=>response.cancelled.includes(id)) ?
+        action==='wake'?'confirmed':'dismissed':'elsewhere')
     } catch (err) {
+      finish?.((err as {status?:number}).status?'failed':'uncertain')
       const e = err as Error & { serverError?: string }
       setFailure({ ids: ids.join(','), message: e.message, raw: e.serverError ?? e.message })
     } finally { setBusy(false) }

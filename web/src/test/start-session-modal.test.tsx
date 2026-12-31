@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { StartSessionModal } from '../components/StartSessionModal'
+import i18n from '../i18n'
 import { useStore } from '../store'
 import type { EngineMeta, Project } from '../types'
 import { CODEX_FALLBACK_CATALOG } from '../../../shared/codex-models'
@@ -300,4 +301,56 @@ describe('motores por terminal', () => {
     fireEvent.click(screen.getByText('Iniciar sessão'))
     await vi.waitFor(() => expect(create).toHaveBeenCalledWith('kimi'))
   })
+})
+
+it('não apaga escolha ausente do Codex nem mostra como confirmada na contingência', () => {
+  localStorage.setItem('claudinei:lastEngine', 'codex')
+  localStorage.setItem('claudinei:lastModel:codex', 'saved-model')
+  useStore.setState({ engines: [{ ...CODEX, catalogConfirmed: false }] })
+  render(<StartSessionModal project={project} onClose={() => {}} />)
+  const select = screen.getByLabelText(/Modelo/) as HTMLSelectElement
+  expect(select.value).toBe('saved-model')
+  expect(select.selectedOptions[0].textContent).toMatch(/saved-model.*não confirmado/i)
+  expect((screen.getByText('Iniciar sessão') as HTMLButtonElement).disabled).toBe(false)
+})
+
+it.each([
+  ['pt-BR', 'Iniciar sessão', 'Escolha outro modelo', 'indisponível', 'não foi confirmado'],
+  ['en', 'Start session', 'Choose another model', 'unavailable', 'unconfirmed'],
+  ['es', 'Iniciar sesión', 'Elige otro modelo', 'no está disponible', 'sin confirmar'],
+])('explica o bloqueio no botão e permite corrigir a escolha em %s', async (lang, start, action, missing, uncertain) => {
+  await i18n.changeLanguage(lang)
+  try {
+    localStorage.setItem('claudinei:lastEngine', 'codex')
+    localStorage.setItem('claudinei:lastModel:codex', 'saved-model')
+    for (const catalogConfirmed of [true, false]) {
+      useStore.setState({ engines: [{ ...CODEX, catalogConfirmed }] })
+      const { unmount } = render(<StartSessionModal project={project} onClose={() => {}} />)
+      const button = screen.getByRole('button', { name: start }) as HTMLButtonElement
+      expect(button.disabled).toBe(catalogConfirmed)
+      const message = document.getElementById(button.getAttribute('aria-describedby') ?? '')
+      expect(message?.textContent).toContain('saved-model')
+      expect(message?.textContent).toContain(catalogConfirmed ? missing : uncertain)
+      expect(message?.textContent).toContain(action)
+      fireEvent.change(screen.getByRole('combobox'), { target: { value: 'gpt-5.4' } })
+      expect(button.disabled).toBe(false)
+      expect(button.hasAttribute('aria-describedby')).toBe(false)
+      expect(message?.isConnected).toBe(false)
+      unmount()
+    }
+  } finally { await i18n.changeLanguage('pt-BR') }
+})
+
+it('troca de conta com modelo em comum exige reconfirmar a escolha',()=>{
+  const engine = {...CODEX,catalogRevision:'geracao-1'}
+  localStorage.setItem('claudinei:lastEngine', 'codex')
+  useStore.setState({engines:[engine]})
+  const view = render(<StartSessionModal project={project} onClose={()=>{}} />)
+  fireEvent.change(screen.getByRole('combobox'),{target:{value:'gpt-5.4'}})
+  useStore.setState({engines:[{...engine,catalogRevision:'geracao-2'}]})
+  view.rerender(<StartSessionModal project={project} onClose={()=>{}} />)
+  expect((screen.getByRole('button',{name:'Iniciar sessão'}) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button',{name:'Confirmar a conta atual'}))
+  expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('gpt-5.4')
+  expect((screen.getByRole('button',{name:'Iniciar sessão'}) as HTMLButtonElement).disabled).toBe(false)
 })

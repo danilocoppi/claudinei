@@ -1,3 +1,5 @@
+import { localStamp } from '../chat/times'
+import {withSibling} from '../../../shared/terminal-tabs'
 import { useShallow } from 'zustand/react/shallow'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -5,7 +7,8 @@ import { useStore } from '../store'
 import { fetchBoard } from '../api'
 
 export function BoardPanel() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const tabs=useStore(s=>s.tabs)
   const { board, projects, setBoard } = useStore(useShallow((s) => ({ board: s.board, projects: s.projects, setBoard: s.setBoard })))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -38,9 +41,9 @@ export function BoardPanel() {
                     fontSize: 12, fontWeight: 600,
                   }}
                 >
-                  {post.projectName}
+                  {withSibling(post.projectName,tabs[post.projectId],tabs[post.projectId]?.find(t=>t.tabId===post.tabId)?.engine,post.tabId)}
                 </span>
-                <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>{post.createdAt}</span>
+                <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>{localStamp(post.createdAt, i18n.language)}</span>
               </div>
               <div style={{ fontWeight: 700, marginBottom: 4 }}>{post.title}</div>
               <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text)' }}>{post.content}</div>

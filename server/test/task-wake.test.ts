@@ -888,3 +888,40 @@ describe('aviso de resultado ao terminal que delegou', () => {
     await waitUntil(() => notices().length === 1)
   })
 })
+
+it('queda antes do gancho de fim preserva só o aviso novo, na aba certa, inclusive após conclusão dupla',async()=>{
+  const {createExtraTab}=await import('../src/tabs/store.js')
+  const b=createExtraTab(db,origem.id,'claude','Executor',true).tabId
+  const svc=tasks()
+  const old=svc.create(origem.id,destino.id,'antiga','completed','claude').id
+  const a=svc.create(origem.id,destino.id,'padrão','queued','claude').id
+  const extra=svc.create(origem.id,destino.id,'extra','in_progress','claude',undefined,{fromTabId:b}).id
+  db.exec(`CREATE TRIGGER exige_aviso AFTER UPDATE OF status ON tasks
+    WHEN NEW.status IN ('completed','failed') AND NEW.notify IS NULL
+    BEGIN SELECT RAISE(ABORT,'fim sem aviso'); END`)
+  svc.setResult(extra,'completed','pronto')
+  svc.cancelQueued(a)
+  // O processo cai antes de onTaskEnded, só o boot reconstrói os avisos.
+  await wake.boot()
+  expect(wake.decorate(origem.id,'claude',b).taskResults.map(t=>t.id)).toEqual([extra])
+  expect(wake.decorate(origem.id,'claude').taskResults.map(t=>t.id)).toEqual([a])
+  expect(svc.get(old)?.notify).toBeNull()
+  expect(wake.dismiss(origem.id,'claude',b)).toBe(1)
+  svc.setResult(extra,'failed','atrasado')
+  wake.onTaskEnded(extra)
+  expect(svc.get(extra)).toMatchObject({notify:'dismissed',status:'completed',result:'pronto'})
+  expect(svc.get(a)?.notify).toBe('pending')
+})
+
+it('retorno cita a aba que executou quando há duas do mesmo motor',async()=>{
+  const {createExtraTab}=await import('../src/tabs/store.js')
+  const tab=createExtraTab(db,destino.id,'claude','Revisão',true)
+  await up(origem)
+  const svc=tasks()
+  const {id}=svc.create(origem.id,destino.id,'prova','in_progress','claude')
+  svc.setToEngine(id,'claude',tab.tabId)
+  svc.setResult(id,'completed','feito')
+  wake.onTaskEnded(id)
+  await waitUntil(()=>notices().length===1)
+  expect(notices()[0].text).toContain('sent to Destino (tab: Revisão) completed.')
+})

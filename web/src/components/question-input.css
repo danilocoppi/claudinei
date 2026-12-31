@@ -1,0 +1,20 @@
+.answer-media { min-width: 0; overflow-wrap: anywhere; }
+.answer-media .qpanel__free { resize: vertical; min-height: 42px; max-height: 32dvh; }
+.answer-media__tools, .answer-media li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.answer-media__tools:not(:empty) { margin-top: 6px; }
+.answer-media ul { margin: 4px 0; list-style: none; padding: 0; }
+.answer-media li span { flex: 1; min-width: 0; }
+.answer-media li img { border-radius: var(--radius-sm); }
+.answer-media button { min-height: 40px; min-width: 40px; white-space: normal; }
+.answer-media progress { width: 100%; }
+.answer-media [role=alert] { color: var(--err); }
+.rc-controls .answer-media input[hidden] { display:none; }
+@media (max-height: 480px), (max-width: 768px) {
+  .qpanel:has(.answer-media) { overflow-y: auto; min-height: 0; }
+  .qpanel:has(.answer-media) .qpanel__body { min-height: 105px; }
+  .qpanel:has(.answer-media) .qpanel__actions { flex-wrap: wrap; }
+}
+.rc-phone .question-recovery { position: static; flex: none; max-width: 100%; gap: 4px; }
+@media (max-width: 768px), (max-height: 480px) {
+  .qpanel :is(.qpanel__opt, button) { min-height: 40px; }
+}

@@ -1,8 +1,9 @@
+import { useChatKey } from '../tabScope'
 import { memo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { continueTaskResults, dismissTaskResults } from '../api'
 import { LIVE_STATUSES, sessionForEngine } from '../engineSession'
-import { progressKey, useStore } from '../store'
+import { useStore } from '../store'
 import type { SessionInfo, TerminalState } from '../types'
 
 /**
@@ -28,7 +29,7 @@ import type { SessionInfo, TerminalState } from '../types'
  */
 export function TaskResultNotice({ projectId, engine }: { projectId: number; engine: string }) {
   const { t } = useTranslation()
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine)
   // Seletores estreitos: o array só muda de referência quando chega um estado novo
   // deste terminal; os demais são valores simples e não redesenham o aviso à toa.
   const results = useStore((s) => s.terminalStates[key]?.taskResults)
@@ -73,6 +74,7 @@ export function TaskResultNotice({ projectId, engine }: { projectId: number; eng
   const first = results[0]
   const message = results.length > 1
     ? t('taskResult.many', { count: results.length, ids: results.map((r) => `#${r.id}`).join(', ') })
+    : first.restricted ? t('taskResult.restricted', { id: first.id })
     : t(first.status === 'failed' ? 'taskResult.failed' : 'taskResult.done', { id: first.id, project: first.toProjectName })
 
   return (

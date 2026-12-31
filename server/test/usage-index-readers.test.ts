@@ -108,7 +108,7 @@ describe('createCodexParser', () => {
     p.feed(turnContext('/p/codex', 'gpt-5.5'))
     const last = usage({ input_tokens: 100, cached_input_tokens: 60, cache_write_input_tokens: 9, output_tokens: 7, reasoning_output_tokens: 3 })
     const row = p.feed(tokenCount(last, last))
-    expect(row!.input).toBe(40)
+    expect(row!.input).toBe(31)
     expect(row!.cacheRead).toBe(60)
     expect(row!.cacheWrite).toBe(9)
     expect(row!.output).toBe(7)
@@ -167,7 +167,7 @@ describe('createCodexParser', () => {
     const p = createCodexParser(null)
     const last = { input_tokens: 10, cached_input_tokens: 60, output_tokens: -1, reasoning_output_tokens: Number.NaN } as Record<string, number>
     const row = p.feed(tokenCount(last, usage()))
-    expect(row).toMatchObject({ input: 0, cacheRead: 60, cacheWrite: 0, output: 0, reasoning: 0 })
+    expect(row).toMatchObject({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 })
   })
 
   it('Codex: estado salvo corrompido começa do zero', () => {

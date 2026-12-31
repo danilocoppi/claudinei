@@ -1,3 +1,5 @@
+import { localStamp } from '../../chat/times'
+import { ReviewedTextarea } from '../ReviewedField'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { req } from '../../api'
@@ -33,7 +35,7 @@ async function screenshot(file?: File) {
   }
 }
 export function Acceptance({ turn, turns, objective }: { turn: TurnDto; turns: TurnDto[]; objective: string }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [open, show] = useState(false)
   const [data, set] = useState<ReviewResult>()
   const [saved, remember] = useState<ReviewResult>()
@@ -110,7 +112,7 @@ export function Acceptance({ turn, turns, objective }: { turn: TurnDto; turns: T
         <fieldset className="studio" disabled={busy}>
           <label>
             {t('studio.criterion')}
-            <textarea
+            <ReviewedTextarea pasteField="criterion" reviewKey={turn.id}
               maxLength={800}
               value={data.criterion}
               onChange={(e) => set({ ...data, criterion: e.target.value })}
@@ -131,7 +133,7 @@ export function Acceptance({ turn, turns, objective }: { turn: TurnDto; turns: T
           )}
           <label>
             {t('studio.evidence')}
-            <textarea
+            <ReviewedTextarea pasteField="evidence" reviewKey={turn.id}
               maxLength={1600}
               value={data.evidence}
               onChange={(e) => set({ ...data, evidence: e.target.value })}
@@ -190,7 +192,7 @@ export function Acceptance({ turn, turns, objective }: { turn: TurnDto; turns: T
                           })
                         }
                       />
-                      #{x.id} · {x.startedAt} · {x.usage?.tokens ?? '—'} tokens
+                      #{x.id} · {localStamp(x.startedAt, i18n.language)} · {x.usage?.tokens ?? '—'} tokens
                     </label>
                   ))}
               </div>
@@ -199,8 +201,8 @@ export function Acceptance({ turn, turns, objective }: { turn: TurnDto; turns: T
           <b>
             {t('studio.measured')} · {data.measured ? data.tokens.toLocaleString() : '—'} tokens (
             {data.measured}/{data.parts})
-            {data.priced > 0 &&
-              ' · API US$ ' + data.usd.toFixed(4) + ' (' + data.priced + '/' + data.parts + ')'}
+            {' · ' + (data.priced > 0 ? 'API US$ ' + data.usd.toFixed(4) : t('usagePage.noPrice')) +
+              ' (' + (data.priced ?? 0) + '/' + data.parts + ')'}
           </b>
           <small>
             {t('studio.costScope')} · {t('studio.reopened')} ×{data.reopened}

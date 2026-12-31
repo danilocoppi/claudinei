@@ -46,3 +46,10 @@ describe('declaredPaths', () => {
     expect(declaredPaths(ev, '/repo')).toEqual(['/repo/a.ts', '/repo/b.ts'])
   })
 })
+
+it('X1: renomear declara os dois lados, uma leitura, um patch recusado e valores de substituição não declaram caminhos',()=>{
+  expect(declaredPaths(toolUse('Rename',{from:'a',to:'b'}),'/repo')).toEqual(['/repo/a','/repo/b'])
+  expect(declaredPaths(toolUse('file_change',{status:'declined',changes:[{path:'x'}]}),'/repo')).toEqual([])
+  expect(declaredPaths(toolUse('NotebookRead',{notebook_path:'privado'}),'/repo')).toEqual([])
+  expect(declaredPaths(toolUse('Replace',{path:'a',from:'texto',to:'outro'}),'/repo')).toEqual(['/repo/a'])
+})

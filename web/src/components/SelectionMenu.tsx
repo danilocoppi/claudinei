@@ -1,3 +1,4 @@
+import { extraId } from '../tabScope'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { progressKey, useStore } from '../store'
@@ -9,8 +10,8 @@ import {
   QUOTE_LIMIT, actionMessage, actionMode, isQuestion, optionLabel, type ChatSelection, type SendActionId,
 } from '../chat/selection'
 import type { SelectionMenuState } from '../chat/useSelectionMenu'
-import { keyPos } from '../chat/reconcile'
-import { createMark, deleteMark, patchMark } from '../marks/api'
+import { createMessageMark } from '../marks/useMarks'
+import { deleteMark, patchMark } from '../marks/api'
 import type { MarkState, SessionStatus } from '../types'
 import { ActionPopup, type PopupItem } from './ActionPopup'
 
@@ -65,12 +66,13 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
   const status = useStore((s) => s.sessions[localId]?.status)
   const projectId = useStore((s) => s.sessions[localId]?.projectId)
   const engine = useStore((s) => s.sessions[localId]?.engine)
+  const extra = useStore(s => extraId(s.sessions[localId]))
   const aside = useSideStore((s) =>
-    projectId != null && engine ? asideState(s.sides[progressKey(projectId, engine)]) : 'none')
+    projectId != null && engine ? asideState(s.sides[progressKey(projectId, engine, extra)]) : 'none')
   const engineSessionId = useStore((s) => s.sessions[localId]?.engineSessionId ?? null)
   // A marca como está agora (outra tela pode tê-la mudado ou apagado com o menu aberto).
   const mark = useStore((s) => selection.markId === undefined || projectId == null || !engine ? undefined
-    : s.marks[progressKey(projectId, engine)]?.find((m) => m.id === selection.markId))
+    : s.marks[progressKey(projectId, engine, extra)]?.find((m) => m.id === selection.markId))
   const [asidePending, setAsidePending] = useState(false)
   const [markPending, setMarkPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -127,8 +129,8 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
         setError(t('selection.markFailed', { detail: err.message }))
       })
   }
-  const newMark = (state: MarkState) => (pid: number) => createMark(pid, {
-    engine: engine ?? '', engineSessionId, pos: keyPos(selection.entryKeys[0]) ?? null,
+  const newMark = (state: MarkState) => (pid: number) => createMessageMark(pid, localId, selection.entryKeys[0], {
+    engine: engine ?? '', engineSessionId,
     quote: text, prefix: selection.prefix, suffix: selection.suffix, origin: 'message', state,
   })
   const markOff = projectId == null || !engine ? t('selection.reason.inputOff')

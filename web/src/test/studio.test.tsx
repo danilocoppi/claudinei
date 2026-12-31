@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { Overlap } from '../components/WorkSignals'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { awayResult, awayRows, dismissAway, useAway } from '../away'
 import { delivery } from '../components/undo/Delivery'
 import { UnifiedDiff } from '../components/undo/UnifiedDiff'
@@ -65,4 +66,60 @@ describe('Revisão e operação', () => {
     expect(await screen.findByText(/1\.2\.3/)).toBeTruthy()
     expect(spy).toHaveBeenCalledTimes(2)
   })
+})
+
+it('perfil salvo mantém o id ausente e distingue catálogo confirmado e contingência', async () => {
+  const { ExecutionProfiles } = await import('../components/ExecutionProfiles')
+  const engine = { id: 'codex', label: 'Codex', icon: '', models: ['', 'other'], efforts: ['auto'], permissions: [], slashSource: 'curated' as const, slashCommands: [] }
+  const key = 'claudinei.profiles.' + (useStore.getState().me?.id ?? 0) + '.codex'
+  localStorage.setItem(key, JSON.stringify({ development: { model: 'saved-model', effort: 'auto' } }))
+  const profile = (catalogConfirmed: boolean) => <ExecutionProfiles model="" busy={false} apply={vi.fn()} engine={{ ...engine, catalogConfirmed }} />
+  const view = render(profile(true))
+  const details = view.container.querySelector('details')!
+  details.open = true
+  fireEvent(details, new Event('toggle'))
+  expect(await screen.findByRole('option', { name: /saved-model.*indisponível.*catálogo/i })).toBeTruthy()
+  view.rerender(profile(false))
+  expect(screen.getByRole('option', { name: /saved-model.*não confirmado/i })).toBeTruthy()
+  localStorage.removeItem(key)
+})
+
+
+it('X1: um aviso, distingue intenção e autoria incerta, sai no fim e na reconexão',()=>{
+  const sessions=['a','b'].map(localId=>({localId,projectId:1,status:'working',engine:'codex'}))
+  const dispatch=useStore.getState().applyWsMessage
+  const snapshot={type:'sessions_snapshot',sessions}
+  dispatch(snapshot)
+  const msg={type:'file_overlap',localId:'a',peerId:'b',path:'src/x',at:10}
+  dispatch({...msg,evidence:'intent'})
+  const ui=render(<Overlap localId="a"/>)
+  expect(ui.container.textContent).toMatch(/pretendem editar src\/x/)
+  act(()=>dispatch({type:'session_status',...sessions[1],status:'idle'}))
+  expect(ui.container.textContent).toBe('')
+  act(()=>dispatch({...msg,evidence:'uncertain'}))
+  expect(ui.container.textContent).toMatch(/autoria incerta/i)
+  act(()=>dispatch({type:'session_status',...sessions[1],status:'stopped'}))
+  expect(ui.container.textContent).toMatch(/autoria incerta/i)
+  act(()=>dispatch({...snapshot,conflicts:[{...msg,signalId:'1',evidence:'uncertain'}]}))
+  expect(ui.container.textContent).toMatch(/autoria incerta/i)
+  act(()=>dispatch({...msg,signalId:'1',removed:true}))
+  expect(ui.container.textContent).toBe('')
+  ui.unmount()
+})
+
+it('X2: junta arquivos da dupla sem apagar os de outra dupla, e não envolve o leitor',()=>{
+  const dispatch=useStore.getState().applyWsMessage
+  dispatch({type:'sessions_snapshot',sessions:['a','b','c','leitor'].map(localId=>({localId,projectId:1,status:'working',engine:'codex'}))})
+  for (const [peerId,path] of [['b','um.ts'],['b','dois.ts'],['b','um.ts'],['c','tres.ts']]) {
+    dispatch({type:'file_overlap',localId:'a',peerId,path,at:1,evidence:'observed',signalId:path})
+  }
+  const ui=render(<Overlap localId="a"/>)
+  expect(ui.getAllByRole('status')).toHaveLength(2)
+  fireEvent.click(ui.getByText(/Mostrar arquivos/))
+  expect(ui.container.textContent).toContain('um.ts')
+  expect(ui.container.textContent).toContain('dois.ts')
+  expect(ui.container.textContent).toContain('tres.ts')
+  ui.rerender(<Overlap localId="leitor"/>)
+  expect(ui.container.textContent).toBe('')
+  ui.unmount()
 })

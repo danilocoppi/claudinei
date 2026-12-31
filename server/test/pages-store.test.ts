@@ -46,7 +46,7 @@ describe('visual_pages', () => {
     const cols = () => (db.prepare(`PRAGMA table_info(visual_pages)`).all() as { name: string }[]).map((c) => c.name)
     expect(cols()).toEqual([
       'id', 'project_id', 'engine', 'local_id', 'conversation_id', 'turn_id', 'turn_key',
-      'title', 'height', 'bytes', 'source', 'source_path', 'created_at',
+      'title', 'height', 'bytes', 'source', 'source_path', 'created_at', 'tab_id',
     ])
     expect(() => { migratePages(db); migratePages(db) }).not.toThrow()
     const idx = db.prepare(`PRAGMA index_list(visual_pages)`).all() as { name: string }[]

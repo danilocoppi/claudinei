@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShortcutLabel } from '../shortcuts/active'
 import { startMicCapture as defaultCapture, micSupported, type MicHandle } from '../speech/recorder'
@@ -9,6 +9,7 @@ import { lowerMusicUntilStop } from '../speech/music'
 import type { SpeechOptions, SpeechModels } from '../../../shared/speech'
 import { readVoice } from '../speech/preferences'
 import { useStore } from '../store'
+import type { Capture } from '../speech/useTranscript'
 import { useMicShortcut } from '../speech/shortcut'
 
 export interface MicDeps {
@@ -46,7 +47,9 @@ export interface MicButtonHandle {
 
 interface MicButtonProps {
   disabled?: boolean
-  onText: (t: string) => void
+  onText?: (t: string) => void
+  capture?: (language: SpeechOptions['language']) => Capture
+  onDeferred?: () => void
   onDone: () => void
   onError: (msg: string) => void
   onStart?: () => void
@@ -58,9 +61,22 @@ interface MicButtonProps {
   deps?: MicDeps
 }
 
+// A reserva começa antes do pedido de permissão. A transcrição posterior
+// pertence à captura de origem e não precisa manter o dispositivo ocupado.
+let recording: object | null = null
+const listeners = new Set<()=>void>()
+function subscribeMic(fn:()=>void){
+  listeners.add(fn)
+  return ()=>{listeners.delete(fn)}
+}
+function reserve(owner:object|null){
+  recording=owner
+  for(const fn of listeners)fn()
+}
+
 export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function MicButton({
   disabled,
-  onText,
+  onText, capture, onDeferred,
   onDone,
   onError,
   onStart,
@@ -76,6 +92,9 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
   const [lastEngine, setLastEngine] = useState('')
   const finalOptions = useRef<SpeechOptions | undefined>(undefined)
   const handleRef = useRef<MicHandle | null>(null)
+  const occupied=useSyncExternalStore(subscribeMic,()=>!!recording && recording!==handleRef)
+  function release(){if(recording===handleRef)reserve(null)}
+  const delivery = useRef<Capture>()
   const genRef = useRef(0) // id da sessão de gravação; invalida resultados de sessões antigas
   const startingRef = useRef<AbortController | null>(null) // microfone abrindo (getUserMedia em curso)
 
@@ -90,13 +109,22 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
   useEffect(() => () => {
     genRef.current++
     startingRef.current?.abort()
-    handleRef.current?.stop()
+    release()
+    const pcm = handleRef.current?.stop()
     handleRef.current = null
+    const destination = delivery.current
+    // Ao trocar de tela durante a fala, encerrar e guardar a final na
+    // conversa anterior. Não iniciar um POST em nome de outra conta.
+    if (pcm?.length && destination?.sameUser() && rmsOf(pcm) >= LOW_SIGNAL_RMS) {
+      void deps.transcribeAudio(pcmToWav(normalizePeak(pcm)), finalOptions.current)
+        .then(async ({ text }) => { if (text.trim()) await destination.finish(text); else destination.failed() })
+        .catch(() => destination.failed())
+    } else if (pcm && destination) destination.failed()
   }, [])
 
   // Antes do `return null`: hook não pode ser condicional.
   useMicShortcut({
-    enabled: !disabled && micSupported(),
+    enabled: !disabled && !occupied && micSupported(),
     onlyInField: shortcutInFieldOnly,
     active: () => !!handleRef.current || !!startingRef.current,
     start: () => { field?.current?.focus(); void startRecording() },
@@ -118,11 +146,14 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
       genRef.current++
       startingRef.current.abort()
       startingRef.current = null
+      release()
       onOpening?.(false)
     }
   }
 
   async function startRecording() {
+    if(recording)return
+    reserve(handleRef)
     onOpening?.(true)
     const gen = ++genRef.current
     startingRef.current?.abort()
@@ -134,6 +165,7 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
       // pega o buffer maior. Falha de parcial é silenciosa (a FINAL do stop reporta).
       const prefs = readVoice(useStore.getState().me?.id)
       const { mode, language } = prefs
+      const destination = delivery.current = capture?.(language)
       let liveBusy = false
       const onLiveBuffer = async (pcm: Float32Array) => {
         if (genRef.current !== gen || liveBusy || pcm.length === 0) return
@@ -141,7 +173,10 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
         liveBusy = true
         try {
           const { text } = await deps.transcribeAudio(pcmToWav(normalizePeak(pcm)), { mode, language, phase: 'live' })
-          if (genRef.current === gen && text.trim()) onText(text) // só aplica se a gravação ainda é a atual
+          if (genRef.current === gen && text.trim()) {
+            if (destination) destination.partial(text)
+            else onText?.(text)
+          }
         } catch {
           /* parcial falhou — silêncio; o próximo tick tenta e a final reporta se persistir */
         } finally {
@@ -172,6 +207,7 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
     } catch (err) {
       if (genRef.current !== gen) return
       startingRef.current = null
+      release()
       onOpening?.(false)
       const name = (err as { name?: string })?.name
       onError(name === 'OverconstrainedError' ? t('voice.missing')
@@ -185,9 +221,12 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
     handleRef.current = null
     const gen = genRef.current
     genRef.current++
+    const destination = delivery.current
     const pcm = handle.stop()
+    release()
     if (rmsOf(pcm) < LOW_SIGNAL_RMS) {
       setState('idle')
+      destination?.clear()
       onError(t('mic.errLowSignal'))
       onDone()
       return
@@ -195,14 +234,19 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
     setState('transcribing')
     try {
       const { text, engine } = await deps.transcribeAudio(pcmToWav(normalizePeak(pcm)), finalOptions.current)
+      // Mesmo se o campo desmontou, a captura sabe oferecer o resultado na origem.
+      const inserted = destination && text.trim() ? await destination.finish(text) : true
       if (genRef.current === gen + 1) {
         setLastEngine(engine ? engineNames[engine] : '')
-        if (text.trim()) onText(text)
-        else onError(t('voice.empty'))
-      }
+        if (!inserted) onDeferred?.()
+        else if (!text.trim()) onError(t('voice.empty'))
+        else if (!destination) onText?.(text)
+      } else if (!text.trim()) destination?.failed()
     } catch {
       if (genRef.current === gen + 1) onError(t('mic.errTranscribe'))
+      else destination?.failed()
     } finally {
+      destination?.clear()
       if (genRef.current === gen + 1) {
         setState('idle')
         onDone()
@@ -222,7 +266,7 @@ export const MicButton = forwardRef<MicButtonHandle, MicButtonProps>(function Mi
       type="button"
       aria-label={label}
       title={state === 'idle' && lastEngine ? title + '\n' + t('voice.lastEngine', { engine: lastEngine }) : title}
-      disabled={disabled}
+      disabled={disabled || occupied}
       className={state === 'recording' ? 'input-action mic-btn--rec' : 'input-action'}
       onClick={onClick}
     >

@@ -80,7 +80,7 @@ describe('ler o que passou enquanto o agente escreve', () => {
     ] }))
     expect(screen.getByTestId('background-processes')).toBeTruthy()
     expect(screen.getByText('Hardhat local')).toBeTruthy()
-    expect(document.querySelector('.engine-tab__status')?.textContent).toBe('em segundo plano')
+    expect(document.querySelector('.engine-tab__status')?.textContent).toBe('2º plano')
     expect(screen.queryByTestId('running-subagents')).toBeNull()
     expect(screen.queryByTestId('typing-indicator')).toBeNull()
     expect(screen.getByRole('textbox')).toBeTruthy()
@@ -96,6 +96,28 @@ describe('ler o que passou enquanto o agente escreve', () => {
     expect(screen.queryByTestId('typing-indicator')).toBeNull()
     act(() => useStore.getState().applyWsMessage({ ...msg, backgroundOnly: false }))
     expect(screen.getByTestId('typing-indicator')).toBeTruthy()
+  })
+
+  it('os fragmentos não colorem a prévia nem recolorem o código da resposta já fechada', async () => {
+    const paint = vi.spyOn(await import('../paintCode'), 'paintCode')
+    const text = ['```js', 'const antigo = 1', '```'].join('\n')
+    useStore.setState({ chat: { s1: [{ kind: 'assistant_text', text }] } })
+    await abrir()
+    await vi.waitFor(() => expect(paint).toHaveBeenCalled())
+    const keyword = document.querySelector('.chat-entry .hljs-keyword')
+    expect(keyword?.textContent).toBe('const')
+    paint.mockClear()
+    for (const delta of [text, '\n\n', 'outro trecho']) {
+      act(() => useStore.getState().applyWsMessage({
+        type: 'session_event', localId: 's1', event: { kind: 'stream', text: delta, raw: {} },
+      }))
+    }
+    await esperar()
+    const preview = screen.getByTestId('streaming-preview')
+    expect(preview.textContent).toContain('outro trecho')
+    expect(preview.querySelector('pre')).toBeNull()
+    expect(document.querySelector('.chat-entry .hljs-keyword')).toBe(keyword)
+    expect(paint).not.toHaveBeenCalled()
   })
 
   it('streaming e eventos de outra sessão não reprocessam os grupos do histórico', async () => {

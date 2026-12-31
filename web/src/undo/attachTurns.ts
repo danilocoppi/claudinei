@@ -1,4 +1,4 @@
-import { turnKey, type TurnDto } from '../../../shared/undo'
+import { turnKey, type TurnDto, type RewindTarget } from '../../../shared/undo'
 import type { ChatItem } from '../types'
 
 /**
@@ -144,4 +144,18 @@ export function occurrenceOf(items: ChatItem[], index: number): { key: string; o
     if (itemKey(items[i]) === key) occurrence++
   }
   return { key, occurrence }
+}
+
+/**
+ * A mensagem a editar como o servidor a acha: o turno casado pelo
+ * `attachTurns` (com ele, o servidor tira a chave e a ocorrência das linhas
+ * de turno, R22), o texto e a ocorrência contada no chat (vale só sem turno,
+ * para a mensagem anterior ao recurso). Roda no clique, não no render.
+ */
+export function editTargetOf(items: ChatItem[], turns: TurnDto[] | undefined, index: number): RewindTarget {
+  const it = items[index]
+  const text = it && 'text' in it && typeof it.text === 'string' ? it.text : ''
+  const { occurrence } = occurrenceOf(items, index)
+  const placed = turns && turns.length > 0 ? attachTurns(items, turns).find((p) => p.itemIndex === index) : undefined
+  return { ...(placed ? { turnId: placed.turn.id } : {}), text, occurrence }
 }

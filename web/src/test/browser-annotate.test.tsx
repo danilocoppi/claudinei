@@ -1,3 +1,4 @@
+import { github } from './pasteCredentialCases'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { BrowserClientMsg, BrowserStateMsg, FrameHeader } from '../../../shared/browser'
@@ -335,6 +336,31 @@ describe('Anotar na vista Navegador', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mandar ao campo' })) })
     await waitFor(() => expect(useSideStore.getState().appendRequest).not.toBeNull())
     expect(ctxs.at(-1)!.calls).toContainEqual(['fillText', ['botão torto', 64, 40]])
+  })
+
+  it('protege a anotação sem confirmar ao mover o foco para o aviso', async () => {
+    const { ctxs } = canvasFalso()
+    montar()
+    await anotar()
+    fireEvent.click(screen.getByRole('button', { name: 'Texto' }))
+    const canvas = screen.getByTestId('annotate-canvas')
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1280, height: 800, right: 1280, bottom: 800, x: 0, y: 0, toJSON() {} })
+    act(() => { canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: 64, clientY: 40, button: 0, bubbles: true })) })
+    const campo = screen.getByRole('textbox', { name: 'Texto da anotação' })
+    expect(document.activeElement).toBe(campo)
+    fireEvent.change(campo, { target: { value: 'botão torto' } })
+    const clipboardData = { getData: () => ' ' + github + ' aqui' }
+    expect(fireEvent.paste(campo, { clipboardData })).toBe(false)
+    expect(screen.getByRole('alert').textContent).toContain('GitHub')
+    expect(document.activeElement?.textContent).toBe('Cancelar')
+    expect((campo as HTMLInputElement).value).toBe('botão torto')
+    fireEvent.click(screen.getByText('Colar sem as chaves'))
+    expect(document.activeElement).toBe(campo)
+    fireEvent.keyDown(campo, { key: 'Enter' })
+    expect(screen.queryByRole('textbox', { name: 'Texto da anotação' })).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mandar ao campo' })) })
+    await waitFor(() => expect(useSideStore.getState().appendRequest).not.toBeNull())
+    expect(ctxs.at(-1)!.calls).toContainEqual(['fillText', ['botão torto  aqui', 64, 40]])
   })
 
   it('texto: clicar em outro ponto com o campo aberto grava o texto no ponto antigo; o campo novo nasce vazio', async () => {

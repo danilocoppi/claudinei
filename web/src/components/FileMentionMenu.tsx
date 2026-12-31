@@ -1,3 +1,4 @@
+import { ReviewedInput } from './ReviewedField'
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -142,7 +143,7 @@ export function FileMentionMenu({ projectId, projectName, localId, anchorRef, on
         </div>
         <div className="file-mention__path" aria-label={t('chat.fileMentionLocation')}>{path ? `./${path}` : './'}</div>
         <div className="file-mention__search">
-          <input ref={input} value={query} maxLength={256} className="mention-menu__search"
+          <ReviewedInput pasteField="files" reviewKey={[projectId, localId, path].join(':')} ref={input} value={query} maxLength={256} className="mention-menu__search"
                  aria-label={t('chat.fileMentionSearch')} aria-controls={`${id}-list`}
                  placeholder={t('chat.fileMentionSearch')} autoComplete="off" spellCheck={false}
                  onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}

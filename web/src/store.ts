@@ -1,3 +1,5 @@
+import {sameAccess} from './sameAccess'
+import { withSibling } from '../../shared/terminal-tabs'
 import { isBackgroundOnly } from '../../shared/background-tasks'
 import { compactSlice } from './chat/coldResults'
 import { awayResult } from './away'
@@ -8,7 +10,9 @@ import { readRuns, saveRuns, type SavedRun } from './actionRun'
 import type { ChatItem, ContextAlertLimits, EngineMeta, HistoryPage, Project, SearchHit, SessionInfo } from './types'
 import type { BoardPost, Group, Schedule, Sector, Task } from './api'
 import { resolvedKey, type FileKind, type ScopeResult } from './files'
+import { reloadRefChips } from './chat/refChips'
 import { applyEvent, liveKey } from './chat/applyEvent'
+import { confirmKeys, pruneConfirmations } from './chat/listHandle'
 import { mergeOlder, mergeTail, type OrphanResults } from './chat/reconcile'
 import { notifyPermission, notifyQuestion, notifySessionChange } from './notifications'
 import { BUILTIN_FALLBACK, CLAUDINEI_COMMANDS } from './slash'
@@ -28,11 +32,11 @@ const ZEN_KEY = 'claudinei:zen'
 const PROGRESS_OPEN_KEY = 'claudinei:progressOpen'
 
 /** Chave do acompanhamento de um terminal: projeto + motor. */
-export const progressKey = (projectId: number, engine: string) => `${projectId}:${engine}`
+export const progressKey = (projectId: number, engine: string, extra?: string) => `${projectId}:${engine}` + (extra ? ":" + extra : "")
 
 /** O número de filas do terminal que chegaram pelo WebSocket até agora (ver `applyQueueReply`). */
-export const queueSeqOf = (projectId: number, engine: string): number =>
-  useStore.getState().queueWsSeq[progressKey(projectId, engine)] ?? 0
+export const queueSeqOf = (projectId: number, engine: string,extra?:string): number =>
+  useStore.getState().queueWsSeq[progressKey(projectId, engine,extra)] ?? 0
 
 /**
  * Fallback embutido para `store.engines`, usado até `GET /api/engines` resolver (ou se falhar).
@@ -116,12 +120,28 @@ function moveFolds<F extends Record<string, true> | undefined>(folds: F, renamed
   return changed ? out as F : folds
 }
 
+// O histórico confirma com midTurn. Não marcar o turno que uma tarefa
+// reabre enquanto o agente está em segundo plano.
+function duringTurn(s?: SessionInfo) {
+  return s?.status === 'working' && !isBackgroundOnly(s) ? { duringTurn: true as const } : {}
+}
+
 function withoutReport(reports: State['agentReports'], id: string) {
   const { [id]: _removed, ...rest } = reports
   return rest
 }
 
 /** Mantém em `map` só as chaves presentes em `keep`; devolve o próprio `map` se nada mudou. */
+function newExecution(old: SessionInfo | undefined, next: SessionInfo) {
+  return !!old && !!next.generation && old.generation !== next.generation
+}
+
+function omitSession<T>(map: Record<string,T>, id:string) {
+  if (!(id in map)) return map
+  const { [id]: _old, ...rest } = map
+  return rest
+}
+
 function pruneOrphans<T>(map: Record<string, T>, keep: Record<string, unknown>): Record<string, T> {
   const kept = Object.keys(map).filter((k) => k in keep)
   if (kept.length === Object.keys(map).length) return map
@@ -150,11 +170,13 @@ export interface TriageUndo {
  */
 export type FieldRequest =
   | { id: number; kind: 'quote'; text: string }
-  | { id: number; kind: 'send'; text: string; mode: 'enter' | 'queue' }
+  | { id: number; kind: 'review'; text: string }
+  | { id: number; kind: 'send'; text: string; mode: 'enter' | 'queue'; receipt?:(result:'confirmed'|'uncertain')=>void }
 /** `FieldRequest` sem o `id`, que o store atribui (o `Omit` de uma união perderia as variantes). */
 export type FieldRequestInput =
   | { kind: 'quote'; text: string }
-  | { kind: 'send'; text: string; mode: 'enter' | 'queue' }
+  | { kind: 'review'; text: string }
+  | { kind: 'send'; text: string; mode: 'enter' | 'queue'; receipt?:(result:'confirmed'|'uncertain')=>void }
 let fieldRequestSeq = 0
 
 /** O que o menu do arquivo fez, para quem o abriu decidir o resto (o `@!` sai do campo). */
@@ -178,19 +200,64 @@ export interface FileMenu {
   origin?: string
 }
 
+export interface OverlapFile {
+  signalId?: string
+  path:string
+  peerPath:string
+  at:number
+  evidence?:'intent'|'observed'|'uncertain'
+}
+export interface OverlapGroup {peerId:string;files:OverlapFile[]}
+function addConflict(groups:OverlapGroup[] = [],peerId:string,file:OverlapFile) {
+  const files=groups.find(g=>g.peerId===peerId)?.files ?? []
+  return [{peerId,files:[file,...files.filter(f=>f.path!==file.path)].slice(0,512)},
+    ...groups.filter(g=>g.peerId!==peerId)].slice(0,32)
+}
+const dismissKey=(user:number|undefined,id:string)=>'claudinei.dismissed.'+(user??0)+'.'+id
+function hiddenSignals(user:number|undefined,id:string):string[]{
+  try {return JSON.parse(localStorage.getItem(dismissKey(user,id))??'[]')}catch{return []}
+}
+export function dismissConflict(localId:string,peerId:string){
+  const s=useStore.getState()
+  const groups=s.overlap[localId]
+  const ids=groups.find(g=>g.peerId===peerId)?.files.flatMap(f=>f.signalId?[f.signalId]:[])??[]
+  try{localStorage.setItem(dismissKey(s.me?.id,localId),JSON.stringify([...hiddenSignals(s.me?.id,localId),...ids].slice(-2048)))}catch{}
+  useStore.setState({overlap:{...s.overlap,[localId]:groups.filter(g=>g.peerId!==peerId)}})
+}
+function applyConflicts(overlap:State['overlap'],sessions:State['sessions'],messages:any[],user?:number){
+  const next={...overlap}
+  const hidden=new Map<string,Set<string>>()
+  for(const {localId,peerId,path,at,evidence,signalId,localPath=path,peerPath=path,removed} of messages){
+    if(!sessions[localId]||!sessions[peerId])continue
+    for(const [id,other,own,peer] of [[localId,peerId,localPath,peerPath],[peerId,localId,peerPath,localPath]]){
+      if(removed){
+        next[id]=(next[id]??[]).map(g=>({...g,files:g.files.filter(f=>f.signalId!==signalId)})).filter(g=>g.files.length)
+        continue
+      }
+      if(!hidden.has(id))hidden.set(id,new Set(hiddenSignals(user,id)))
+      if(!hidden.get(id)!.has(signalId))next[id]=addConflict(next[id],other,{signalId,path:own,peerPath:peer,at,evidence})
+    }
+  }
+  return next
+}
 interface State {
   authStatus: 'loading' | 'setup' | 'login' | 'ready' | 'locked'
   me: import('./api').Me | null
+  suspendedUser?: number
   setAuth(status: 'loading' | 'setup' | 'login' | 'ready' | 'locked', me?: import('./api').Me | null): void
+  tabs: Record<number, import('./tabDirectory').TabLabel[]>
+  extraTabs: boolean
   projects: Project[]
   sessions: Record<string, SessionInfo>
   agentReports: Record<string, NonNullable<SessionInfo['subagentProgress']>>
-  overlap: Record<string, {peerId:string;path:string;at:number}>
+  overlap: Record<string, OverlapGroup[]>
   chat: Record<string, ChatItem[]>
   unread: Record<string, number>
   /** Preview efêmero de streaming token-a-token, por localId. Nunca entra em chat[]; some quando o evento assistant/result real chega. */
   streaming: Record<string, string>
   historyLoadedFor: Record<string, string>
+  /** Só a invalidação por fim de turno na conversa aberta pode esperar a seleção. */
+  turnReload?: string
   /**
    * Até onde as páginas do histórico já foram carregadas, por localId: `before`
    * da mais antiga, se ela chegou ao começo, e de qual conversa (`conv`: o
@@ -215,6 +282,9 @@ interface State {
   /** Atualiza a busca aberta, só se ela ainda for de `localId` e da mesma consulta (`q`). */
   patchFind(localId: string, q: string, patch: Partial<FindState>): void
   closeFind(): void
+  hiddenChatId?: string
+  beside?: string
+  executorPanel?: {task:number; attempt:string; localId:string; owner?:number; manager:string; generation:string; tabId:string; conversation:string|null; fromTasks:boolean}
   activeLocalId?: string
   /**
    * Pedido de edição em curso (Editar a partir daqui): o ChatInput da sessão-alvo
@@ -248,6 +318,7 @@ interface State {
   /** Aparência do usuário. O servidor é a verdade; aqui fica o que está aplicado. */
   appearance: Appearance
   raceProjectId?: number
+  schedulesProjectId?: number
   view: 'dashboard' | 'chat' | 'board' | 'tasks' | 'race' | 'terminal' | 'schedules' | 'usage'
   board: BoardPost[]
   tasks: Task[]
@@ -287,7 +358,7 @@ interface State {
   keybindings: { overrides: Overrides } & ResolvedBindings
   /** Troca as escolhas: resolve com o sistema e o administrador atuais e grava o cache. */
   setKeybindings(overrides: Overrides): void
-  openSchedules(): void
+  openSchedules(projectId: number): void
   setSlashCommands(cmds: string[]): void
   setContextAlert(limits: ContextAlertLimits): void
   setEngines(engines: EngineMeta[]): void
@@ -353,8 +424,8 @@ interface State {
   /** Acompanhamento de tarefas longas por terminal (`progressKey`); null = sem acompanhamento. */
   progress: Record<string, Progress | null>
   // Resumo do snapshot. A coluna carrega os dados completos só ao abrir o chat.
-  decisions: Record<string, { waiting: string[]; done: string[] }>
-  setProgress(projectId: number, engine: string, progress: Progress | null): void
+  decisions: Record<string, { waiting: string[]; done: string[]; revision?:string; itemIds?:string[] }>
+  setProgress(projectId: number, engine: string, progress: Progress | null, extra?: string): void
   /** Coluna do acompanhamento aberta (lembrada entre visitas). */
   progressOpen: boolean
   toggleProgress(): void
@@ -394,7 +465,7 @@ interface State {
    * `useMarksSync` e mantidas pela mensagem `operator_marks` do WebSocket.
    */
   marks: Record<string, OperatorMark[]>
-  setMarks(projectId: number, engine: string, marks: OperatorMark[]): void
+  setMarks(projectId: number, engine: string, marks: OperatorMark[], extra?: string): void
   /**
    * Triagem da lista do usuário logado, por projeto: fixado, assentado e adiado.
    * Projeto fora do mapa está no normal. Lida por `useTriageSync` e mantida pela
@@ -409,7 +480,7 @@ interface State {
   undo: TriageUndo | null
   /** Chave i18n do aviso de falha da última ação de triagem (no canto do `UndoToast`). */
   triageError: 'sidebar.pinSaveError' | 'sidebar.triageSaveError' | 'sidebar.pinOrderSaveError' | null
-  addLocalUserText(localId: string, text: string, dictated?: boolean): void
+  addLocalUserText(localId: string, text: string, dictated?: boolean, key?:string): void
   addLocalItem(localId: string, item: ChatItem): void
   requestEdit(localId: string, text: string): void
   /** Pede ao campo do terminal que cite ou envie (um pedido novo substitui o pendente). */
@@ -493,25 +564,43 @@ function notifyTransition(projectName: string, previous: SessionInfo | undefined
   }, 750))
 }
 
+const resyncFields = (s:{progressEpoch:number}) => ({
+  historyLoadedFor: {}, turnReload: undefined, streaming: {}, agentReports: {}, progress: {}, progressEpoch: s.progressEpoch + 1,
+})
+
 export const useStore = create<State>((set, get) => ({
   authStatus: 'loading',
   me: null,
   setAuth: (requested, me) => set((s) => {
     const identity = me === undefined ? s.me : me
     const authStatus = requested === 'ready' && identity?.access?.allowed === false ? 'locked' : requested
-    if (authStatus !== 'ready' || identity?.id !== s.me?.id) cancelAllFinishes()
+    if (authStatus !== 'ready' || identity?.id !== s.me?.id) {
+      cancelAllFinishes()
+      pruneConfirmations({})
+    }
     // O atalho do uso depende de quem entrou: resolve de novo só quando isso muda.
     const keybindings = isAdminMe(identity) === isAdminMe(s.me) ? s.keybindings : bindingsFor(s.keybindings.overrides, identity)
-    if (authStatus !== 'locked') return { authStatus, me: identity, keybindings,
+    // A primeira confirmação de identidade não é uma troca de usuário.
+    // Um 401 suspende a tela. Só a confirmação de outro usuário descarta o terminal.
+    const owner = s.me?.id ?? s.suspendedUser
+    const leavingAccount = authStatus === 'ready' && owner !== undefined && identity?.id !== owner
+    if (authStatus === 'ready' && (s.authStatus !== 'ready' || leavingAccount)) {
+      reloadRefChips()
+    }
+    if (!leavingAccount && authStatus !== 'locked') return { authStatus, me: identity, keybindings,
+      suspendedUser: authStatus === 'ready' ? undefined : owner,
+      // O próximo socket é novo e não passa pelo onReconnect.
+      ...(authStatus === 'ready' && s.suspendedUser !== undefined ? resyncFields(s) : {}),
       ...(authStatus !== 'ready' ? { decisions: {} } : {}) }
     // Unmount PTY clients without stopping their server processes. Clearing the
     // saved windows also prevents an old ActionRun from launching again later.
     saveRuns([])
-    return { authStatus, me: identity, keybindings, view: 'dashboard', activeLocalId: undefined,
-      projects: [], sessions: {}, agentReports: {}, decisions: {}, overlap: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
-      actionRuns: [], fileViewer: null, fileEditDirty: false, fileMenu: null, inlineFile: null, externalLink: null, headsUps: {}, dismissedHeadsUps: {}, progress: {}, terminalStates: {}, queues: {}, marks: {}, triage: {}, undo: null, triageError: null,
-      board: [], tasks: [], schedules: [], editRequest: undefined, fieldRequests: {} }
+    return { authStatus, me: identity, keybindings, suspendedUser: undefined, view: 'dashboard', activeLocalId: undefined,
+      tabs:{}, extraTabs:false, projects: [], sessions: {}, agentReports: {}, decisions: {}, overlap: {}, chat: {}, streaming: {}, unread: {}, historyLoadedFor: {}, turnReload: undefined, historyCursor: {}, orphanResults: {}, folds: {}, find: null,
+      actionRuns: [], fileViewer: null, fileEditDirty: false, fileMenu: null, inlineFile: null, externalLink: null, headsUps: {}, dismissedHeadsUps: {}, progress: {}, terminalStates: {}, queues: {}, queueWsSeq: {}, marks: {}, triage: {}, undo: null, triageError: null,
+      board: [], tasks: [], schedules: [], schedulesProjectId: undefined, editRequest: undefined, fieldRequests: {} }
   }),
+  tabs:{}, extraTabs:false,
   projects: [],
   sessions: {},
   agentReports: {},
@@ -572,9 +661,8 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ keybindings: bindingsFor(overrides, s.me) }))
   },
 
-  // Mantém o activeLocalId: a tela de Agendas é do terminal aberto, e voltar ao
-  // chat não pode custar reabrir a sessão.
-  openSchedules: () => set({ view: 'schedules' }),
+  // Agendas segue o cartão escolhido. activeLocalId continua sendo o chat de origem.
+  openSchedules: (schedulesProjectId) => set({ view: 'schedules', schedulesProjectId }),
 
   setContextAlert: (limits) => set({ contextAlert: limits, contextAlertLoaded: true }),
   markActive: (localId) => set((s) => (s.sessions[localId]
@@ -595,6 +683,7 @@ export const useStore = create<State>((set, get) => ({
       // Conversa trocada: as posições são de outro arquivo, e uma dobra antiga
       // abriria o item que caiu na mesma posição; só ficam as que a troca levou.
       const folds = moveFolds(s.folds[localId], r.renamed, !changed)
+      confirmKeys(localId, s.chat[localId] ?? [], r.items, r.renamed, changed)
       const cursor: HistoryCursor = r.reset || !prev
         ? { before: page.before, atStart: page.atStart, conv: conv ?? prev?.conv }
         : { ...prev, conv: conv ?? prev.conv }
@@ -655,9 +744,10 @@ export const useStore = create<State>((set, get) => ({
     }),
 
   markHistoryLoaded: (localId, engineSessionId) =>
-    set((s) => ({ historyLoadedFor: { ...s.historyLoadedFor, [localId]: engineSessionId } })),
+    set((s) => ({ historyLoadedFor: { ...s.historyLoadedFor, [localId]: engineSessionId },
+      turnReload: s.turnReload === localId ? undefined : s.turnReload })),
 
-  resyncOnReconnect: () => set((s) => ({ historyLoadedFor: {}, streaming: {}, agentReports: {}, progress: {}, progressEpoch: s.progressEpoch + 1 })),
+  resyncOnReconnect: () => set(resyncFields),
 
   // Já nasce com o que ficou de um recarregamento; quem restaura de fato é a
   // janela, que só se mantém se o servidor confirmar que o processo continua de pé.
@@ -734,34 +824,34 @@ export const useStore = create<State>((set, get) => ({
   progressEpoch: 0,
   terminalStates: {},
   setTerminalState: (state) =>
-    set((s) => ({ terminalStates: { ...s.terminalStates, [progressKey(state.projectId, state.engine)]: state } })),
+    set((s) => ({ terminalStates: { ...s.terminalStates, [progressKey(state.projectId, state.engine,state.tabId)]: state } })),
   queues: {},
   setQueue: (queue) => {
     // Resposta sem a forma de uma fila (servidor antigo, proxy) não entra no store.
     if (!queue || !Array.isArray(queue.items)) return
-    set((s) => ({ queues: { ...s.queues, [progressKey(queue.projectId, queue.engine)]: queue } }))
+    set((s) => ({ queues: { ...s.queues, [progressKey(queue.projectId, queue.engine,queue.tabId)]: queue } }))
   },
   queueWsSeq: {},
   applyQueueReply: (queue, seq) => {
     if (!queue) return
-    if ((get().queueWsSeq[progressKey(queue.projectId, queue.engine)] ?? 0) !== seq) return
+    if ((get().queueWsSeq[progressKey(queue.projectId, queue.engine,queue.tabId)] ?? 0) !== seq) return
     get().setQueue(queue)
   },
   marks: {},
-  setMarks: (projectId, engine, marks) => set((s) => {
-    const key = progressKey(projectId, engine)
+  setMarks: (projectId, engine, marks, extra) => set((s) => {
+    const key = progressKey(projectId, engine, extra)
     const done = marks.filter(m => m.origin === 'agent_waiting' && m.state === 'done').map(m => m.quote)
     return { marks: { ...s.marks, [key]: marks },
-      decisions: { ...s.decisions, [key]: { waiting: s.decisions[key]?.waiting ?? [], done } } }
+      decisions: { ...s.decisions, [key]: { ...s.decisions[key], waiting: s.decisions[key]?.waiting ?? [], done } } }
   }),
   triage: {},
   undo: null,
   triageError: null,
   setTriageItem: (item) => set((s) => ({ triage: { ...s.triage, [item.projectId]: item } })),
-  setProgress: (projectId, engine, progress) => set((s) => {
-    const key = progressKey(projectId, engine)
+  setProgress: (projectId, engine, progress, extra) => set((s) => {
+    const key = progressKey(projectId, engine, extra)
     return { progress: { ...s.progress, [key]: progress },
-      decisions: { ...s.decisions, [key]: { waiting: progress?.waiting ?? [], done: s.decisions[key]?.done ?? [] } } }
+      decisions: { ...s.decisions, [key]: { revision:progress?.updatedAt, itemIds:progress?.waitingIds, waiting: progress?.waiting ?? [], done: s.decisions[key]?.done ?? [] } } }
   }),
   progressOpen: (() => {
     try { return localStorage.getItem(PROGRESS_OPEN_KEY) === '1' } catch { return false }
@@ -773,8 +863,8 @@ export const useStore = create<State>((set, get) => ({
       return { progressOpen }
     }),
 
-  addLocalUserText: (localId, text, dictated) =>
-    set((s) => ({ chat: { ...s.chat, [localId]: [...(s.chat[localId] ?? []), { kind: 'user_text', text, ...(dictated && { dictated: true as const }), key: liveKey(), at: Date.now() }] } })),
+  addLocalUserText: (localId, text, dictated, key) =>
+    set((s) => ({ chat: { ...s.chat, [localId]: [...(s.chat[localId] ?? []), { kind: 'user_text', text, ...duringTurn(s.sessions[localId]), ...(dictated && { dictated: true as const }), key: key ?? liveKey(), at: Date.now() }] } })),
 
   /**
    * Item que nasce AQUI, sem passar pela engine — hoje só o `!comando`.
@@ -807,6 +897,11 @@ export const useStore = create<State>((set, get) => ({
     }),
 
   applyWsMessage: (msg) => {
+    if (msg.type==='terminal_tabs') {
+      const {projectId,tabs,engines}=msg
+      set(s=>({tabs:{...s.tabs,[projectId]:tabs},...(engines && {projects:s.projects.map(p=>p.id===projectId?{...p,engines}:p)})}))
+      return
+    }
     // Aviso do plugin: o que o servidor diz que está desenhado agora. Um cartão já
     // fechado no X conta como nenhum (o snapshot o traria de volta).
     const applyHeadsUp = (localId: string, tree: HeadsUpNode | null) => set((s) => {
@@ -837,35 +932,41 @@ export const useStore = create<State>((set, get) => ({
       saveRuns(restantes.filter((r) => !r.exited))
       set({ actionRuns: restantes })
     } else if (msg.type === 'progress' && typeof msg.projectId === 'number' && typeof msg.engine === 'string') {
-      get().setProgress(msg.projectId, msg.engine, (msg.progress ?? null) as Progress | null)
+      get().setProgress(msg.projectId, msg.engine, (msg.progress ?? null) as Progress | null, msg.tabId)
     } else if (msg.type === 'terminal_state' && msg.state && typeof msg.state.projectId === 'number' && typeof msg.state.engine === 'string') {
       get().setTerminalState(msg.state as TerminalState)
     } else if (msg.type === 'operator_queue' && msg.queue && typeof msg.projectId === 'number' && typeof msg.engine === 'string' && Array.isArray(msg.queue.items)) {
       // A chave vem do envelope: é ele que diz de que terminal é a fila.
       // Um set só: a fila e a contagem que invalida as respostas HTTP em voo.
-      const key = progressKey(msg.projectId, msg.engine)
+      const key = progressKey(msg.projectId, msg.engine,msg.queue.tabId)
       const queue: OperatorQueue = { ...(msg.queue as OperatorQueue), projectId: msg.projectId, engine: msg.engine }
       set((s) => ({
         queues: { ...s.queues, [key]: queue },
         queueWsSeq: { ...s.queueWsSeq, [key]: (s.queueWsSeq[key] ?? 0) + 1 },
       }))
     } else if (msg.type === 'operator_marks' && typeof msg.projectId === 'number' && typeof msg.engine === 'string' && Array.isArray(msg.marks)) {
-      get().setMarks(msg.projectId, msg.engine, msg.marks as OperatorMark[])
+      get().setMarks(msg.projectId, msg.engine, msg.marks as OperatorMark[], msg.tabId)
     } else if (msg.type === 'triage' && msg.item && typeof msg.item.projectId === 'number') {
       // Chega só ao dono (ação dele em outra aba, ou o despertar): `userId` não precisa de conferência.
       get().setTriageItem(msg.item as TriageItem)
     } else if (msg.type === 'heads_up' && typeof msg.localId === 'string') {
       applyHeadsUp(msg.localId, (msg.tree ?? null) as HeadsUpNode | null)
     } else if (msg.type === 'file_overlap') {
-      const {localId,peerId,path,at}=msg
-      if(get().sessions[localId] && get().sessions[peerId])
-        set(s=>({overlap:{...s.overlap,[localId]:{peerId,path,at},[peerId]:{peerId:localId,path,at}}}))
+      set(s=>({overlap:applyConflicts(s.overlap,s.sessions,[msg],s.me?.id)}))
     } else if (msg.type === 'sessions_snapshot') {
       cancelAllFinishes()
       const sessions: Record<string, SessionInfo> = {}
+      const access = msg.access as {user:import('./api').Me;projects:Project[]} | undefined
+      const me = get().me
+      if (access && me && me.id !== access.user.id) {
+        get().setAuth('login',null)
+        return
+      }
+      const changed = access && (me?.isAdmin!==access.user.isAdmin ||
+        JSON.stringify(me?.projectIds)!==JSON.stringify(access.user.projectIds) || me?.username!==access.user.username)
       const decisions: State['decisions'] = {}
-      for (const { projectId, engine, waiting, done } of msg.decisions ?? []) {
-        decisions[progressKey(projectId, engine)] = { waiting, done }
+      for (const [index,{ projectId, engine, tabId, waiting, done }] of (msg.decisions ?? []).entries()) {
+        decisions[progressKey(projectId, engine, tabId)] = { waiting, done, revision:msg.waitingRevisions?.[index], itemIds:msg.waitingItemIds?.[index] }
       }
       const agentReports: State['agentReports'] = {}
       const antes = get().sessions
@@ -878,22 +979,28 @@ export const useStore = create<State>((set, get) => ({
         sessions[info.localId] = activeAt === undefined ? info : { ...info, activeAt }
       }
       for (const info of msg.sessions as SessionInfo[]) applyHeadsUp(info.localId, info.headsUp ?? null)
+      pruneConfirmations(sessions)
+      const retained = {...sessions}
+      for (const id in sessions) if (newExecution(antes[id],sessions[id])) delete retained[id]
       // Sessão que sumiu do snapshot foi deletada: leva junto as entradas dela nos
       // mapas por-sessão — sem esta poda, chat/unread/etc. crescem para sempre.
       set((s) => ({
+        ...(access && {projects:access.projects}),
+        ...(changed && access && {me:{...me,...access.user,setupRequired:false},tasks:[],progress:{},marks:{},terminalStates:{}}),
+        tabs:msg.tabs ?? {}, extraTabs:!!msg.extraTabs,
         sessions,
         agentReports,
         decisions,
-        overlap: {},
+        overlap: applyConflicts({},sessions,msg.conflicts??[],s.me?.id),
         chat: pruneOrphans(s.chat, sessions),
         unread: pruneOrphans(s.unread, sessions),
         historyLoadedFor: pruneOrphans(s.historyLoadedFor, sessions),
         historyCursor: pruneOrphans(s.historyCursor, sessions),
         orphanResults: pruneOrphans(s.orphanResults, sessions),
         folds: pruneOrphans(s.folds, sessions),
-        streaming: pruneOrphans(s.streaming, sessions),
-        headsUps: pruneOrphans(s.headsUps, sessions),
-        dismissedHeadsUps: pruneOrphans(s.dismissedHeadsUps, sessions),
+        streaming: pruneOrphans(s.streaming, retained),
+        headsUps: pruneOrphans(s.headsUps, retained),
+        dismissedHeadsUps: pruneOrphans(s.dismissedHeadsUps, retained),
       }))
     } else if (msg.type === 'subagent_progress' && Array.isArray(msg.agents)) {
       set(s => {
@@ -908,7 +1015,7 @@ export const useStore = create<State>((set, get) => ({
       // dela) ainda não há entrada no store, e sem isso o aviso de pergunta cairia no
       // "projeto" genérico mesmo a mensagem trazendo o projeto certo.
       const projectId = msg.projectId ?? get().sessions[msg.localId]?.projectId
-      const projectName = get().projects.find((p) => p.id === projectId)?.name ?? 'projeto'
+      const projectName = withSibling(get().projects.find((p) => p.id === projectId)?.name ?? 'projeto',get().tabs[projectId],msg.engine??previous?.engine,msg.tabId??previous?.tabId)
 
       // Pergunta nova (não havia, agora há): avisa uma vez. Os rebroadcasts do
       // mesmo status com a mesma pergunta não repetem o aviso.
@@ -934,21 +1041,38 @@ export const useStore = create<State>((set, get) => ({
         set((s) => {
           if (!(msg.localId in s.historyLoadedFor)) return s
           const { [msg.localId]: _gone, ...rest } = s.historyLoadedFor
-          return { historyLoadedFor: rest }
+          return { historyLoadedFor: rest, turnReload: msg.localId === s.activeLocalId
+            ? (prev === 'working' ? msg.localId : undefined) : s.turnReload }
         })
       }
+      const changed = newExecution(previous,msg)
       set((s) => ({
-        agentReports: s.agentReports[msg.localId] && ['dead', 'stopped', 'in_terminal'].includes(msg.status)
+        ...((changed || prev !== msg.status) && Object.keys(s.overlap).length && {
+          overlap: Object.fromEntries(Object.entries(s.overlap).flatMap(([id,list])=>{
+            const rest=list.map(g=>id===msg.localId||g.peerId===msg.localId
+              ? {...g,files:g.files.filter(f=>f.evidence!=='intent')} : g).filter(g=>g.files.length)
+            return !rest.length ? [] : [[id,rest]]
+          })),
+        }),
+        ...(changed && {
+          streaming: omitSession(s.streaming,msg.localId),
+          sessionEffort: omitSession(s.sessionEffort,msg.localId),
+        }),
+        agentReports: changed || s.agentReports[msg.localId] && ['dead', 'stopped', 'in_terminal'].includes(msg.status)
           ? withoutReport(s.agentReports, msg.localId) : s.agentReports,
         sessions: {
           ...s.sessions,
           [msg.localId]: {
-            ...(s.sessions[msg.localId] ?? { updatedAt: '' }),
+            ...s.sessions[msg.localId],
+            updatedAt: msg.updatedAt ?? previous?.updatedAt ?? '',
             localId: msg.localId,
+            tabId: msg.tabId ?? previous?.tabId,
+            extraTab: msg.extraTab ?? previous?.extraTab,
+            generation: msg.generation ?? previous?.generation,
             projectId: msg.projectId ?? s.sessions[msg.localId]?.projectId ?? 0,
             status: msg.status,
             engineSessionId: msg.engineSessionId ?? null,
-            detail: msg.detail,
+            detail: msg.code ? localizeServerError(msg, msg.detail) : msg.detail,
             model: msg.model ?? s.sessions[msg.localId]?.model,
             permissionMode: msg.permissionMode ?? s.sessions[msg.localId]?.permissionMode,
             effort: msg.effort !== undefined ? msg.effort : s.sessions[msg.localId]?.effort,
@@ -958,6 +1082,7 @@ export const useStore = create<State>((set, get) => ({
             backgroundTasks: ['dead', 'stopped', 'in_terminal'].includes(msg.status)
               ? [] : msg.backgroundTasks ?? previous?.backgroundTasks ?? [],
             backgroundOnly: msg.backgroundOnly,
+            codexWait: msg.codexWait,
             authExpired: msg.authExpired ?? s.sessions[msg.localId]?.authExpired ?? false,
             // Janela do modelo: chega no init (e a cada troca de modelo).
             contextTokens: msg.contextTokens,
@@ -995,7 +1120,7 @@ export const useStore = create<State>((set, get) => ({
       if (!sess || sess.status !== 'in_terminal') return
       if (msg.activity === 'waiting' && sess.terminalActivity !== 'waiting') {
         // sino do prompt de permissão/pergunta: mesmo aviso de "esperando você"
-        const projectName = get().projects.find((p) => p.id === sess.projectId)?.name ?? 'projeto'
+        const projectName = withSibling(get().projects.find((p) => p.id === sess.projectId)?.name ?? 'projeto',get().tabs[sess.projectId],sess.engine,sess.tabId)
         notifySessionChange(projectName, 'needs_attention', 'working')
       }
       set((s) => ({
@@ -1003,6 +1128,7 @@ export const useStore = create<State>((set, get) => ({
       }))
     } else if (msg.type === 'session_event') {
       const { localId, event } = msg
+      if (msg.generation && get().sessions[localId]?.generation !== msg.generation) return
       if (event.kind === 'init' && Array.isArray(event.slashCommands) && event.slashCommands.length) {
         set({ slashCommands: event.slashCommands })
       }
@@ -1054,7 +1180,11 @@ export const useStore = create<State>((set, get) => ({
       }
       set((s) => {
         const nextChat = applyEvent(s.chat[localId] ?? [], event)
-        const isActive = s.activeLocalId === localId && s.view === 'chat'
+        if (event.kind === 'system' && event.subtype === 'task_notification' && nextChat.length > (s.chat[localId]?.length ?? 0)) {
+          const i = nextChat.length - 1
+          nextChat[i] = { ...nextChat[i], ...duringTurn(s.sessions[localId]) }
+        }
+        const isActive = !s.beside && s.activeLocalId === localId && s.view === 'chat'
         const grew = nextChat.length > (s.chat[localId] ?? []).length
         // Apaga a CHAVE (não grava '') para o mapa não acumular entradas mortas.
         let streaming = s.streaming
@@ -1081,6 +1211,7 @@ export const useStore = create<State>((set, get) => ({
       }))
     } else if (msg.type === 'board_post') {
       const post: BoardPost = {
+        ...(msg.tabId&&{tabId:msg.tabId}),
         id: msg.id,
         projectId: msg.projectId,
         projectName: msg.projectName,
@@ -1187,7 +1318,7 @@ function processColdChat() {
   coldQueue.delete(id)
   const s = useStore.getState()
   const chat = s.chat[id]
-  if (chat && s.activeLocalId !== id) {
+  if (chat && s.activeLocalId !== id && s.beside !== id) {
     const slice = compactSlice(chat, cursor)
     if (slice.cursor < chat.length) coldQueue.set(id, slice.cursor)
     if (slice.items !== chat) {
@@ -1200,9 +1331,31 @@ function processColdChat() {
 }
 
 useStore.subscribe((s, prev) => {
-  if (compactingCache || (s.chat === prev.chat && s.activeLocalId === prev.activeLocalId)) return
+  const other = s.beside
+  const panel=s.executorPanel
+  if(panel&&(panel!==prev.executorPanel||s.sessions!==prev.sessions||s.tasks!==prev.tasks||other!==prev.beside||
+    !sameAccess(s.me,prev.me)||s.activeLocalId!==prev.activeLocalId)){
+    const live=s.sessions[panel.localId]
+    const task=s.tasks.find(t=>t.id===panel.task)
+    if(other!==panel.localId||s.me?.id!==panel.owner||s.activeLocalId!==panel.manager||
+      !live||live.tabId!==panel.tabId||live.generation!==panel.generation||
+      (panel.conversation&&live.engineSessionId!==panel.conversation)||
+      !task||task.restricted||(task.status==='in_progress'&&!task.executor)||
+      (task.executor&&(task.executor.attempt!==panel.attempt||task.executor.localId!==other))||
+      task.toTabId!==live.tabId||task.fromTabId!==s.sessions[panel.manager]?.tabId){
+      useStore.setState({beside:undefined,executorPanel:undefined})
+      return
+    }
+    if(!panel.conversation&&live.engineSessionId)
+      useStore.setState({executorPanel:{...panel,conversation:live.engineSessionId}})
+  }
+  if (other && (!sameAccess(s.me,prev.me) || s.sessions !== prev.sessions || s.projects !== prev.projects || s.tabs !== prev.tabs ||
+      other !== prev.beside || s.activeLocalId !== prev.activeLocalId || s.view !== prev.view || s.authStatus !== prev.authStatus)) {
+    if (!canOpenBeside(s, other)) useStore.setState({ beside: undefined })
+  }
+  if (compactingCache || (s.chat === prev.chat && s.activeLocalId === prev.activeLocalId && other === prev.beside)) return
   for (const id in s.chat) {
-    if (id !== s.activeLocalId && (id === prev.activeLocalId || s.chat[id] !== prev.chat[id])) {
+    if (id !== s.activeLocalId && id !== s.beside && (id === prev.activeLocalId || id === prev.beside || s.chat[id] !== prev.chat[id])) {
       coldQueue.set(id, 0)
     }
   }
@@ -1255,3 +1408,36 @@ export function useSessionSlashCommands(session: SessionInfo | undefined): strin
 }
 /** Referência estável: o useMemo acima não refaz a lista a cada render. */
 const EMPTY_COMMANDS: string[] = []
+
+export function canOpenBeside(s: State, id: string) {
+  if (s.view !== 'chat' || s.authStatus !== 'ready' || !s.activeLocalId || s.activeLocalId === id) return false
+  return [s.activeLocalId, id].every(key => {
+    const session = s.sessions[key]
+    return session && session.status !== 'in_terminal' &&
+      (isAdminMe(s.me)||s.me?.projectIds?.includes(session.projectId)) && s.projects.some(p => p.id === session.projectId)
+      && !s.tabs[session.projectId]?.some(t => t.tabId === session.tabId && t.archived)
+  })
+}
+
+export function conversationTitle(s: State, id: string) {
+  const session = s.sessions[id]
+  if (!session) return ''
+  const name = s.tabs[session.projectId]?.find(t => t.tabId === session.tabId)?.name
+  const engine=s.engines.find(e=>e.id===session.engine)?.label ?? session.engine
+  return [s.projects.find(p => p.id === session.projectId)?.name, name===session.engine?undefined:name, engine]
+    .filter((v, i, all) => v && all.indexOf(v) === i).join(' · ')
+}
+
+let splitOpener: HTMLElement | null = null
+export function openBeside(id: string, opener: HTMLElement | null, executorPanel?:State['executorPanel']) {
+  if (!canOpenBeside(useStore.getState(), id)) return
+  splitOpener = opener
+  useStore.setState({ beside: id, executorPanel })
+}
+export function closeSplit() {
+  const target = splitOpener
+  splitOpener = null
+  const fromTasks=useStore.getState().executorPanel?.fromTasks
+  useStore.setState({ beside: undefined,executorPanel:undefined,...(fromTasks&&{view:'tasks' as const,activeLocalId:undefined}) })
+  requestAnimationFrame(() => (target?.isConnected ? target : document.querySelector<HTMLElement>('.chat-compose__area'))?.focus({preventScroll:true}))
+}

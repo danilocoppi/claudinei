@@ -1,13 +1,31 @@
-import type { ComponentProps, ReactNode } from 'react'
+import { isValidElement, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import 'highlight.js/styles/github-dark.css'
 import { CopyButton } from './CopyButton'
 
-// Texto cru de um nó hast (bloco de código já processado pelo rehype-highlight:
-// o conteúdo vira spans — concatena os nós de texto recursivamente).
+// Texto cru do bloco, inclusive quando a busca dividiu o conteúdo para destacar um trecho.
 type HastNode = { type?: string; value?: string; children?: HastNode[] }
 export function hastText(node: HastNode | undefined): string {
   if (!node) return ''
   if (node.type === 'text') return node.value ?? ''
   return (node.children ?? []).map(hastText).join('')
+}
+
+// Só o bloco colorido redesenha quando chega o realce. A classe hljs
+// reserva o padding e a rolagem desde a primeira pintura.
+type Painter = typeof import('../paintCode').paintCode
+let paint: Painter | undefined
+function ColoredCode({ lang, text, className }: { lang: string; text: string; className: string }) {
+  const [state, set] = useState(paint ? 'ready' : 'loading')
+  useEffect(() => {
+    if (state !== 'loading') return
+    let current = true
+    void import('../paintCode').then(m => {
+      paint = m.paintCode
+      if (current) set('ready')
+    }, () => { if (current) set('error') })
+    return () => { current = false }
+  }, [state])
+  return <code className={'hljs ' + className}>{paint ? paint(lang, text) : text}</code>
 }
 
 /**
@@ -16,10 +34,14 @@ export function hastText(node: HastNode | undefined): string {
  * cru, sem os spans de highlight).
  */
 export function MarkdownPre({ node, children, ...props }: ComponentProps<'pre'> & { node?: unknown; children?: ReactNode }) {
-  const text = hastText(node as HastNode).replace(/\n$/, '')
+  const raw = hastText(node as HastNode)
+  const text = raw.replace(/\n$/, '')
+  const code = isValidElement(children) && children.type === 'code' ? children.props : undefined
+  const lang = /(?:^|\s)language-(\S+)/.exec(code?.className ?? '')?.[1]
   return (
     <div className="copy-wrap">
-      <pre {...props}>{children}</pre>
+      <pre {...props}>{lang && typeof code.children === 'string'
+        ? <ColoredCode lang={lang} text={raw} className={code.className} /> : children}</pre>
       {text && <CopyButton text={text} />}
     </div>
   )

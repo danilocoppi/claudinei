@@ -135,6 +135,7 @@ export function isSessionWorking(s: SessionInfo): boolean {
 
 /** Uma linha da faixa Trabalhando: uma sessão em atividade. */
 export interface WorkingRow {
+  tabId?:string
   localId: string
   projectId: number
   engine: string
@@ -154,7 +155,7 @@ export function workingRows(sessions: Record<string, SessionInfo>, triage: Recor
   for (const s of Object.values(sessions)) {
     if (!isSessionWorking(s)) continue
     if (triageStateOf(triage[s.projectId], now) === 'snoozed') continue
-    rows.push({ localId: s.localId, projectId: s.projectId, engine: s.engine, statusKey: displayStatusKey(s) })
+    rows.push({ ...(s.tabId&&{tabId:s.tabId}), localId: s.localId, projectId: s.projectId, engine: s.engine, statusKey: displayStatusKey(s) })
   }
   return rows.sort((a, b) => a.projectId - b.projectId || a.engine.localeCompare(b.engine) || a.localId.localeCompare(b.localId))
 }

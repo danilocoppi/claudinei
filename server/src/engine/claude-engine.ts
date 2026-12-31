@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ClaudeSession, asksPermission, type PermissionMode } from '../claude/session.js'
-import { latestTranscriptId, readTranscript, readTranscriptPage, transcriptExists, transcriptPath } from '../history.js'
+import { parseTranscriptLines, latestTranscriptId, readTranscript, readTranscriptPage, transcriptExists, transcriptPath } from '../history.js'
 import type { HistoryPage, HistoryPageOptions } from '../history-page.js'
 import type { Engine, EngineSession, EngineSessionOptions, EngineCapabilities, AgentEvent } from './types.js'
 
@@ -59,6 +59,9 @@ export const claudeEngine: Engine = {
     return readTranscript(claudeConfigDir(), projectPath, engineSessionId)
   },
 
+  historyWindow(projectPath, id) {
+    return { file: transcriptPath(claudeConfigDir(), projectPath, id), engine: 'claude', parse: parseTranscriptLines }
+  },
   readHistoryPage(projectPath: string, engineSessionId: string, opts: HistoryPageOptions): Promise<HistoryPage> {
     return readTranscriptPage(claudeConfigDir(), projectPath, engineSessionId, opts)
   },

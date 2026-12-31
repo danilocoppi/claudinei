@@ -300,3 +300,9 @@ describe('limpeza', () => {
     expect(prefs.get(vitima.id)).toEqual(DEFAULT_APPEARANCE)
   })
 })
+
+it('recolhe os passos por padrão e conserva a escolha explícita', () => {
+  expect(sanitizeAppearance({}).collapseSteps).toBe(true)
+  expect(sanitizeAppearance({ collapseSteps: 'false' }).collapseSteps).toBe(true)
+  expect(sanitizeAppearance({ collapseSteps: false }).collapseSteps).toBe(false)
+})

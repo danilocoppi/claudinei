@@ -1,7 +1,17 @@
+import {readFileSync} from 'node:fs'
 import { gzip, gunzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import type { Db } from '../db.js'
-import { laneTime, type Race, type RaceSummary, type RaceArchive } from '../../../shared/race.js'
+import { laneTime, type Race, type RaceSummary, type RaceArchive, type RaceValidation } from '../../../shared/race.js'
+
+export const MAX_VALIDATIONS=10
+export function processIdentity(pid:number) {
+  const boot=readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim()
+  const stat=readFileSync('/proc/'+pid+'/stat','utf8')
+  const start=stat.slice(stat.lastIndexOf(')')+2).split(' ')[19]
+  if(!boot || !/^\d+$/.test(start))throw Error('Identidade de processo indisponível.')
+  return {boot,start}
+}
 
 // Persistir bordas de estado, nunca um UPDATE por token. Uma aplicação interrompida
 // precisa de conferência humana: repetir o patch automaticamente seria incorreto.
@@ -15,10 +25,22 @@ export function raceStore(db: Db) {
     race_id TEXT NOT NULL REFERENCES races(id), lane INTEGER NOT NULL,
     payload BLOB NOT NULL, PRIMARY KEY(race_id, lane)
   );
+  CREATE TABLE IF NOT EXISTS race_validations (
+    id TEXT PRIMARY KEY, race_id TEXT NOT NULL REFERENCES races(id) ON DELETE CASCADE,
+    owner INTEGER NOT NULL, finished INTEGER, data TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS race_cleanup(id TEXT PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS race_references(
+    race_id TEXT PRIMARY KEY REFERENCES races(id) ON DELETE CASCADE, data TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS validations_by_race ON race_validations(race_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS validation_in_progress ON race_validations(race_id) WHERE finished IS NULL;
   CREATE TABLE IF NOT EXISTS race_revisions (
     race_id TEXT NOT NULL REFERENCES races(id), lane INTEGER NOT NULL,
     digest TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(race_id,lane,digest)
   );`)
+  const columns=db.pragma('table_info(race_validations)') as {name:string}[]
+  for(const name of ['boot_id','process_start'])if(!columns.some(c=>c.name===name))
+    db.exec('ALTER TABLE race_validations ADD COLUMN '+name+' TEXT')
   const write = db.prepare(`INSERT INTO races(id, project_id, created, status, summary, data)
     VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,
     summary=excluded.summary, data=excluded.data`)
@@ -40,6 +62,7 @@ export function raceStore(db: Db) {
   }[]
   for (const row of rows) {
     const r: Race = JSON.parse(row.data)
+    if(r.status==='applying' && r.application)r.application.status='uncertain'
     r.status = r.status === 'applying' ? 'uncertain' : 'ready'
     for (const lane of r.lanes) {
       if (['preparing', 'running', 'waiting', 'finishing'].includes(lane.status)) {
@@ -68,7 +91,44 @@ export function raceStore(db: Db) {
   })
   return {
     save,
+    freeze:db.transaction((race:Race,seal?:unknown)=>{
+      save(race)
+      if(seal)db.prepare('INSERT INTO race_references VALUES (?,?)').run(race.id,JSON.stringify(seal))
+    }),
+    seal(id:string){
+      return (db.prepare('SELECT data FROM race_references WHERE race_id=?').get(id) as {data:string}|undefined)?.data
+    },
+    pendingCleanup:()=>db.prepare('SELECT id FROM race_cleanup').pluck().all() as string[],
+    cleaned:(id:string)=>db.prepare('DELETE FROM race_cleanup WHERE id=?').run(id),
+    saveValidation:db.transaction((v: RaceValidation, cleanup=false) => {
+      const identity=process.platform==='linux'?processIdentity(process.pid):undefined
+      const saved=db.prepare(`INSERT INTO race_validations(id,race_id,owner,finished,data,boot_id,process_start)
+        SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM race_validations WHERE id=?)
+          OR (SELECT count(*) FROM race_validations WHERE race_id=?)<?
+        ON CONFLICT(id) DO UPDATE SET finished=excluded.finished,data=excluded.data`)
+        .run(v.id, v.raceId, process.pid, v.finished ?? null, JSON.stringify(v),identity?.boot,identity?.start,v.id,v.raceId,MAX_VALIDATIONS)
+      if(!saved.changes)throw Error('Esta competição já tem dez validações. O histórico foi preservado.')
+      if(cleanup)db.prepare('INSERT OR IGNORE INTO race_cleanup(id) VALUES (?)').run(v.id)
+    }),
+    validations(id: string, detailed = false): RaceValidation[] {
+      // Não carregar as saídas dos dez testes na comparação da tela.
+      const summary = `json_remove(data,'$.control.output','$.lanes[0].output','$.lanes[1].output',
+        '$.lanes[2].output','$.lanes[3].output')`
+      const rows = db.prepare(`SELECT ${detailed ? 'data' : summary} AS data
+        FROM race_validations WHERE race_id=? ORDER BY rowid DESC`).all(id) as {data:string}[]
+      return rows.map(row => JSON.parse(row.data))
+    },
+    lastValidation(id: string): RaceValidation | undefined {
+      const row = db.prepare('SELECT data FROM race_validations WHERE race_id=? ORDER BY rowid DESC LIMIT 1')
+        .get(id) as {data:string} | undefined
+      return row && JSON.parse(row.data)
+    },
+    unfinishedValidations() {
+      return db.prepare('SELECT id,owner,data,boot_id,process_start FROM race_validations WHERE finished IS NULL').all() as
+        {id:string;owner:number;data:string;boot_id:string|null;process_start:string|null}[]
+    },
     remove: db.transaction((id: string) => {
+      db.prepare('DELETE FROM race_validations WHERE race_id=?').run(id)
       db.prepare('DELETE FROM race_revisions WHERE race_id=?').run(id)
       db.prepare('DELETE FROM race_archives WHERE race_id=?').run(id)
       db.prepare('DELETE FROM races WHERE id=?').run(id)

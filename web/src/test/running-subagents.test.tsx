@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, cleanup, screen, fireEvent } from '@testing-library/react'
+import { render, cleanup, screen, fireEvent, act as flush } from '@testing-library/react'
 import { RunningSubagents } from '../components/RunningSubagents'
 import { BackgroundProcesses } from '../components/BackgroundProcesses'
 import type { ChatItem } from '../types'
@@ -279,4 +279,134 @@ it('mostra o resumo nativo sem inventar uma porcentagem e sem sugerir parada par
   expect(screen.getByText('Lendo o esquema')).toBeTruthy()
   expect(screen.queryByTitle(/Parar/)).toBeNull()
   expect(screen.queryByRole('progressbar')).toBeNull()
+})
+
+describe('tempo dos subagentes', () => {
+  const minute = 60_000
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('usa um relógio para cinco filhos, pausa com a aba e atualiza na volta', () => {
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const progress = Array.from({ length: 5 }, (_, n) => ({
+      id: 'c' + n, engine: 'codex' as const, description: 'Filho ' + n, recent: [], lastActivityAt: Date.now() - 9 * minute,
+      steps: n ? [] : [{ id: 'x', name: 'Acesso', status: 'blocked' as const }],
+    }))
+    const { unmount } = render(<RunningSubagents items={[]} progress={progress} />)
+    fireEvent.click(screen.getByText('Filho 0'))
+    expect(screen.getByText('última atividade há 9 min')).toBeTruthy()
+    expect(screen.queryByText(/sem novidade/)).toBeNull()
+    expect(vi.getTimerCount()).toBe(1)
+    flush(() => vi.advanceTimersByTime(minute))
+    expect(screen.getAllByText('sem novidade há 10 min')).toHaveLength(5)
+    expect(screen.getByRole('button', { name: /Filho 0/ }).textContent).toContain('bloqueada')
+    expect(screen.getByText(/5 subagentes trabalhando/)).toBeTruthy()
+    hidden.mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(vi.getTimerCount()).toBe(0)
+    flush(() => vi.advanceTimersByTime(2 * minute))
+    expect(screen.getByText('última atividade há 10 min')).toBeTruthy()
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(screen.getAllByText('sem novidade há 12 min')).toHaveLength(5)
+    expect(screen.getByText('última atividade há 12 min')).toBeTruthy()
+    expect(vi.getTimerCount()).toBe(1)
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('não usa o lançamento de 40 min atrás ao recarregar nem após task_progress', () => {
+    vi.useFakeTimers()
+    const items = [{ ...agent('call', 'Atual'), at: Date.now() - 40 * minute }]
+    const props = { items, backgroundTasks: [{ id: 'bg', type: '', description: 'Atual', prompt: '' }] }
+    const report = { id: 'call', taskId: 'bg', steps: [], recent: [] }
+    const { rerender } = render(<RunningSubagents {...props} progress={[report]} />)
+    fireEvent.click(screen.getByText('Atual'))
+    expect(screen.queryByText(/última atividade|sem novidade/)).toBeNull()
+    rerender(<RunningSubagents {...props} progress={[{ ...report, lastActivityAt: Date.now() - 12 * minute }]} />)
+    expect(screen.getByText('sem novidade há 12 min')).toBeTruthy()
+    rerender(<RunningSubagents {...props} progress={[{ ...report, summary: 'Lendo arquivo 10', lastActivityAt: Date.now() - 5000 }]} />)
+    expect(screen.getByText('Lendo arquivo 10')).toBeTruthy()
+    expect(screen.queryByText(/última atividade|sem novidade/)).toBeNull()
+  })
+
+  it('ignora a hora da chamada sem relatório e rejeita horários inválidos ou futuros', () => {
+    vi.useFakeTimers()
+    const items = [{ ...agent('c', 'Filho'), at: Date.now() - 40 * minute }]
+    const { rerender } = render(<RunningSubagents items={items} />)
+    fireEvent.click(screen.getByText('Filho'))
+    expect(screen.queryByText(/última atividade|sem novidade/)).toBeNull()
+    const show = (lastActivityAt: number) => rerender(<RunningSubagents items={items}
+      progress={[{ id: 'c', steps: [], recent: [], lastActivityAt }]} />)
+    for (const at of [0, -1, NaN, Infinity, Date.now() + minute, Date.now() - minute + 1]) {
+      show(at)
+      expect(screen.queryByText(/última atividade|sem novidade/)).toBeNull()
+    }
+    show(Date.now() - minute)
+    expect(screen.getByText('última atividade há 1 min')).toBeTruthy()
+  })
+
+  it('mostra o tempo do Codex sem mensagens do filho no histórico', () => {
+    render(<RunningSubagents items={[]} progress={[{ id: 'thread', engine: 'codex',
+      steps: [], recent: [], lastActivityAt: Date.now() - 12 * minute }]} />)
+    expect(screen.getByText('sem novidade há 12 min')).toBeTruthy()
+  })
+})
+
+it('mantém o relógio quando o servidor está um minuto à frente', () => {
+  vi.useFakeTimers()
+  try {
+    render(<RunningSubagents items={[]} progress={[{ id: 'c', engine: 'codex', recent: [], steps: [], lastActivityAt: Date.now() + 60000 }]} />)
+    expect(screen.queryByText(/sem novidade/)).toBeNull()
+    flush(() => vi.advanceTimersByTime(13 * 60000))
+    expect(screen.getByText('sem novidade há 12 min')).toBeTruthy()
+  } finally { cleanup(); vi.useRealTimers() }
+})
+
+it('navega entre homônimos, identifica a espera e o arquivo comprovado e devolve o foco',()=>{
+  const reports = (['operator','tool'] as const).map((waitingFor,i)=>({
+    id:'id'+i,engine:'codex' as const,description:'Conferir',steps:[],waitingFor,
+    recent:[{id:'x',name:'Read',state:'finished' as const,detail:'argumento',
+      file:{kind:i?'changed' as const:'read' as const,path:'src/'+i+'.ts'}}]
+  }))
+  const {container,rerender}=render(<RunningSubagents items={[]} progress={reports}/>)
+  const chips=screen.getAllByRole('button',{name:/Conferir/})
+  fireEvent.click(chips[0])
+  expect(screen.getByRole('region').textContent).toContain('Aguarda você')
+  expect(screen.getByText(/Lido · src\/0.ts/)).toBeTruthy()
+  fireEvent.keyDown(chips[0],{key:'ArrowRight'})
+  expect(screen.getByRole('region').textContent).toContain('Aguarda ferramenta')
+  expect(screen.getByText(/Alterado · src\/1.ts/)).toBeTruthy()
+  expect(screen.getByRole('region').textContent).not.toMatch(/argumento|Abrir conversa|src\/0/)
+  expect(container.querySelector('[aria-live]:not([aria-live="off"])')).toBeNull()
+  const region=screen.getByRole('region')
+  region.focus()
+  fireEvent.keyDown(region,{key:'Escape'})
+  expect(document.activeElement).toBe(chips[1])
+  expect(screen.queryByRole('region')).toBeNull()
+  fireEvent.click(chips[0])
+  rerender(<RunningSubagents items={[]} progress={[{...reports[0],runId:'nova'}]}/>)
+  expect(screen.queryByRole('region')).toBeNull()
+})
+
+it('um processo tem detalhe próprio e nenhuma conversa',()=>{
+  render(<BackgroundProcesses tasks={[{id:'x',description:'Servidor',prompt:'privado',type:'',taskType:'local_bash'}]} onStopTask={async()=>{}}/>)
+  fireEvent.click(screen.getByText(/1 tarefa em segundo plano/))
+  fireEvent.click(screen.getByRole('button',{name:'Servidor'}))
+  expect(screen.getByRole('region').textContent).toContain('Processo')
+  expect(document.body.textContent).not.toMatch(/privado|Abrir conversa/)
+})
+
+it('Codex descarregado mantém o plano sem anunciar trabalho em curso',()=>{
+  const {container}=render(<RunningSubagents items={[]} progress={[{id:'f',engine:'codex',type:'Codex',
+    description:'Tarefa',recent:[],steps:[],unavailable:true}]}/>)
+  expect(container.textContent).toContain('Indisponível')
+  expect(container.textContent).not.toContain('trabalhando')
+  expect(container.querySelector('.subagent__spinner')).toBeNull()
+  fireEvent.click(screen.getByText('Tarefa'))
+  expect(container.querySelector('.subagent__type')?.textContent).toContain('Indisponível')
 })

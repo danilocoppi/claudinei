@@ -91,6 +91,13 @@ export function readChatSelection(root: HTMLElement, sel: Selection | null): Cha
   // Alguns navegadores guardam várias faixas: o começo é o da primeira, o fim o da última.
   const ranges: Range[] = []
   for (let i = 0; i < sel.rangeCount; i++) ranges.push(sel.getRangeAt(i))
+  // A seleção pode ter extremos válidos e ainda assim atravessar conteúdo
+  // omitido. Considere também o espaço entre faixas de uma seleção múltipla.
+  for (const gap of root.querySelectorAll('[data-selection-gap]')) {
+    if (ranges.some(r => r.intersectsNode(gap))) return null
+    if (ranges.length > 1 && ranges.some(r => r.comparePoint(gap, 0) < 0)
+        && ranges.some(r => r.comparePoint(gap, 0) > 0)) return null
+  }
   const first = ranges[0]
   let last = ranges[ranges.length - 1]
   const startMsg = msgTextOf(root, first.startContainer)

@@ -15,9 +15,14 @@ import { kimiSideHome } from './engine-args.js'
  * um reinício para ser apagado.
  */
 
-export interface SideThreadRow { id: string; projectId: number; engine: string; threadId: string | null }
+export interface SideThreadRow { tabId?:string; id: string; projectId: number; engine: string; threadId: string | null }
 
 export function recordSideThread(db: Db, r: SideThreadRow): void {
+  if (r.tabId) {
+    db.prepare('INSERT INTO side_threads (id,project_id,engine,thread_id,tab_id) VALUES(?,?,?,?,?)')
+      .run(r.id,r.projectId,r.engine,r.threadId,r.tabId)
+    return
+  }
   db.prepare('INSERT INTO side_threads (id, project_id, engine, thread_id) VALUES (?, ?, ?, ?)')
     .run(r.id, r.projectId, r.engine, r.threadId)
 }

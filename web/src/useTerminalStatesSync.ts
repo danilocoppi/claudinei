@@ -25,7 +25,7 @@ export function useTerminalStatesSync(): void {
         if (!alive) return
         const atual = useStore.getState().terminalStates
         const next: Record<string, TerminalState> = {}
-        for (const st of list) next[progressKey(st.projectId, st.engine)] = st
+        for (const st of list) next[progressKey(st.projectId, st.engine,st.tabId)] = st
         for (const [key, st] of Object.entries(atual)) {
           if (st !== antes[key]) next[key] = st
         }

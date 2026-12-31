@@ -70,8 +70,8 @@ describe('indexador: usos de plugin', () => {
   }
   const indexer = (o: { sliceBytes?: number } = {}) =>
     createUsageIndexer({ store, claudeProjectsDir: claudeDir, codexSessionsDir: join(dir, 'codex'), sliceBytes: o.sliceBytes, log: () => {} })
-  const rows = () => db.prepare('SELECT plugin, origin, SUM(uses) AS uses, MAX(last_at) AS last FROM usage_index_plugins GROUP BY plugin, origin ORDER BY plugin, origin').all()
-  const tokens = () => (db.prepare('SELECT SUM(input) AS n FROM usage_index_hourly').get() as { n: number }).n
+  const rows = () => db.prepare('SELECT plugin, origin, SUM(uses) AS uses, MAX(last_at) AS last FROM usage_v2_plugins GROUP BY plugin, origin ORDER BY plugin, origin').all()
+  const tokens = () => (db.prepare('SELECT SUM(input) AS n FROM usage_v2_hourly').get() as { n: number }).n
 
   const LINES = [
     assistant('m1', [{ name: 'Skill', id: 't1', input: { skill: 'superpowers:a' } }]),
@@ -93,8 +93,8 @@ describe('indexador: usos de plugin', () => {
     await indexer().runPass()
     const antes = tokens()
     // Simula o estado de antes desta versão: sem usos de plugin e com plugin_v 0.
-    db.prepare('DELETE FROM usage_index_plugins').run()
-    db.prepare('UPDATE usage_index_files SET plugin_v = 0 WHERE path = ?').run(f)
+    db.prepare('DELETE FROM usage_v2_plugins').run()
+    db.prepare('UPDATE usage_v2_files SET plugin_v = 0 WHERE path = ?').run(f)
     for (const k of ['tool:t1', 'tool:t2', 'cmd:u1:code-review']) store.forgetPluginKey(k)
     expect(indexer().status().pluginBackfill).toEqual({ done: 0, total: 1 })
     const ix = indexer()
@@ -102,7 +102,7 @@ describe('indexador: usos de plugin', () => {
     expect(tokens()).toBe(antes)
     expect(rows()).toHaveLength(2)
     expect(ix.status().pluginBackfill).toEqual({ done: 1, total: 1 })
-    expect((db.prepare('SELECT plugin_v FROM usage_index_files WHERE path = ?').get(f) as { plugin_v: number }).plugin_v).toBe(INDEX_EXTRAS_VERSION)
+    expect((db.prepare('SELECT plugin_v FROM usage_v2_files WHERE path = ?').get(f) as { plugin_v: number }).plugin_v).toBe(INDEX_EXTRAS_VERSION)
   })
 
   it('passada fatiada e retomada conta o mesmo que uma passada única', async () => {
@@ -126,7 +126,7 @@ describe('indexador: usos de plugin', () => {
     const f = write(join(claudeDir, 'p-a', 's1.jsonl'), LINES)
     write(join(claudeDir, 'p-a', 's2.jsonl'), [assistant('m7', [], { input: 4 })])
     await indexer().runPass()
-    db.prepare('UPDATE usage_index_files SET plugin_v = 0').run()
+    db.prepare('UPDATE usage_v2_files SET plugin_v = 0').run()
     rmSync(f)
     const ix = indexer()
     await ix.runPass()

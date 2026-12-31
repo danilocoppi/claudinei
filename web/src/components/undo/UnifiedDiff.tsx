@@ -1,3 +1,4 @@
+import { ReviewedTextarea } from '../ReviewedField'
 import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { FileDiff } from '../../../../shared/undo'
@@ -64,7 +65,7 @@ export const UnifiedDiff = memo(function UnifiedDiff({ diff, onReview }: { diff:
         )}
       {onReview && line && <div className="studio review-note">
         <b>{t('studio.adjust')} · {line.sign}{line.number} · {line.text.slice(0, 100)}</b>
-        <textarea aria-label={t('studio.adjust')} value={note} onChange={e => setNote(e.target.value)} />
+        <ReviewedTextarea pasteField="adjustment" reviewKey={[diff.path, line.sign, line.number].join(':')} aria-label={t('studio.adjust')} value={note} onChange={e => setNote(e.target.value)} />
         <div className="studio-row"><button disabled={!note.trim()} onClick={() =>
           setError(!onReview(line.sign + line.number, '> ' + line.text.slice(0, 400) + '\n' + note.trim()))}>{t('studio.draft')}</button>
         <button className="ghost" onClick={() => setLine(undefined)}>{t('common.cancel')}</button></div>

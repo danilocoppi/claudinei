@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, cleanup, screen, fireEvent, act, waitFor } from '@testing-library/react'
 
 // Só a fila é falsa: o upload segue pelo fetch (espionado nos testes que precisam).
 vi.mock('../api', async (importOriginal) => ({
@@ -61,7 +61,7 @@ beforeEach(() => {
     sessions: { c1: sess('c1', 'claude'), k1: sess('k1', 'kimi') },
     chat: {}, unread: {}, streaming: {}, historyLoadedFor: {}, queues: {},
     view: 'chat', activeLocalId: 'c1', engines: [CLAUDE, KIMI], appearance: DEFAULT_APPEARANCE,
-    me: { setupRequired: false, id: 1, username: 'u', isAdmin: true },
+    authStatus:'ready', suspendedUser:undefined, me: { setupRequired: false, id: 1, username: 'u', isAdmin: true },
   })
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -175,7 +175,8 @@ describe('a fila no campo', () => {
     expect(via).toBe('enter-busy')
     expect(texto).toContain('trecho citado')
     expect(texto).toContain('explique isto')
-    await waitFor(() => expect(campo().value).toBe('explique isto'))
+    fireEvent.click(await screen.findByText('Pôr no campo'))
+    expect(campo().value).toBe('explique isto')
     expect(useRefChips.getState().chips.c1?.length).toBe(1)
   })
 
@@ -292,7 +293,8 @@ describe('a fila no campo', () => {
     abrir('c1')
     digitar('vigésima primeira')
     altEnter()
-    await waitFor(() => expect(campo().value).toBe('vigésima primeira'))
+    fireEvent.click(await screen.findByText('Pôr no campo'))
+    expect(campo().value).toBe('vigésima primeira')
     expect(screen.getByText(/A fila já tem 20 mensagens/)).toBeTruthy()
   })
 
@@ -341,6 +343,7 @@ describe('Enter enquanto dita, com o agente trabalhando', () => {
     enfileirar.mockRejectedValueOnce(new Error('cheia'))
     altEnter()
     await screen.findByText(/cheia/)
+    fireEvent.click(recover())
     expect(campo().value).toBe('ditado final')
     ctrlEnter()
     expect(enviadas[0]).toMatchObject({text:'ditado final',dictated:true})
@@ -353,4 +356,237 @@ describe('Enter enquanto dita, com o agente trabalhando', () => {
     await waitFor(() => expect(enviadas).toEqual([{ type: 'send_message', localId: 'c1', text: 'ditado final', dictated: true }]))
     expect(enfileirar).not.toHaveBeenCalled()
   })
+})
+
+it('recusa permite recuperar o anexo junto com o rascunho novo e a fila recebe a aba certa', async()=>{
+  vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify({path:'/ups/001-a.png',name:'001-a.png'}),{status:201,headers:{'Content-Type':'application/json'}}))
+  const sendText=vi.fn()
+  useStore.setState({sessions:{c1:{...sess('c1','claude','idle'),extraTab:true,tabId:'extra'}},activeLocalId:'c1'})
+  render(<WsContext.Provider value={{send:vi.fn(),sendText}}><ChatInput localId="c1" disabled={false}/></WsContext.Provider>)
+  fireEvent.paste(campo(),{clipboardData:{files:[new File(['a'],'a.png',{type:'image/png'})]}})
+  await waitFor(()=>expect(campo().value).toContain('001-a.png'))
+  enter()
+  digitar('outra')
+  act(()=>sendText.mock.calls[0][1]('unsent'))
+  expect(campo().value).toBe('outra')
+  fireEvent.click(screen.getByText('Pôr no campo'))
+  await waitFor(()=>expect(campo().value).toContain('001-a.png'))
+  expect(campo().value).toContain('outra')
+  altEnter()
+  expect(enfileirar).toHaveBeenCalledWith(1,'claude',expect.stringContaining('/ups/001-a.png'),'alt-enter',undefined,'extra')
+})
+
+const mountSender = (sendText=vi.fn(),localId='c1') => ({
+  sendText, ...render(<WsContext.Provider value={{send:vi.fn(),sendText}}><ChatInput localId={localId} disabled={false}/></WsContext.Provider>),
+})
+const recover = () => screen.getByRole('button',{name:'Pôr no campo'}) as HTMLButtonElement
+
+it.each(['!echo oi','/compact agora'])('não mistura %s com uma mensagem no campo',async cmd=>{
+  const {sendText}=mountSender()
+  digitar(cmd);ctrlEnter()
+  digitar('explique o erro acima')
+  await act(async()=>sendText.mock.calls[0][1]('uncertain'))
+  expect(campo().value).toBe('explique o erro acima')
+  expect(recover().disabled).toBe(true)
+  expect(screen.getByText(/Entrega incerta/)).toBeTruthy()
+  expect(useStore.getState().chat.c1?.some(x=>x.kind==='command_output')).toBeFalsy()
+  ctrlEnter()
+  expect(sendText.mock.calls[1][0]).toMatchObject({type:'send_message',text:'explique o erro acima'})
+  fireEvent.click(recover())
+  expect(campo().value).toBe(cmd)
+  expect(document.activeElement).toBe(campo())
+})
+
+it('lê e grava as chaves da versão instalada mesmo com chave de conta anterior',()=>{
+  const {me,setAuth}=useStore.getState()
+  setAuth('login',null)
+  localStorage.setItem('claudinei:drafts:1','{"c1":"velho"}')
+  localStorage.setItem('claudinei:drafts','{"c1":"mais novo"}')
+  localStorage.setItem('claudinei.refChips','{"c1":[{"id":"a","text":"citação"}]}')
+  setAuth('ready',me)
+  abrir('c1')
+  expect(campo().value).toBe('mais novo')
+  expect(useRefChips.getState().chips.c1[0].text).toBe('citação')
+  digitar('editado')
+  expect(JSON.parse(localStorage.getItem('claudinei:drafts')!).c1).toBe('editado')
+})
+
+it.each(['login','locked','troca'] as const)('devolução sobrevive a %s e só aparece para quem enviou',async mode=>{
+  const me=useStore.getState().me!
+  const auth=useStore.getState().setAuth
+  const old=mountSender()
+  digitar('privado');ctrlEnter()
+  old.unmount()
+  if(mode==='troca') auth('ready',{...me,id:2})
+  else auth(mode,null)
+  old.sendText.mock.calls[0][1]('unsent')
+  expect(Object.values(localStorage).join()).toContain('privado')
+  auth('ready',{...me,id:2})
+  const other=abrir('c1')
+  expect(campo().value).toBe('')
+  expect(screen.queryByText('privado')).toBeNull()
+  other.unmount()
+  auth('ready',me)
+  abrir('c1')
+  expect(campo().value).toBe('')
+  expect(screen.getByText('privado')).toBeTruthy()
+  fireEvent.click(screen.getByText('Descartar'))
+  expect(screen.queryByText('privado')).toBeNull()
+})
+
+it('expira em outra tela sem tocar no rascunho e conserva a ordem do envio',async()=>{
+  const old=mountSender()
+  digitar('primeira');ctrlEnter()
+  digitar('segunda');ctrlEnter()
+  await act(async()=>old.sendText.mock.calls[1][1]('unsent'))
+  digitar('digitando')
+  old.unmount()
+  const other=abrir('k1')
+  await act(async()=>old.sendText.mock.calls[0][1]('unsent'))
+  expect(screen.queryByText('primeira')).toBeNull()
+  other.unmount()
+  abrir('c1')
+  expect(campo().value).toBe('digitando')
+  expect(screen.getAllByText(/^(primeira|segunda)$/).map(x=>x.textContent)).toEqual(['primeira','segunda'])
+  expect(useStore.getState().chat.c1.filter(i=>i.kind==='user_text')).toEqual([])
+  digitar('!echo')
+  expect(screen.getAllByText('Pôr no campo').every(b=>(b as HTMLButtonElement).disabled)).toBe(true)
+})
+
+it('recupera anexo, ditado e etiqueta só a pedido após 401 e remontagem',async()=>{
+  vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify({path:'/ups/001-a.png',name:'001-a.png'}),{status:201,headers:{'Content-Type':'application/json'}}))
+  const {me,setAuth}=useStore.getState()
+  useStore.setState({historyLoadedFor:{c1:'c'}})
+  useRefChips.getState().add('c1','trecho')
+  localStorage.setItem('claudinei:drafts',JSON.stringify({c1:{text:'voz',spoken:[[0,3]]}}))
+  const old=mountSender()
+  campo().setSelectionRange(3,3)
+  fireEvent.paste(campo(),{clipboardData:{files:[new File(['a'],'a.png',{type:'image/png'})]}})
+  await waitFor(()=>expect(campo().value).toContain('001-a.png'))
+  ctrlEnter()
+  old.unmount()
+  setAuth('login',null)
+  old.sendText.mock.calls[0][1]('uncertain')
+  setAuth('ready',me)
+  abrir('c1')
+  expect(useStore.getState().historyLoadedFor.c1).toBeUndefined()
+  expect(useRefChips.getState().chips.c1).toBeUndefined()
+  digitar('novo')
+  fireEvent.click(recover())
+  expect(campo().value).toMatch(/voz.*\/ups\/001-a.png.*novo/s)
+  expect(useRefChips.getState().chips.c1[0].text).toBe('trecho')
+  expect(JSON.parse(localStorage.getItem('claudinei:drafts')!).c1.spoken).toEqual([[0,3]])
+})
+
+it('avisa se o item só ficou na memória',()=>{
+  const {sendText}=mountSender()
+  digitar('sem espaço');ctrlEnter()
+  vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('quota')})
+  act(()=>sendText.mock.calls[0][1]('unsent'))
+  expect(screen.getByText(/janela aberta/)).toBeTruthy()
+  fireEvent.click(recover())
+  expect(campo().value).toBe('sem espaço')
+})
+
+it.each([' !important não funciona, veja ', '!echo oi '])('recupera espaços e caminho do anexo sem mudar o tipo de %s',async text=>{
+  vi.spyOn(globalThis,'fetch').mockResolvedValue(Response.json({path:'/ups/001-a.png',name:'001-a.png'}))
+  const {sendText}=mountSender()
+  digitar(text)
+  campo().setSelectionRange(text.length,text.length)
+  fireEvent.paste(campo(),{clipboardData:{files:[new File(['a'],'a.png',{type:'image/png'})]}})
+  await waitFor(()=>expect(campo().value).toContain('001-a.png'))
+  ctrlEnter()
+  act(()=>sendText.mock.calls[0][1]('unsent'))
+  fireEvent.click(recover())
+  expect(campo().value).toBe(text+'/ups/001-a.png')
+  ctrlEnter()
+  expect(sendText.mock.calls[1][0]).toEqual(sendText.mock.calls[0][0])
+})
+
+it('guarda antes de limpar o campo, oculta pendência viva e apaga no recibo',()=>{
+  const {sendText}=mountSender()
+  digitar('pendência');ctrlEnter()
+  const saved=()=>Object.keys(localStorage).filter(k=>k.startsWith('claudinei:returned:')).map(k=>JSON.parse(localStorage.getItem(k)!))
+  expect(saved()).toMatchObject([{draft:{text:'pendência'},reason:'unsent',pending:expect.any(String)}])
+  const delivery=sendText.mock.calls[0][1]
+  delivery.transmitted()
+  expect(saved()[0].reason).toBe('uncertain')
+  act(()=>window.dispatchEvent(new StorageEvent('storage')))
+  expect(screen.queryByText('pendência')).toBeNull()
+  delivery.accepted()
+  expect(saved()).toEqual([])
+})
+
+it('pôr no campo encerra navegação por setas',()=>{
+  const {sendText}=mountSender()
+  useStore.getState().addLocalUserText('c1','antes')
+  digitar('recupere');ctrlEnter()
+  act(()=>sendText.mock.calls[0][1]('unsent'))
+  const up=()=>fireEvent.keyDown(campo(),{key:'ArrowUp'})
+  up()
+  expect(campo().value).toBe('antes')
+  fireEvent.click(recover())
+  up()
+  expect(campo().value).toBe('recupere\nantes')
+})
+
+it('recusa HTTP permanece na lista após desmontar sem misturar o comando',async()=>{
+  let reject!:(e:Error)=>void
+  enfileirar.mockReturnValueOnce(new Promise((_,r)=>{reject=r}))
+  const old=abrir('c1')
+  digitar('/compact agora');enter()
+  digitar('novo')
+  old.unmount()
+  await act(async()=>reject(Error('fila recusada')))
+  abrir('c1')
+  expect(campo().value).toBe('novo')
+  expect(recover().disabled).toBe(true)
+  digitar('   ')
+  expect(recover().disabled).toBe(false)
+  fireEvent.click(recover())
+  expect(campo().value).toBe('/compact agora')
+})
+
+it('upload em andamento impede recuperação com explicação',async()=>{
+  let resolve!:(res:Response)=>void
+  vi.spyOn(globalThis,'fetch').mockReturnValueOnce(new Promise(r=>{resolve=r}))
+  const {sendText}=mountSender()
+  digitar('aguarde');ctrlEnter()
+  act(()=>sendText.mock.calls[0][1]('unsent'))
+  fireEvent.paste(campo(),{clipboardData:{files:[new File(['a'],'a.png',{type:'image/png'})]}})
+  expect(recover().disabled).toBe(true)
+  expect(screen.getByText(/Aguarde o envio do anexo/)).toBeTruthy()
+  await act(async()=>resolve(Response.json({name:'a.png',path:'/a.png'})))
+  expect(recover().disabled).toBe(false)
+})
+
+it('releitura por storage ignora item corrompido, mantém memória e não descarta se removeItem falhar',()=>{
+  const {sendText}=mountSender()
+  digitar('incerto');ctrlEnter()
+  act(()=>sendText.mock.calls[0][1]('uncertain'))
+  expect(useStore.getState().chat.c1.some(i=>i.kind==='user_text' && i.text==='incerto')).toBe(true)
+  const key=Object.keys(localStorage).find(k=>k.startsWith('claudinei:returned:'))!
+  const row=JSON.parse(localStorage.getItem(key)!)
+  localStorage.setItem('claudinei:returned:bad','{')
+  localStorage.setItem('claudinei:returned:other',JSON.stringify({...row,id:'other',draft:{text:'janela B'}}))
+  const fail=vi.spyOn(Storage.prototype,'removeItem').mockImplementation(()=>{throw Error()})
+  fireEvent.click(screen.getByText('Descartar'))
+  expect(screen.getByText(/Não foi possível remover/)).toBeTruthy()
+  expect(screen.getByText('incerto')).toBeTruthy()
+  fail.mockRestore()
+  digitar('volátil');ctrlEnter()
+  vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('quota')})
+  act(()=>sendText.mock.calls[1][1]('unsent'))
+  act(()=>window.dispatchEvent(new StorageEvent('storage',{key:'claudinei:returned:other'})))
+  expect(screen.getByText('janela B')).toBeTruthy()
+  expect(screen.getByText('volátil')).toBeTruthy()
+  for(const button of screen.getAllByText('Descartar')) fireEvent.click(button)
+})
+
+it('O1 queda sem resposta HTTP na fila devolve como incerto',async()=>{
+  enfileirar.mockRejectedValueOnce(new TypeError('conexão encerrada'))
+  abrir('c1');digitar('possivelmente recebida');altEnter()
+  await screen.findByText('Pôr no campo')
+  const saved=()=>Object.keys(localStorage).filter(k=>k.startsWith('claudinei:returned:')).map(k=>JSON.parse(localStorage.getItem(k)!))
+  expect(saved().find((r:any)=>r.draft.text==='possivelmente recebida')?.reason).toBe('uncertain')
 })

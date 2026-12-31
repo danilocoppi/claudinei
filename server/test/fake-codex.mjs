@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // App Server fake: um processo, vários turnos, notificações intercaladas com RPC.
 import { createInterface } from 'node:readline'
-let threadId = 'THREAD-FAKE', turn = 0, current, total = 0, context = 0
+let threadId = process.argv.find(arg => arg.startsWith('--thread='))?.slice(9) ?? 'THREAD-FAKE', turn = 0, current, total = 0, context = 0
 let timer
 let steered = []
 const writerConflict = process.argv.find((a) => a.startsWith('--writer-conflict='))?.split('=')[1]
-let refusals = 0
+let refusals = 0, denied = 0
 // Turnos da conversa em memória (thread/turns/list, thread/revert) e os pedidos de volta (test/calls).
 let turns = [], forks = 0
 const calls = []
@@ -33,6 +33,7 @@ let threadOpen = false
 createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params: p } = JSON.parse(line)
   if (method === 'initialize') reply(id, { userAgent: 'fake' })
+  else if (method === 'config/read' && process.argv.includes('--deny-config')) out({ id, error: { code: 403, message: 'forbidden' } })
   else if (method === 'config/read') reply(id, { config: { model: 'default-model', model_reasoning_effort: 'medium', ...(process.argv.includes('--dev-instructions') ? { developer_instructions: 'INSTRUÇÕES DO OPERADOR' } : {}) } })
   else if (method === 'thread/start' || method === 'thread/resume') {
     // Outro Codex com a conversa aberta: a CLI real recusa a retomada até soltá-la.
@@ -45,6 +46,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (p.threadId) threadId = p.threadId
     if (method === 'thread/start') startParams = p
+    if (process.argv.includes('--routing-ready')) notify('account/updated', { reason: 'workspaceRoutingReady' })
+    if (process.argv.includes('--account-change')) notify('account/updated', { authMode: 'chatgpt' })
     threadOpen = true
     developerInstructions = p.developerInstructions ?? null
     reply(id, { thread: { id: threadId }, model: p.model ?? 'default-model' })
@@ -72,6 +75,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     reply(id, { thread: { id: threadId, path: p.ephemeral ? null : '/tmp/fake-rollout' }, model: p.model ?? 'default-model' })
   } else if (method === 'turn/start') {
     const text = p.input[0].text
+    if (text === '__auth__') return out({ id, error: {code:401, message:'Unauthorized'} })
+    if (text === '__refuse_start__') { out({ id, error:{code:-32600,message:'refused'} });return }
     if (text === '__crash__') { process.exit(1); return }
     const tid = started()
     turns.at(-1).items.push(userItem(text))
@@ -80,10 +85,18 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const dies = text.includes('__crash_in_tool__') ? { id: 'cmd', type: 'commandExecution', command: 'make deploy' }
       : text.includes('__crash_in_compaction__') ? { id: 'compact', type: 'contextCompaction' } : undefined
     if (dies) { notify('item/started', { item: dies }); process.exit(1); return }
-    if (text === '__hang__' || text === '__wait_for_steer__') return
+    if (text.includes('__goalhang__') || text === '__hang__' || text === '__wait_for_steer__') return
     if (text === '__child__') notify('turn/started', { threadId: 'CHILD', turn: { id: 'sub' } })
     if (text === '__child_done__') notify('turn/completed', { threadId: 'CHILD', turn: { id: 'sub' } })
+    if ((text.includes('__once401__') && denied++ < 1) || (text.includes('__three401__') && denied++ < 3))
+      return completed('failed',{message:'unexpected status 401 Unauthorized: token expired'})
+    if (text.includes('__worked401__')) {
+      notify('item/started',{item:{type:'commandExecution',id:'run',command:'echo ok'}})
+      return completed('failed',{message:'unexpected status 401 Unauthorized: token expired'})
+    }
+    if (text === '__login__') return completed('failed', { message: 'authentication required', codexErrorInfo: 'unauthorized' })
     if (text === '__fail__') { completed('failed', { message: 'test turn failed' }); return }
+    if (text === '__missing__') { completed('failed', { message: 'HTTP 400', code: 'model_not_found' }); return }
     if (text === '__catalog__') { completed('failed', { message: 'HTTP 400', additionalDetails: '{"subreason":"model_not_in_accessible_catalog"}' }); return }
     // Dados de subagente nunca pertencem à thread principal.
     out({ method: 'thread/tokenUsage/updated', params: { threadId: 'CHILD', tokenUsage: { total: counts(9999999), last: counts(999999), modelContextWindow: 1 } } })

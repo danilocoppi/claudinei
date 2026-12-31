@@ -141,3 +141,20 @@ describe('KimiSession (turn-based)', () => {
     expect(s.status).toBe('idle')
   })
 })
+
+it('dois processos Kimi na mesma pasta herdam cada um sua aba sem gravá-la no MCP compartilhado', async () => {
+  const ids = ['gestor', 'executor']
+  const outputs = await Promise.all(ids.map(async tabId => {
+    const s = new KimiSession({projectPath: PROJ, binOverride: process.execPath, extraArgsOverride: [FAKE],
+      hermes:{command:'node', args:[], apiUrl:'http://localhost', projectId:1, engine:'kimi', tabId}})
+    const events: AgentEvent[] = []
+    s.start()
+    s.on('event', e => events.push(e))
+    s.send('__tab__')
+    await waitFor(() => s.status === 'needs_attention')
+    return (events.find(e => e.kind === 'result') as any).resultText
+  }))
+  expect(outputs).toEqual(ids)
+  const {readFileSync} = await import('node:fs')
+  expect(readFileSync(join(kimiHomeFor(PROJ),'mcp.json'),'utf8')).not.toContain('CLAUDINEI_TAB_ID')
+})

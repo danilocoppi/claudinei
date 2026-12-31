@@ -1,5 +1,6 @@
+import { chatKey } from '../tabScope'
 import { useColumnStore } from '../browser/columnStore'
-import { progressKey, useStore } from '../store'
+import { useStore } from '../store'
 import { openSide, sendSide } from './api'
 import { setOpenedSide, useSideStore, type SideView } from './sideStore'
 
@@ -27,7 +28,7 @@ export async function sendAside(projectId: number, engine: string, text: string)
   // A resposta pode chegar depois de o operador trocar de terminal.
   const localId = useStore.getState().activeLocalId
   const stillHere = () => useStore.getState().activeLocalId === localId
-  const state = asideState(useSideStore.getState().sides[progressKey(projectId, engine)])
+  const state = asideState(useSideStore.getState().sides[chatKey(projectId, engine)])
   if (state === 'busy') throw Object.assign(new Error('A conversa lateral está trabalhando.'), { code: 'side_busy' })
   if (state === 'idle') {
     await sendSide(projectId, engine, text)

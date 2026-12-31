@@ -15,6 +15,7 @@ export interface StatusInfo {
 
 /** O único tipo que o manager importa deste módulo. */
 export interface TurnObserver {
+  openSegment?(localId: string): number | undefined
   /** Antes de cada mensagem que entra na sessão (menos /compact). Chama `send` com o texto final; o que `send` lança sobe e nada é gravado. */
   onInput(ctx: UndoCtx, text: string, origin: InputOrigin, send: (finalText: string) => void): void
   onStatus(ctx: UndoCtx, status: string, info: StatusInfo): void

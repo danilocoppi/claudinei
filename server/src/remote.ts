@@ -1,6 +1,11 @@
-import { citedFile, phoneSpeech, voiceRequest, voiceResult } from './remote-media.js'
-import { controlRequests, phoneControls, runPhoneControl } from './remote-controls.js'
+import type { OperatorQueueService } from './queue/operator-queue.js'
+import {fingerprint} from './operation-receipts.js'
+import type { registerQuestions } from './routes/questions.js'
+import { type VocabularyReader, citedFile, phoneSpeech, voiceRequest, voiceResult, voiceStatus } from './remote-media.js'
+import { exceedsAnswerLimit, controlRequests, phoneControls, runPhoneControl } from './remote-controls.js'
 import type { TranscribeDeps } from './routes/transcribe.js'
+import {attachment,mediaStatus,mediaChunk,PhoneUpload} from './phone-attachments.js'
+import {ordinary} from '../../shared/phone-queue.js'
 import { remoteHours } from '../../shared/remote.js'
 import { splitDictation, withDictation } from '../../shared/speech.js'
 import type { SettingsService } from './settings.js'
@@ -24,7 +29,7 @@ const savedGrant = z.object({
   tunnel: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   feeds: z.array(z.object({
     localId: z.string(), projectId: z.number().int(), path: z.string(), engine: z.string(),
-    conversation: z.string().min(1),
+    conversation: z.string().min(1), revision: z.string().optional(), decision:z.string().optional(), tabId:z.string().optional(),
   })).min(1).max(12),
 })
 const secret = () => randomBytes(32).toString('base64url')
@@ -109,11 +114,17 @@ interface Grant {
   expires: number
   invite?: string
   token?: string
-  feeds: Map<string, ReturnType<typeof transcript> & { name: string; engine: string; projectId: number; path: string }>
+  feeds: Map<string, ReturnType<typeof transcript> & { conversationRevision:string; decision?:string; observed?:string; lastSend?:number; sentAt?:number; tabId?: string; generation?: string; name: string; engine: string; projectId: number; path: string }>
   voice: ReturnType<typeof phoneSpeech>
-  lastSend: number
+  upload?:PhoneUpload
   hours: number
 }
+
+type Rate={lastSend?:number;sentAt?:number}
+function tooSoon(f:Rate){
+  return f.lastSend!==undefined && Date.now()-f.lastSend<500 && performance.now()-(f.sentAt??0)<500
+}
+function sent(f:Rate){f.lastSend=Date.now();f.sentAt=performance.now()}
 
 const manage = z.discriminatedUnion('action', [
   z.object({ action: z.literal('status') }),
@@ -126,15 +137,17 @@ const mobile = z.discriminatedUnion('action', [
   ...controlRequests,
   z.object({ action: z.literal('pair') }),
   z.object({ action: z.literal('read'), id: z.string(), revision: z.number().int() }),
-  z.object({ action: z.literal('send'), id: z.string(), dictated: z.boolean().optional(), text: z.string().trim().min(1).max(8000) }),
-  voiceRequest, voiceResult,
+  z.object({action:z.literal('closeMissing'),operationId:z.string().uuid(),id:z.string()}),
+  z.object({action:z.literal('receipt'),operationId:z.string().uuid(),id:z.string()}),
+  z.object({ action: z.literal('send'),decisionRevision:z.string().max(128).optional(),validUntil:z.number().int().optional(),operationId:z.string().uuid().optional(),conversationRevision:z.string().min(1).max(128).optional(), id: z.string(), dictated: z.boolean().optional(), text: z.string().trim().min(1).max(8000) }),
+  voiceRequest, voiceResult, voiceStatus, mediaChunk,mediaStatus,attachment,
   z.object({ action: z.literal('file'), id: z.string(), path: z.string().min(1).max(2048) }),
   z.object({ action: z.literal('leave') }),
 ])
 
 export function registerRemote(app: FastifyInstance, auth: AuthService, manager: SessionManager, projects: ProjectsService,
   defaultOrigin?: string, managedConfig?: TunnelConfig, webDist?: string, dbPath?: string, ownerId = 1, settings?: SettingsService, speech?: TranscribeDeps,
-  afterBoot?: (restore: () => void) => void) {
+  afterBoot?: (restore: () => void) => void, questions?:ReturnType<typeof registerQuestions>,queueFor?:(tabId?:string)=>OperatorQueueService) {
   const enabled = !!webDist && !!dbPath && dbPath !== ':memory:' && process.platform === 'linux'
   const managed = (id: number) => !!managedConfig && id === ownerId
   function profileFor(id: number) {
@@ -142,6 +155,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
       managed(id) ? managedConfig : undefined, managed(id) ? defaultOrigin : undefined) : undefined
   }
   // One phone per admin. Replacing a grant also closes its listeners.
+  const mediaEnabled=()=>!!(speech?.uploadsDir && queueFor && process.env.PHONE_MEDIA_DISABLE!=='1')
   const grants = new Map<number, Grant>()
   const slot = (owner: number) => 'remote.paired.' + owner
   let closed = false
@@ -151,7 +165,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
   function persist(g: Grant) {
     if (!settings || !g.token || closed || grants.get(g.owner) !== g) return
     const feeds = [...g.feeds].flatMap(([localId, f]) => f.id
-      ? [{ localId, projectId: f.projectId, path: f.path, engine: f.engine, conversation: f.id }]
+      ? [{ localId, projectId: f.projectId, path: f.path, engine: f.engine, conversation: f.id, revision:f.conversationRevision, decision:f.decision, tabId:f.tabId }]
       : [])
     settings.set(slot(g.owner), feeds.length ? JSON.stringify({
       version: g.version, expires: g.expires, token: g.token, tunnel: g.binding, decisions: g.decisions, feeds,
@@ -173,11 +187,23 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
     const config = () => local && profile ? local.config(profile) : inherited ? managedConfig : undefined
     return { local, origin, publicUrl, binding, config }
   }
+  function decision(g:Grant,id:string){
+    const f=g.feeds.get(id)
+    if(!f)return
+    const pending=f.session.pendingQuestion?.toolUseId || f.session.pendingPermissions?.[0]?.requestId
+    if(pending && pending!==f.observed){
+      f.decision=secret()
+      persist(g)
+    }
+    f.observed=pending
+  }
   function attach(g: Grant, id: string, session: EngineSession, project: { id: number; name: string; path: string },
-    engine: string, conversation?: string) {
+    engine: string, conversation?: string, revision=secret(),previousDecision?:string) {
+    const { tabId, generation } = manager.get(id) ?? {}
     const feed = transcript(session, engine, project.path, conversation)
     const changed = () => {
       if (shuttingDown() || !g.feeds.has(id)) return
+      decision(g,id)
       if (!active(session) || (feed.id && session.sessionId && session.sessionId !== feed.id)) remove(g, id)
       else if (!feed.id && session.sessionId) { feed.id = session.sessionId; persist(g) }
     }
@@ -185,7 +211,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
     session.on('event', changed)
     const detach = feed.close
     g.feeds.set(id, Object.assign(feed, {
-      name: project.name, projectId: project.id, path: project.path, engine,
+      conversationRevision:revision, decision:previousDecision, tabId, generation, name: project.name, projectId: project.id, path: project.path, engine,
       close() { session.off('status', changed); session.off('event', changed); detach() },
     }))
   }
@@ -224,7 +250,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         const dest = connection(owner)
         if (saved.tunnel && (saved.tunnel !== dest.binding || [...grants.values()].some(g => g.binding))) throw Error('changed')
         const g: Grant = { owner, version: saved.version, token: saved.token, binding: saved.tunnel, decisions: !!saved.decisions,
-          expires: saved.expires, feeds: new Map(), voice: phoneSpeech(speech), lastSend: 0, hours: 0 }
+          expires: saved.expires, feeds: new Map(), voice: phoneSpeech(speech), hours: 0 }
         for (const f of saved.feeds) {
           try {
             const info = manager.get(f.localId)
@@ -237,7 +263,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
               session = manager.liveSession(f.localId)
             }
             if (!session || !active(session) || (session.sessionId && session.sessionId !== f.conversation)) continue
-            attach(g, f.localId, session, project, f.engine, f.conversation)
+            attach(g, f.localId, session, project, f.engine, f.conversation, f.tabId===info.tabId?f.revision:undefined,f.decision)
           } catch { /* never switch to a different conversation */ }
         }
         if (!g.feeds.size) throw Error('no_session')
@@ -253,8 +279,15 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
   }
   if (afterBoot) afterBoot(restore)
   else app.addHook('onReady', async () => restore())
+  const ownerOf=(g:Grant,id:string)=>fingerprint(['phone',g.owner,g.token,id])
+  const revisionOf=(g:Grant,id:string)=>{
+    const f=g.feeds.get(id)!
+    return fingerprint([ownerOf(g,id),f.projectId,f.engine,f.tabId,f.conversationRevision])
+  }
   function remove(g: Grant, id: string) {
+    if (g.token) questions?.revoke(g.token,id)
     g.voice.clear(id)
+    if(g.upload?.command.id===id)g.upload=undefined
     g.feeds.get(id)?.close()
     g.feeds.delete(id)
     persist(g)
@@ -273,6 +306,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
       return []
     }
     g.voice.sweep()
+    if(g.upload?.expired)g.upload=undefined
     const list: RemoteTarget[] = []
     for (const [localId, f] of g.feeds) {
       const s = manager.liveSession(localId)
@@ -280,9 +314,18 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         remove(g, localId)
         continue
       }
+      if (!f.id && s.sessionId) { f.id=s.sessionId; persist(g) }
       const status = s.pendingQuestion ? 'question' : s.pendingPermissions?.length ? 'permission'
         : s.compactingSince || manager.contextState?.(localId)?.compacting ? 'compacting' : s.backgroundOnly ? 'background' : s.status
-      list.push({ localId, name: f.name, engine: f.engine, status,
+      const tab=manager.siblingName?.(f.projectId,f.engine,f.tabId)
+      // O aparelho precisa distinguir execuções sem receber o vínculo da aba nem o dono.
+      const questionDraftId = s.pendingQuestion && digest(JSON.stringify([g.token,g.owner,f.projectId,
+        f.tabId,localId,f.generation,s.pendingQuestion.toolUseId]))
+      const perm=g.decisions && !s.pendingQuestion && s.pendingPermissions?.[0]
+      const permit=perm && perm.expiresAt>Date.now() && JSON.stringify(perm.input,null,2)?.length<=16000
+        ? {permissionRef:digest(JSON.stringify([g.token,localId,f.generation,perm.requestId])),permissionExpires:perm.expiresAt}:{}
+      decision(g,localId)
+      list.push({ ...permit,decisionRevision:f.decision,...(queueFor && {conversationRevision:revisionOf(g,localId)}),localId, name: tab?f.name+" · "+tab:f.name, engine: f.engine, status, questionDraftId, questionExpires:s.pendingQuestion?.expiresAt, questionOwner:g.token && digest(g.token),
         blocked: !!(s.pendingQuestion || s.pendingPermissions?.length) })
     }
     return list
@@ -347,7 +390,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
       }
       if (g) stop(g)
       g = { owner: user.id, decisions: !!body.decisions, version: auth.users.tokenVersion(user.id)!, feeds: new Map(), voice: phoneSpeech(speech),
-        binding: body.tunnel ? dest.binding : undefined, expires: Date.now() + 300000, invite: secret(), lastSend: 0, hours: body.hours }
+        binding: body.tunnel ? dest.binding : undefined, expires: Date.now() + 300000, invite: secret(), hours: body.hours }
       for (const [id, s] of selected) {
         attach(g, id, s.session, { id: s.projectId, name: s.name, path: s.path }, s.engine)
       }
@@ -374,6 +417,26 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
 
   registerPhone(app)
   function registerPhone(server: FastifyInstance, scope?: Grant) {
+    function grantFor(token:unknown){
+      if(shuttingDown()||pending.size) return
+      if(typeof token!=='string'||token.length!==43) return
+      const g=[...grants.values()].find(g=>g.token===digest(token))
+      if(!g || (scope ? g!==scope : !!g.binding)) return
+      return g
+    }
+    questions?.(server,(req,id,project)=>{
+      const g=grantFor(req.headers['x-remote-token'])
+      if(!g) return
+      const target=targets(g).find(t=>t.localId===id)
+      const f=g.feeds.get(id)
+      const live=manager.get(id)
+      if(!target || !f || !live || project!==f.projectId || f.generation!==live.generation ||
+         f.tabId!==live.tabId || live.engine!==f.engine || projects.get(project)?.path!==f.path) return
+      return {user:g.owner,grant:g.token,draftId:target.questionDraftId}
+    },req=>{
+      const g=grantFor(req.headers['x-remote-token'])
+      return !!g && targets(g).length>0
+    })
     // This route has its own credential. Never accept a Claudinei cookie or JWT.
     server.post('/api/remote/phone', { bodyLimit: 65536 }, async (req, reply) => {
       reply.header('Cache-Control', 'no-store')
@@ -402,9 +465,72 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         else stop(g)
         return {}
       }
-      if (body.action === 'voice' || body.action === 'voiceResult') {
-        if (!g.feeds.has(body.id)) return reply.code(403).send({})
-        const result = g.voice.request(body)
+      if(body.action==='mediaChunk'||body.action==='mediaStatus'||body.action==='attach'){
+        const {id,operationId}=body
+        const f=g.feeds.get(id)
+        if(!f)return reply.code(403).send({})
+        if(!queueFor || !speech || !mediaEnabled())return reply.code(409).send({})
+        const command=attachment.parse({...body,action:'attach'})
+        const book=queueFor(f.tabId).receipts,owner=ownerOf(g,id)
+        const valid=()=>{
+          const s=manager.get(id)
+          return grants.get(g.owner)===g && g.token && g.feeds.get(id)===f && mediaEnabled() &&
+            targets(g).some(t=>t.localId===id && !t.blocked && t.status!=='compacting') &&
+            s && s.generation===f.generation && s.tabId===f.tabId && s.projectId===f.projectId && s.engine===f.engine &&
+            (f.id ? f.session.sessionId===f.id && s.engineSessionId===f.id : !f.session.sessionId && !s.engineSessionId) &&
+            projects.get(f.projectId)?.path===f.path && body.conversationRevision===revisionOf(g,id) &&
+            body.validUntil>Date.now() && body.validUntil<=g.expires
+        }
+        if(!valid())return reply.code(409).send({})
+        const prior=book.lookup(owner,operationId,command)
+        if(prior)return reply.code(prior.state==='rejected'?409:200).send(prior)
+        if(g.upload?.command.operationId===operationId && !g.upload.matches(command))return reply.code(409).send({})
+        if(body.action==='mediaStatus')return {next:g.upload?.matches(command)?g.upload.next:0}
+        if(body.action==='mediaChunk' && body.index===0 && !g.upload?.matches(command))
+          g.upload=new PhoneUpload(command)
+        const upload=g.upload
+        if(!upload?.matches(command))return reply.code(409).send({})
+        if(body.action==='mediaChunk')return upload.receive(body.index,body.data)?{next:upload.next}:reply.code(409).send({})
+        const prepared=await upload.prepare(speech.uploadsDir)
+        if(typeof prepared==='number')return reply.code(prepared).send({})
+        let used=false
+        try{
+          // A retirada explícita do destino é local ao terminal (403). A troca
+          // de sessão descoberta por valid() continua conflito (409). Aguarde
+          // o finally remover o arquivo antes de entregar a resposta.
+          if(grants.get(g.owner)===g && !g.feeds.has(id)){reply.code(403);return {}}
+          if(!valid()){reply.code(409);return {}}
+          const current=book.lookup(owner,operationId,command)
+          if(current){reply.code(current.state==='rejected'?409:200);return current}
+          if(g.upload!==upload){reply.code(409);return {}}
+          if(tooSoon(f)){reply.code(429);return {}}
+          const {fresh,receipt}=book.begin({owner,operationId,command})
+          if(!fresh){reply.code(receipt.state==='rejected'?409:200);return receipt}
+          g.upload=undefined
+          sent(f)
+          used=true
+          try{
+            manager.send(id,'[Anexo] '+prepared.path,{echo:true})
+            book.complete(operationId,'confirmed')
+            return {operationId,state:'confirmed'}
+          }catch{return {operationId,state:'uncertain'}}
+        }finally{if(!used)await prepared.remove()}
+      }
+      if (body.action === 'voice' || body.action === 'voiceResult' || body.action==='voiceStatus') {
+        const feed = g.feeds.get(body.id)
+        if (!feed) return reply.code(403).send({})
+        if(body.conversationRevision!==undefined || body.validUntil!==undefined || body.sha256!==undefined || body.action==='voiceStatus'){
+          if(!mediaEnabled()||!body.sha256||!body.validUntil||body.validUntil<=Date.now()||body.validUntil>g.expires||
+            body.conversationRevision!==revisionOf(g,body.id))return reply.code(409).send({})
+        }
+        const live = manager.get(body.id)
+        if (!live || live.tabId !== feed.tabId || live.generation !== feed.generation ||
+          live.projectId !== feed.projectId || live.engine !== feed.engine || projects.get(feed.projectId)?.path !== feed.path)
+          return reply.code(403).send({})
+        const result = g.voice.request(body, {
+          userId: g.owner, projectId: feed.projectId,
+          read: app.hasDecorator('readDictationVocabulary') ? app.getDecorator<VocabularyReader>('readDictationVocabulary') : undefined,
+        })
         return typeof result === 'number' ? reply.code(result).send({}) : result
       }
       if (body.action === 'file') {
@@ -417,15 +543,73 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         return reply.header('Content-Disposition', 'attachment').header('X-File-Kind', file.kind)
           .type('application/octet-stream').send(file.data)
       }
+      // A fila do aparelho só pode entregar mensagens comuns pelo caminho
+      // com recibo. Um prazo vencido não se renova ao prorrogar o QR.
+      if(body.action==='send' && body.validUntil!==undefined && (!body.operationId||!body.conversationRevision))
+        return reply.code(400).send({})
+      if (body.action==='receipt' || body.action==='closeMissing' || (body.action==='send'||body.action==='compact'||body.action==='effort') &&
+          (body.operationId || body.conversationRevision)) {
+        const id=body.id, f=g.feeds.get(id), {operationId}=body
+        if (!f || !queueFor || !list.some(t=>t.localId===id)) return reply.code(403).send({})
+        if (!operationId) return reply.code(400).send({})
+        const book=queueFor(f.tabId).receipts, owner=ownerOf(g,id)
+        if(body.action==='closeMissing'){
+          const result=book.closeMissing(owner,operationId,g.expires)
+          if('reason' in result && result.reason)return reply.code(result.reason==='unknown'?404:409).send({})
+          return result
+        }
+        const prior=book.lookup(owner,operationId,body.action==='receipt'?undefined:body)
+        if (body.action==='receipt')
+          return !prior || prior.reason==='unknown' ? reply.code(404).send({reason:'unknown'}) : prior
+        if (prior) return reply.code(prior.state==='rejected'?409:200).send(prior)
+        if(body.action==='send' && body.validUntil!==undefined &&
+          (body.validUntil<=Date.now() || body.validUntil>g.expires || body.decisionRevision!==f.decision || !ordinary(body.text)))
+          return reply.code(409).send({operationId,state:'rejected'})
+        const expires=g.expires, controls=phoneControls(manager,id,f.session,g.decisions,settings)
+        const compact=body.action==='compact'||body.action==='send' && body.text==='/compact'
+        const s=manager.get(id)
+        if (!s || !controls || compact && !controls.canCompact ||
+            body.action==='effort' && (!controls.ready || !controls.efforts.includes(body.effort)) ||
+            body.action==='send' && body.text.startsWith('!') ||
+            grants.get(g.owner)!==g || !g.token || g.feeds.get(id)!==f || Date.now()>=expires ||
+            !auth.users.access(g.owner,g.version).allowed || !auth.users.get(g.owner)?.isAdmin ||
+            shuttingDown() || manager.liveSession(id)!==f.session || !active(f.session) ||
+            s.generation!==f.generation || s.tabId!==f.tabId || s.projectId!==f.projectId || s.engine!==f.engine ||
+            (f.id ? f.session.sessionId!==f.id || s.engineSessionId!==f.id : f.session.sessionId || s.engineSessionId) ||
+            projects.get(f.projectId)?.path!==f.path || body.conversationRevision!==revisionOf(g,id) ||
+            f.session.pendingQuestion || f.session.pendingPermissions?.length || f.session.compactingSince ||
+            manager.contextState?.(id)?.compacting)
+          return reply.code(409).send({operationId,state:'rejected'})
+        if (tooSoon(f)) return reply.code(429).send({})
+        const text=body.action==='send'?withDictation(body.text,body.dictated):''
+        if (text.length>8000) return reply.code(413).send({})
+        // Como no socket, registrar a intenção antes do primeiro efeito. A pausa
+        // e a capacidade da fila do computador não interferem neste envio.
+        const {fresh,receipt}=book.begin({owner,operationId,command:body,
+          protectUntil:body.action==='send'&&body.validUntil!==undefined?expires:undefined})
+        if (!fresh) return reply.code(receipt.state==='rejected'?409:200).send(receipt)
+        sent(f)
+        try {
+          if (body.action==='send' && !compact) manager.send(id,text,{echo:true})
+          else if (!await runPhoneControl(manager,body.action==='effort'?body:{action:'compact',id},controls,f.engine))
+            return {operationId,state:'uncertain'}
+          book.complete(operationId,'confirmed')
+          return {operationId,state:'confirmed'}
+        } catch { return {operationId,state:'uncertain'} }
+      }
       if (body.action !== 'read' && body.action !== 'send') {
         const feed = g.feeds.get(body.id)
         if (!feed || (body.action === 'permission' && !g.decisions)) return reply.code(403).send({})
+        if (body.action === 'question' && body.draftId &&
+            body.draftId !== list.find(t=>t.localId===body.id)?.questionDraftId) return reply.code(409).send({})
         const controls = phoneControls(manager, body.id, feed.session, g.decisions, settings)
         if (!controls) return reply.code(409).send({})
-        if (body.action === 'compact' && Date.now() - g.lastSend < 500) return reply.code(429).send({})
+        if (body.action==='question' && body.answers && exceedsAnswerLimit(body.answers))
+          return reply.code(413).send({reason:'length'})
+        if (body.action === 'compact' && tooSoon(feed)) return reply.code(429).send({})
         try {
           if (!await runPhoneControl(manager, body, controls, feed.engine)) return reply.code(409).send({})
-          if (body.action === 'compact') g.lastSend = Date.now()
+          if (body.action === 'compact') sent(feed)
           return { ok: true }
         } catch { return reply.code(409).send({}) }
       }
@@ -433,16 +617,22 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         const target = list.find(t => t.localId === body.id)
         if (!target) return reply.code(403).send({})
         if (target.blocked || target.status === 'compacting' || body.text.startsWith('!')) return reply.code(409).send({})
-        if (Date.now() - g.lastSend < 500) return reply.code(429).send({})
+        const feed=g.feeds.get(body.id)!
+        if (tooSoon(feed)) return reply.code(429).send({})
         try { manager.send(body.id, withDictation(body.text, body.dictated), { echo: true }) }
         catch { return reply.code(409).send({}) }
-        g.lastSend = Date.now()
+        sent(feed)
         return { ok: true }
       }
       const selected = g.feeds.has(body.id) ? body.id : list[0].localId
       const f = g.feeds.get(selected)!
-      return { targets: list, speech: g.voice.available(), expires: g.expires, selected, revision: f.revision,
-        controls: phoneControls(manager, selected, f.session, g.decisions, settings),
+      const controls = phoneControls(manager, selected, f.session, g.decisions, settings)
+      if (controls?.question) {
+        controls.question.draftId = list.find(t=>t.localId===selected)?.questionDraftId
+        controls.question.questionOwner = list[0].questionOwner
+      }
+      return { targets: list, serverNow:Date.now(), ...(mediaEnabled()&&{media:true}), speech: g.voice.available(), expires: g.expires, selected, revision: f.revision,
+        controls,
         lines: body.id === selected && body.revision === f.revision ? undefined : f.snapshot() }
     })
   }

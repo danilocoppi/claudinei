@@ -28,3 +28,15 @@ describe('Sugestões do Codex', () => {
     expect(container.textContent).toContain(line)
   })
 })
+
+it('mantém os dois editores endereçáveis e desliga só o fechado', async()=>{
+  const {reviewDraft}=await import('../reviewDraft')
+  const one=vi.fn(), two=vi.fn()
+  const closeOne=listenReview('gestor',one), closeTwo=listenReview('executor',two)
+  expect(reviewDraft('gestor','a')).toBe(true)
+  expect(two).not.toHaveBeenCalled()
+  closeTwo()
+  expect(reviewDraft('executor','b')).toBe(false)
+  expect(reviewDraft('gestor','c')).toBe(true)
+  closeOne()
+})

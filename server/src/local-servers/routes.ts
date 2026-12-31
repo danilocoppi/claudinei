@@ -11,6 +11,9 @@ import { createProjectsService, type Project } from '../projects.js'
 import { requireProjectAccess } from '../auth/guards.js'
 import { hasEngine, listEngines } from '../engine/index.js'
 import { errorBody, fail } from '../user-error.js'
+import { hasExtraHistory, isSharedPath } from '../project-threads.js'
+import { resolveStored } from '../tabs/store.js'
+import { readMarker } from './proc.js'
 import { terminalMarker } from './marker.js'
 import { createServerScanner } from './scan.js'
 import { NoMarkerError, NotSameProcessError, ProtectedProcessError, stopServer } from './stop.js'
@@ -30,7 +33,7 @@ export function registerLocalServerRoutes(app: FastifyInstance, d: LocalServerRo
   const scanner = createServerScanner({ procRoot: d.procRoot, selfPid: d.selfPid, servicePort: d.servicePort })
 
   /** Projeto existe (404), acesso (403) e motor do Claudinei (400). */
-  const terminalOf = (req: FastifyRequest, reply: FastifyReply): { project: Project; engine: string } | undefined => {
+  const terminalOf = (req: FastifyRequest, reply: FastifyReply): { project: Project; engine: string; tabId?:string; legacy:boolean; cwd:boolean } | undefined => {
     const p = req.params as { id: string; engine: string }
     const project = projects.get(Number(p.id))
     if (!project) { reply.code(404).send(fail('no_project', 'o projeto não existe')); return undefined }
@@ -40,13 +43,17 @@ export function registerLocalServerRoutes(app: FastifyInstance, d: LocalServerRo
       reply.code(400).send(fail('bad_args', `motor desconhecido '${p.engine}'; use um de ${known}`))
       return undefined
     }
-    return { project, engine: p.engine }
+    try {
+      const input = {...req.query as any,...req.body as any}
+      const tab = resolveStored(d.db,project.id,p.engine,input.tabId)
+      return { project, engine:p.engine, tabId:tab?.tabId, legacy:!hasExtraHistory(d.db,project.id,p.engine), cwd:!isSharedPath(d.db,project.id,p.engine) }
+    } catch (err) { reply.code(409).send(errorBody(err)); return }
   }
 
   app.get('/api/projects/:id/terminals/:engine/servers', async (req, reply) => {
     const t = terminalOf(req, reply)
     if (!t) return reply
-    return { servers: scanner.forTerminal(t.project.id, t.engine, t.project.path) }
+    return { servers: scanner.forTerminal(t.project.id, t.engine, t.project.path,t.tabId,t.legacy,t.cwd) }
   })
 
   app.post('/api/projects/:id/terminals/:engine/servers/:pid/stop', async (req, reply) => {
@@ -59,9 +66,12 @@ export function registerLocalServerRoutes(app: FastifyInstance, d: LocalServerRo
       return reply.code(400).send(fail('bad_args', 'pid inteiro maior que 1 e startTime em dígitos'))
     }
     try {
+      const old = terminalMarker(t.project.id,t.engine)
+      const marker = t.legacy && readMarker(d.procRoot ?? '/proc',pid) === old
+        ? old : t.tabId ? terminalMarker(t.project.id,t.engine,undefined,t.tabId) : t.legacy ? old : ''
       const { target } = await stopServer({
         procRoot: d.procRoot, selfPid: d.selfPid, kill: d.kill,
-        pid, startTime, marker: terminalMarker(t.project.id, t.engine),
+        pid, startTime, marker,
       })
       return { ok: true, target }
     } catch (err) {

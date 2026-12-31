@@ -62,6 +62,10 @@ function toMs(updatedAt: string): number {
   return Date.parse(updatedAt.includes('T') ? updatedAt : `${updatedAt.replace(' ', 'T')}Z`)
 }
 
+export function ancestorRefusal(targetName: string) {
+  return { ok: false, reason: 'ancestor', message: `Refused: ${targetName} is still working on a task above you in this chain. Finish your part; your result reaches whoever asked you automatically.` } as const
+}
+
 /** `openAncestorOrigins` = `tasks.openAncestorOrigins(ancestorWalkStart(from))` (vazio quando for null). */
 export function decideDispatch(input: {
   from: ChainFrom
@@ -77,7 +81,7 @@ export function decideDispatch(input: {
   const depth = from.kind === 'child' ? from.mother.depth + 1 : from.kind === 'sibling' ? from.woken.depth : 0
 
   if (inChain && input.openAncestorOrigins.includes(targetProjectId)) {
-    return { ok: false, reason: 'ancestor', message: `Refused: ${targetName} is still working on a task above you in this chain. Finish your part; your result reaches whoever asked you automatically.` }
+    return ancestorRefusal(targetName)
   }
   if (depth > CHAIN_MAX_DEPTH) {
     return { ok: false, reason: 'depth', message: `Refused: this chain of tasks is already ${CHAIN_MAX_DEPTH} levels deep. Do the work yourself or report back what is missing.` }

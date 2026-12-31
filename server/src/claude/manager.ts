@@ -1,3 +1,7 @@
+import { codexMetadata, type CodexWait } from '../engine/codex/codex-metadata.js'
+import { checkSelection, transientSelection } from '../engine/selection.js'
+import { ensureDefault } from '../tabs/store.js'
+import { ConversationActive, extraOfSession, migrated, resolveStored, isExtra, hasExtra, claimTab, confirmConversation, releaseTab, generationOf } from '../tabs/store.js'
 import { DEFAULT_PERMISSION_MODE } from '../../../shared/engine-options.js'
 import type { AgentProgress } from '../../../shared/subagent-progress.js'
 import type { BackgroundTask } from '../../../shared/background-tasks.js'
@@ -19,7 +23,7 @@ import { contextWindowFor, windowFromModelUsage, DEFAULT_CONTEXT_WINDOW } from '
 import { recordThread, foreignThreadIds, ownLatestThread, isSharedPath } from '../project-threads.js'
 import { UserError, rewindPending as rewindPendingError } from '../user-error.js'
 import { createHeadsUp, type HeadsUpNode, type HeadsUpPress, type HeadsUpSurface } from './heads-up.js'
-import { RESTART_FAIL_TEXT, type LimitOrigin } from '../restart/terminal-state.js'
+import { settleExtra, RESTART_FAIL_TEXT, type LimitOrigin } from '../restart/terminal-state.js'
 import type { SlotContext } from '../queue/operator-queue.js'
 import { usageLimitFailText } from '../limit/texts.js'
 import { forkPlanOf, parseForkSource, type ForkSource } from '../branch/fork-source.js'
@@ -36,6 +40,9 @@ const contextOverflow = (text?: string) => typeof text === 'string' &&
   /^(?:API Error:\s*)?(?:prompt is too long\b|context_length_exceeded\b|your input exceeds the context window\b|this model's maximum context length\b)/i.test(text.trim())
 
 export interface SessionInfo {
+  tabId?: string
+  extraTab?: boolean
+  generation?: string
   localId: string
   projectId: number
   engine: EngineId
@@ -57,6 +64,7 @@ export interface SessionInfo {
   backgroundOnly?: boolean
   /** Credencial do Claude expirada: a UI mostra "reautenticar" no lugar do erro cru. */
   authExpired?: boolean
+  codexWait?: CodexWait
   /** Tamanho do contexto (tokens) do último result da sessão VIVA. Só memória: restaurado pela engine ao retomar ou no próximo turno. */
   contextTokens?: number
   /** Janela de contexto (tokens) do modelo que a sessão viva está rodando — o denominador do medidor. */
@@ -103,6 +111,7 @@ interface Deps {
   // (mais estrito que EngineSessionOptions/EngineSession) sem cast — o
   // arrow-property seria checado contravariantemente e rejeitaria essa
   // injeção mesmo sendo seguro em runtime (ClaudeSession implements EngineSession).
+  installed?(engine: string): boolean
   sessionFactory?(opts: EngineSessionOptions): EngineSession
   broadcast: (msg: object) => void
   /** Injetável: lança o Claude interativo num PTY e retorna o token do canal. Obrigatório para openInTerminal. */
@@ -172,12 +181,13 @@ interface Deps {
    * O agente respondeu ou começou a agir pela primeira vez desde que a sessão
    * subiu: o motor está de pé de verdade, e não só o processo.
    */
-  onAgentAnswered?: (projectId: number, engine: string) => void
+  onAgentAnswered?: (projectId: number, engine: string, tabId?: string) => void
   /**
    * O turno bateu no limite de uso do Claude. Chamado no result, ANTES do
    * onTurnResult. `resetsAt` em epoch SEGUNDOS (null = desconhecido); `origin` é
    * quem mandou a última mensagem da sessão.
    */
+  tabLimit?: Pick<import('../limit/usage-limit.js').UsageLimitService, 'onTurnResult' | 'onUsageLimit' | 'onOperatorMessage'>
   onUsageLimit?(projectId: number, engine: EngineId, p: { localId: string; resetsAt: number | null; origin: LimitOrigin }): void
   /** Recurso do horário quando o limite veio só pelo texto: o `resetsAt` que o uso guardou. */
   lastRejectedResetsAt?: () => number | null
@@ -215,7 +225,7 @@ interface Deps {
  * uma compactação (a automática ou o /compact); a `origin` dela é a da mensagem
  * anterior, então quem conta turnos (o goal) precisa saber.
  */
-export interface TurnResultInfo { isError: boolean; interrupted: boolean; limited: boolean; origin: LimitOrigin; compaction?: boolean }
+export interface TurnResultInfo { authRetry?: boolean; isError: boolean; interrupted: boolean; limited: boolean; origin: LimitOrigin; compaction?: boolean }
 
 /**
  * O resultado da tarefa delegada cujo turno o operador interrompeu (Esc ou
@@ -247,7 +257,7 @@ const deathReason = (session: EngineSession): string => session.lastStderr || 't
 const ACTIVE = new Set<SessionStatus>(['starting', 'idle', 'working', 'needs_attention'])
 
 /** Restrição da sessão que recebe uma tarefa de outro agente (veja freeTargets). */
-export interface TaskTarget { localId?: string; accept?: (engine: EngineId) => boolean }
+export interface TaskTarget { tabId?:string; localId?: string; accept?: (engine: EngineId) => boolean }
 
 /**
  * Como terminou o turno que alguém estava esperando: com a resposta, com a sessão
@@ -260,7 +270,7 @@ type TurnEnd =
    * `interrupted`: o operador interrompeu o turno (o result é o do turno cortado).
    * `isError`: o result veio com erro; `died`: e a sessão morreu com ele (só para quem passa `unanswered`).
    */
-  | { kind: 'result'; text: string; spent?: number; limited?: { resetsAt: number | null }; interrupted?: true; isError?: true; died?: true }
+  | { kind: 'result'; text: string; authRetry?: boolean; spent?: number; limited?: { resetsAt: number | null }; interrupted?: true; isError?: true; died?: true }
   /** O turno interrompido pelo operador fechou sem result (Kimi, OpenCode, ou o result póstumo descartado). */
   | { kind: 'interrupted' }
   /** A sessão morreu sem o agente ter feito nada desde que subiu (só para quem passa `unanswered`). */
@@ -334,10 +344,10 @@ function watchTurnEnd(
       const limited = ctx.limitOf(session)
       const interrupted = ctx.wasInterrupted(session)
       const end = {
-        kind: 'result' as const, text: evt.resultText, spent: taskSpent(evt),
+        kind: 'result' as const, text: evt.resultText, spent: taskSpent(evt), authRetry: evt.authRetry,
         ...(limited ? { limited } : {}), ...(interrupted ? { interrupted: true as const } : {}), ...(evt.isError ? { isError: true as const } : {}),
       }
-      if (evt.isError && !limited && !interrupted && opts?.unanswered) {
+      if (evt.isError && !evt.authRetry && !limited && !interrupted && opts?.unanswered) {
         held = end
         grace = setTimeout(() => finish(end), opts.unanswered() ? STILLBORN_GRACE_MS : 0)
         return
@@ -380,6 +390,7 @@ function waitForResult(session: EngineSession, timeoutMs: number, ctx: TurnCtx):
     watchTurnEnd(session, timeoutMs, ctx, (end) => {
       if (end.kind === 'result') {
         if (end.limited) reject(new Error(usageLimitFailText(end.limited.resetsAt)))
+        else if (end.isError && end.text?.includes('(model_not_in_accessible_catalog)')) reject(new UserError('model_unavailable', end.text))
         else resolve(end.text)
       } else reject(new Error(
         end.kind === 'shutdown' ? RESTART_FAIL_TEXT
@@ -409,7 +420,7 @@ function waitForResult(session: EngineSession, timeoutMs: number, ctx: TurnCtx):
 function watchTask(
   session: EngineSession, timeoutMs: number | undefined, ctx: TurnCtx,
   onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
-  opts?: { stillborn?: { unanswered: () => boolean; on: (reason: string) => void } },
+  opts?: { onDeferred?: (reason: string) => void; stillborn?: { unanswered: () => boolean; on: (reason: string) => void } },
 ): () => void {
   return watchTurnEnd(session, timeoutMs, ctx, (end) => {
     if (end.kind === 'shutdown') return
@@ -417,6 +428,10 @@ function watchTask(
     if (end.kind === 'result') {
       const complete = (status: 'completed' | 'failed', text: string) => end.spent === undefined
         ? onComplete(status, text) : onComplete(status, text, end.spent)
+      if (end.authRetry && !end.interrupted && !end.died && opts?.onDeferred) {
+        opts.onDeferred('codex_login')
+        return
+      }
       if (end.limited) complete('failed', usageLimitFailText(end.limited.resetsAt))
       // Interrompido no encerramento: a tarefa fica in_progress para ser religada.
       else if (end.interrupted) { if (!ctx.isShuttingDown()) complete('failed', TASK_INTERRUPTED_TEXT) }
@@ -430,10 +445,22 @@ function watchTask(
 }
 
 export function createSessionManager(deps: Deps) {
+  type TabEffects = {
+    available(ctx:SlotContext):void
+    result(p:number,e:string,info:TurnResultInfo):void
+    ended(p:number,e:string):void
+    died(p:number,e:string):void
+    operator(p:number,e:string,queued:boolean):void
+    command(ctx:SlotContext,text:string):boolean
+  }
+  let tabEffects: ((tabId:string)=>TabEffects) | undefined
   const settings = createSettingsService(deps.db)
   const compactPct = deps.autoCompactPct ?? (() => settings.getAutoCompactPct())
   const activity = new Activity(msg => deps.broadcast(msg))
   const live = new Map<string, {
+    tabId?: string
+    extra: boolean
+    generation?: string
     session: EngineSession; projectId: number; engine: EngineId; contextTokens?: number; contextWindow?: number; autoCompacting?: boolean; initModel?: string
     /** O último contexto gravado em `sessions.context_tokens` (evita reescrever o mesmo número a cada mensagem). */
     savedContext?: number | null
@@ -459,6 +486,7 @@ export function createSessionManager(deps: Deps) {
     turnEndedBefore: string | null
     /** Quem quer saber se a sessão morrer sem o agente ter respondido (onStillborn). Some com a entrada: um processo novo começa sem ninguém. */
     stillborn: Array<(reason: string) => void>
+    firstReply?: Array<{confirm:()=>void;lost:()=>void}>
     /** Início (epoch ms) do turno em curso: o corte da conversa lateral deixa de fora o que veio depois. */
     turnStartedAt?: number
     /** Avisos do plugin You should know (só Claude): o cartão de agora e o controlador da superfície. */
@@ -493,6 +521,7 @@ export function createSessionManager(deps: Deps) {
   // O modelo dos subagentes do perfil do terminal também entra aqui (só no Claude), lido do
   // banco a cada subida: a mudança vale para o processo aberto depois.
   const makeSession = (engineId: EngineId, base: EngineSessionOptions, projectId: number): EngineSession => {
+    checkSelection(engineId, base, { installed: deps.installed })
     const min = deps.permissionTimeoutMin
     let opts = min ? { ...base, permissionTimeoutMs: () => min() * 60_000 } : base
     const subagentModel = engineId === 'claude' ? subagentModelOf(deps.db, projectId) : undefined
@@ -500,9 +529,15 @@ export function createSessionManager(deps: Deps) {
     return deps.sessionFactory ? deps.sessionFactory(opts) : getEngine(engineId).createSession(opts)
   }
   /** Todo envio (menos o /compact) passa pelo observador, que pode pôr uma nota na frente; o que ele lança sobe. */
+  const executionEpoch = new WeakMap<EngineSession, number>()
   const sendVia = (entry: { projectId: number; engine: EngineId }, localId: string, text: string, origin: InputOrigin, doSend: (t: string) => void): void => {
     // O processo da reabertura está saindo: o stdin dele já não lê nada.
     notSwapping(localId)
+    const current = live.get(localId)
+    if (current && entry.engine === 'codex') {
+      const saved = deps.db.prepare('SELECT model,effort FROM sessions WHERE local_id=?').get(localId) as SessionInfo
+      checkSelection(entry.engine, saved, {epoch:executionEpoch.get(current.session)})
+    }
     deps.turnObserver ? deps.turnObserver.onInput({ localId, projectId: entry.projectId, engine: entry.engine }, text, origin, doSend) : doSend(text)
   }
   /** O terminal dono de uma entrada viva (askAgent e dispatchTask escolhem a entrada, não o id). */
@@ -536,10 +571,13 @@ export function createSessionManager(deps: Deps) {
     try { deps.onPresenceChanged?.(projectId) } catch (err) { console.error('[manager] onPresenceChanged falhou', err) }
   }
   const announceEnd = (projectId: number, engine: EngineId, localId: string): void => {
-    try { deps.onSessionEnded?.(projectId, engine, localId) } catch (err) { console.error('[manager] onSessionEnded falhou', err) }
+    const tabId = (deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any)?.tab_id
+    if (isExtra(deps.db,tabId)) {
+      try { tabEffects?.(tabId).ended(projectId,engine) } catch (err) { console.error('[abas] lateral',err) }
+    } else try { deps.onSessionEnded?.(projectId, engine, localId) } catch (err) { console.error('[manager] onSessionEnded falhou', err) }
     // A folha do terminal sai com ele. Com um servidor que o agente subiu ainda
     // vivo lá dentro, o rmdir falha e ela fica (o arranque seguinte limpa).
-    removeLeafIfEmpty(leafForMarker(terminalMarker(projectId, engine)))
+    removeLeafIfEmpty(leafForMarker(terminalMarker(projectId, engine,undefined,tabId)))
     presenceChanged(projectId)
   }
 
@@ -636,8 +674,8 @@ export function createSessionManager(deps: Deps) {
    * porque o id vai virar argv; e existência, porque um transcript que sumiu faz
    * o `--resume` morrer com "No conversation found".
    */
-  const ownResume = (projectId: number, engineId: EngineId, projectPath: string): string | undefined => {
-    const own = ownLatestThread(deps.db, projectId, engineId)
+  const ownResume = (projectId: number, engineId: EngineId, projectPath: string, tabId?: string): string | undefined => {
+    const own = ownLatestThread(deps.db, projectId, engineId, tabId)
     if (!own || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(own)) return undefined
     const eng = getEngine(engineId)
     if (eng.conversationExists && !eng.conversationExists(projectPath, own)) return undefined
@@ -660,10 +698,10 @@ export function createSessionManager(deps: Deps) {
     // original: sessão nascida com --continue revive continuando a última
     // conversa da pasta — não uma conversa nova em branco.
     let reviveContinue: boolean | undefined = forkSource ? false : reviveResume ? undefined : row.continue_latest !== 0
-    if (!forkSource && !reviveResume && isSharedPath(deps.db, row.project_id)) {
+    if (!forkSource && !reviveResume && isSharedPath(deps.db, row.project_id, engine)) {
       // Em pasta compartilhada, "a última da pasta" é uma resposta errada:
       // tenta o thread deste projeto e, sem ele, abre conversa nova.
-      reviveResume = ownResume(row.project_id, engine, projectPath) ?? null
+      if (reviveContinue || !migrated(deps.db)) reviveResume = ownResume(row.project_id, engine, projectPath, row.tab_id) ?? null
       reviveContinue = false
     }
     return {
@@ -673,8 +711,8 @@ export function createSessionManager(deps: Deps) {
       permissionMode: (row.permission_mode ?? DEFAULT_PERMISSION_MODE) as PermissionMode,
       model: row.model ?? undefined,
       effort: row.effort ?? undefined,
-      hermes: deps.hermes ? { ...deps.hermes, projectId: row.project_id, engine } : undefined,
-      terminalMarker: terminalMarker(row.project_id, engine),
+      hermes: deps.hermes ? { ...deps.hermes, projectId: row.project_id, engine, tabId:row.tab_id } : undefined,
+      terminalMarker: terminalMarker(row.project_id, engine,undefined,row.tab_id),
       ...(forkSource ? forkPlanOf(forkSource, projectPath) : {}),
     }
   }
@@ -686,7 +724,16 @@ export function createSessionManager(deps: Deps) {
    * tempo subiria um 2º processo, e o 1º ficaria órfão, fora do `live` e do
    * stopAll. A 2ª é recusada.
    */
-  const swapping = new Set<string>()
+  const swapping = new Map<string, Promise<void>>()
+  function beginSwap(localId: string) {
+    notSwapping(localId)
+    let done!: () => void
+    swapping.set(localId, new Promise<void>(resolve => { done = resolve }))
+    return () => { swapping.delete(localId); done() }
+  }
+  // ENOENT no Kimi/OpenCode fecha o processo antes do result. O bilhete
+  // permite um único resultado póstumo, só até a próxima execução.
+  const finalResults = new Map<string, symbol>()
   /**
    * Durante a troca, o processo antigo segue em `live`, ocioso, mas saindo: o que
    * fosse escrito nele (mensagem, /compact, terminal) se perdia sem aviso.
@@ -704,23 +751,55 @@ export function createSessionManager(deps: Deps) {
     notSwapping(localId)
     const cur = live.get(localId)
     if (!cur) { launch(); return }
-    swapping.add(localId)
+    const finishSwap = beginSwap(localId)
     relaunchStopping.set(cur.session, false)
     let ok = false
     try {
       await cur.session.stop()
+      if (ACTIVE.has(cur.session.status)) throw new UserError('session_busy','a sessão não encerrou')
       live.delete(localId)
+      releaseTab(deps.db,localId)
       launch()
       ok = true
     } finally {
       const swallowed = relaunchStopping.get(cur.session)
       relaunchStopping.delete(cur.session)
-      swapping.delete(localId)
+      finishSwap()
       if (!ok && swallowed) announceEnd(projectId, cur.engine, localId)
     }
   }
 
   const persist = (localId: string, status: SessionStatus, engineSessionId: string | null) => {
+    if (engineSessionId) {
+      try { confirmConversation(deps.db,localId,engineSessionId) }
+      catch (err) {
+        if (!(err instanceof UserError)) throw err
+        // O init tardio não pode tomar a conversa de outro processo.
+        const loser = live.get(localId)
+        live.delete(localId)
+        heldEngineId.delete(localId)
+        awaitingInit.delete(localId)
+        persist(localId,loser ? 'dead' : 'stopped',null)
+        if (loser) {
+          activity.clear(localId)
+          interruptedTurn.delete(localId)
+          hadQuestion.delete(localId)
+          hadPermission.delete(localId)
+          compactFailures.delete(loser.session)
+          void loser.session.stop().catch(() => {})
+          const info = infoOf(localId)!
+          try { deps.turnObserver?.onStatus(info,'dead',{compaction:()=>!!loser.compactTurn,
+            engineSessionId:info.engineSessionId,shuttingDown}) } catch {}
+          try { deps.onNeedsOperator?.(loser.projectId,'dead') } catch {}
+          if (!loser.extra) try { deps.onSessionDied?.(loser.projectId,loser.engine) } catch {}
+          deps.broadcast({type:'session_status',...info,generation:loser.generation,detail:err.message,
+            code:err.code, conflictOwner:err instanceof ConversationActive ? err.owner : undefined})
+          announceEnd(loser.projectId,loser.engine,localId)
+        }
+        return false
+      }
+    }
+    if (status === 'dead' || status === 'stopped') releaseTab(deps.db,localId)
     if (heldEngineId.has(localId)) engineSessionId = null // o COALESCE mantém o antigo
     // O fim do turno: o status (o de antes, lido na própria linha) sai de
     // `working` ou volta do terminal. Nenhuma outra mudança mexe nele.
@@ -734,8 +813,8 @@ export function createSessionManager(deps: Deps) {
     // a posse do thread precisa sair. Vai para project_threads porque a linha da
     // sessão não sobrevive: a limpeza mantém só 5 finalizadas por projeto.
     if (!engineSessionId) return
-    const row = deps.db.prepare('SELECT project_id, engine FROM sessions WHERE local_id=?').get(localId) as any
-    if (row) recordThread(deps.db, row.project_id, row.engine ?? DEFAULT_ENGINE_ID, engineSessionId)
+    const row = deps.db.prepare(`SELECT project_id,engine${migrated(deps.db) ? ',tab_id' : ''} FROM sessions WHERE local_id=?`).get(localId) as any
+    if (row) recordThread(deps.db, row.project_id, row.engine ?? DEFAULT_ENGINE_ID, engineSessionId, row.tab_id)
   }
 
   /**
@@ -775,7 +854,18 @@ export function createSessionManager(deps: Deps) {
    * engine: nunca lança daqui. No encerramento, nenhum turno conta como
    * interrompido pelo operador (a fila não pausa por causa de um reinício).
    */
-  const turnResult = (projectId: number, engine: EngineId, info: TurnResultInfo): void => {
+  const turnResult = (localId: string, projectId: number, engine: EngineId, info: TurnResultInfo): void => {
+    const entry = live.get(localId)
+    const extra = entry ? (entry.extra ? entry.tabId : undefined) : extraOfSession(deps.db,localId)
+    if (extra) {
+      try {
+        settleExtra(deps.db,extra,localId,'result',shuttingDown)
+        deps.tabLimit?.onTurnResult(projectId,engine,info,extra)
+        tabEffects?.(extra).result(projectId,engine,{...info,interrupted:info.interrupted && !shuttingDown})
+      }
+      catch (err) { console.error('[manager] falha ao confirmar retomada da aba',err) }
+      return
+    }
     try { deps.onTurnResult?.(projectId, engine, { ...info, interrupted: info.interrupted && !shuttingDown }) } catch {}
   }
 
@@ -792,10 +882,16 @@ export function createSessionManager(deps: Deps) {
 
   /** A sessão ficou livre. Roda numa microtask: um erro seria exceção sem dono e derrubaria o processo. */
   const available = (projectId: number, localId: string, engine: EngineId): void => {
+    const current = live.get(localId)
+    if (current?.extra && current.tabId) {
+      try { tabEffects?.(current.tabId).available({projectId,engine,localId}) }
+      catch (err) { console.error('[abas] falha na entrega',err) }
+      return
+    }
     try { deps.onSessionAvailable?.(projectId, { localId, engine }) } catch (err) { console.error('[manager] onSessionAvailable falhou', err) }
   }
 
-  const wire = (localId: string, projectId: number, engine: EngineId, session: EngineSession, opts?: { holdEngineId?: boolean; awaitInit?: boolean }) => {
+  const wire = (localId: string, projectId: number, engine: EngineId, session: EngineSession, opts?: { holdEngineId?: boolean; awaitInit?: boolean; native?: string | null }) => {
     activity.clear(localId)
     const location = deps.db.prepare('SELECT path FROM projects WHERE id=?').get(projectId) as {path:string}|undefined
     let root = location?.path && resolve(location.path)
@@ -807,12 +903,19 @@ export function createSessionManager(deps: Deps) {
       const own = live.get(localId)
       if (own?.session !== session || own.responded) return
       own.responded = true
+      own.stillborn.length=0
+      for(const notify of own.firstReply?.splice(0) ?? []){
+        try { notify.confirm() } catch(err) { console.error('[fila] falha ao confirmar entrega',err) }
+      }
       // Roda dentro do stdout da engine: nunca lança daqui.
-      try { deps.onAgentAnswered?.(projectId, engine) } catch (err) { console.error('[manager] onAgentAnswered falhou', err) }
+      try { deps.onAgentAnswered?.(projectId, engine, ...(own.extra && own.tabId ? [own.tabId] : [])) } catch (err) { console.error('[manager] onAgentAnswered falhou', err) }
     }
     session.on('agentWork', answered)
-    const saved = deps.db.prepare('SELECT turn_ended_at FROM sessions WHERE local_id=?').get(localId) as { turn_ended_at: string | null } | undefined
+    const saved = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
+    const native = opts?.native === undefined ? saved.claude_session_id : opts.native
+    const binding = claimTab(deps.db,saved.tab_id,localId,native,'active')
     live.set(localId, {
+      ...binding, extra: isExtra(deps.db,binding.tabId),
       session, projectId, engine, origin: 'operator', responded: false, turnEndedBefore: saved?.turn_ended_at ?? null, stillborn: [],
     })
     if (opts?.holdEngineId) heldEngineId.set(localId, session); else heldEngineId.delete(localId)
@@ -826,7 +929,7 @@ export function createSessionManager(deps: Deps) {
     }
     const setHeadsUp = async (on: boolean) => {
       const entry = live.get(localId)
-      if (!entry || !surface) return
+      if (!entry || entry.session !== session || !surface) return
       if (!on) {
         const ctl = entry.headsUpCtl
         entry.headsUpCtl = undefined
@@ -838,7 +941,8 @@ export function createSessionManager(deps: Deps) {
         surface,
         onChange: (tree) => {
           const e = live.get(localId)
-          if (e) e.headsUp = tree
+          if (e !== entry) return
+          e.headsUp = tree
           deps.broadcast({ type: 'heads_up', localId, projectId, tree })
         },
         log: (m) => console.info(`[avisos] ${localId}: ${m}`),
@@ -852,6 +956,7 @@ export function createSessionManager(deps: Deps) {
     // escrita (e do eco ao navegador). Sem isto, a pergunta do turno em curso
     // podia cair antes do início e entrar no corte da conversa lateral.
     let sendingSince: number | undefined
+    if (engine === 'codex') executionEpoch.set(session, codexMetadata.selection().epoch)
     const sendOriginal = session.send.bind(session)
     session.send = (text, o) => {
       sendingSince = Date.now()
@@ -863,13 +968,15 @@ export function createSessionManager(deps: Deps) {
     const statusMsg = (over: { status?: SessionStatus; engineSessionId?: string | null; detail?: string } = {}) => {
       const info = infoOf(localId)
       return {
-        type: 'session_status' as const, localId, projectId,
-        engine: info?.engine ?? engine,
+        type: 'session_status' as const, localId, projectId, ...binding,
+        ...(wired.extra && {extraTab:true}),
+        updatedAt:info?.updatedAt, engine: info?.engine ?? engine,
         status: over.status ?? session.status,
         engineSessionId: over.engineSessionId !== undefined ? over.engineSessionId : effectiveEngineSessionId(localId, session),
         detail: over.detail,
         model: info?.model ?? null, permissionMode: info?.permissionMode, effort: info?.effort ?? null,
         backgroundOnly: info?.backgroundOnly,
+        codexWait: info?.codexWait,
         backgroundTasks: info?.backgroundTasks ?? [], authExpired: info?.authExpired ?? false,
         contextTokens: info?.contextTokens,
         contextWindow: info?.contextWindow,
@@ -883,11 +990,25 @@ export function createSessionManager(deps: Deps) {
         lastContextTokens: info?.lastContextTokens ?? null,
       }
     }
-    const wired = live.get(localId)
-    if (wired) wired.publishStatus = () => deps.broadcast(statusMsg())
+    // Pertence a esta geração. Uma leitura da conta ou o relógio do servidor
+    // devolve a vez ao árbitro mesmo sem nenhuma conexão de navegador.
+    const stopWatching = engine === 'codex' ? codexMetadata.watchAccess(session, wait => {
+      queueMicrotask(() => {
+        if (shuttingDown || live.get(localId) !== wired || !deps.db.open) return
+        deps.broadcast(statusMsg())
+        if (!wait && session.status !== 'working') available(projectId, localId, engine)
+      })
+    }) : undefined
+    finalResults.delete(localId)
+    const ticket = Symbol()
+    const wired = live.get(localId)!
+    wired.publishStatus = () => {
+      if (live.get(localId) === wired) deps.broadcast(statusMsg())
+    }
     // Coalesce bursts without writing a session status or repeating the prompt.
     let progressTimer: ReturnType<typeof setTimeout> | undefined
     session.on('subagentProgress', () => {
+      if (live.get(localId) !== wired) return
       if (progressTimer) return
       progressTimer = setTimeout(() => {
         progressTimer = undefined
@@ -897,10 +1018,11 @@ export function createSessionManager(deps: Deps) {
       progressTimer.unref()
     })
     session.on('status', (status: SessionStatus) => {
-      const entryT = live.get(localId)
+      if (live.get(localId) !== wired) return
+      const entryT = wired
       if (entryT?.session === session) {
         entryT.idleSince = status === 'idle' ? Date.now() : undefined
-        if (status === 'working' && root) activity.start({localId,projectId,engine,root})
+        if (status === 'working' && root) activity.start({localId,projectId,engine,root,tabId:wired.tabId})
         else if (status === 'dead' || status === 'stopped') activity.clear(localId)
         else activity.end(localId)
         if (status === 'working') {
@@ -909,8 +1031,9 @@ export function createSessionManager(deps: Deps) {
         } else entryT.turnStartedAt = undefined
       }
       // No encerramento, a sessão que morre foi derrubada pelo próprio Claudinei.
+      if (status === 'dead' || status === 'stopped') stopWatching?.()
       const stillborn = status === 'dead' && !shuttingDown && entryT?.session === session && !entryT.responded
-      persist(localId, status, session.sessionId ?? null)
+      if (persist(localId, status, session.sessionId ?? null) === false) return
       if (stillborn) forgetTurnEnd(localId, entryT.turnEndedBefore)
       try { deps.turnObserver?.onStatus({ localId, projectId, engine }, status, { compaction: () => !!live.get(localId)?.compactTurn, engineSessionId: session.sessionId ?? null, shuttingDown }) } catch (err) { console.error('[manager] onStatus do desfazer falhou', err) }
       // A pergunta aberta vai ao banco porque o processo não sobrevive ao reinício:
@@ -945,9 +1068,14 @@ export function createSessionManager(deps: Deps) {
             try { cb(deathReason(session)) } catch (err) { console.error('[manager] onStillborn falhou', err) }
           }
         }
-        try { deps.onSessionDied?.(projectId, engine) } catch {}
+        try {
+          if (wired.extra && wired.tabId) tabEffects?.(wired.tabId).died(projectId,engine)
+          else deps.onSessionDied?.(projectId,engine)
+        } catch {}
       }
       if (status === 'dead' || status === 'stopped') {
+        for(const delivery of wired.firstReply?.splice(0) ?? [])delivery.lost()
+        if (status === 'dead' && (engine === 'kimi' || engine === 'opencode')) finalResults.set(localId,ticket)
         // O processo saiu: o aviso que estava na tela some com ele.
         if (live.get(localId)?.headsUp) deps.broadcast({ type: 'heads_up', localId, projectId, tree: null })
         // Só a própria entrada: um processo que já foi trocado não tira o novo do mapa.
@@ -963,6 +1091,7 @@ export function createSessionManager(deps: Deps) {
       }
       if (status === 'idle' || status === 'needs_attention') {
         queueMicrotask(() => {
+          if (live.get(localId) !== wired) return
           // Turno interrompido que fechou sem result (Kimi, OpenCode, ou o Claude
           // cujo result póstumo a sessão descarta): o fim dele sai daqui. Na
           // microtask, e não no status: no Claude o status chega ANTES do result
@@ -973,7 +1102,7 @@ export function createSessionManager(deps: Deps) {
             const entry = live.get(localId)
             if (entry?.compactTurn) entry.compactResult = 'interrupted'
             if (entry) entry.overflowReported = false
-            turnResult(projectId, engine, { isError: false, interrupted: true, limited: false, origin: cut, ...compactionOf(localId) })
+            turnResult(localId, projectId, engine, { isError: false, interrupted: true, limited: false, origin: cut, ...compactionOf(localId) })
             // A tarefa delegada que este turno executava também termina aqui
             // (R18), antes do "livre": o turno seguinte não é dela.
             for (const cb of [...(cutWatchers.get(session) ?? [])]) {
@@ -991,6 +1120,7 @@ export function createSessionManager(deps: Deps) {
     // modo novo vai ao banco, para o revive e o terminal subirem nele, e à
     // engrenagem. Roda no handler de stdout da engine: o SQLite não pode lançar daqui.
     session.on('permissionMode', (mode: string) => {
+      if (live.get(localId) !== wired) return
       // A sessão já filtra; a guarda aqui protege o banco de outra engine que emita o evento.
       if (!isPermissionMode(mode)) return
       try {
@@ -999,7 +1129,11 @@ export function createSessionManager(deps: Deps) {
       deps.broadcast(statusMsg())
     })
     session.on('event', (event) => {
-      const own = live.get(localId)
+      if (live.get(localId) !== wired) {
+        if (event.kind !== 'result' || finalResults.get(localId) !== ticket) return
+        finalResults.delete(localId)
+      }
+      const own = wired
       const wasCompact = !!own?.compactTurn
       // A CLI às vezes envia o motivo só no assistant sintético e um result
       // genérico. Nunca dispare uma ação por uma frase da conversa ou de um filho.
@@ -1012,12 +1146,16 @@ export function createSessionManager(deps: Deps) {
         }
       }
       if (own?.session === session) {
-        activity.observe(localId, event)
+        activity.observe(localId, event, Date.now(), event.kind==='assistant' ? deps.turnObserver?.openSegment?.(localId) : undefined)
         if (isAgentReply(event)) answered()
       }
       try { deps.turnObserver?.onEvent({ localId, projectId, engine }, event) } catch (err) { console.error('[manager] onEvent do desfazer falhou', err) }
       // O primeiro result do processo relançado: a conversa nova existe, o id vai ao banco e à web.
-      if (event.kind === 'result' && heldEngineId.get(localId) === session) { heldEngineId.delete(localId); persist(localId, session.status, session.sessionId ?? null); deps.broadcast(statusMsg()) }
+      if (event.kind === 'result' && heldEngineId.get(localId) === session) {
+        heldEngineId.delete(localId)
+        if (persist(localId, session.status, session.sessionId ?? null) === false) return
+        deps.broadcast(statusMsg())
+      }
       if (event.kind === 'system' && event.subtype === 'ui_invalidate') { live.get(localId)?.headsUpCtl?.invalidate(); return }
       if (event.kind === 'init' && surface && headsUpWanted()) void setHeadsUp(true).catch(() => {})
       if (event.kind === 'init') {
@@ -1041,7 +1179,7 @@ export function createSessionManager(deps: Deps) {
         if (event.sessionId) {
           // A conversa nova da volta existe: o ramificar já pode copiá-la.
           if (awaitingInit.get(localId) === session) awaitingInit.delete(localId)
-          persist(localId, session.status, event.sessionId)
+          if (persist(localId, session.status, event.sessionId) === false) return
           deps.broadcast(statusMsg({ engineSessionId: heldEngineId.has(localId) ? undefined : event.sessionId }))
         }
       }
@@ -1056,11 +1194,15 @@ export function createSessionManager(deps: Deps) {
       // Turno que bateu no limite, com quem cuide dele: é o caminho do limite que
       // acorda o terminal (só quando o aviso nasce), não a falha abaixo.
       const limited = event.kind === 'result' ? limitOf(session) : undefined
-      const limitHandled = !!limited && !!deps.onUsageLimit
+      const limitHandled = !!limited && (wired.extra ? !!deps.tabLimit : !!deps.onUsageLimit)
       if (event.kind === 'result') {
         if (limited) {
           const origin = live.get(localId)?.origin ?? 'operator'
-          try { deps.onUsageLimit?.(projectId, engine, { localId, resetsAt: limited.resetsAt, origin }) } catch {}
+          const hit = {localId, resetsAt: limited.resetsAt, origin}
+          try {
+            if (wired.extra) deps.tabLimit?.onUsageLimit(projectId,engine,hit,wired.tabId)
+            else deps.onUsageLimit?.(projectId, engine, hit)
+          } catch {}
         }
         // A marca do operador vale para este turno e sai com ele. O `interrupted`
         // do Codex é o próprio motor confirmando a interrupção.
@@ -1068,7 +1210,7 @@ export function createSessionManager(deps: Deps) {
         const origin = interruptedTurn.get(localId) ?? live.get(localId)?.origin ?? 'operator'
         const interrupted = interruptedTurn.delete(localId) || interrupting.has(localId) || event.subtype === 'interrupted'
         lastResultInterrupted.set(session, interrupted)
-        turnResult(projectId, engine, { isError: event.isError, interrupted, limited: !!limited, origin, ...compactionOf(localId) })
+        turnResult(localId, projectId, engine, { ...(event.authRetry && {authRetry:true}), isError: event.isError, interrupted, limited: !!limited, origin, ...compactionOf(localId) })
       }
       // Turno que falhou acorda o terminal assentado ou adiado; o interrompido
       // pelo operador e o do limite de uso (acordado pelo serviço do limite), não.
@@ -1176,7 +1318,7 @@ export function createSessionManager(deps: Deps) {
                 entry.compactTurn = true
                 compacted = true
                 // Eco na UI: sem ele a sessão "trabalha sozinha" sem explicação.
-                deps.broadcast({ type: 'session_event', localId, event: withTime(userEchoEvent('/compact'), Date.now()) })
+                deps.broadcast({ type: 'session_event', localId, ...binding, event: withTime(userEchoEvent('/compact'), Date.now()) })
               } catch { /* stopped/dead no meio do caminho: nada a compactar */ } finally {
                 // Não compactou e a sessão segue livre: o "livre" que esperou sai agora.
                 if (!compacted && ['idle', 'needs_attention'].includes(entry.session.status)) available(projectId, localId, engine)
@@ -1188,22 +1330,32 @@ export function createSessionManager(deps: Deps) {
         }
       }
       // Sem hora do motor, vale a de chegada: é a que a tela mostra até o histórico confirmar.
-      deps.broadcast({ type: 'session_event', localId, event: withTime(event, Date.now()) })
+      deps.broadcast({ type: 'session_event', localId, ...binding, event: withTime(event, Date.now()) })
     })
-    session.start()
-    if (wired && session.status === 'idle') wired.idleSince = Date.now()
+    try { session.start() } catch (err) {
+      stopWatching?.()
+      live.delete(localId)
+      releaseTab(deps.db,localId)
+      heldEngineId.delete(localId)
+      awaitingInit.delete(localId)
+      deps.db.prepare("UPDATE sessions SET status='dead' WHERE local_id=?").run(localId)
+      void session.stop().catch(() => {})
+      throw err
+    }
+    if (live.get(localId) !== wired) return
+    if (session.status === 'idle') wired.idleSince = Date.now()
     if (engine === 'claude' && compactPct() !== null) void syncCompaction(localId, session, true)
     // O status inicial não vem como evento, e a CLI retomando uma conversa só
     // emite o init junto da 1ª mensagem: sem gravar aqui, o revive deixava a linha
     // "stopped" com o processo de pé — e excluir o terminal não achava o que parar.
-    persist(localId, session.status, session.sessionId ?? null)
+    if (persist(localId, session.status, session.sessionId ?? null) === false) return
     deps.broadcast(statusMsg())
     presenceChanged(projectId)
   }
 
-  function hasActiveSession(projectId: number, engine?: string): boolean {
+  function hasActiveSession(projectId: number, engine?: string, tabId?:string): boolean {
     for (const entry of live.values()) {
-      if (entry.projectId === projectId && (!engine || entry.engine === engine) && ACTIVE.has(entry.session.status)) return true
+      if (entry.projectId === projectId && (!tabId || tabId===entry.tabId) && (!engine || entry.engine === engine) && ACTIVE.has(entry.session.status)) return true
     }
     return false
   }
@@ -1218,8 +1370,9 @@ export function createSessionManager(deps: Deps) {
       if (entry.projectId !== projectId || !ACTIVE.has(entry.session.status)) continue
       if (opts?.localId !== undefined && id !== opts.localId) continue
       if (entry.session.status === 'working') continue
+      if (opts?.tabId && entry.tabId!==opts.tabId) continue
       if (opts?.accept && !opts.accept(entry.engine)) continue
-      yield entry
+      yield { localId: id, entry }
     }
   }
 
@@ -1235,6 +1388,9 @@ export function createSessionManager(deps: Deps) {
     const liveEntry = live.get(localId)
     return {
       localId,
+      tabId: row.tab_id ?? undefined,
+      ...(isExtra(deps.db,row.tab_id) && {extraTab:true}),
+      generation: liveEntry?.generation ?? (row.status === 'in_terminal' ? generationOf(deps.db,localId) : undefined),
       projectId: row.project_id,
       engine: (row.engine ?? DEFAULT_ENGINE_ID) as EngineId,
       status: (liveEntry?.session.status ?? row.status) as SessionStatus,
@@ -1246,6 +1402,7 @@ export function createSessionManager(deps: Deps) {
       backgroundOnly: liveEntry?.session.backgroundOnly,
       backgroundTasks: liveEntry?.session.backgroundTasks ?? [],
       subagentProgress: nonEmpty(liveEntry?.session.subagentProgress),
+      ...(liveEntry?.engine === 'codex' && { codexWait: codexMetadata.automaticWait(liveEntry.session) }),
       authExpired: liveEntry?.session.authExpired ?? false,
       contextTokens: liveEntry?.contextTokens,
       contextWindow: liveEntry?.contextWindow,
@@ -1261,6 +1418,7 @@ export function createSessionManager(deps: Deps) {
     }
   }
 
+  releaseTab(deps.db)
   // Nenhum processo pode estar vivo no momento em que o manager é construído,
   // então quaisquer status ATIVOS persistidos são órfãos de uma execução anterior.
   deps.db.prepare(
@@ -1278,7 +1436,7 @@ export function createSessionManager(deps: Deps) {
     `UPDATE sessions SET status='stopped', updated_at=datetime('now'), turn_ended_at=datetime('now') WHERE status='in_terminal'`,
   ).run()
 
-  // Prune: mantém apenas as N sessões terminais mais recentes por projeto
+  // Prune: mantém as N sessões mais recentes por aba (por projeto no legado)
   // (as demais dead/stopped são removidas do banco para não crescer sem limite).
   // Não apaga transcripts — a mais recente por projeto sempre fica (revive/histórico).
   const keep = deps.keepSessionsPerProject ?? 5
@@ -1288,13 +1446,14 @@ export function createSessionManager(deps: Deps) {
        AND local_id NOT IN (
          SELECT local_id FROM (
            SELECT local_id,
-                  ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY updated_at DESC, local_id DESC) AS rn
+                  ROW_NUMBER() OVER (PARTITION BY project_id${migrated(deps.db) ? ',tab_id' : ''} ORDER BY updated_at DESC, rowid DESC) AS rn
            FROM sessions WHERE status IN ('dead','stopped')
          ) WHERE rn <= ?
        )`,
   ).run(keep)
 
   return {
+    setTabEffects(get:(tabId:string)=>TabEffects) { tabEffects=get },
     get compactFailures() { return compactFailures.size },
     async syncAutoCompact(): Promise<void> {
       const managed = compactPct() !== null
@@ -1305,29 +1464,37 @@ export function createSessionManager(deps: Deps) {
       await Promise.all(updates)
     },
 
-    start(project: Project, opts?: { continueLatest?: boolean; permissionMode?: PermissionMode; model?: string; engine?: string; effort?: string; forkSource?: ForkSource }): SessionInfo {
+    start(project: Project, opts?: { tabId?: string; continueLatest?: boolean; permissionMode?: PermissionMode; model?: string; engine?: string; effort?: string; forkSource?: ForkSource }): SessionInfo {
       const engine = (opts?.engine ?? DEFAULT_ENGINE_ID) as EngineId
+      let tab = resolveStored(deps.db,project.id,engine,opts?.tabId)
+      // Motor iniciado pela primeira vez fora da lista do cartão. Reserva
+      // antes do construtor para marcar também o primeiro processo.
+      if (!tab && migrated(deps.db) && /^[a-z0-9-]{1,32}$/.test(engine)) {
+        getEngine(engine)
+        ensureDefault(deps.db,project.id,engine)
+        tab = resolveStored(deps.db,project.id,engine)
+      }
       for (const [id, entry] of live) {
-        if (entry.projectId === project.id && entry.engine === engine && ACTIVE.has(entry.session.status)) {
+        if (entry.projectId === project.id && entry.engine === engine && (!tab || entry.tabId === tab.tabId) && ACTIVE.has(entry.session.status)) {
           throw new UserError('session_already_active', `projeto ${project.name} já possui sessão ativa (${id})`, { project: project.name })
         }
       }
       const inTerm = deps.db.prepare(
-        `SELECT 1 FROM sessions WHERE project_id=? AND engine=? AND status='in_terminal' LIMIT 1`,
-      ).get(project.id, engine)
+        `SELECT 1 FROM sessions WHERE project_id=? AND engine=? AND status='in_terminal' ${tab ? 'AND tab_id=?' : ''} LIMIT 1`,
+      ).get(project.id, engine, ...(tab ? [tab.tabId] : []))
       if (inTerm) throw new UserError('session_in_terminal', `projeto ${project.name} tem uma sessão aberta no terminal`, { project: project.name })
       // Em pasta compartilhada não existe "--continue desta pasta": a conversa
       // mais recente pode ser a do vizinho, e não há flag que saiba excluí-la. A
       // regra é uniforme para todos os cards da pasta, sem card privilegiado —
       // privilegiar o mais antigo não funcionaria, porque assim que o vizinho
       // conversa é a conversa DELE que o --continue traria.
-      const shared = isSharedPath(deps.db, project.id)
+      const shared = !!opts?.tabId || isSharedPath(deps.db, project.id, engine)
       // O ramo (`/fork`) abre como cópia da origem: nem retoma nem continua.
       const forkSource = opts?.forkSource
       const forkPlan = forkSource ? forkPlanOf(forkSource, project.path) : undefined
       const continueLatest = shared || forkSource ? false : !!opts?.continueLatest
-      const sharedResume = shared && opts?.continueLatest
-        ? ownResume(project.id, engine, project.path)
+      const sharedResume = shared && !forkSource && opts?.continueLatest
+        ? ownResume(project.id, engine, project.path, tab?.tabId)
         : undefined
       const permissionMode = opts?.permissionMode ?? DEFAULT_PERMISSION_MODE
       // Perfil do terminal: modelo e effort só das conversas Claude NOVAS que não pedem outro.
@@ -1335,9 +1502,12 @@ export function createSessionManager(deps: Deps) {
       // abre uma conversa que já existe: trocar o modelo dela (Opus de 400k para Haiku, por
       // exemplo) estouraria a janela e regravaria o cache inteiro.
       const freshConversation = !continueLatest && !sharedResume && !forkSource
-      const profile = engine === 'claude' && freshConversation ? project : undefined
-      const model = opts?.model || profile?.claudeModel || undefined
-      const effort = opts?.effort || profile?.claudeEffort || undefined
+      const extra = isExtra(deps.db,tab?.tabId)
+      const profile = extra ? tab?.profile : engine === 'claude'
+        ? {model:project.claudeModel, effort:project.claudeEffort} : undefined
+      const model = opts?.model === '' ? undefined : opts?.model ?? ((freshConversation && profile?.model) || undefined)
+      const requested = opts?.effort ?? ((freshConversation && profile?.effort) || undefined)
+      const effort = requested === 'auto' ? undefined : requested
       const localId = randomUUID()
       // Cria a sessão ANTES do INSERT: makeSession resolve a engine pelo registry
       // (lança 'unknown_engine' se não registrada). Falhar aqui não deixa linha
@@ -1349,18 +1519,21 @@ export function createSessionManager(deps: Deps) {
         permissionMode,
         model,
         effort,
-        hermes: deps.hermes ? { ...deps.hermes, projectId: project.id, engine } : undefined,
-        terminalMarker: terminalMarker(project.id, engine),
+        hermes: deps.hermes ? { ...deps.hermes, projectId: project.id, engine, tabId:tab?.tabId } : undefined,
+        terminalMarker: terminalMarker(project.id, engine,undefined,tab?.tabId),
         ...forkPlan,
       }, project.id)
       // O id vai no INSERT (e não só quando a engine anunciar): é o que faz o
       // effectiveEngineSessionId conhecê-lo de imediato, e com ele a prévia do
       // chat mostra a conversa retomada antes da primeira mensagem.
       deps.db.prepare(
-        `INSERT INTO sessions (local_id, project_id, engine, status, permission_mode, model, continue_latest, effort, claude_session_id, fork_source) VALUES (?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (local_id, project_id, engine, status, permission_mode, model, continue_latest, effort, claude_session_id, fork_source${tab ? ', tab_id' : ''}) VALUES (?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?${tab ? ', ?' : ''})`,
       ).run(localId, project.id, engine, permissionMode, model ?? null, continueLatest ? 1 : 0, effort ?? null,
-        forkSource?.sessionId ?? sharedResume ?? null, forkSource ? JSON.stringify(forkSource) : null)
-      wire(localId, project.id, engine, session)
+        forkSource?.sessionId ?? sharedResume ?? null, forkSource ? JSON.stringify(forkSource) : null, ...(tab ? [tab.tabId] : []))
+      try { wire(localId, project.id, engine, session) } catch (err) {
+        deps.db.prepare("DELETE FROM sessions WHERE local_id=? AND status='starting'").run(localId)
+        throw err
+      }
       return infoOf(localId)!
     },
 
@@ -1384,12 +1557,16 @@ export function createSessionManager(deps: Deps) {
      * Devolve false se era um comando do Claudinei (`interceptCommand`): já valeu,
      * e o texto não foi à sessão.
      */
-    send(localId: string, text: string, opts?: { echo?: boolean; queued?: boolean }): boolean {
+    send(localId: string, text: string, opts?: { delivery?:{written:()=>void; lost:()=>void; confirm:()=>void; deferred:boolean}; onSteer?:(state:'confirmed'|'uncertain'|'rejected'|'wait')=>void; echo?: boolean; queued?: boolean; onModelResult?: (refused:boolean, authRetry?:boolean)=>void }): boolean {
       const entry = live.get(localId)
       if (!entry) throw new UserError('session_not_active', `sessão ${localId} não está ativa`)
       // O /goal tratado pelo Claudinei não vai à sessão nem conta como mensagem do operador.
-      if (deps.interceptCommand && typeof text === 'string' && GOAL_COMMAND.test(text.trim())) {
-        if (deps.interceptCommand({ projectId: entry.projectId, engine: entry.engine, localId }, text)) return false
+      if ((deps.interceptCommand || entry.extra) && typeof text === 'string' && GOAL_COMMAND.test(text.trim())) {
+        const ctx = {projectId:entry.projectId,engine:entry.engine,localId}
+        if (entry.extra && entry.tabId) {
+          if (!tabEffects) throw new UserError('tab_unavailable','objetivo da aba indisponível')
+          if (tabEffects(entry.tabId).command(ctx,text)) return false
+        } else if (deps.interceptCommand?.(ctx,text)) return false
       }
       // O /compact não passa pelo sendVia: a guarda da reabertura vem antes dele.
       notSwapping(localId)
@@ -1402,13 +1579,33 @@ export function createSessionManager(deps: Deps) {
         if (entry.contextFull) entry.recoveryAttempted = true
         if (opts?.echo) {
           entry.session.emit('operatorText', '/compact')
-          deps.broadcast({ type: 'session_event', localId, event: withTime(userEchoEvent('/compact'), Date.now()) })
+          deps.broadcast({ type: 'session_event', localId, tabId:entry.tabId, generation:entry.generation, event: withTime(userEchoEvent('/compact'), Date.now()) })
         }
-      } else sendVia(entry, localId, text, 'operator', (t) => opts?.echo ? entry.session.send(t, { echoToClients: true }) : entry.session.send(t))
+      } else sendVia(entry, localId, text, 'operator', (t) => {
+        // Uma sessão recém-aberta pode morrer antes de ler a entrada. O
+        // Codex também pode recusar o modelo ao fim do turno.
+        if(opts?.delivery){
+          opts.delivery.deferred=entry.engine==='codex'||!entry.responded
+          if(!entry.responded && entry.engine!=='codex')(entry.firstReply??=[]).push(opts.delivery)
+        }
+        if (entry.engine === 'codex' && opts?.onSteer)
+          entry.session.send(t, {echoToClients:opts.echo, onSteer:opts.onSteer})
+        else if (entry.engine === 'codex' && opts?.onModelResult)
+          entry.session.send(t, { echoToClients: opts.echo, onModelResult: opts.onModelResult, ...(opts.delivery && {onWritten:opts.delivery.written}) })
+        else if (opts?.echo) entry.session.send(t, {echoToClients:true,...(opts.delivery && {onWritten:opts.delivery.written})})
+        else entry.session.send(t)
+      })
       entry.origin = 'operator'
       if (!opts?.echo) entry.session.emit('operatorText', text)
       // Só depois do envio aceito: mensagem recusada não conta como o operador agindo.
-      try { deps.onOperatorMessage?.(entry.projectId, entry.engine, { queued: !!opts?.queued, localId, text }) } catch {}
+      if (entry.extra && entry.tabId) {
+        try {
+          settleExtra(deps.db,entry.tabId,localId,'operator',shuttingDown)
+          deps.tabLimit?.onOperatorMessage(entry.projectId,entry.engine,entry.tabId)
+          tabEffects?.(entry.tabId).operator(entry.projectId,entry.engine,!!opts?.queued)
+        }
+        catch (err) { console.error('[manager] falha ao dispensar retomada da aba',err) }
+      } else try { deps.onOperatorMessage?.(entry.projectId, entry.engine, { queued: !!opts?.queued, localId, text }) } catch {}
       return true
     },
 
@@ -1416,10 +1613,19 @@ export function createSessionManager(deps: Deps) {
      * Mensagem do próprio Claudinei (ex.: a retomada depois do reinício): aparece
      * no chat como a do operador, mas não dispara onOperatorMessage.
      */
-    sendAsClaudinei(localId: string, text: string): void {
+    sendAsClaudinei(localId: string, text: string, receipt?:import('../engine/types.js').SendReceipt): void {
       const entry = live.get(localId)
       if (!entry) throw new UserError('session_not_active', `sessão ${localId} não está ativa`)
-      sendVia(entry, localId, text, 'claudinei', (t) => entry.session.send(t, { echoToClients: true }))
+      let attempted=false
+      try {
+        sendVia(entry,localId,text,'claudinei',t=>{
+          attempted=true
+          entry.session.send(t,{echoToClients:true,...receipt})
+        })
+      } catch(err) {
+        if(!attempted)receipt?.onRejected?.()
+        throw err
+      }
       entry.origin = 'claudinei'
     },
 
@@ -1516,7 +1722,7 @@ export function createSessionManager(deps: Deps) {
         if (entry.engine !== 'codex' || s.status !== 'idle' || s.resting || !s.sessionId ||
             entry.idleSince === undefined || entry.idleSince > cutoff || s.runningTool ||
             s.subagentProgress?.length || s.compactingSince || s.backgroundOnly ||
-            hasPendingCodexWork(deps.db, entry.projectId)) continue
+            hasPendingCodexWork(deps.db, entry.projectId, entry.tabId)) continue
         // A operação testa a sessão de novo no mesmo tick, antes de parar
         // o RPC. Uma sessão ocupada pode tentar de novo na próxima rodada.
         pending.push(this.rest(id))
@@ -1536,7 +1742,24 @@ export function createSessionManager(deps: Deps) {
     },
 
     async stop(localId: string): Promise<void> {
-      await live.get(localId)?.session.stop()
+      const swap = swapping.get(localId)
+      if (swap) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          await Promise.race([swap, new Promise<void>((_,reject) => {
+            timer = setTimeout(() => reject(new UserError('session_busy','troca da sessão ainda em curso')), 12_000)
+          })])
+        } finally { clearTimeout(timer) }
+        notSwapping(localId)
+      }
+      const entry = live.get(localId)
+      if (!entry) return
+      await entry.session.stop()
+      if (live.get(localId) === entry && ['dead','stopped'].includes(entry.session.status)) {
+        live.delete(localId)
+        persist(localId,'stopped',null)
+        announceEnd(entry.projectId,entry.engine,localId)
+      }
     },
 
     /**
@@ -1600,12 +1823,13 @@ export function createSessionManager(deps: Deps) {
       const row = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
       if (!row) throw new UserError('session_not_found', `sessão ${localId} não existe`)
       const engine = (row.engine ?? DEFAULT_ENGINE_ID) as EngineId
+      notSwapping(localId)
       const cur = live.get(localId)
       const effective = cur?.session.status ?? (row.status as SessionStatus)
       if (ACTIVE.has(effective)) throw new UserError('session_still_active', `sessão ${localId} ainda está ativa`)
       if (effective === 'in_terminal') throw new UserError('session_open_in_terminal', `sessão ${localId} está aberta no terminal`)
       for (const [id, entry] of live) {
-        if (entry.projectId === row.project_id && entry.engine === engine && ACTIVE.has(entry.session.status)) {
+        if (entry.projectId === row.project_id && entry.engine === engine && (!row.tab_id || row.tab_id === entry.tabId) && ACTIVE.has(entry.session.status)) {
           throw new UserError('project_has_active_session', `projeto já possui sessão ativa (${id})`)
         }
       }
@@ -1614,7 +1838,7 @@ export function createSessionManager(deps: Deps) {
       const options = resumeOptionsOf(localId, row, project.path, engine)
       // A phone grant covers a single transcript. Never fall back to --continue.
       if (expectedConversation && options.resumeSessionId !== expectedConversation) throw new Error('conversation_changed')
-      wire(localId, row.project_id, engine, makeSession(engine, options, row.project_id))
+      wire(localId, row.project_id, engine, makeSession(engine, options, row.project_id), {native: options.sessionId ?? options.resumeSessionId ?? null})
       return infoOf(localId)!
     },
 
@@ -1630,6 +1854,7 @@ export function createSessionManager(deps: Deps) {
      * banco; o ramificar (`/side`, `/fork`, ⇄) copiaria a conversa de antes da
      * volta, então recusa com `rewind_pending`.
      */
+    assertNotSwapping: notSwapping,
     rewindPending(localId: string): boolean {
       return heldEngineId.has(localId) || awaitingInit.has(localId)
     },
@@ -1651,6 +1876,7 @@ export function createSessionManager(deps: Deps) {
       // O id vai como argv: mesma defesa do resolveResume.
       if (opts.resumeSessionId && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts.resumeSessionId)) throw new Error('id de sessão inválido')
       const engine = (row.engine ?? DEFAULT_ENGINE_ID) as EngineId
+      checkSelection(engine, row, { installed: deps.installed })
       const launch = () => wire(localId, row.project_id, engine, makeSession(engine, {
         projectPath: project.path,
         resumeSessionId: opts.resumeSessionId ?? undefined,
@@ -1658,10 +1884,10 @@ export function createSessionManager(deps: Deps) {
         permissionMode: (row.permission_mode ?? DEFAULT_PERMISSION_MODE) as PermissionMode,
         model: row.model ?? undefined,
         effort: row.effort ?? undefined,
-        hermes: deps.hermes ? { ...deps.hermes, projectId: row.project_id, engine } : undefined,
-        terminalMarker: terminalMarker(row.project_id, engine),
+        hermes: deps.hermes ? { ...deps.hermes, projectId: row.project_id, engine, tabId:row.tab_id } : undefined,
+        terminalMarker: terminalMarker(row.project_id, engine,undefined,row.tab_id),
         extraArgs: opts.extraArgs,
-      }, row.project_id), { holdEngineId: opts.holdEngineId, awaitInit: opts.awaitInit })
+      }, row.project_id), { native: opts.resumeSessionId, holdEngineId: opts.holdEngineId, awaitInit: opts.awaitInit })
       await swapProcess(localId, row.project_id, launch)
       return infoOf(localId)!
     },
@@ -1672,20 +1898,6 @@ export function createSessionManager(deps: Deps) {
       // Antes de qualquer escrita: uma troca no meio da reabertura iria a um
       // processo que está saindo, e uma 2ª reabertura deixaria um órfão.
       if (swapping.has(localId)) throw new UserError('session_busy', 'a sessão está sendo reaberta; aguarde')
-      const catalog = getEngine(row.engine ?? DEFAULT_ENGINE_ID).capabilities()
-      const selectedModel = (opts.model ?? row.model) || catalog.defaultModel || ''
-      const modelOptions = catalog.modelOptions?.[selectedModel]
-      if (modelOptions) {
-        if (opts.effort && opts.effort !== 'auto' && !modelOptions.efforts.includes(opts.effort)) {
-          throw new UserError('effort_not_supported', `effort ${opts.effort} não é suportado por ${selectedModel}`, { effort: opts.effort, model: selectedModel })
-        }
-        // Trocar Astra/ultra por Luna, por exemplo, precisa retirar o override
-        // incompatível do próximo turno E do banco (inclusive no revive).
-        if (opts.model !== undefined && opts.effort === undefined && row.effort
-          && !modelOptions.efforts.includes(row.effort)) {
-          opts = { ...opts, effort: modelOptions.defaultEffort }
-        }
-      }
       const entry = live.get(localId)
       /**
        * Sair do bypass para um modo que pede licença não vale no processo vivo:
@@ -1694,6 +1906,11 @@ export function createSessionManager(deps: Deps) {
        * Reabrir mata o processo e, com ele, o que roda em background: aí recusa.
        */
       const reopen = !!entry && !!opts.permissionMode && asksPermission(opts.permissionMode) && !!entry.session.spawnedInBypass
+      if (reopen || opts.model !== undefined || opts.effort !== undefined) {
+        checkSelection(row.engine ?? DEFAULT_ENGINE_ID, {
+          model: opts.model ?? row.model, effort: opts.effort ?? row.effort,
+        }, { installed: reopen ? deps.installed : undefined, epoch: entry && executionEpoch.get(entry.session) })
+      }
       // Volta da conversa ainda sem o 1º result (ou o init): o banco tem o id de
       // ANTES da volta, e reabrir por ele desfaria a volta. Só a reabertura
       // espera; model e effort seguem valendo (o /effort manda o PATCH na hora).
@@ -1726,6 +1943,7 @@ export function createSessionManager(deps: Deps) {
           if (opts.effort !== undefined) await entry.session.setEffort(opts.effort === 'auto' ? '' : opts.effort)
         }
       }
+      if (live.get(localId) !== entry) throw new UserError('tab_replaced','sessão substituída')
       if (opts.contextCap !== undefined)
         deps.db.prepare('UPDATE sessions SET context_cap=NULLIF(?,0) WHERE local_id=?').run(opts.contextCap,localId)
       // '' = limpar (Padrão): COALESCE não distingue "limpar" de "não tocar",
@@ -1748,7 +1966,9 @@ export function createSessionManager(deps: Deps) {
         // DEPOIS do stop: o 'stopped' grava no banco o id que o processo conhecia.
         await swapProcess(localId, row.project_id, () => {
           const fresh = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
-          wire(localId, fresh.project_id, entry.engine, makeSession(entry.engine, resumeOptionsOf(localId, fresh, project.path, entry.engine), fresh.project_id))
+          const options = resumeOptionsOf(localId, fresh, project.path, entry.engine)
+          wire(localId, fresh.project_id, entry.engine, makeSession(entry.engine, options, fresh.project_id),
+            { native: options.sessionId ?? options.resumeSessionId ?? null })
         })
       }
       const info = infoOf(localId)!
@@ -1760,7 +1980,7 @@ export function createSessionManager(deps: Deps) {
       // ausente é lido como "nenhuma pendência", derrubando o painel na cara do
       // operador enquanto a CLI ainda está bloqueada esperando resposta.
       deps.broadcast({
-        type: 'session_status', localId, projectId: row.project_id, engine: info.engine, status: info.status,
+        type: 'session_status', tabId: info.tabId, generation: info.generation, localId, projectId: row.project_id, engine: info.engine, status: info.status,
         engineSessionId: info.engineSessionId, model: info.model, permissionMode: info.permissionMode, effort: info.effort,
         backgroundOnly: info.backgroundOnly,
         backgroundTasks: info.backgroundTasks, authExpired: info.authExpired, contextTokens: info.contextTokens, contextWindow: info.contextWindow,
@@ -1787,6 +2007,7 @@ export function createSessionManager(deps: Deps) {
       // --dangerously-skip-permissions sempre, já que toda sessão nasce com
       // essa flag, Task 1); Codex/outras engines resolvem o próprio comando.
       const engineId = (row.engine ?? DEFAULT_ENGINE_ID) as EngineId
+      checkSelection(engineId,row,{ installed: deps.installed })
       // Id da conversa a retomar: o persistido no banco ou, se ausente (turno que não
       // chegou a gravar o id, servidor antigo, ou processo morto no meio), o último
       // thread desta pasta lido do storage da engine (rollouts do Codex / sessões do
@@ -1795,6 +2016,11 @@ export function createSessionManager(deps: Deps) {
       // Descarta um id cujo transcript não existe mais (senão --resume morre); só
       // então cai para o último thread real da pasta, ou fresh.
       let resumeId: string | null = resolveResume(engineId, project.path, localId, row.claude_session_id ?? null)
+      const isolated = hasExtra(deps.db,row.project_id,engineId)
+      // O PTY não informa o id emitido pela CLI. Sem ele, seria impossível
+      // devolver a conversa à aba certa ao sair do Raw.
+      if (isolated && !resumeId)
+        throw new UserError('tab_raw_pending','envie a primeira mensagem e aguarde a confirmação da conversa antes de abrir o Terminal Raw')
       if (!resumeId) {
         try {
           const eng = getEngine(engineId)
@@ -1819,12 +2045,18 @@ export function createSessionManager(deps: Deps) {
 
       const entry = live.get(localId)
       if (entry) {
-        await entry.session.stop()
+        const finishSwap = beginSwap(localId)
+        try { await entry.session.stop() } finally { finishSwap() }
+        if (ACTIVE.has(entry.session.status)) throw new UserError('session_busy','a sessão não encerrou')
         live.delete(localId)
+        releaseTab(deps.db,localId)
       }
 
       // Persiste o id recuperado (COALESCE não sobrescreve com null): uma sessão que
       // retomou via fallback passa a conhecer o próprio thread nas próximas aberturas.
+      finalResults.delete(localId)
+      const raw = claimTab(deps.db,row.tab_id,localId,resumeId,'raw')
+      const current = () => !raw.generation || generationOf(deps.db,localId) === raw.generation
       persist(localId, 'in_terminal', resumeId)
       presenceChanged(row.project_id)
       try { deps.turnObserver?.onInteractive({ localId, projectId: row.project_id, engine: engineId }, 'open') } catch (err) { console.error('[manager] onInteractive do desfazer falhou', err) }
@@ -1833,7 +2065,7 @@ export function createSessionManager(deps: Deps) {
       // de resolver (session.ts) — e `live.delete` já tirou a sessão do mapa. Não
       // há como uma pendência sobreviver até este ponto.
       deps.broadcast({
-        type: 'session_status',
+        type: 'session_status', ...raw,
         localId,
         projectId: row.project_id,
         engine: row.engine ?? DEFAULT_ENGINE_ID,
@@ -1854,16 +2086,18 @@ export function createSessionManager(deps: Deps) {
           env: {
             ...env,
             ...(subagentModel ? { [SUBAGENT_MODEL_VAR]: subagentModel } : {}),
-            [TERMINAL_MARKER_VAR]: terminalMarker(row.project_id, engineId),
+            [TERMINAL_MARKER_VAR]: terminalMarker(row.project_id, engineId,undefined,row.tab_id),
           },
           // Heurística de atividade do TUI: broadcast efêmero (não persiste) — a
           // sidebar mostra "no terminal · processando/esperando você" ao vivo.
           onActivity: (activity) => {
+            if (!current()) return
             const cur = deps.db.prepare('SELECT status FROM sessions WHERE local_id=?').get(localId) as any
             if (cur?.status !== 'in_terminal') return
-            deps.broadcast({ type: 'terminal_activity', localId, projectId: row.project_id, activity })
+            deps.broadcast({ type: 'terminal_activity', ...raw, localId, projectId: row.project_id, activity })
           },
           onExit: () => {
+            if (!current()) return
             const cur = deps.db.prepare('SELECT status FROM sessions WHERE local_id=?').get(localId) as any
             if (cur?.status === 'in_terminal') {
               // O TUI (claude --resume / codex resume) grava a conversa num
@@ -1874,7 +2108,7 @@ export function createSessionManager(deps: Deps) {
               // (OpenCode continua no MESMO id — quem força a rebusca lá é a
               // invalidação do historyLoadedFor na volta do terminal, no web.)
               let latest: string | null = null
-              try {
+              if (!isolated && !hasExtra(deps.db,row.project_id,engineId)) try {
                 const eng = getEngine(engineId)
                 // O TUI ACABOU de gravar no storage da engine: sem invalidar o
                 // cache (OpenCode cacheia por 30 s), releríamos o id de antes do
@@ -1887,21 +2121,23 @@ export function createSessionManager(deps: Deps) {
               // permanente — os outros pontos só mostravam conversa alheia.
               const nextId = latest ?? resumeId
               persist(localId, 'stopped', nextId)
+              removeLeafIfEmpty(leafForMarker(terminalMarker(row.project_id,engineId,undefined,row.tab_id)))
+              const saved = infoOf(localId)!
               presenceChanged(row.project_id)
               try { deps.turnObserver?.onInteractive({ localId, projectId: row.project_id, engine: engineId }, 'close') } catch (err) { console.error('[manager] onInteractive do desfazer falhou', err) }
               // Sem pendingQuestion aqui: a entrada já saiu de `live` antes do
               // terminal sequer abrir (acima) — não existe sessão viva, única
               // fonte da pendência, neste ponto.
               deps.broadcast({
-                type: 'session_status',
+                type: 'session_status', ...raw,
                 localId,
                 projectId: row.project_id,
                 engine: row.engine ?? DEFAULT_ENGINE_ID,
                 status: 'stopped',
-                engineSessionId: nextId,
+                engineSessionId: saved.engineSessionId,
                 // A volta do terminal fechou o turno (persist acima): o relógio do cache anda.
-                turnEndedAt: infoOf(localId)?.turnEndedAt ?? null,
-                lastContextTokens: infoOf(localId)?.lastContextTokens ?? null,
+                turnEndedAt: saved.turnEndedAt ?? null,
+                lastContextTokens: saved.lastContextTokens ?? null,
               })
             }
           },
@@ -1912,7 +2148,7 @@ export function createSessionManager(deps: Deps) {
         // Mesmo motivo do broadcast acima: a entrada já saiu de `live` antes do
         // launcher ser sequer chamado — sem sessão viva não há pendência.
         deps.broadcast({
-          type: 'session_status',
+          type: 'session_status', ...raw,
           localId,
           projectId: row.project_id,
           engine: row.engine ?? DEFAULT_ENGINE_ID,
@@ -1928,7 +2164,7 @@ export function createSessionManager(deps: Deps) {
     },
 
     list(): SessionInfo[] {
-      const rows = deps.db.prepare('SELECT * FROM sessions ORDER BY updated_at DESC').all() as any[]
+      const rows = deps.db.prepare("SELECT * FROM sessions ORDER BY status='in_terminal' DESC, updated_at DESC, rowid DESC").all() as any[]
       const byId = new Map(rows.map(row => [row.local_id, row]))
       const keep = new Set<string>()
       // Dedup por (projeto, ENGINE), não por projeto: com 1 Claude + 1 Codex no mesmo
@@ -1937,7 +2173,7 @@ export function createSessionManager(deps: Deps) {
       // Session" e o ▶ tenta iniciar e falha calado (a outra engine já está in_terminal).
       const seenPerEngine = new Set<string>()
       for (const r of rows) {
-        const key = `${r.project_id}:${r.engine ?? DEFAULT_ENGINE_ID}`
+        const key = r.tab_id ?? `${r.project_id}:${r.engine ?? DEFAULT_ENGINE_ID}`
         if (!seenPerEngine.has(key)) { seenPerEngine.add(key); keep.add(r.local_id) }
       }
       for (const localId of live.keys()) keep.add(localId)
@@ -1945,6 +2181,13 @@ export function createSessionManager(deps: Deps) {
     },
 
     get: infoOf,
+    siblingName(project:number,engine:string,id?:string) {
+      if (!id || !hasExtra(deps.db,project,engine))return
+      return (deps.db.prepare('SELECT name FROM terminal_tabs WHERE project_id=? AND engine=? AND tab_id=?').get(project,engine,id) as {name:string}|undefined)?.name
+    },
+    pendingConflicts: activity.pending.bind(activity),
+    conflict: activity.conflict.bind(activity),
+    editInterval: activity.interval.bind(activity),
     readRange(localId:string,path:string,mtime:number){ return activity.seen(localId,path,mtime) },
     silentSessions(){
       return [...live].flatMap(([localId,entry])=>{
@@ -1975,8 +2218,12 @@ export function createSessionManager(deps: Deps) {
       return !freeTargets(projectId, opts).next().done
     },
 
+    freeTaskTargets(projectId:number, opts?:TaskTarget) {
+      return Array.from(freeTargets(projectId,opts),({localId,entry}) => ({localId, engine:entry.engine, tabId:entry.tabId ?? undefined, extra:entry.extra}))
+    },
+
     freeTaskEngines(projectId: number, opts?: TaskTarget): string[] {
-      return Array.from(freeTargets(projectId, opts), entry => entry.engine)
+      return Array.from(freeTargets(projectId, opts), ({entry}) => entry.engine)
     },
 
     /**
@@ -1988,13 +2235,14 @@ export function createSessionManager(deps: Deps) {
      * turno. null sem nenhuma aceita (sem sessão, ou só terminais recusados): o
      * `askAgent` dá o erro de sempre.
      */
-    askTarget(projectId: number, opts?: Pick<TaskTarget, 'accept'>):
+    askTarget(projectId: number, opts?: Pick<TaskTarget, 'accept'|'tabId'>):
       | { busy: false; localId: string; engine: EngineId }
       | { busy: true; localId: string; engine: EngineId; engineSessionId: string | null; turnStartedAt?: number }
       | null {
       let working: { localId: string; entry: { engine: EngineId; turnStartedAt?: number } } | undefined
       for (const [localId, entry] of live) {
         if (entry.projectId !== projectId || !ACTIVE.has(entry.session.status)) continue
+        if (opts?.tabId && entry.tabId!==opts.tabId) continue
         if (opts?.accept && !opts.accept(entry.engine)) continue
         if (entry.session.status !== 'working') return { busy: false, localId, engine: entry.engine }
         working ??= { localId, entry }
@@ -2016,7 +2264,7 @@ export function createSessionManager(deps: Deps) {
      * aviso aberto esperando o operador não recebe a pergunta. Se a única sessão
      * livre for de um terminal recusado, falha na hora com o motivo.
      */
-    askAgent(toProjectId: number, fromLabel: string, question: string, timeoutMs = 120_000, opts?: Pick<TaskTarget, 'accept'>): Promise<string> {
+    askAgent(toProjectId: number, fromLabel: string, question: string, timeoutMs = 120_000, opts?: Pick<TaskTarget, 'accept'|'tabId'>): Promise<string> {
       let target: { session: EngineSession; projectId: number; engine: EngineId; origin: LimitOrigin } | undefined
       let anyActive = false
       let held = false
@@ -2026,6 +2274,7 @@ export function createSessionManager(deps: Deps) {
         // Pula sessões ocupadas: com 2 engines no mesmo projeto (uma working,
         // outra idle), a entrega vai para a livre — não falha com "busy".
         if (entry.session.status === 'working') continue
+        if (opts?.tabId && entry.tabId!==opts.tabId) continue
         if (opts?.accept && !opts.accept(entry.engine)) { held = true; continue }
         target = entry
         break
@@ -2057,12 +2306,12 @@ export function createSessionManager(deps: Deps) {
      * quer falar (a engine está no agendamento), então não serve a escolha
      * automática de alvo que o askAgent faz.
      */
-    sendAndWait(localId: string, text: string, opts?: { timeoutMs?: number; wait?: boolean }): Promise<string | null> {
+    sendAndWait(localId: string, text: string, opts?: { timeoutMs?: number; wait?: boolean; onModelResult?: (refused:boolean, authRetry?:boolean)=>void }): Promise<string | null> {
       const entry = live.get(localId)
       if (!entry) return Promise.reject(new Error(`sessão ${localId} não está ativa`))
       const waited = opts?.wait === false ? null : waitForResult(entry.session, opts?.timeoutMs ?? 1_800_000, turnCtx)
       try {
-        sendVia(entry, localId, text, 'schedule', (t) => entry.session.send(t, { echoToClients: true }))
+        sendVia(entry, localId, text, 'schedule', (t) => entry.session.send(t, { echoToClients: true, ...(opts?.onModelResult && {onModelResult:opts.onModelResult}) }))
       } catch (err) {
         waited?.catch(() => {}) // mesmo cuidado do askAgent
         return Promise.reject(err as Error)
@@ -2086,9 +2335,9 @@ export function createSessionManager(deps: Deps) {
       description: string,
       onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
       timeoutMs?: number,
-      opts?: TaskTarget & { kind?: 'task' | 'question'; onStillborn?: (reason: string) => void },
+      opts?: TaskTarget & { kind?: 'task' | 'question'; onStillborn?: (reason: string) => void; onDeferred?: (reason: string) => void },
     ): EngineId | null {
-      const target = freeTargets(toProjectId, opts).next().value
+      const target = freeTargets(toProjectId, opts).next().value?.entry
       if (!target) {
         onComplete('failed', hasActiveSession(toProjectId) ? 'target agent is busy' : 'target project has no active session')
         return null
@@ -2096,6 +2345,7 @@ export function createSessionManager(deps: Deps) {
       const session = target.session
       const question = opts?.kind === 'question'
       const cancel = watchTask(session, timeoutMs, turnCtx, onComplete, {
+        onDeferred: opts?.onDeferred,
         stillborn: opts?.onStillborn && { unanswered: () => !target.responded, on: opts.onStillborn },
       })
       const seal = question ? `[Question from agent of ${fromLabel}]` : `[Task from ${fromLabel}]`
@@ -2107,7 +2357,8 @@ export function createSessionManager(deps: Deps) {
         sendVia(target, idOf(target), `${seal}: ${description}`, 'task', (t) => session.send(t, { echoToClients: true }))
       } catch (err) {
         cancel()
-        onComplete('failed', (err as Error).message)
+        if (transientSelection(err) && opts?.onDeferred) opts.onDeferred((err as Error).message)
+        else onComplete('failed', (err as Error).message)
         return null
       }
       target.origin = 'task'

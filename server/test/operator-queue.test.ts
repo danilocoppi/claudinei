@@ -206,6 +206,39 @@ describe('serviço da fila do operador', () => {
     expect(sends()).toEqual([])
   })
 
+  it.each(['morte','modelo','erro','aviso'])('orientação comum ao gestor volta com o mesmo recibo: %s',kind=>{
+    const p=project.id,e=kind==='modelo'?'codex':'claude'
+    const id=crypto.randomUUID()
+    mgr.status.set(LOCAL,'idle')
+    holding=kind==='aviso'
+    const item=store.receipts.accept('gestor',id,'texto',()=>store.add(p,e,'texto','enter-busy'))
+    const first=store.list(p,e)[0].id
+    store.add(p,e,'segunda')
+    if(kind==='erro')mgr.failNextSend()
+    svc.offer(ctx(e))
+    if(holding){expect(sends()).toHaveLength(0);return}
+    if(kind==='morte')mgr.dieUnanswered()
+    if(kind==='modelo')(sends()[0][3] as any).onModelResult(true)
+    expect(texts(e)).toEqual(['texto','segunda'])
+    expect(svc.dto(p,e).pauseReason).toBe('error')
+    expect(store.receipts.lookup('gestor',id)).toEqual(item)
+    expect(store.receipts.idFor(id)).toBe(first)
+    mgr.dieUnanswered()
+    expect(texts(e)).toEqual(['texto','segunda'])
+  })
+  it('a recusa explícita do modelo devolve o item uma vez e pausa', () => {
+    queued('codex','original','seguinte')
+    mgr.status.set(LOCAL,'idle')
+    expect(svc.offer(ctx('codex'))).toBe(true)
+    const opts = sends()[0][3] as {onModelResult:(refused:boolean)=>void}
+    opts.onModelResult(true)
+    expect(texts('codex')).toEqual(['original','seguinte'])
+    expect(svc.dto(project.id,'codex').paused).toBe(true)
+    mgr.dieUnanswered()
+    expect(texts('codex')).toEqual(['original','seguinte'])
+    expect(svc.dto(project.id,'codex').paused).toBe(true)
+  })
+
   it('sessão que morre sem o agente responder: os itens entregues voltam à frente, na ordem, com a fila pausada', () => {
     queued('claude', 'a', 'b', 'c')
     mgr.status.set(LOCAL, 'idle')
@@ -279,6 +312,15 @@ describe('serviço da fila do operador', () => {
     holding = true
     expect(svc.offer(ctx())).toBe(false)
     expect(texts()).toEqual(['b'])
+  })
+
+  it('indisponibilidade passageira mantém a fila à espera',()=>{
+    queued('claude','a','b')
+    mgr.status.set(LOCAL,'idle')
+    mgr.send=()=>{throw new UserError('engine_missing','temporário')}
+    expect(svc.offer(ctx())).toBe(false)
+    expect(texts()).toEqual(['a','b'])
+    expect(svc.dto(project.id,'claude').paused).toBe(false)
   })
 
   it('envio que falha devolve o item à frente e pausa com error', () => {
@@ -633,4 +675,294 @@ describe('serviço da fila do operador', () => {
     expect(codeOf(() => svc.remove(9999))).toBe('queue_item_not_found')
     expect(codeOf(() => svc.update(9999, 'x'))).toBe('queue_item_not_found')
   })
+})
+
+it('O1 o aceite e a entrada na fila são atômicos, com prazo e capacidade',async()=>{
+  const {operationReceipts}=await import('../src/operation-receipts.js')
+  const book=operationReceipts({db,max:1,ttl:1000})
+  const id=crypto.randomUUID(),owner='1'
+  const add=()=>store.add(project.id,'claude','sintético')
+  expect(()=>book.accept(owner,id,'assinatura',()=>{add();throw Error('falha antes do aceite')})).toThrow()
+  expect(store.list(project.id,'claude')).toHaveLength(0)
+  expect(book.lookup(owner,id)).toBeUndefined()
+  expect(book.accept(owner,id,'assinatura',add).state).toBe('accepted')
+  expect(book.accept(owner,id,'assinatura',add).state).toBe('accepted')
+  expect(book.accept(owner,crypto.randomUUID(),'outra',add).reason).toBe('busy')
+  expect(store.list(project.id,'claude')).toHaveLength(1)
+  db.prepare('UPDATE operation_receipts SET expires=0').run()
+  expect(book.lookup(owner,id)).toBeUndefined()
+  expect(store.list(project.id,'claude')).toHaveLength(0)
+})
+
+it('O1 o teto libera o recibo concluído mais antigo e nunca barra fila ou websocket',async()=>{
+  const {operationReceipts}=await import('../src/operation-receipts.js')
+  const b=operationReceipts({db,max:2})
+  const op=(id:string)=>({operationId:id,owner:'ws:0:a',command:id})
+  b.begin(op('pendente'))
+  b.begin(op('feito'),()=>{})
+  expect(b.begin(op('novo')).fresh).toBe(true)
+  expect(b.lookup('ws:0:a','feito')).toBeUndefined()
+  expect(b.lookup('ws:0:a','pendente')?.state).toBe('uncertain')
+  expect(b.begin({...op('fila'),owner:'queue:1'},()=>{}).fresh).toBe(true)
+  expect(b.begin(op('outra')).fresh).toBe(true)
+})
+
+describe('F2a decisão e recibo da orientação',()=>{
+  const link={project:1,localId:'s',user:1,generation:'g',engine:'codex',tab:'t',source:{task:1,attempt:'a'},target:'executor' as const,conversation:'cx'}
+  function fixture(poke?:()=>void){
+    const calls:string[]=[]
+    const updates:object[]=[]
+    const callbacks:Array<(state:string)=>void>=[]
+    let result='ready'
+    const manager={get:()=>({status:'idle'}),send:(_:string,text:string,opts:any)=>{
+      calls.push(text)
+      if(opts.onSteer)callbacks.push(opts.onSteer)
+    },onStillborn:()=>{}}
+    const q=createOperatorQueueService({store,manager:manager as never,liveLocalId:()=>'s',acceptsMidTurn:()=>true,
+      poke,checkGuidance:()=>result as never,holds:()=>false,broadcast:m=>updates.push(m)})
+    const p=project.id,e='codex'
+    const op=(text:string)=>({operationId:crypto.randomUUID(),owner:'tester',command:{text}})
+    const send=(text:string)=>q.submit(p,e,text,op(text),{...link,project:p})
+    const dto=()=>q.dto(p,e)
+    return {p,e,op,q,send,dto,calls,callbacks,updates,manager,status:(s:string)=>{result=s}}
+  }
+  it.each(['confirmed','rejected','uncertain'])('steer em voo segura o aviso e depois devolve ao árbitro (%s)',async outcome=>{
+    const {createNextSend}=await import('../src/queue/next-send.js')
+    const {p,e,q,send,callbacks,status}=fixture(()=>next.poke(p,e))
+    let passes=0
+    const next=createNextSend({providers:[{slot:3,name:'fila',offer:q.offer},
+      {slot:4,name:'resultado',offer:()=>{passes++;return true}}],
+      holds:()=>false,isFree:()=>true,liveLocalId:()=>'s'})
+    send('em curso')
+    next.poke(p,e)
+    expect(passes).toBe(0)
+    callbacks[0](outcome)
+    expect(passes).toBe(1)
+    status('wait')
+    send('ainda não saiu')
+    next.poke(p,e)
+    expect(passes).toBe(2)
+  })
+  it('steer em voo segura também o próximo lugar durante pausa manual',()=>{
+    const {p,e,q,send,callbacks}=fixture()
+    send('em trânsito')
+    q.pause(p,e)
+    expect(q.offer({projectId:p,engine:e,localId:'s'})).toBe(true)
+    callbacks[0]('confirmed')
+    expect(q.offer({projectId:p,engine:e,localId:'s'})).toBe(false)
+  })
+  it('gestor Codex distingue aceite do motor, confirmação e devolução sem substituir pausa manual',()=>{
+    const {p,e,q,manager,op,dto}=fixture()
+    let opts:any
+    manager.send=(_id,_text,o)=>{o.delivery.deferred=true;opts=o}
+    const submit=()=>q.submit(p,e,'uma',op('uma'),{...link,project:p,target:'manager'})
+    const first=submit()
+    const read=(r:typeof first)=>q.currentReceipt(q.receipts.lookup('tester',r.operationId)!)
+    expect(first).toMatchObject({sending:true})
+    opts.delivery.written()
+    expect(read(first)).toMatchObject({delivered:true})
+    expect(q.receipts.lookup('tester',first.operationId)?.state).toBe('uncertain')
+    opts.onModelResult(false)
+    expect(read(first)).toEqual({operationId:first.operationId,state:'confirmed'})
+    const second=submit()
+    opts.delivery.written()
+    store.add(p,e,'outra')
+    q.pause(p,e)
+    opts.onModelResult(true)
+    expect(read(second)).toMatchObject({state:'accepted',returned:true})
+    expect(dto().pauseReason).toBe('manual')
+    expect(dto().items.map(i=>i.text)).toEqual(['uma','outra'])
+  })
+  it('pausa manual permanece mesmo sem item ativo após a retenção',()=>{
+    const {p,e,q,send,callbacks,dto}=fixture()
+    send('fica');q.pause(p,e);q.onTurnResult(p,e,{interrupted:true,limited:false,isError:false});callbacks[0]('uncertain')
+    expect(dto().pauseReason).toBe('manual')
+  })
+  it('ao editar no gestor solta o recibo original sem recusar o texto editado',()=>{
+    const {p,e,q,op,calls}=fixture()
+    q.pause(p,e)
+    const r=q.submit(p,e,'A',op('A'),{...link,project:p,target:'manager'})
+    const id=store.list(p,e)[0].id
+    q.update(id,'B')
+    expect(q.receipts.item(id)).toBeUndefined()
+    expect(q.receipts.lookup('tester',r.operationId)).toMatchObject({reason:'edited'})
+    q.resume(p,e)
+    expect(calls).toEqual(['B'])
+  })
+  it.each(['confirmed','rejected','uncertain'])('resolução tardia %s libera e publica a fila',outcome=>{
+    const {p,e,q,send,dto,calls,callbacks,updates}=fixture()
+    const r=send('a')
+    expect(r.state).toBe('accepted')
+    expect(dto().items[0].guidance?.state).toBe('sending')
+    q.add(p,e,'depois')
+    expect(calls).toEqual(['a'])
+    updates.length=0
+    callbacks[0](outcome)
+    expect(calls).toEqual(['a','depois'])
+    expect(updates.length).toBeGreaterThan(0)
+    if(outcome==='rejected')expect(dto().items[0].guidance?.reason).not.toBe('finished')
+    expect(store.list(p,e)).toEqual([])
+  })
+  it('uma orientação em espera bloqueia a passagem até ser retida',()=>{
+    const {p,e,q,send,calls,status}=fixture()
+    status('wait');send('aguarda');q.add(p,e,'depois')
+    q.offer({projectId:p,engine:e,localId:'s'})
+    expect(calls).toEqual([])
+    status('permission');q.retryGuidance(p,e)
+    expect(calls).toEqual(['depois'])
+  })
+  it('gestor livre com aviso aberto preserva a orientação para depois do aviso',()=>{
+    const p=project.id,e='claude',mgr=fakeManager()
+    mgr.status.set('s','idle')
+    const q=createOperatorQueueService({store,manager:mgr as never,liveLocalId:()=>'s',acceptsMidTurn:()=>true,
+      checkGuidance:()=>'ready',holds:()=>true,broadcast:()=>{}})
+    const r=q.submit(p,e,'aguarda',{owner:'u',operationId:crypto.randomUUID(),command:{}},{...link,engine:e,project:p,target:'manager'})
+    expect(r.state).toBe('accepted')
+    expect(mgr.calls).toEqual([])
+  })
+  it('retida não ocupa vaga nem pausa e a conversão entra por último',()=>{
+    const {p,e,q,send,dto,callbacks}=fixture()
+    send('retida')
+    q.onTurnResult(p,e,{interrupted:true,limited:false,isError:false})
+    callbacks[0]('uncertain')
+    expect(dto().paused).toBe(false)
+    const id=dto().items[0].id
+    expect(store.list(p,e)).toEqual([])
+    q.pause(p,e)
+    for(let i=0;i<20;i++)q.add(p,e,'item'+i)
+    expect(()=>q.sendNow(id)).toThrow()
+    q.remove(store.list(p,e)[0].id)
+    q.sendNow(id)
+    expect(store.list(p,e).at(-1)?.text).toBe('retida')
+    expect(store.list(p,e)).toHaveLength(20)
+  })
+  it('gestor ocupado sem entrada durante turno espera e não fica preso ao fim da tarefa',()=>{
+    const {p,e,manager,op,q,calls,status}=fixture()
+    manager.get=()=>({status:'working'})
+    status('wait')
+    const r=q.submit(p,e,'sobre a tarefa',op('sobre a tarefa'),{...link,project:p,target:'manager'})
+    expect(r.state).toBe('accepted')
+    expect(calls).toEqual([])
+    status('finished')
+    manager.get=()=>({status:'idle'})
+    q.offer({projectId:p,engine:e,localId:'s'})
+    expect(calls).toEqual(['sobre a tarefa'])
+    expect(q.receipts.lookup('tester',r.operationId)?.state).toBe('confirmed')
+  })
+  it('recusa imediata não mantém cópia',()=>{
+    const {p,e,manager,send,dto}=fixture()
+    manager.send=(_id,text,opts)=>opts.onSteer('rejected')
+    expect(send('agora').state).toBe('rejected')
+    expect(store.list(p,e)).toEqual([])
+    expect(dto().items).toEqual([])
+  })
+  it('recusa na entrada não põe o texto na fila',()=>{
+    const {status,send,dto}=fixture()
+    status('permission')
+    expect(send('privado')).toMatchObject({state:'rejected',reason:'permission'})
+    expect(dto().items).toHaveLength(0)
+  })
+  it('espera no lugar, mantém ordem e não confunde incerteza com recusa',()=>{
+    const {p,e,q,send,dto,calls,callbacks}=fixture()
+    send('a');send('b')
+    expect(calls).toEqual(['a'])
+    expect(()=>q.sendNow(dto().items[1].id)).toThrow()
+    callbacks[0]('wait')
+    expect(dto().items.map(i=>i.guidance?.state)).toEqual(['waiting','waiting'])
+    q.retryGuidance(p,e)
+    callbacks[1]('uncertain')
+    q.retryGuidance(p,e)
+    expect(calls).toEqual(['a','a','b'])
+    expect(dto().items[0].guidance).toEqual({state:'held',reason:'uncertain'})
+    callbacks[2]('confirmed')
+    q.sendNow(dto().items[0].id)
+    expect(calls.at(-1)).toBe('a')
+    expect(dto().items).toHaveLength(0)
+  })
+  it('recibo vencido preserva texto, sem pausa por erro e sem prender a fila comum',()=>{
+    const {p,e,q,send,dto,calls,op}=fixture()
+    q.pause(p,e)
+    const r=send('retida')
+    db.prepare('UPDATE operation_receipts SET expires=1 WHERE id=?').run(r.operationId)
+    q.receipts.lookup('tester',r.operationId)
+    q.resume(p,e)
+    expect(dto().items[0]).toMatchObject({text:'retida',guidance:{state:'held'}})
+    q.onTurnResult(p,e,{isError:true,interrupted:false,limited:false})
+    expect(dto().paused).toBe(false)
+    q.appendOnce(p,e,'comum',undefined,undefined,op('comum'))
+    q.add(p,e,'outra')
+    expect(calls).toEqual(['comum','outra'])
+    q.pause(p,e);q.add(p,e,'remover')
+    q.remove(dto().items[1].id)
+    expect(dto().paused).toBe(false)
+    q.pause(p,e);q.add(p,e,'agora')
+    q.sendNow(dto().items[1].id)
+    expect(dto().paused).toBe(false)
+  })
+})
+
+it('O1 preserva o concluído recente quando há mais de um candidato à remoção',async()=>{
+  const {operationReceipts}=await import('../src/operation-receipts.js')
+  const book=operationReceipts({db,max:3})
+  const begin=(id:string)=>book.begin({owner:'aparelho',operationId:id,command:id})
+  begin('pendente')
+  begin('z-antigo');book.complete('z-antigo','confirmed')
+  begin('a-recente');book.complete('a-recente','rejected')
+  expect(begin('novo').fresh).toBe(true)
+  expect(book.lookup('aparelho','z-antigo')).toBeUndefined()
+  expect(book.lookup('aparelho','a-recente')?.state).toBe('rejected')
+  expect(book.lookup('aparelho','pendente')?.state).toBe('uncertain')
+})
+
+it('F2a migra retida antiga e entrega incerta após queda apenas uma vez, sem ocupar vagas',()=>{
+  const path=join(mkdtempSync(join(tmpdir(),'opq-old-')),'old.db')
+  const old=openDb(path)
+  const id=createProjectsService(old).create({name:'anterior',path:tmpdir()}).id
+  old.exec(`CREATE TABLE queued_guidance(item INTEGER PRIMARY KEY REFERENCES operator_queue(id) ON DELETE CASCADE,
+    link TEXT NOT NULL,reason TEXT);
+    INSERT INTO operator_queue(project_id,engine,position,text) VALUES
+      (${id},'claude',0,'retida'),(${id},'claude',1,'em voo'),(${id},'claude',2,'normal');
+    INSERT INTO queued_guidance VALUES(1,'{}','finished'),(2,'{}',NULL);
+    INSERT INTO operator_queue_state VALUES(${id},'claude',1,'manual');`)
+  old.close()
+  for(let pass=0;pass<2;pass++){
+    const db=openDb(path)
+    try{
+      const s=createOperatorQueueStore(db)
+      expect(s.list(id,'claude').map(x=>x.text)).toEqual(['normal'])
+      expect(s.retained(id,'claude').map(x=>x.text)).toEqual(['retida','em voo'])
+      expect(s.state(id,'claude').pauseReason).toBe('manual')
+      expect(db.pragma('foreign_key_check')).toEqual([])
+    }finally{db.close()}
+  }
+})
+
+it('migração limpa pausa automática de retida sem tocar na manual',()=>{
+  const old=openDb(':memory:')
+  try {
+    const p=createProjectsService(old).create({name:'x',path:tmpdir()}).id
+    old.exec(`CREATE TABLE queued_guidance(item INTEGER PRIMARY KEY, link TEXT NOT NULL,reason TEXT);
+      INSERT INTO operator_queue(project_id,engine,position,text) VALUES(${p},'claude',0,'órfã');
+      INSERT INTO queued_guidance VALUES(1,'{}','finished');
+      INSERT INTO operator_queue_state VALUES(${p},'claude',1,'dead')`)
+    const service=createOperatorQueueStore(old)
+    expect(service.retained(p,'claude')).toHaveLength(1)
+    expect(service.state(p,'claude').paused).toBe(false)
+  }finally{old.close()}
+})
+
+it.each(['manual','error'])('migração da aba extra com uma retida e pausa %s',async reason=>{
+  const {createExtraTab}=await import('../src/tabs/store.js')
+  const old=openDb(':memory:')
+  try{
+    const p=createProjectsService(old).create({name:'M',path:tmpdir()}).id
+    const tab=createExtraTab(old,p,'claude','extra',true).tabId
+    old.exec("CREATE TABLE queued_guidance(item INTEGER PRIMARY KEY,link TEXT NOT NULL,reason TEXT)")
+    old.prepare("INSERT INTO operator_queue(project_id,engine,position,text,tab_id) VALUES(?,'claude',0,'texto',?)").run(p,tab)
+    old.exec("INSERT INTO queued_guidance VALUES(1,'{}','finished')")
+    old.prepare("INSERT INTO operator_queue_state_v2(project_id,engine,tab_id,paused,pause_reason) VALUES(?,'claude',?,1,?)").run(p,tab,reason)
+    const service=createOperatorQueueStore(old,tab)
+    expect(service.retained(p,'claude')).toHaveLength(1)
+    expect(service.state(p,'claude').pauseReason).toBe(reason==='manual'?'manual':null)
+  }finally{old.close()}
 })

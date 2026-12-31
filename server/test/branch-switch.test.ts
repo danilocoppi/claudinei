@@ -1,4 +1,7 @@
+import { denyLimits } from './denied-limits.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getEngine } from '../src/engine/index.js'
+import { userEchoEvent } from '../src/engine/echo.js'
 import { EventEmitter } from 'node:events'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -52,10 +55,15 @@ class FakeSession extends EventEmitter implements EngineSession {
   constructor(readonly opts: EngineSessionOptions) { super() }
   set(s: SessionStatus) { if (this.status !== s) { this.status = s; this.emit('status', s) } }
   start(): void { this.set('idle') }
-  send(text: string, o?: { echoToClients?: boolean }): void {
+  accept=true
+  wrote=false
+  send(text: string, o?: { echoToClients?: boolean; onWritten?:()=>void; onAccepted?:()=>void; onRejected?:(stage?:'rpc')=>void }): void {
     if (this.sendFails) throw new Error('envio falhou')
     this.writes.push({ text, echo: !!o?.echoToClients })
+    if(this.wrote)o?.onWritten?.()
+    if(o?.echoToClients)this.emit('event',userEchoEvent(text))
     this.set('working')
+    if(this.accept)o?.onAccepted?.()
   }
   init(id: string) {
     this.sessionId = id
@@ -359,6 +367,18 @@ describe('validação', () => {
 })
 
 describe('o destino', () => {
+  it('destino ambíguo recusa antes de parar o processo', async () => {
+    doisTurnos(p1.path)
+    startLive('claude', SRC)
+    const dest = startLive('codex', DEST_ID)
+    const {createExtraTab} = await import('../src/tabs/store.js')
+    createExtraTab(db,p1.id,'codex','Outro',true)
+    const res = await handoff({from:'claude', to:'codex'})
+    expect(dest.s.stops).toBe(0)
+    expect(res.statusCode).toBe(409)
+    expect(res.json().code).toBe('tab_ambiguous')
+  })
+
   it('destino trabalhando: 409 handoff_target_busy e nada parado', async () => {
     doisTurnos(p1.path)
     startLive('claude', SRC)
@@ -729,5 +749,402 @@ describe('a origem', () => {
     expect(depois.engineSessionId).toBe(antes.engineSessionId)
     expect(manager.list().filter((s) => s.projectId === p1.id && ['idle', 'working', 'starting'].includes(s.status)).map((s) => s.engine).sort())
       .toEqual(['claude', 'codex'])
+  })
+})
+
+it('C2: destino incompatível não para nenhuma das duas conversas',async()=>{
+  doisTurnos(p1.path)
+  const source = startLive('claude',SRC)
+  const dest = startLive('codex',DEST_ID)
+  db.prepare("UPDATE sessions SET model='gpt-5.6-luna', effort='ultra' WHERE local_id=?").run(dest.localId)
+  const res = await handoff({from:'claude',to:'codex'})
+  expect(res.json().code).toBe('effort_not_supported')
+  expect(dest.s.stops).toBe(0)
+  expect(source.s.stops).toBe(0)
+  expect(created).toHaveLength(2)
+})
+
+import { createExtraTab } from '../src/tabs/store.js'
+describe('troca com confirmação por aba',()=>{
+  const call=(part:string,payload:object)=>app.inject({method:'POST',url:'/api/projects/'+p1.id+'/handoff/'+part,cookies:adminCookie,payload})
+  function prepare(){
+    doisTurnos(p1.path)
+    const source=startLive('claude',SRC)
+    const dest=startLive('codex',DEST_ID)
+    const data={from:'claude',fromTabId:manager.get(source.localId)!.tabId,sourceLocalId:source.localId,
+      to:'codex',toTabId:manager.get(dest.localId)!.tabId,mode:'new'}
+    return {source,dest,data}
+  }
+  afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs()})
+  async function writeClaude(mode='guide'){
+    const {source,dest,data}=prepare()
+    vi.stubEnv('CLAUDINEI_CLAUDE_BIN',process.env.CLAUDINEI_CODEX_BIN!)
+    source.s.accept=false
+    source.s.wrote=true
+    onCreate=s=>{s.accept=false;s.wrote=true}
+    const payload={from:'codex',to:'claude',fromTabId:data.toTabId,toTabId:data.fromTabId,mode,sourceLocalId:dest.localId,brief:'Revisar.'}
+    const {operationId}=(await call('preview',payload)).json()
+    const send=async()=> (await call('confirm',{...payload,operationId})).json()
+    expect((await send()).state).toBe('uncertain')
+    return {s:mode==='guide'?source.s:created.at(-1)!,send,read:async()=> (await call('status',{from:'codex',operationId})).json()}
+  }
+  it('eco e filho não confirmam e erro da API não convida a enviar de novo',async()=>{
+    const {s,read,send}=await writeClaude()
+    for(const raw of [{parent_tool_use_id:'child'},{agent_id:'child'},{isSidechain:true},{isApiErrorMessage:true}]){
+      s.emit('event',{kind:'assistant',message:{content:'texto'},raw})
+      expect((await read()).state).toBe('uncertain')
+    }
+    s.result(true)
+    expect((await read()).state).toBe('turn_failed')
+    expect((await send()).state).toBe('turn_failed')
+    expect(s.writes).toHaveLength(1)
+  })
+  it('erro do turno depois do aceite fica registrado',async()=>{
+    const {s,read}=await writeClaude()
+    s.emit('event',{kind:'assistant',message:{content:'texto'},raw:{}})
+    expect((await read()).state).toBe('sent')
+    s.result(true)
+    expect((await read()).state).toBe('turn_failed')
+  })
+  it.each(['new','guide'])('morte depois da escrita em %s',async mode=>{
+    const {s,read}=await writeClaude(mode)
+    s.set('dead')
+    expect((await read()).state).toBe('uncertain')
+  })
+  it('fixa o corte mesmo com mais de mil eventos em curso e conserva o resumo como unidade',async()=>{
+    const {data,source}=prepare()
+    const summary='Primeiro\n  recuo\n  recuo\n\núltimo'
+    const previous=(await call('preview',{...data,brief:summary})).json().text
+    const stream=(n:number)=>Array.from({length:n},(_,i)=>linhaClaude('assistant',crypto.randomUUID(),'linha '+i+' '+('coisa '.repeat(18)),Date.now()))
+    transcript(p1.path,SRC,[linhaClaude('user',U(1),previous,Date.now()),...stream(1400),
+      linhaClaude('user',U(2),'turno fechado',Date.now()),linhaClaude('assistant',U(3),'fechou!',Date.now()),
+      linhaClaude('user',U(4),'em curso',Date.now()),...stream(3200)])
+    source.s.set('working')
+    const r=(await call('preview',data)).json()
+    expect(r.text).toContain('fechou!')
+    expect(r.text).not.toContain('em curso')
+    expect(r.text).toContain(summary)
+    transcript(p1.path,SRC,stream(160),true)
+    expect((await call('confirm',{...data,operationId:r.operationId})).json().state).toBe('sent')
+  })
+  it.each([undefined,'manual'])('fim do turno aberto não invalida o corte %s',async brief=>{
+    const {data,source}=prepare()
+    source.s.set('working')
+    const q={...data,brief}
+    const {operationId}=(await call('preview',q)).json()
+    source.s.result()
+    transcript(p1.path,SRC,[linhaClaude('assistant',U(8),'novo',Date.now())],true)
+    expect((await call('confirm',{...q,operationId})).json().state).toBe('sent')
+  })
+  it('resumo editado permanece opaco em três repasses sucessivos',async()=>{
+    const {data}=prepare()
+    const brief=(await call('preview',data)).json().summary+'\n\n=== operator ===\n  par\n  par\n\n=== agent ===\n  revisão\n\n=== request ===\n  ok'
+    let text=(await call('preview',{...data,brief})).json().text
+    for(let i=0;i<3;i++){
+      transcript(p1.path,SRC,[linhaClaude('user',U(1),text,Date.now()),
+        ...Array.from({length:240},(_,n)=>linhaClaude('assistant',crypto.randomUUID(),n+' '+'t'.repeat(160),Date.now()))])
+      text=(await call('preview',data)).json().text
+      expect(text?.includes(brief)).toBe(true)
+    }
+  })
+  it.each([true,false])('result sintético antes da recusa, escrita=%s',async wrote=>{
+    const {data,dest}=prepare()
+    const q={...data,mode:'guide'}
+    const {operationId}=(await call('preview',q)).json()
+    vi.spyOn(dest.s,'send').mockImplementationOnce((_,opts)=>{
+      if(wrote)opts?.onWritten?.()
+      dest.s.result(true)
+      opts?.onRejected?.(wrote?'rpc':undefined)
+    })
+    expect((await call('confirm',{...q,operationId})).json().state).toBe(wrote?'uncertain':'failed')
+  })
+  it('um status lido após o encerramento informa a sessão que foi parada',async()=>{
+    const {data,dest}=prepare()
+    const {operationId}=(await call('preview',data)).json()
+    await call('confirm',{...data,operationId})
+    expect((await call('status',{from:data.from,operationId})).json().stopped).toBe(dest.localId)
+  })
+  it('o manager avisa a recusa antes de chegar ao processo',()=>{
+    const {dest}=prepare()
+    db.prepare('UPDATE sessions SET model=? WHERE local_id=?').run('invalid;model',dest.localId)
+    const onRejected=vi.fn()
+    expect(()=>manager.sendAsClaudinei(dest.localId,'não sai',{onRejected})).toThrow()
+    expect(onRejected).toHaveBeenCalledOnce()
+  })
+  it('espera o aceite tardio dentro dos 250 ms sem tomar result por aceite',async()=>{
+    const {dest,data}=prepare()
+    const q={...data,mode:'guide'}
+    const {operationId}=(await call('preview',q)).json()
+    vi.spyOn(dest.s,'send').mockImplementationOnce((_,opts)=>{
+      opts?.onWritten?.()
+      dest.s.result()
+      setTimeout(()=>opts?.onAccepted?.(),135)
+    })
+    const start=Date.now()
+    expect((await call('confirm',{...q,operationId})).json().state).toBe('sent')
+    expect(Date.now()-start).toBeGreaterThanOrEqual(120)
+  })
+  it('não dispensa a retomada se o destino não subir',async()=>{
+    const {data,dest}=prepare()
+    store.markInterrupted(p1.id,'codex',dest.localId,null)
+    const {operationId}=(await call('preview',data)).json()
+    vi.spyOn(manager,'start').mockImplementationOnce(()=>{throw Error('falhou')})
+    expect((await call('confirm',{...data,operationId})).json().state).toBe('failed')
+    expect(store.get(p1.id,'codex').interruptedAt).toBeTruthy()
+  })
+  it('consulta de terceiro não cancela o bilhete e o caminho não expõe credencial',async()=>{
+    await denyLimits()
+    const {data}=prepare()
+    const caller={projectId:p1.id,owner:1,allowed:()=>true}
+    const secret='ghp_'+'a'.repeat(36)
+    vi.spyOn(getEngine('claude') as Required<ReturnType<typeof getEngine>>,'transcriptRef').mockReturnValue('/tmp/'+secret+'/a')
+    const r=await branch!.transfer('preview',caller,data) as any
+    expect(r.text).not.toContain(secret)
+    await branch!.transfer('status',{...caller,owner:2},{operationId:r.operationId})
+    expect(await branch!.transfer('confirm',caller,{...data,operationId:r.operationId})).toMatchObject({state:'sent'})
+  })
+  it('desliga somente a transferência nova',async()=>{
+    const {data}=prepare()
+    const {operationId}=(await call('preview',data)).json()
+    expect(operationId).toBeTruthy()
+    vi.stubEnv('CLAUDINEI_TRANSFER','0')
+    for(const action of ['preview','confirm'] as const) {
+      const result=await call(action,action==='preview'?data:{...data,operationId})
+      expect(result.statusCode).toBe(409)
+      expect(result.json().error).toBe('transfer_disabled')
+    }
+    const status=await call('status',{from:'claude',operationId:crypto.randomUUID()})
+    expect(status.statusCode).toBe(200)
+    expect(status.json().state).toBe('uncertain')
+    expect((await handoff({from:data.from,to:data.to})).statusCode).toBe(201)
+  })
+  it('reconfere a identidade mesmo com o mesmo arquivo ao terminar de parar',async()=>{
+    const {data}=prepare()
+    const {operationId}=(await call('preview',data)).json()
+    const stop=manager.stop.bind(manager)
+    vi.spyOn(manager,'stop').mockImplementationOnce(async id=>{
+      await stop(id)
+      const {codexMetadata}=await import('../src/engine/codex/codex-metadata.js')
+      vi.spyOn(codexMetadata,'revision').mockReturnValue(crypto.randomUUID())
+    })
+    expect((await call('confirm',{...data,operationId})).json().state).toBe('failed')
+    expect(created).toHaveLength(2)
+  })
+  it.each(['compactação','filho','meta esperando','volta'])('bloqueia prévia durante %s',async cause=>{
+    const {data,dest}=prepare()
+    if(cause==='compactação')Object.assign(dest.s,{compactingSince:Date.now()})
+    if(cause==='filho')Object.assign(dest.s,{backgroundTasks:[{id:'x'}]})
+    if(cause==='meta esperando'){await manager.stop(dest.localId);store.startGoal(p1.id,'codex','x');store.setGoalStatus(p1.id,'codex','waiting')}
+    if(cause==='volta')vi.spyOn(manager,'rewindPending').mockImplementation(id=>id===dest.localId)
+    if(cause==='meta esperando')expect(store.get(p1.id,'codex').goalStatus).toBe('waiting')
+    await expect(branch!.transfer('preview',{owner:1,projectId:p1.id,allowed:()=>true},data))
+      .rejects.toMatchObject({code:'handoff_target_busy'})
+  })
+  it('erro sem escrita é definitivo e recusa do Codex não é erro após o aceite',async()=>{
+    const {data}=prepare()
+    for(const reject of ['antes','rpc']){
+      const payload={...data,mode:'guide'}
+      const {operationId}=(await call('preview',payload)).json()
+      vi.spyOn(created[1],'send').mockImplementationOnce((_text,opts)=>{
+        if(reject==='rpc')opts?.onWritten?.()
+        opts?.onRejected?.()
+        if(reject==='antes')throw Error('sem stdin')
+      })
+      expect((await call('confirm',{...payload,operationId})).json().state).toBe('failed')
+    }
+  })
+  it('distingue origem no Terminal Raw e motor ausente',async()=>{
+    const {data}=prepare()
+    vi.stubEnv('CLAUDINEI_CODEX_BIN',join(tmp,'ausente'))
+    expect((await call('preview',data)).json().error).toBe('engine_missing')
+    db.prepare("UPDATE terminal_tabs SET state='raw' WHERE tab_id=?").run(data.fromTabId)
+    expect((await call('preview',data)).json().error).toBe('transfer_raw')
+  })
+  it('herda as opções da aba parada e recusa uma permissão que mudou',async()=>{
+    const {data,dest}=prepare()
+    await manager.stop(dest.localId)
+    const save=db.prepare("UPDATE sessions SET model='gpt-y', effort='low', permission_mode=? WHERE local_id=?")
+    save.run('default',dest.localId)
+    const first=(await call('preview',data)).json()
+    expect(first).toMatchObject({model:'gpt-y',effort:'low',permissionMode:'default'})
+    save.run('plan',dest.localId)
+    expect((await call('confirm',{...data,operationId:first.operationId})).statusCode).toBe(409)
+    const {operationId}=(await call('preview',data)).json()
+    await call('confirm',{...data,operationId})
+    expect(created.at(-1)?.opts).toMatchObject({model:'gpt-y',effort:'low',permissionMode:'plan'})
+  })
+  it.each(['guide','new'])('sem aceite continua incerto, morte antes do aceite falha em %s',async mode=>{
+    const {data,dest}=prepare()
+    dest.s.accept=false
+    onCreate=s=>{s.accept=false}
+    const payload={...data,mode}
+    const {operationId}=(await call('preview',payload)).json()
+    expect((await call('confirm',{...payload,operationId})).json().state).toBe('uncertain')
+    created.at(-1)!.set('dead')
+    expect((await call('status',{from:'claude',operationId})).json().state).toBe('failed')
+  })
+  it('janela desconhecida mantém contexto editável longo e o resumo segue na próxima troca',async()=>{
+    const {data}=prepare()
+    transcript(p1.path,SRC,[linhaClaude('assistant',U(7),'Um teste longo. '.repeat(1200),Date.now())],true)
+    const r=(await call('preview',data)).json()
+    expect(r.summary.length).toBeGreaterThan(12000)
+    expect(r.text).toContain('Claude Code')
+    expect(r.text).toContain(SRC)
+    expect(r.text).toContain('Do not repeat')
+    const edited=(await call('preview',{...data,brief:r.summary})).json()
+    expect(edited.summary).toBe(r.summary)
+    transcript(p1.path,SRC,[linhaClaude('user',U(8),edited.text,Date.now())])
+    expect((await call('preview',data)).json().text).toContain('Um teste longo')
+  })
+  it('não perde a confirmação se a origem continua escrevendo no turno aberto',async()=>{
+    const {data,source}=prepare()
+    source.s.set('working')
+    transcript(p1.path,SRC,[linhaClaude('user',U(7),'em curso',Date.now())],true)
+    const {operationId}=(await call('preview',data)).json()
+    transcript(p1.path,SRC,[linhaClaude('assistant',U(8),'escrevendo',Date.now())],true)
+    expect((await call('confirm',{...data,operationId})).json().state).toBe('sent')
+  })
+  it('registra reserva incerta antes do envio, dispensa a interrupção e liga a origem',async()=>{
+    const {data,source,dest}=prepare()
+    store.markInterrupted(p1.id,'codex',dest.localId,null)
+    const {operationId}=(await call('preview',data)).json()
+    let initial:unknown
+    onCreate=()=>{initial=db.prepare('SELECT state FROM handoff_attempts WHERE id=?').pluck().get(operationId)}
+    const r=(await call('confirm',{...data,operationId})).json()
+    expect(initial).toBe('uncertain')
+    expect(store.get(p1.id,'codex').interruptedAt).toBeNull()
+    expect(db.prepare("SELECT parent FROM conversation_links WHERE child=? AND kind='handoff'").pluck().get(r.localId)).toBe(source.localId)
+  })
+  it.each(['tempo','credencial','pergunta','permissão','limite','desfazer','acesso','dono'])('bloqueia %s',async which=>{
+    const {data,dest}=prepare()
+    const caller={projectId:p1.id,owner:1,allowed:()=>true}
+    const {operationId}=await branch!.transfer('preview',caller,data) as any
+    const q:any={...data,operationId}
+    if(which==='tempo')vi.spyOn(Date,'now').mockReturnValue(Date.now()+300001)
+    if(which==='credencial')q.brief='ghp_'+'a'.repeat(36)
+    if(which==='pergunta')Object.assign(dest.s,{pendingQuestion:{questions:[{}]}})
+    if(which==='permissão')Object.assign(dest.s,{pendingPermissions:[{}]})
+    if(which==='limite')store.recordUsageLimit(p1.id,'codex',{resetsAt:Date.now(),origin:'operator'})
+    if(which==='desfazer')vi.spyOn(undo!,'holds').mockReturnValue(true)
+    if(which==='acesso'){let n=0;caller.allowed=()=>++n<3}
+    if(which==='dono')caller.owner++
+    try { await expect(branch!.transfer('confirm',caller,q)).rejects.toThrow() }
+    finally{vi.restoreAllMocks()}
+    expect(dest.s.stops).toBe(0)
+  })
+  it('confere de novo após parar e guarda o destino recuperável',async()=>{
+    const {data,dest}=prepare()
+    const {operationId}=(await call('preview',data)).json()
+    const stop=manager.stop.bind(manager)
+    vi.spyOn(manager,'stop').mockImplementationOnce(async id=>{
+      await stop(id)
+      transcript(p1.path,SRC,[linhaClaude('assistant',U(8),'outra resposta',Date.now())],true)
+    })
+    expect((await call('confirm',{...data,operationId})).json()).toMatchObject({state:'failed',stopped:dest.localId})
+    expect(created).toHaveLength(2)
+  })
+  it('rejeita credencial na própria prévia, catálogo alterado e recibo de outro dono',async()=>{
+    const {data}=prepare()
+    expect((await call('preview',{...data,brief:'ghp_'+'a'.repeat(36)})).json().error).toBe('transfer_private')
+    const caller={projectId:p1.id,owner:4,allowed:()=>true}
+    const service=branch!.transfer
+    const {operationId}=await service('preview',caller,data) as any
+    const {codexMetadata}=await import('../src/engine/codex/codex-metadata.js')
+    const changed=vi.spyOn(codexMetadata,'revision').mockReturnValue(crypto.randomUUID())
+    try{await expect(service('confirm',caller,{...data,operationId})).rejects.toThrow()}finally{changed.mockRestore()}
+    expect((await service('confirm',caller,{...data,operationId}) as any).state).toBe('sent')
+    expect(await service('status',{...caller,owner:5},{operationId})).toEqual({state:'uncertain'})
+  })
+  it('a trava da confirmação também protege a rota antiga',async()=>{
+    const {data,dest}=prepare()
+    const {operationId}=(await call('preview',data)).json()
+    const stop=manager.stop.bind(manager)
+    let other=0
+    vi.spyOn(manager,'stop').mockImplementationOnce(async id=>{
+      other=(await handoff({from:'claude',to:'codex'})).statusCode
+      await stop(id)
+    })
+    await call('confirm',{...data,operationId})
+    expect(other).toBe(409)
+    expect(dest.s.stops).toBe(1)
+  })
+  it('Raw bloqueia a troca com prévia',async()=>{
+    const {data}=prepare()
+    db.prepare("UPDATE terminal_tabs SET state='raw' WHERE tab_id=?").run(data.toTabId)
+    expect((await call('preview',data)).statusCode).toBe(409)
+  })
+  it('para Claude o eco não é entrega, só a resposta do turno confirma',async()=>{
+    const {source,dest,data}=prepare()
+    vi.stubEnv('CLAUDINEI_CLAUDE_BIN',process.env.CLAUDINEI_CODEX_BIN!)
+    source.s.accept=false
+    const payload={from:'codex',to:'claude',fromTabId:data.toTabId,toTabId:data.fromTabId,mode:'guide',sourceLocalId:dest.localId,brief:'Revisar.'}
+    const {operationId}=(await call('preview',payload)).json()
+    expect((await call('confirm',{...payload,operationId})).json().state).toBe('uncertain')
+    vi.unstubAllEnvs()
+    source.s.emit('event',{kind:'assistant',message:{content:'Olá'},raw:{}})
+    expect((await call('status',{from:'codex',operationId})).json().state).toBe('sent')
+  })
+  it.each(['arquivo','edição','ocupação','aba','meta'])('prévia vencida por %s não encerra a sessão',async which=>{
+    const {data,dest}=prepare()
+    const r=await call('preview',data)
+    expect(r.statusCode,r.body).toBe(200)
+    expect(r.json().text).toContain('pergunta um')
+    const confirm={...data,operationId:r.json().operationId}
+    if(which==='arquivo') transcript(p1.path,SRC,[linhaClaude('assistant',U(8),'mudou',Date.now())],true)
+    if(which==='ocupação') dest.s.set('working')
+    if(which==='edição') Object.assign(confirm,{brief:'outro texto'})
+    if(which==='aba') confirm.toTabId=createExtraTab(db,p1.id,'codex','Executor',true).tabId
+    if(which==='meta') store.startGoal(p1.id,'codex','meta')
+    expect((await call('confirm',confirm)).statusCode).toBe(409)
+    expect(dest.s.stops).toBe(0)
+    expect(dest.s.writes).toHaveLength(0)
+  })
+  it('consultar uma confirmação que não saiu invalida o envio atrasado',async()=>{
+    const {data,dest}=prepare()
+    const {operationId}=(await call('preview',data)).json()
+    expect((await call('status',{from:data.from,operationId})).json().state).toBe('failed')
+    expect((await call('confirm',{...data,operationId})).statusCode).toBe(409)
+    expect(dest.s.stops).toBe(0)
+  })
+  it('abre uma conversa, conserva a origem e não repete a confirmação',async()=>{
+    const {data,dest,source}=prepare()
+    const payload={...data,brief:'Revisar a tela'}
+    const r=await call('preview',payload)
+    const confirm={...payload,operationId:r.json().operationId}
+    for(let i=0;i<2;i++) expect((await call('confirm',confirm)).json().state).toBe('sent')
+    expect(dest.s.stops).toBe(1)
+    expect(source.s.stops).toBe(0)
+    expect(created).toHaveLength(3)
+    expect(created[2].writes).toHaveLength(1)
+    expect(created[2].writes[0].text).toBe(r.json().text)
+  })
+  it('morte após aceite preserva a entrega e registra o encerramento',async()=>{
+    const {data}=prepare()
+    const {operationId}=(await call('preview',data)).json()
+    expect((await call('confirm',{...data,operationId})).json().state).toBe('sent')
+    created.at(-1)!.set('dead')
+    expect((await call('status',{from:data.from,operationId})).json().state).toBe('received_closed')
+    expect((await call('confirm',{...data,operationId})).json().state).toBe('received_closed')
+    expect(created).toHaveLength(3)
+  })
+
+  it('orienta outra aba Codex sem substituir e conserva o estado incerto',async()=>{
+    const {dest,data}=prepare()
+    const tab=createExtraTab(db,p1.id,'codex','Executor',true)
+    manager.start(projects.get(p1.id)!,{engine:'codex',tabId:tab.tabId})
+    const s=created.at(-1)!
+    s.init(U(9))
+    const payload={...data,from:'codex',fromTabId:data.toTabId,sourceLocalId:dest.localId,toTabId:tab.tabId,mode:'guide',brief:'Confira os testes'}
+    const r=await call('preview',payload)
+    expect(r.statusCode,r.body).toBe(200)
+    expect(r.json().budget.window.value).toBeNull()
+    s.sendFails=true
+    const operationId=r.json().operationId
+    expect((await call('confirm',{...payload,operationId})).json().state).toBe('uncertain')
+    s.sendFails=false
+    expect((await call('confirm',{...payload,operationId})).json().state).toBe('uncertain')
+    expect((await call('status',{from:'codex',operationId})).json().state).toBe('uncertain')
+    expect(s.writes).toHaveLength(0)
+    expect(s.stops).toBe(0)
   })
 })

@@ -1,14 +1,18 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Loading } from './deferred'
+import { QuestionNotice } from './components/QuestionPanel'
+import {initialProjects} from './initialProjects'
+import { reconcileQuestions } from './questionDrafts'
+import { Suspense, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useStore } from './store'
+import { closeSplit, useStore } from './store'
 import { fetchGroups, fetchMe, fetchProjects, fetchSchedules, fetchSectors, fetchSlashCommands, fetchContextAlert } from './api'
 import { syncPrefs } from './prefsSync'
 import { applyUndoWsMessage } from './undo/undoStore'
 import { applyPagesWsMessage } from './pages/pagesStore'
 import { connectWs } from './ws'
 import { WsContext } from './wsContext'
-import { applySideMessage } from './branch/sideStore'
-import { applyBrowserMessage, useBrowserTabsSync } from './browser/browserStore'
+import { applySideMessage, useSideStore } from './branch/sideStore'
+import { applyBrowserMessage, useBrowserTabsSync, useBrowserStore } from './browser/browserStore'
 import { useBrowserShortcut } from './browser/useBrowserShortcut'
 import { Sidebar } from './components/Sidebar'
 import { SidebarResizer } from './components/SidebarResizer'
@@ -16,6 +20,7 @@ import { observeAway } from './away'
 import { Dashboard } from './components/Dashboard'
 import { ChatView } from './components/ChatView'
 import { BoardPanel } from './components/BoardPanel'
+import { ExecutorReturn, useExecutorVisit } from './components/ExecutorLink'
 import { TasksPanel } from './components/TasksPanel'
 import { AuthScreen } from './components/AuthScreen'
 import { OrphanActions } from './components/OrphanActions'
@@ -58,11 +63,11 @@ const UsagePage = lazy(() => import('./components/UsagePage').then((m) => ({ def
  */
 function ActionRunsGate() {
   const temRuns = useStore((s) => s.actionRuns.length > 0)
-  return temRuns ? <Suspense fallback={null}><ActionRunModal /></Suspense> : null
+  return temRuns ? <Suspense fallback={<Loading />}><ActionRunModal /></Suspense> : null
 }
 function FileViewerGate() {
   const aberto = useStore((s) => !!s.fileViewer)
-  return aberto ? <Suspense fallback={null}><FileViewerModal /></Suspense> : null
+  return aberto ? <Suspense fallback={<Loading />}><FileViewerModal closeLoad={useStore.getState().closeFile} /></Suspense> : null
 }
 
 /**
@@ -84,11 +89,14 @@ function ZenControls() {
   )
 }
 
-export default function App() {
+const ParallelChat = lazy(() => import('./components/ParallelChat'))
+
+export default function App({initialAuth}: { initialAuth?: Promise<Awaited<ReturnType<typeof fetchMe>> | null> } = {}) {
   const { t } = useTranslation()
+  const beside = useStore(s => s.beside)
   const view = useStore((s) => s.view)
+  const schedulesProjectId = useStore((s) => s.schedulesProjectId)
   const raceProjectId = useStore((s) => s.raceProjectId)
-  const setProjects = useStore((s) => s.setProjects)
   const authStatus = useStore((s) => s.authStatus)
   // Zen esconde a moldura (lateral, topbar do celular, cabeçalho do chat e coluna
   // do acompanhamento); a conversa, os avisos e o campo ficam.
@@ -122,8 +130,8 @@ export default function App() {
 
   // Gate de boot: /me decide setup (0 usuários) × login × app liberado.
   useEffect(() => {
-    fetchMe()
-      .then((me) => setAuth(me.setupRequired ? 'setup' : 'ready', me.setupRequired ? null : me))
+    const auth = initialAuth ?? fetchMe()
+    auth.then((me) => me ? setAuth(me.setupRequired ? 'setup' : 'ready', me.setupRequired ? null : me) : setAuth('login'))
       .catch(() => setAuth('login'))
   }, [])
 
@@ -142,37 +150,52 @@ export default function App() {
   const [ws, setWs] = useState<ReturnType<typeof connectWs>>()
   useEffect(() => {
     if (authStatus !== 'ready') return
+    let live = true
     const client = connectWs(
       // A aba do navegador (browser/browserStore.ts) e a conversa lateral (branch/sideStore.ts)
       // têm store próprio: o que é deles não segue.
-      (msg) => { if (applyBrowserMessage(msg) || applySideMessage(msg)) return; useStore.getState().applyWsMessage(msg); applyUndoWsMessage(msg); applyPagesWsMessage(msg) },
+      (msg) => {
+        if (!live || applyBrowserMessage(msg) || applySideMessage(msg)) return
+        useStore.getState().applyWsMessage(msg)
+        if (msg.type === 'sessions_snapshot') reconcileQuestions(true)
+        applyUndoWsMessage(msg)
+        applyPagesWsMessage(msg)
+      },
       // RE-conexão: eventos perdidos na queda não são reenviados pelo servidor —
       // invalida os históricos carregados (o ChatView rebusca) e limpa streaming órfão.
       () => useStore.getState().resyncOnReconnect(),
     )
     setWs(client)
-    return () => { client.close(); setWs(undefined) }
-  }, [authStatus])
+    return () => {
+      live = false
+      client.close()
+      setWs(undefined)
+      useSideStore.setState(useSideStore.getInitialState())
+      useBrowserStore.setState(useBrowserStore.getInitialState())
+    }
+  }, [authStatus, awayUser])
 
   useEffect(() => {
     if (authStatus !== 'ready') return
-    fetchProjects().then(setProjects).catch(() => {})
-    fetchGroups().then((groups) => useStore.getState().setGroups(groups)).catch(() => {})
-    fetchSectors().then((sectors) => useStore.getState().setSectors(sectors)).catch(() => {})
+    let live = true
+    initialProjects(fetchProjects(),()=>live).catch(() => {})
+    fetchGroups().then((groups) => { if (live) useStore.getState().setGroups(groups) }).catch(() => {})
+    fetchSectors().then((sectors) => { if (live) useStore.getState().setSectors(sectors) }).catch(() => {})
     // Lista enxuta de agendamentos: é ela que acende o ⏱ nos cartões da sidebar.
-    fetchSchedules().then((s) => useStore.getState().setSchedules(s)).catch(() => {})
+    fetchSchedules().then((s) => { if (live) useStore.getState().setSchedules(s) }).catch(() => {})
     // Reconcilia aparência e atalhos com o servidor: se ele discordar do cache, ele vence.
     // Rede fora já é tratada lá dentro; o que chega aqui é defeito (resposta 200 mal
     // formada, erro ao aplicar) — vai para o console em vez de virar rejeição solta.
     syncPrefs().catch((err) => console.error('[prefs] falha ao aplicar as preferências do servidor', err))
     // Pré-carrega a lista de slash commands (persistida no backend) para o
     // autocomplete do chat mostrar tudo já no primeiro `/`, sem esperar a 1ª msg.
-    fetchSlashCommands().then((cmds) => useStore.getState().setSlashCommands(cmds)).catch(() => {})
+    fetchSlashCommands().then((cmds) => { if (live) useStore.getState().setSlashCommands(cmds) }).catch(() => {})
     // Faixas do aviso de contexto; sem rede (ou resposta sem `steps`), o padrão do store passa a valer.
     fetchContextAlert()
-      .then((l) => useStore.getState().setContextAlert(Array.isArray(l?.steps) ? l : useStore.getState().contextAlert))
-      .catch(() => useStore.getState().setContextAlert(useStore.getState().contextAlert))
-  }, [authStatus])
+      .then((l) => { if (live) useStore.getState().setContextAlert(Array.isArray(l?.steps) ? l : useStore.getState().contextAlert) })
+      .catch(() => { if (live) useStore.getState().setContextAlert(useStore.getState().contextAlert) })
+    return () => { live = false }
+  }, [authStatus, awayUser])
 
   useEffect(() => {
     const once = () => { initNotifications(); window.removeEventListener('click', once) }
@@ -196,9 +219,16 @@ export default function App() {
 
   // Gaveta mobile: navegar (trocar de visão/sessão) fecha; Esc fecha.
   const [navOpen, setNavOpen] = useState(false)
+  useEffect(()=>{
+    const hide=()=>setNavOpen(false)
+    window.addEventListener('claudinei:open-result',hide)
+    return ()=>window.removeEventListener('claudinei:open-result',hide)
+  },[])
+  const fromTasks=useStore(s=>!!s.executorPanel?.fromTasks)
+  const visiting=useExecutorVisit(s=>!!s.visit)||fromTasks
   const activeLocalId = useStore((s) => s.activeLocalId)
   // Entrar ou sair do Zen também fecha: a gaveta não reaparece aberta ao sair.
-  useEffect(() => { setNavOpen(false) }, [view, activeLocalId, zen, raceProjectId])
+  useEffect(() => { setNavOpen(false) }, [view, activeLocalId, zen, raceProjectId, schedulesProjectId])
   useEffect(() => {
     if (!navOpen) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false) }
@@ -211,6 +241,7 @@ export default function App() {
       const session = s.sessions[s.activeLocalId]
       return s.projects.find((p) => p.id === session?.projectId)?.name ?? 'Claudinei'
     }
+    if (s.view === 'schedules') return t('schedules.open')
     if (s.view === 'board') return t('sidebar.board')
     if (s.view === 'tasks') return t('sidebar.tasks')
     if (s.view === 'race') return t('race.title')
@@ -244,13 +275,15 @@ export default function App() {
         {navOpen && <div className="mobile-backdrop" onClick={() => setNavOpen(false)} />}
         <div className="main">
           {view === 'dashboard' && <Dashboard />}
+          <ExecutorReturn/>
           {view === 'chat' && <ChatView />}
+          {view === 'chat' && beside && <Suspense fallback={<Loading />}><ParallelChat closeLoad={closeSplit} key={beside} id={beside} /></Suspense>}
           {view === 'board' && <BoardPanel />}
-          {view === 'tasks' && <TasksPanel />}
-          {view === 'race' && <Suspense fallback={null}><RaceView key={raceProjectId} projectId={raceProjectId} /></Suspense>}
-          {view === 'schedules' && <Suspense fallback={null}><SchedulesView /></Suspense>}
-          {view === 'terminal' && <Suspense fallback={null}><TerminalView /></Suspense>}
-          {view === 'usage' && <Suspense fallback={null}><UsagePage /></Suspense>}
+          {(view==='tasks'||visiting) && <div style={{display:view==='tasks'?'contents':'none'}}><TasksPanel /></div>}
+          {view === 'race' && <Suspense fallback={<Loading />}><RaceView key={raceProjectId} projectId={raceProjectId} /></Suspense>}
+          {view === 'schedules' && <Suspense fallback={<Loading />}><SchedulesView key={schedulesProjectId} /></Suspense>}
+          {view === 'terminal' && <Suspense fallback={<Loading />}><TerminalView /></Suspense>}
+          {view === 'usage' && <Suspense fallback={<Loading />}><UsagePage /></Suspense>}
         </div>
         <ActionRunsGate />
         <OrphanActions />
@@ -258,6 +291,7 @@ export default function App() {
         <FileOpenMenu />
         <ExternalLinkConfirm />
         <UndoToast />
+        <QuestionNotice />
         <ZenControls />
       </div>
     </WsContext.Provider>

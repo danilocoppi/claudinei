@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { fetchUsageReport, type IndexStatus, type UsageCost, type UsagePeriod, type UsageReport, type UsageTotals } from '../api'
-import { useStore } from '../store'
+import { isAdminMe, useStore } from '../store'
+import { UsageCard } from './UsageCard'
+import { PricingDetails, costText, dollars } from './UsagePricing'
+import { TariffEditor } from './TariffEditor'
+import './usage-pricing.css'
 import { byPriorityThenRecency, primarySessionOf } from '../engineSession'
 
 const PERIODS: readonly UsagePeriod[] = ['24h', '7d', '30d', '90d']
@@ -64,6 +68,10 @@ function AgentBreakdown({ report }: { report: UsageReport }) {
   const [limit, setLimit] = useState(() => localStorage.getItem(key) ?? '')
   const num = new Intl.NumberFormat(i18n.language)
   const agents = report.agents ?? []
+  const roles = {
+    main: 'usagePage.partMain', sub: 'usagePage.partSub', auxiliary: 'usagePage.partAuxiliary',
+    task: 'usagePage.partTask', unknown: 'usagePage.noRole',
+  } as const
   const spent = agents.reduce((n, row) => n + (row.role === 'sub' ? row.spent : 0), 0)
   const ratio = Number(limit) > 0 ? spent / Number(limit) : null
   if (!agents.length) return null
@@ -84,7 +92,7 @@ function AgentBreakdown({ report }: { report: UsageReport }) {
     </div>
     {agents.map(a => <div className="usage-page__row" key={JSON.stringify([a.engine,a.role,a.model])}>
       <span className="usage-page__row-head">
-        <span>{a.model} · {t(a.role === 'sub' ? 'usagePage.partSub' : a.role === 'main' ? 'usagePage.partMain' : 'usagePage.noRole')}</span>
+        <span>{a.model} · {t(roles[a.role])}</span>
         <strong>{num.format(a.spent)}</strong>
       </span>
       <span className="usage-page__row-sub">{t('usagePage.sessionsCount', { n: num.format(a.sessions) })} · {t('usagePage.cacheWrite')} {num.format(a.cacheWrite)} · {t('usagePage.cacheRead')} {num.format(a.cacheRead)}</span>
@@ -97,7 +105,48 @@ function AgentBreakdown({ report }: { report: UsageReport }) {
   </section>
 }
 
+function TabCosts({rows,engineLabel}:{engineLabel:(id:string)=>string;rows:NonNullable<UsageReport['byTab']>}) {
+  const {t,i18n}=useTranslation()
+  const [open,toggle]=useState(false)
+  const num=new Intl.NumberFormat(i18n.language)
+  const title=(r:typeof rows[number])=>[r.project,r.name===r.engine ? null:r.name,r.engine&&engineLabel(r.engine)].filter(Boolean).join(' · ')
+  const names=new Map<string,number>()
+  if(open) for(const r of rows) if(r.tabId) names.set(title(r),(names.get(title(r))??0)+1)
+  return <details className="usage-page__block tab-cost"  onToggle={e=>toggle(e.currentTarget.open)}>
+    <summary>{t('tabCost.title')}</summary>
+    {open && <>
+      <p className="usage-page__dim">{t('tabCost.hint')}</p>
+      {rows.map(r=>{
+        const chains=new Map<number,number>()
+        for(const part of r.parts) if(part.chain) chains.set(part.chain,(chains.get(part.chain)??0)+part.spent)
+        return <section key={r.tabId??'unknown'}>
+          <strong>{r.tabId ? title(r)+((names.get(title(r))??0)>1?' · '+r.tabId.slice(0,8):'') : t('tabCost.missing')}</strong>
+          {r.removed && ' · '+t('tabCost.removed')}
+          <div>{num.format(r.totals.spent)} tokens {r.coverage && ' · '+costText(r.coverage,t,i18n.language)}</div>
+          <small>{t('usagePage.input')} {num.format(r.totals.input)} · {t('usagePage.output')} {num.format(r.totals.output)}
+            {' · '}{t('usagePage.cacheRead')} {num.format(r.totals.cacheRead)} · {t('usagePage.cacheWrite')} {num.format(r.totals.cacheWrite)}</small>
+          {Array.from(chains,([chain,n])=><div key={chain}>{t('tabCost.chain',{chain})} · {num.format(n)} tokens</div>)}
+          {r.parts.map((part,i)=><div className="usage-page__dim" key={i}>
+            {part.kind==='task'?t('tabCost.task',{task:part.task,chain:part.chain,attempt:part.attempt?.slice(0,8)}):t(`tabCost.${part.kind}`)}
+            {' · '}{num.format(part.spent)} tokens
+            {(!part.unpriced || part.usd>0) && ' · '+dollars(part.usd,i18n.language)}
+            {!!part.unpriced && ' · '+t('usagePage.unpriced',{n:num.format(part.unpriced)})}
+          </div>)}
+        </section>
+      })}
+    </>}
+  </details>
+}
+
 export function UsagePage() {
+  const { t } = useTranslation()
+  const me = useStore(s => s.me)
+  if (!isAdminMe(me)) return <p role="alert">{t('billing.denied')}</p>
+  return <ReportPage key={me?.id}/>
+}
+
+function ReportPage() {
+  const [version, reload] = useState(0)
   const { t, i18n } = useTranslation()
   const engines = useStore((s) => s.engines)
   const [period, setPeriod] = useState<UsagePeriod>('7d')
@@ -112,6 +161,7 @@ export function UsagePage() {
   // sem erro), e só enquanto a passada do indexador roda. Trocar o período ou
   // sair da página aborta a busca em voo e apaga o agendamento.
   useEffect(() => {
+    setReport(old => old?.period === period ? old : null)
     const ctrl = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const load = () => {
@@ -125,13 +175,14 @@ export function UsagePage() {
         })
         .catch((err: unknown) => {
           if (ctrl.signal.aborted) return
+          if ([401,403].includes((err as { status?:number })?.status ?? 0)) setReport(null)
           setError(err instanceof Error ? err.message : String(err))
           if (indexingRef.current) timer = setTimeout(load, POLL_MS)
         })
     }
     load()
     return () => { ctrl.abort(); clearTimeout(timer) }
-  }, [period])
+  }, [period, version])
 
   const num = useMemo(() => new Intl.NumberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }), [i18n.language])
   const pctFmt = useMemo(() => new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }), [i18n.language])
@@ -166,7 +217,16 @@ export function UsagePage() {
 
   // Com o custo (servidor novo), tudo se ordena e se mede em US$; sem ele, em tokens como antes.
   const cost = report?.cost
-  const usd = (v: number) => new Intl.NumberFormat(i18n.language, { style: 'currency', currency: 'USD', maximumFractionDigits: v > 0 && v < 10 ? 2 : 0 }).format(v)
+  const pricing = report?.pricing
+  const noPrice = pricing?.coverage === 0 || (pricing?.incompleteCounters && pricing.coverage === null) ||
+    (!pricing && cost?.total === 0 && !!report?.unpriced?.tokens)
+  const costParts = cost?.unassigned ? [...COST_PARTS, {
+    id: 'unassigned' as const, color: 'var(--text-dim)', label: 'usagePage.partUnassigned' as const,
+  }] : COST_PARTS
+  const usd = (v: number) => dollars(v,i18n.language)
+  const explain = (c?: Terminal['coverage']) => c ? ' · ' + costText(c,t,i18n.language) : ''
+  const termDetail = (term: Terminal) => Object.entries(term.engineCoverage ?? {}).map(([engine,c]) =>
+    ' · ' + engineLabel(engine) + explain(c)).join('') || explain(term.coverage)
   const termCost = (x: Terminal) => x.cost?.total ?? 0
   const terminals = report ? (cost ? [...report.terminals].sort((a, b) => termCost(b) - termCost(a) || b.totals.spent - a.totals.spent) : bySpent(report.terminals)) : []
   const models = report ? (cost ? [...report.models].sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.totals.spent - a.totals.spent) : bySpent(report.models)) : []
@@ -214,6 +274,7 @@ export function UsagePage() {
         </div>
       </div>
 
+      <UsageCard page/>
       {report?.index?.running && (
         <p className="usage-page__notice">{t('usagePage.indexing', { done: report.index.filesDone, total: report.index.filesTotal })}</p>
       )}
@@ -221,7 +282,7 @@ export function UsagePage() {
         <p className="usage-page__notice" data-testid="usage-detail-progress">{t('usagePage.detailProgress', { pct: Math.floor((detail.done / detail.total) * 100) })}</p>
       )}
       {report && needsRetentionNotice(report, Date.now()) && (cost
-        ? <p className="usage-page__notice" data-testid="usage-deleted-note">{t('usagePage.deletedNote')}</p>
+        ? <p className="usage-page__notice" data-testid="usage-deleted-note">{t(pricing ? 'usagePage.indexedHistory' : 'usagePage.deletedNote')}</p>
         : <p className="usage-page__notice">{t('usagePage.claudeRetention')}</p>)}
       {error && <p className="usage-page__error">{error}</p>}
       {!report && !error && <p className="usage-page__dim">{t('common.loading')}</p>}
@@ -232,7 +293,7 @@ export function UsagePage() {
             {cost ? (
               <div className="usage-page__stat usage-page__stat--main" title={t('usagePage.costNote')}>
                 <span className="eyebrow">{t('usagePage.costTitle')}</span>
-                <span className="usage-page__big" data-testid="usage-total-cost">≈ {usd(cost.total)}</span>
+                <span className="usage-page__big" data-testid="usage-total-cost">{noPrice ? t('usagePage.noPrice') : '≈ ' + usd(cost.total)}</span>
                 <span className="usage-page__dim">{t('usagePage.costNote')}</span>
               </div>
             ) : (
@@ -251,12 +312,21 @@ export function UsagePage() {
             </div>
             <div className="usage-page__stat"><span className="eyebrow">{t('usagePage.cacheWrite')}</span><span>{num.format(report.totals.cacheWrite)}</span></div>
             <div className="usage-page__stat"><span className="eyebrow">{t('usagePage.cacheRead')}</span><span>{num.format(report.totals.cacheRead)}</span></div>
-            <p className="usage-page__cache">{t('usagePage.cacheShare', { pct: pctFmt.format(report.cachePct) })}</p>
-            {cost && (
+            <p className="usage-page__cache">{report.cachePct == null ? t('usagePage.cacheUnavailable') : t('usagePage.cacheShare', { pct: pctFmt.format(report.cachePct) })}</p>
+            {pricing && pricing.coverage !== null && (
+              <p className="usage-page__dim" data-testid="usage-price-coverage">
+                {t('usagePage.priceCoverage', { pct: pctFmt.format(pricing.coverage * 100) })}
+                {!!pricing.knownTokens && ' ' + t('billing.known') + ' ' + usd(pricing.knownUsd) + '.'}
+                {pricing.estimatedTokens > 0 && ' ' + t('usagePage.priceEstimated', { sum: usd(pricing.estimatedUsd) })}
+                {pricing.parts.some(p => p.reason === 'assumed5m') && ' ' + t('usagePage.priceLifetime')}
+              </p>
+            )}
+            {pricing?.incompleteCounters && <p className="usage-page__dim">{t('usagePage.partialCounters')}</p>}
+            {cost && cost.total > 0 && !noPrice && (
               <>
-                <p className="usage-page__cache" data-testid="usage-cost-split">
+                {!cost.unassigned && <p className="usage-page__cache" data-testid="usage-cost-split">
                   {t('usagePage.costSplit', { main: share(cost.main, cost.total), sub: share(cost.sub, cost.total), cold: share(cost.cold, cost.total) })}
-                </p>
+                </p>}
                 <p className="usage-page__cache" data-testid="usage-cost-types">
                   {t('usagePage.costTypes', {
                     read: share(cost.byType.read, cost.total), write: share(cost.byType.write, cost.total),
@@ -270,6 +340,10 @@ export function UsagePage() {
             )}
           </section>
 
+          {pricing ? <>
+            <PricingDetails data={pricing}/>
+            {pricing.revision && <TariffEditor key={period} period={period} refresh={() => reload(n=>n+1)}/>}
+          </> : <p className="usage-page__dim">{t('billing.legacy')}</p>}
           {report.cacheDrops && report.cacheDrops.length > 0 && (
             <details className="usage-page__block">
               <summary>{t('studio.cacheDrops')} · {report.cacheDrops.length}</summary>
@@ -281,13 +355,14 @@ export function UsagePage() {
               </p>)}
             </details>
           )}
+          {!!report.byTab?.length && <TabCosts engineLabel={engineLabel} rows={report.byTab}/>}
           <AgentBreakdown key={report.period} report={report} />
           <div className="usage-page__grid">
             <section className="usage-page__block usage-page__terminals">
               <h3 className="eyebrow">{t('usagePage.terminals')}</h3>
               {cost && (
                 <div className="usage-page__legend" data-testid="usage-cost-legend">
-                  {COST_PARTS.map((part) => (
+                  {costParts.map((part) => (
                     <span key={part.id} className="usage-page__legend-item" data-testid={`usage-legend-${part.id}`}>
                       <span className="usage-page__swatch" style={{ background: part.color }} aria-hidden="true" />
                       {t(part.label)}
@@ -301,16 +376,17 @@ export function UsagePage() {
                   <ul className="usage-page__list">
                     {terminals.map((term) => {
                       const tc = term.cost
-                      if (cost && tc && tc.total > 0) {
+                      if (cost && tc && (tc.total > 0 || !!term.coverage?.zeroTokens)) {
                         return row(
                           term.path ?? '\u0000outside',
                           terminalName(term),
                           usd(tc.total),
-                          COST_PARTS.map((part) => (
+                          costParts.map((part) => (
                             <span key={part.id} data-testid={`usage-seg-${part.id}`} className="usage-page__seg"
-                                  style={{ width: `${pct(tc[part.id], maxTermCost)}%`, background: part.color }} />
+                                  style={{ width: `${pct(tc[part.id] ?? 0, maxTermCost)}%`, background: part.color }} />
                           )),
-                          t('usagePage.termParts', { main: usd(tc.main), sub: usd(tc.sub), cold: usd(tc.cold) }),
+                          t('usagePage.termParts', { main: usd(tc.main), sub: usd(tc.sub), cold: usd(tc.cold) }) +
+                            (tc.unassigned ? ' · ' + t('usagePage.partUnassigned') + ' ' + usd(tc.unassigned) : '') + termDetail(term),
                           term.projectIds.length ? () => openTerminal(term) : undefined,
                           'usage-term-row',
                         )
@@ -323,7 +399,7 @@ export function UsagePage() {
                         parts.map(([id, v]) => (
                           <span key={id} className="usage-page__seg" style={{ width: `${pct(v.spent, maxTerm)}%`, background: engineColor(id) }} />
                         )),
-                        parts.map(([id, v]) => `${engineLabel(id)} ${num.format(v.spent)}`).join(' · ') + (cost ? ` · ${t('usagePage.noPrice')}` : ''),
+                        parts.map(([id, v]) => `${engineLabel(id)} ${num.format(v.spent)}`).join(' · ') + (cost ? ` · ${t('usagePage.noPrice')}` : '') + termDetail(term),
                         term.projectIds.length ? () => openTerminal(term) : undefined,
                         'usage-term-row',
                       )
@@ -343,7 +419,7 @@ export function UsagePage() {
                       m.model,
                       cost && m.cost != null ? usd(m.cost) : m.totals.spent,
                       <span className="usage-page__seg" style={{ width: `${cost ? pct(m.cost ?? 0, maxModelCost) : pct(m.totals.spent, maxModel)}%`, background: engineColor(m.engine) }} />,
-                      engineLabel(m.engine) + (cost && m.cost == null ? ` · ${t('usagePage.noPrice')}` : ''),
+                      engineLabel(m.engine) + explain(m.coverage) + (cost && m.cost == null ? ` · ${t('usagePage.noPrice')}` : ''),
                       undefined,
                       'usage-model-row',
                     ))}
@@ -358,7 +434,7 @@ export function UsagePage() {
               <div className="usage-page__series">
                 {series.map((p) => (
                   <span key={p.bucket} className="usage-page__col" style={{ height: `${pct(pointValue(p), maxPoint)}%` }}
-                        title={`${bucketLabel(p.bucket, true)} · ${cost ? usd(pointValue(p)) : num.format(p.spent)}`} />
+                        title={`${bucketLabel(p.bucket, true)} · ${cost ? (p.coverage?.coverage === 0 ? t('usagePage.noPrice') : usd(pointValue(p))) : num.format(p.spent)}`} />
                 ))}
               </div>
               <div className="usage-page__axis">
@@ -372,10 +448,12 @@ export function UsagePage() {
                     <thead><tr><th>{t(hourly ? 'usagePage.seriesHourly' : 'usagePage.seriesDaily')}</th>
                       <th>{t('usagePage.input')}</th><th>{t('usagePage.cacheRead')}</th>
                       <th>{t('usagePage.cacheWrite')}</th><th>{t('usagePage.output')}</th>
+                      {pricing && <th>{t('usagePage.costTitle')}</th>}
                     </tr></thead>
                     <tbody>{series.map(p => <tr key={p.bucket}>
                       <th scope="row">{bucketLabel(p.bucket, true)}</th>
                       {[p.input,p.cacheRead,p.cacheWrite,p.output].map((n,i) => <td key={i}>{num.format(n ?? 0)}</td>)}
+                      {pricing && <td>{p.coverage ? costText(p.coverage,t,i18n.language) : '—'}</td>}
                     </tr>)}</tbody>
                   </table>
                 </div>

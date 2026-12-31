@@ -1,3 +1,4 @@
+import { tabQuery } from '../tabScope'
 import { req } from '../api'
 import type { ClaudeEvent, Project, SessionInfo, SessionStatus } from '../types'
 
@@ -14,6 +15,7 @@ export type SideFiles = 'read_only' | 'no_edit_tools' | 'can_write'
 /** Cópia de `SideInfo` (server/src/branch/side.ts). */
 export interface SideInfo {
   id: string
+  tabId?: string
   projectId: number
   engine: string
   status: SessionStatus
@@ -34,24 +36,24 @@ const sideUrl = (projectId: number) => `/api/projects/${projectId}/side`
 const post = (body: object): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
 
 export const getSide = (projectId: number, engine: string) =>
-  req<SideSnapshot>(`${sideUrl(projectId)}?engine=${encodeURIComponent(engine)}`)
+  req<SideSnapshot>(`${sideUrl(projectId)}?engine=${encodeURIComponent(engine)}${tabQuery(projectId, engine, "&")}`)
 
 /** Abre a lateral; `text` é a pergunta. `replace` fecha a que já houver (sem ele, 409 `side_exists`). */
 export const openSide = (projectId: number, engine: string, text?: string, replace?: boolean) =>
-  req<SideInfo>(sideUrl(projectId), post({
+  req<SideInfo>(sideUrl(projectId) + tabQuery(projectId, engine), post({
     engine,
     ...(text !== undefined ? { text } : {}),
     ...(replace ? { replace: true } : {}),
   }))
 
 export const sendSide = (projectId: number, engine: string, text: string) =>
-  req<void>(`${sideUrl(projectId)}/message`, post({ engine, text }))
+  req<void>(`${sideUrl(projectId)}/message${tabQuery(projectId, engine)}`, post({ engine, text }))
 
 export const interruptSide = (projectId: number, engine: string) =>
-  req<void>(`${sideUrl(projectId)}/interrupt`, post({ engine }))
+  req<void>(`${sideUrl(projectId)}/interrupt${tabQuery(projectId, engine)}`, post({ engine }))
 
 export const closeSide = (projectId: number, engine: string) =>
-  req<void>(`${sideUrl(projectId)}?engine=${encodeURIComponent(engine)}`, { method: 'DELETE' })
+  req<void>(`${sideUrl(projectId)}?engine=${encodeURIComponent(engine)}${tabQuery(projectId, engine, "&")}`, { method: 'DELETE' })
 
 /** `/fork [nome]`: o terminal irmão com a cópia da conversa. Sem nome, o servidor escolhe "(ramo)". */
 export const forkTerminal = (projectId: number, engine: string, name?: string) =>

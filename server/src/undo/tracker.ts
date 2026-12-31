@@ -379,14 +379,14 @@ export function createTurnTracker(deps: {
       // O pacote da ⇄ não leva a nota: grudada na frente, o selo deixaria de
       // abrir o texto. Ela continua pendente para a próxima mensagem.
       if (!text.startsWith(`${HANDOFF_PREFIX}:`)) {
-        try { files = store.takeNote(ctx.projectId, ctx.engine) } catch (e) { log(`nota: ${errText(e)}`) }
+        try { files = store.takeNote(ctx.projectId, ctx.engine,store.extraFor(ctx.localId)) } catch (e) { log(`nota: ${errText(e)}`) }
       }
       const final = files?.length ? withNote(filesRevertedNote(files), text) : text
       try {
         send(final)
       } catch (e) {
         // A mensagem não saiu: a nota volta a esperar a próxima.
-        if (files) safe('devolver a nota', () => store.addNote(ctx.projectId, ctx.engine, files!))
+        if (files) safe('devolver a nota', () => store.addNote(ctx.projectId, ctx.engine, files!,store.extraFor(ctx.localId)))
         throw e
       }
       // A mensagem já saiu: falha daqui em diante só fica no log.
@@ -443,6 +443,8 @@ export function createTurnTracker(deps: {
           if (typeof id === 'string' && id) store.setAnchor(seg.turnId, id)
           return
         }
+        if (ctx.engine==='claude' && event.kind==='assistant' && typeof event.message.id==='string')
+          store.usageMessage(seg.turnId,event.message.id)
         if (event.kind !== 'assistant' || !Array.isArray(event.message.content)) return
         if (!event.message.content.some(b => b.type === 'tool_use')) return
         if (!seg.startDone && !seg.late && !seg.midTurn) {

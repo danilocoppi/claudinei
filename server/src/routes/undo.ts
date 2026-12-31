@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import {operationReceipts} from '../operation-receipts.js'
 import type { Db } from '../db.js'
 import type { SessionInfo, SessionManager } from '../claude/manager.js'
 import { requireProjectAccess } from '../auth/guards.js'
@@ -18,6 +19,7 @@ import type { RewindMode, RewindTarget, RestoreAction, ViewerFull } from '../../
 /** Status de cada recusa do serviço. Código sem entrada: 400. */
 const STATUS: Record<string, number> = {
   undo_no_turns: 400,
+  undo_other_tab: 409,
   undo_mixed_terminals: 400,
   undo_bad_decision: 400,
   undo_not_redoable: 400,
@@ -70,6 +72,7 @@ const positiveInt = (v: unknown): number | null => {
 
 export function registerUndoRoutes(app: FastifyInstance, deps: { undo: Undo; manager: Pick<SessionManager, 'get'>; db: Db }) {
   const { undo } = deps
+  const operations=operationReceipts({db:deps.db})
 
   /** A sessão do `localId`, com acesso conferido; undefined = resposta já enviada. */
   const sessionOf = (req: FastifyRequest, reply: FastifyReply, localId: unknown): SessionInfo | undefined => {
@@ -217,14 +220,26 @@ export function registerUndoRoutes(app: FastifyInstance, deps: { undo: Undo; man
     const info = sessionOf(req, reply, (req.params as { localId: string }).localId)
     if (!info) return
     const b = (req.body ?? {}) as { target?: unknown; mode?: unknown; editedText?: unknown; token?: unknown; decisions?: unknown }
+    const operationId=req.headers['idempotency-key'] ?? (b as {operationId?:string}).operationId
+    if(operationId!==undefined && (typeof operationId!=='string' || !/^[a-f0-9-]{36}$/i.test(operationId)))
+      return reply.code(400).send({})
+    if(operationId){
+      const op=operations.begin({owner:'rewind:'+(req.authUser?.kind==='user'?req.authUser.id:0)+':'+info.localId,operationId,command:b})
+      if(!op.fresh) return reply.code(op.receipt.state==='confirmed'?200:409)
+        .send({...op.receipt,conversationRewound:op.receipt.state==='confirmed'})
+    }
     try {
-      return await undo.rewind.execute(info.localId, {
+      const result=await undo.rewind.execute(info.localId, {
         target: b.target as RewindTarget,
         mode: b.mode as RewindMode,
         editedText: b.editedText as string,
         ...(typeof b.token === 'string' ? { token: b.token } : {}),
         ...(b.decisions && typeof b.decisions === 'object' ? { decisions: b.decisions as Record<string, RestoreAction> } : {}),
       }, viewerOf(req))
+      if(!operationId) return result
+      const state=result.error?'uncertain':'confirmed'
+      operations.complete(operationId,state)
+      return {...result,operationId,state}
     } catch (err) { return sendError(reply, err) }
   })
 

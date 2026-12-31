@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
 
 // Mocka a captura de microfone para o MicButton real rodar sem tocar Web Audio.
 // transcribeAudio (transcrição no servidor) é injetado via prop (micDeps) — o
@@ -80,4 +80,35 @@ describe('microfone no ChatInput', () => {
     await Promise.resolve(); await Promise.resolve()
     expect(textarea.value).toBe('dois') // nem sobrescrita nem duplicada
   })
+})
+
+it('dois campos, uma captura, a voz continua na origem mesmo após mudar de foco', async()=>{
+  const a={localId:'a',projectId:1,engine:'codex',status:'idle',engineSessionId:'a',updatedAt:''} as const
+  useStore.setState({activeLocalId:'a',view:'chat',authStatus:'ready',beside:'b',
+    projects:[{id:1,path:'/p',name:'Loja',icon:'',color:''}],sessions:{a,b:{...a,localId:'b',engineSessionId:'b'}}})
+  const deps={startMicCapture,transcribeAudio}
+  render(<><ChatInput localId="a" disabled={false} micDeps={deps}/><ChatInput localId="b" parallel disabled={false} micDeps={deps}/></>)
+  const [left,right]=Array.from(document.querySelectorAll<HTMLTextAreaElement>('.chat-compose__area'))
+  const [first,second]=screen.getAllByLabelText('Gravar áudio')
+  expect(second).toBeTruthy()
+  const key={key:' ',code:'Space',ctrlKey:true}
+  fireEvent.keyDown(document.body,key)
+  expect(startMicCapture).not.toHaveBeenCalled()
+  right.focus()
+  act(()=>{
+    fireEvent.keyDown(right,key);fireEvent.keyUp(right,key)
+    first.dispatchEvent(new MouseEvent('click',{bubbles:true}))
+  })
+  await waitFor(()=>expect(second.classList.contains('mic-btn--rec')).toBe(true))
+  expect((first as HTMLButtonElement).disabled).toBe(true)
+  left.focus()
+  fireEvent.keyDown(left,key);fireEvent.keyUp(left,key)
+  expect(startMicCapture).toHaveBeenCalledTimes(1)
+  fireEvent.click(second)
+  left.focus()
+  await waitFor(()=>expect(right.value).toBe('ditado'))
+  expect(left.value).toBe('')
+  expect(document.activeElement).toBe(left)
+  fireEvent.click(first)
+  await waitFor(()=>expect(startMicCapture).toHaveBeenCalledTimes(2))
 })

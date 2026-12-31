@@ -1,5 +1,5 @@
 import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { parseFromTail, readPositionedTail, type PositionedLine } from '../../tail.js'
@@ -45,6 +45,36 @@ export function findRollout(root: string, threadId: string): string | null {
 // paginar e buscar pedem a mesma conversa várias vezes seguidas, e repetir a
 // varredura a cada pedido travaria o laço de eventos outras tantas vezes.
 const rolloutCache = new Map<string, string>()
+
+/**
+ * Um revert externo pode deixar os dois arquivos no disco. Para ancorar
+ * a janela, confira a árvore sem bloquear o loop nem dar stat em cada log.
+ * Atualiza também o caminho que a paginação sequencial vai usar.
+ */
+export async function currentRollout(root: string, id: string, signal?: AbortSignal) {
+  const dirs = [root]
+  let newest: string | null = null
+  let time = -Infinity
+  for (const dir of dirs) {
+    signal?.throwIfAborted()
+    const entries = await readdir(dir, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return []
+      throw err
+    })
+    for (const entry of entries) {
+      if (entry.isDirectory()) dirs.push(join(dir, entry.name))
+      else if (entry.isFile() && entry.name.startsWith('rollout-') && entry.name.endsWith('.jsonl') && entry.name.includes(id)) {
+        const file = join(dir, entry.name)
+        const info = await stat(file).catch(() => null)
+        if (info && info.mtimeMs > time) { time = info.mtimeMs; newest = file }
+      }
+    }
+  }
+  const key = `${root}\0${id}`
+  if (newest) rolloutCache.set(key, newest)
+  else rolloutCache.delete(key)
+  return newest
+}
 
 /**
  * `findRollout` com memória: confere o caminho guardado com um `stat`
@@ -103,14 +133,20 @@ export function parseRolloutLines(lines: PositionedLine[]): PositionedEvent[] {
 }
 
 /** Uma página do rollout: os eventos antes de `opts.before`, de trás para a frente. */
-export async function readRolloutPage(file: string, opts: HistoryPageOptions): Promise<HistoryPage> {
+export async function readRolloutPage(file: string, opts: HistoryPageOptions, tools=false): Promise<HistoryPage> {
+  const r = await readPositionedTail(file, rolloutWindowParser(tools), { ...opts, firstChunkBytes: opts.firstChunkBytes ?? 768 * 1024 })
+  return { events: r.items, start: r.start, atStart: r.atStart }
+}
+
+export function rolloutWindowParser(tools=false) {
   // Apenas a primeira compactação de um bloco pode depender de um
   // token_count do bloco anterior. Um token_count inválido também encerra
   // a busca. O estado é privado de cada leitura, inclusive sob concorrência.
   let pending: { pre_tokens?: number } | undefined
-  const r = await readPositionedTail(file, lines => {
+  const forward: EstadoRollout = {}
+  const parse = (lines: PositionedLine[], backwards = true) => {
     const events: PositionedEvent[] = []
-    const state: EstadoRollout = {}
+    const state: EstadoRollout = backwards ? {} : forward
     let first: typeof pending
     for (const { text, pos } of lines) {
       parseRolloutLine(text, state, e => {
@@ -118,21 +154,23 @@ export async function readRolloutPage(file: string, opts: HistoryPageOptions): P
           first = (e.raw as { compact_metadata: { pre_tokens?: number } }).compact_metadata
         }
         events.push({ ...e, pos })
-      })
+      },tools)
     }
-    if ('preTokens' in state) {
+    if (backwards && 'preTokens' in state) {
+      // O trecho à esquerda é lido antes de continuar à direita do alvo.
+      if (!('preTokens' in forward)) forward.preTokens = state.preTokens
       if (pending) pending.pre_tokens = state.preTokens
       pending = first
     }
     return events
-  }, { ...opts, firstChunkBytes: opts.firstChunkBytes ?? 768 * 1024 })
-  return { events: r.items, start: r.start, atStart: r.atStart }
+  }
+  return parse
 }
 
 /** Estado que passa de uma linha para a outra: os tokens antes da compactação. */
 interface EstadoRollout { preTokens?: number }
 
-function parseRolloutLine(line: string, estado: EstadoRollout, push: (e: AgentEvent) => void): void {
+function parseRolloutLine(line: string, estado: EstadoRollout, push: (e: AgentEvent) => void, tools=false): void {
   const s = line.trim(); if (!s) return
   let o: any; try { o = JSON.parse(s) } catch { return }
   // A hora é da linha: o `raw` da compactação, montado aqui, não a tem.
@@ -165,7 +203,13 @@ function parseRolloutLine(line: string, estado: EstadoRollout, push: (e: AgentEv
     const text = p.summary?.map?.((s: any) => s.text ?? '').join('') ?? p.text ?? ''
     if (text) emit({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: text }] } as never, raw: o })
   }
-  // function_call/output do rollout: omitidos do preview (evita ruído; o ao vivo já mostra tools)
+  // A busca ampla pode incluir ferramentas. A prévia e o Ctrl+F permanecem iguais.
+  if(tools && typeof p?.call_id==='string'){
+    if(p.type==='function_call'||p.type==='custom_tool_call')
+      emit({kind:'assistant',message:{role:'assistant',content:[{type:'tool_use',id:p.call_id,input:p.arguments??p.input}]},raw:o})
+    if(p.type==='function_call_output'||p.type==='custom_tool_call_output')
+      emit({kind:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:p.call_id,content:p.output}]},raw:o})
+  }
 }
 
 // Lê só o início do arquivo: o session_meta é a 1ª linha e o rollout inteiro

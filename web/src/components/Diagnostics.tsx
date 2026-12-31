@@ -1,11 +1,13 @@
+import {sameAccess} from '../sameAccess'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { fetchEngines, req } from '../api'
 import { useStore, isAdminMe } from '../store'
-import { effortsForModel } from '../../../shared/engine-options'
+import { effortsForModel, type CatalogDiagnostics } from '../../../shared/engine-options'
 import '../studio.css'
 
-type Info = { id: string; version: string | null; account?: boolean; liveCatalog?: boolean; unknown?: number; checked?: number }
+type Info = Partial<CatalogDiagnostics> & { id: string; version: string | null; account?: boolean; liveCatalog?: boolean; unknown?: number; checked?: number }
+const sourceKey = { live: 'liveCatalog', cache: 'cachedCatalog', fallback: 'embeddedCatalog', unavailable: 'noCatalog' } as const
 export function Diagnostics() {
   const { t } = useTranslation()
   const engines = useStore(s => s.engines)
@@ -21,7 +23,7 @@ export function Diagnostics() {
     try {
       const catalog = await fetchEngines()
       const result = await req<Info[]>('/api/engine-diagnostics')
-      if (me !== useStore.getState().me) return
+      if (!sameAccess(me,useStore.getState().me)) return
       useStore.getState().setEngines(catalog)
       update(result)
       stamp(Date.now())
@@ -42,8 +44,12 @@ export function Diagnostics() {
         return <section key={e.id} className="studio studio-box">
           <b>{e.label} · {e.available === false ? t('studio.missing') : d?.version ?? t('studio.unknown')}</b>
           {checked && <small>{t('studio.catalogAt')} · {new Date(checked).toLocaleString()} · {t('studio.accessHint')}</small>}
+          {d && <div>
+            {d.source ? t(`studio.${sourceKey[d.source]}`) : t(d.liveCatalog ? 'studio.liveCatalog' : 'studio.backupCatalog')}
+            {d.ageMs != null && ' · ' + Math.floor(d.ageMs / 1000) + ' s'}
+            {' · '}{t(d.account ? 'studio.account' : 'studio.noAccount')}
+          </div>}
           {e.id === 'codex' && d && <>
-            <div>{t(d.liveCatalog ? 'studio.liveCatalog' : 'studio.backupCatalog')} · {t(d.account ? 'studio.account' : 'studio.noAccount')}</div>
             <small>{t('studio.unmapped')} · {d.unknown} {d.checked ? ' · ' + new Date(d.checked).toLocaleString() : ''}</small>
           </>}
           <div>{[e.midTurnInput && t('studio.steer'),e.contextManagement && t('studio.context'), ...e.permissions].filter(Boolean).join(' · ')}</div>

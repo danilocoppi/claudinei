@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { isExtra, resolveStored, tabsFor } from '../tabs/store.js'
 import type { Db } from '../db.js'
 import type { SessionManager } from '../claude/manager.js'
 import { createProjectsService } from '../projects.js'
@@ -15,7 +16,7 @@ import type { CopyNotices } from '../delegate/copy-notice.js'
 import { createAnswering, type Answering } from '../delegate/answering.js'
 import { decideAsk } from '../delegate/chain.js'
 import { engineUses, inTerminal, isOffline } from '../delegate/offline.js'
-import { destination, destinationError } from '../delegate/destination.js'
+import { destination, destinationError, resolveAgentTabs } from '../delegate/destination.js'
 import { createOrigins } from '../delegate/origin.js'
 import { copyAnswerText, offlineQuestionText } from '../delegate/texts.js'
 import { readTurnPacket } from '../delegate/turn-packet.js'
@@ -36,11 +37,11 @@ export function registerHermesRoutes(
      * aviso aberto esperando o operador: o ask_agent falha na hora, sem injetar.
      * Ausente = todos podem.
      */
-    canTake?: (projectId: number, engine: string) => boolean
+    canTake?: (projectId: number, engine: string,tabId?:string) => boolean
     /** Quem está respondendo a uma pergunta agora, dividido com o orchestrator (as guardadas). Ausente = só as desta rota. */
     answering?: Answering
     /** O serviço do goal (nasce depois destas rotas, por isso a referência tardia). Ausente = nenhum goal ativo. */
-    goal?: () => Pick<GoalService, 'done'> | undefined
+    goal?: (tabId?:string) => Pick<GoalService, 'done'> | undefined
     /**
      * O serviço de ramificar a conversa (nasce depois destas rotas, como o
      * goal): a cópia escondida responde ao alvo ocupado. Ausente = o ocupado
@@ -54,6 +55,7 @@ export function registerHermesRoutes(
     enqueue?: () => OrchestratorHooks['enqueue'] | undefined
     /** O aviso ao terminal copiado, no fim do turno dele. */
     copyNotices?: Pick<CopyNotices, 'add'>
+    copyNoticesFor?: (id:string)=>Pick<CopyNotices,'add'>
     /** Só os testes: o prazo inteiro da cópia (padrão 120 s) e a leitura do pacote do turno. */
     copyTimeoutMs?: number
     readPacket?: typeof readTurnPacket
@@ -86,10 +88,13 @@ export function registerHermesRoutes(
         const sectorId = p.sectorId ?? group?.sectorId ?? null
         const sector = sectorId != null ? sectorName.get(sectorId) : undefined
         const activeEngines = [...(live.get(p.id) ?? [])]
+        const tabs=tabsFor(deps.db,p.id).filter(t=>t.state!=='removed')
+        const options=tabs.filter(t=>tabs.some(o=>o.engine===t.engine && o.tabId!==t.tabId))
         const lastEngine = activeEngines.length ? undefined : lastEngineOf(p.id)
         return {
           id: p.id,
           name: p.name,
+          ...(options.length && {tabs:options.map(({name,engine,tabId})=>({name,engine,tabId}))}),
           hasActiveSession: activeEngines.length > 0,
           ...(activeEngines.length ? { activeEngines } : {}),
           ...(group ? { group: group.name } : {}),
@@ -107,7 +112,7 @@ export function registerHermesRoutes(
   })
 
   app.post('/api/hermes/board', async (req, reply) => {
-    const body = req.body as { projectId?: number; title?: string; content?: string }
+    const body = req.body as { projectId?: number; title?: string; content?: string; tabId?:string; engine?:string }
     if (!body?.projectId || !body?.title || !body?.content) {
       return reply.code(400).send({ error: 'projectId, title and content are required' })
     }
@@ -117,9 +122,11 @@ export function registerHermesRoutes(
     const project = projects.get(Number(body.projectId))
     if (!project) return reply.code(400).send({ error: 'project does not exist' })
     if (!requireProjectAccess(req, reply, project.id)) return
-    const result = board.publish(project.id, body.title, body.content)
+    const tabId=tabsFor(deps.db,project.id).find(t=>t.state!=='removed' &&
+      (body.tabId?t.tabId===body.tabId:t.engine===body.engine&&!isExtra(deps.db,t.tabId)))?.tabId
+    const result = board.publish(project.id, body.title, body.content,tabId)
     deps.broadcast?.({
-      type: 'board_post',
+      type: 'board_post', ...(tabId&&{tabId}),
       id: result.id,
       projectId: project.id,
       projectName: project.name,
@@ -141,7 +148,10 @@ export function registerHermesRoutes(
     if (evidence.trim().length === 0 || evidence.length > GOAL_EVIDENCE_MAX) {
       return reply.code(400).send({ error: `evidence is required, at most ${GOAL_EVIDENCE_MAX} characters` })
     }
-    const r = deps.goal?.()?.done(project.id, engine, evidence) ?? { ok: false as const, error: 'no_active_goal' }
+    let tabId: string | undefined
+    try { tabId = resolveStored(deps.db,project.id,engine,(req.body as {tabId?:string}).tabId)?.tabId }
+    catch { return reply.code(409).send(fail('tab_unavailable','choose an active tab')) }
+    const r = deps.goal?.(isExtra(deps.db,tabId) ? tabId : undefined)?.done(project.id, engine, evidence) ?? { ok: false as const, error: 'no_active_goal' }
     if (!r.ok) return reply.code(409).send(fail('no_active_goal', 'no active goal in this terminal'))
     return { ok: true }
   })
@@ -156,16 +166,21 @@ export function registerHermesRoutes(
   }
 
   app.post('/api/hermes/ask', async (req, reply) => {
-    const body = req.body as { fromProjectId?: number; toProjectName?: string; question?: string; fromEngine?: unknown; toEngine?: unknown }
+    const body = req.body as { fromProjectId?: number; toProjectName?: string;fromTabId?:string;toTabId?:string; question?: string; fromEngine?: unknown; toEngine?: unknown }
     if (typeof body?.toProjectName !== 'string' || !body.toProjectName.trim() || typeof body.question !== 'string' || !body.question.trim()) {
       return reply.code(400).send({ error: 'toProjectName and question are required' })
     }
     if (body.question.length > MAX_TEXT_CHARS) {
       return reply.code(400).send({ error: `question must be at most ${MAX_TEXT_CHARS} chars` })
     }
-    const dest = destination(projects.list(), body.toProjectName, body.toEngine)
-    if (!dest.target) return reply.code(dest.status).send({ error: dest.error })
-    const { target, requested } = dest
+    const dest = destination(projects.list().filter(p=>canAccessProject(req.authUser,p.id)), body.toProjectName, body.toEngine)
+    if (!dest.target) {
+      // Para um usuário restrito, projeto inexistente e inacessível são indistinguíveis.
+      if (dest.status === 404 && req.authUser?.kind === 'user' && !req.authUser.isAdmin)
+        return reply.code(403).send({ error: 'forbidden_project' })
+      return reply.code(dest.status).send({ error: dest.error })
+    }
+    const { target } = dest
     if (!requireProjectAccess(req, reply, target.id)) return
 
     const fromProject = body.fromProjectId ? projects.get(Number(body.fromProjectId)) : undefined
@@ -181,22 +196,27 @@ export function registerHermesRoutes(
     }
     // Motor desconhecido vale como ausente: a profundidade usa o maior nível do projeto.
     const fromEngine = typeof body.fromEngine === 'string' && hasEngine(body.fromEngine) ? body.fromEngine : undefined
-    const error = destinationError(deps.manager, target, requested, fromProject?.id, fromEngine)
+    const address=resolveAgentTabs(deps.db,dest,body,fromProject,fromEngine,deps)
+    if (address.status !== undefined) return reply.code(address.status).send({error:address.error})
+    const {fromTabId,requestedTabId,differentTab,requested}=address
+    const error = destinationError(deps.manager, target, requested, fromProject?.id, fromEngine,differentTab)
     if (error) return reply.code(400).send({ error })
-    const decision = decideAsk(answering.levelOf(fromProject?.id, fromEngine))
+    const decision = decideAsk(answering.levelOf(fromProject?.id, fromEngine,fromTabId))
     // Recusa em texto, nunca como erro: o turno de quem pergunta segue.
     if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
 
     const question = body.question
-    const accept = (engine: string) => (!requested || engine === requested) && (deps.canTake?.(target.id, engine) ?? true)
+    const extra=isExtra(deps.db,requestedTabId)?requestedTabId:undefined
+    const accept = (engine: string) => (!requested || engine === requested) && (deps.canTake?.(target.id, engine,extra) ?? true)
     // Sem await entre a escolha e o askAgent: a sessão livre escolhida aqui é a que recebe a pergunta.
-    const pick = deps.manager.askTarget(target.id, { accept })
+    const pick = deps.manager.askTarget(target.id, { accept,tabId:requestedTabId })
     const branch = deps.branch?.()
 
-    // O terminal ocupado é o próprio que pergunta (no meio do turno dele): sem
-    // cópia de si mesmo, falha como sempre ("busy").
-    const selfAsk = !!pick?.busy && fromProject?.id === target.id && fromEngine === pick.engine
-    if (pick?.busy && branch && !selfAsk) {
+    // Sem destino explícito no próprio projeto, aguardar o outro motor
+    // em vez de abrir uma cópia ou cair de volta na sessão de origem.
+    const waitForPeer = address.implicitSelf && (!pick || pick.busy)
+    const waitForLogin = pick?.engine === 'codex' && !!deps.manager.get(pick.localId)?.codexWait
+    if (pick?.busy && branch && !waitForPeer && !waitForLogin) {
       // O motor sem cópia (o Kimi) falha como antes, sem ler o pacote do turno.
       // O Codex sem turno fechado só o corte revela: a recusa vem da cópia.
       if (!copySupported(pick.engine)) return reply.code(400).send({ error: BUSY_TEXT })
@@ -228,12 +248,12 @@ export function registerHermesRoutes(
       const remaining = deadline - Date.now()
       if (remaining <= 0) return timedOut()
       try {
-        const { answer, takenAt } = await branch.answerAsCopy(target.id, pick.engine, question, { packet, timeoutMs: remaining })
+        const { answer, takenAt } = await branch.answerAsCopy(target.id, pick.engine, question, { packet, timeoutMs: remaining,...(extra && {tabId:extra}) })
         // Quem perguntou é desconhecido (sem projeto de origem): a resposta volta,
         // mas não há a quem mandar a correção, então o aviso não sai.
         if (fromProject) {
           try {
-            deps.copyNotices?.add(target.id, pick.engine, { from: fromLabel, question, answer })
+            (extra ? deps.copyNoticesFor?.(extra) : deps.copyNotices)?.add(target.id, pick.engine, { from: fromLabel, question, answer })
           } catch (err) {
             // O aviso falhou, mas a resposta já existe: quem perguntou a recebe.
             req.log.error({ err }, '[ask_agent] aviso da cópia falhou')
@@ -249,19 +269,24 @@ export function registerHermesRoutes(
     // alvo e a resposta chega depois, pelo aviso de resultado. Sem o terminal de
     // quem pergunta não há onde mostrar o cartão nem a quem responder: o erro de sempre.
     const enqueue = deps.enqueue?.()
-    const origin = !pick && fromProject && isOffline(deps.db, deps.manager, target.id, requested)
-      ? originOf({ fromProjectId: fromProject.id, fromEngine: fromEngine ?? null }, true) : null
+    const offline = !pick && isOffline(deps.db, deps.manager, target.id, requested,requestedTabId)
+    const origin = fromProject && (offline || waitForPeer || waitForLogin)
+      ? originOf({ fromProjectId: fromProject.id, fromEngine: fromEngine ?? null,fromTabId }, true) : null
     if (enqueue && origin) {
       // O motor achado vai gravado: sem ele, a resposta que chega com o A fechado não teria a quem ir.
-      const r = enqueue({ fromProjectId: origin.projectId, fromEngine: origin.engine, target, requestedEngine: requested, text: question, kind: 'question', askLevel: decision.level })
-      return r.refused ? r : { answer: offlineQuestionText(requested ? `${target.name} (${requested})` : target.name, r.id) }
+      const r = enqueue({ fromProjectId: origin.projectId, fromEngine: origin.engine, target, fromTabId, requestedTabId, requestedEngine: requested, text: question, kind: 'question', askLevel: decision.level })
+      if (r.refused) return r
+      const name = requested ? `${target.name} (${requested})` : target.name
+      return { answer: offline ? offlineQuestionText(name, r.id)
+        : `${name} is busy. Your question was queued as #${r.id}. The answer will reach you in a Claudinei message.` }
     }
 
     // Livre (ou sem sessão aceita, e o askAgent dá o erro de sempre): como sempre.
+    if (waitForLogin) return reply.code(409).send({error:'codex_login_pending'})
     const drop = pick && !pick.busy ? answering.mark(pick.localId, decision.level) : undefined
     let failure: unknown
     try {
-      const answer = await deps.manager.askAgent(target.id, fromLabel, question, undefined, { accept })
+      const answer = await deps.manager.askAgent(target.id, fromLabel, question, undefined, { accept,tabId:requestedTabId })
       return { answer }
     } catch (err) {
       failure = err

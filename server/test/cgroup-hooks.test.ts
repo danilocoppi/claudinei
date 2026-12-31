@@ -349,12 +349,12 @@ describe('fim da sessão', () => {
     const info = mgr.start(project, { engine: 'codex' })
     expect(cg.removeLeafIfEmpty).not.toHaveBeenCalled()
     await mgr.stop(info.localId)
-    expect(cg.removeLeafIfEmpty).toHaveBeenCalledWith(`t-${project.id}-codex`)
+    expect(cg.removeLeafIfEmpty).toHaveBeenCalledWith(`t-${project.id}-codex-${info.tabId}`)
 
     vi.mocked(cg.removeLeafIfEmpty).mockClear()
     mgr.revive(info.localId)
     fakes.at(-1)!.set('dead')
-    expect(cg.removeLeafIfEmpty).toHaveBeenCalledWith(`t-${project.id}-codex`)
+    expect(cg.removeLeafIfEmpty).toHaveBeenCalledWith(`t-${project.id}-codex-${info.tabId}`)
   })
 
   it('o relaunch troca o processo sem apagar a folha', async () => {

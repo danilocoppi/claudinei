@@ -259,6 +259,15 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
             </div>
 
             <label className="ap-toggle">
+              <input type="checkbox" checked={draft.collapseSteps}
+                     onChange={(e) => change({ collapseSteps: e.target.checked })} />
+              <span>
+                <strong>{t('appearance.collapseSteps')}</strong>
+                <em>{t('appearance.collapseStepsHint')}</em>
+              </span>
+            </label>
+
+            <label className="ap-toggle">
               <input data-testid="ap-motion" type="checkbox" checked={draft.reducedMotion}
                      onChange={(e) => change({ reducedMotion: e.target.checked })} />
               <span>

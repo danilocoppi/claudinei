@@ -1,3 +1,4 @@
+import { tabQuery } from '../tabScope'
 import { req } from '../api'
 
 /**
@@ -26,20 +27,20 @@ const terminal = (projectId: number, engine: string) =>
 
 /** As abas abertas agora, só dos projetos a que o usuário tem acesso. */
 export const fetchBrowserTabs = () =>
-  req<{ tabs: Array<{ projectId: number; engine: string }> }>('/api/browser/tabs')
+  req<{ tabs: Array<{ projectId: number; engine: string; tabId?: string }> }>('/api/browser/tabs')
 
 /** Abre (ou reaproveita) a aba do terminal. Sem Chromium: 503, com o comando de instalação em `hint`. */
 export const openBrowserTab = (projectId: number, engine: string) =>
-  req<{ ok: true }>(`${terminal(projectId, engine)}/browser`, { method: 'POST' })
+  req<{ ok: true }>(`${terminal(projectId, engine)}/browser${tabQuery(projectId, engine)}`, { method: 'POST' })
 
 export const closeBrowserTab = (projectId: number, engine: string) =>
-  req<void>(`${terminal(projectId, engine)}/browser`, { method: 'DELETE' })
+  req<void>(`${terminal(projectId, engine)}/browser${tabQuery(projectId, engine)}`, { method: 'DELETE' })
 
-export const fetchServers = (projectId: number, engine: string) =>
-  req<{ servers: LocalServer[] }>(`${terminal(projectId, engine)}/servers`)
+export const fetchServers = (projectId: number, engine: string, tabId?:string) =>
+  req<{ servers: LocalServer[] }>(`${terminal(projectId, engine)}/servers${tabId ? '?tabId='+encodeURIComponent(tabId) : tabQuery(projectId, engine)}`)
 
 /** Para o servidor; 409 `not_same_process` quando o PID já não é o mesmo processo. */
-export const stopLocalServer = (projectId: number, engine: string, pid: number, startTime: string) =>
-  req<{ ok: true; target: 'group' | 'pid' }>(`${terminal(projectId, engine)}/servers/${pid}/stop`, {
+export const stopLocalServer = (projectId: number, engine: string, pid: number, startTime: string, tabId?:string) =>
+  req<{ ok: true; target: 'group' | 'pid' }>(`${terminal(projectId, engine)}/servers/${pid}/stop${tabId ? '?tabId='+encodeURIComponent(tabId) : tabQuery(projectId, engine)}`, {
     method: 'POST', body: JSON.stringify({ startTime }),
   })

@@ -1,3 +1,5 @@
+import { usageSources, type UsageOrigin, type UsageEngine } from '../../../shared/usage-tokens.js'
+import { contextLimit, gap, incompleteInput } from './quality.js'
 import type { UsageRow } from './store.js'
 
 /**
@@ -9,9 +11,10 @@ import type { UsageRow } from './store.js'
 export interface ClaudeHit {
   key: string
   row: UsageRow
-  /** Gravação de cache dividida pela validade (`usage.cache_creation`); sem a divisão, tudo em 5 min. */
+  /** Gravação de cache dividida pela validade (`usage.cache_creation`); sem divisão, validade desconhecida. */
   write5m: number
   write1h: number
+  writeUnknown: number
 }
 
 export interface CodexParser {
@@ -34,7 +37,40 @@ export function hourOf(timestamp: string): string | null {
 // Todo número de uma linha de uso precisa ser inteiro finito e não negativo:
 // um NaN viraria NULL no SQLite e derrubaria a fatia inteira.
 function count(v: unknown): number {
-  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0
+  return valid(v) ? v : 0
+}
+
+const valid = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+
+function counters(engine: UsageEngine, input: unknown, read: unknown, write: unknown, output: unknown, reasoning: unknown) {
+  const source = usageSources[engine]
+  let flags = (valid(input) ? 0 : gap.input) | (valid(read) ? 0 : gap.cacheRead) |
+    (valid(write) ? 0 : gap.cacheWrite) | (valid(output) ? 0 : gap.output)
+  let fresh = count(input), cacheRead = count(read), cacheWrite = count(write)
+  if (source.inputIncludesRead || source.inputIncludesWrite) {
+    const included = (source.inputIncludesRead ? cacheRead : 0) + (source.inputIncludesWrite ? cacheWrite : 0)
+    // Não repartir uma entrada impossível. Manter as demais categorias válidas.
+    if (included > fresh) {
+      flags |= incompleteInput
+      fresh = cacheRead = cacheWrite = 0
+    } else if (flags & incompleteInput) {
+      flags |= gap.input
+      fresh = 0
+    } else fresh -= included
+  }
+  if (!valid(reasoning) || !valid(output) || reasoning > output) flags |= gap.reasoning
+  if (!(flags & incompleteInput)) {
+    flags |= fresh + cacheRead + cacheWrite <= contextLimit[engine] ? gap.short : gap.above
+  }
+  return { flags, input: fresh, cacheRead, cacheWrite, output: count(output),
+    reasoning: flags & gap.reasoning ? 0 : count(reasoning) }
+}
+
+function originOf(o: Record<string, unknown>): UsageOrigin {
+  const origin = o.origin
+  if (origin === 'auxiliary' || origin === 'task' || origin === 'main' || origin === 'sub') return origin
+  if (o.isSidechain === true || (typeof o.agentId === 'string' && o.agentId)) return 'sub'
+  return o.isSidechain === false ? 'main' : 'unknown'
 }
 
 function parse(line: string): any {
@@ -57,73 +93,87 @@ export function readClaudeLine(line: string): ClaudeHit | null {
   const key = typeof o.requestId === 'string' && o.requestId ? `${msg.id}:${o.requestId}` : msg.id
   const total = count(u.cache_creation_input_tokens)
   const split = isObject(u.cache_creation) ? u.cache_creation : null
-  const w1h = split ? Math.min(total, count(split.ephemeral_1h_input_tokens)) : 0
+  let w1h = count(split?.ephemeral_1h_input_tokens)
+  let w5m = count(split?.ephemeral_5m_input_tokens)
+  if (w1h + w5m > total) w1h = w5m = 0
   return {
     key,
-    write5m: total - w1h,
+    write5m: w5m,
+    writeUnknown: total - w1h - w5m,
     write1h: w1h,
     row: {
       hour,
       engine: 'claude',
+      native:typeof o.sessionId==='string'?o.sessionId:undefined, anchor:msg.id,
       model: typeof msg.model === 'string' && msg.model ? msg.model : UNKNOWN_MODEL,
       cwd: typeof o.cwd === 'string' ? o.cwd : '',
-      input: count(u.input_tokens),
-      output: count(u.output_tokens),
-      cacheRead: count(u.cache_read_input_tokens),
-      cacheWrite: count(u.cache_creation_input_tokens),
-      reasoning: 0,
+      origin: originOf(o),
+      ...counters('claude', u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens,
+        u.output_tokens_details?.thinking_tokens),
     },
   }
 }
 
 interface CodexState {
+  anchor?:string
   model: string
   cwd: string
-  /** Campos numéricos do último `total_token_usage` contado, em ordem de chave. */
+  session: string
+  origin: UsageOrigin
   lastTotal: Record<string, number> | null
+  lastEvent: string
 }
 
-// Normaliza o total acumulado para comparar só os campos numéricos,
-// sem depender da ordem das chaves na linha.
+const fields = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens']
 function totalOf(v: unknown): Record<string, number> | null {
   if (!isObject(v)) return null
-  const out: Record<string, number> = {}
-  for (const k of Object.keys(v).sort()) {
-    const n = v[k]
-    if (typeof n === 'number' && Number.isFinite(n)) out[k] = n
-  }
-  return out
-}
-
-function sameTotal(a: Record<string, number> | null, b: Record<string, number> | null): boolean {
-  if (!a || !b) return false
-  const ka = Object.keys(a)
-  const kb = Object.keys(b)
-  return ka.length === kb.length && ka.every((k) => a[k] === b[k])
+  if (!valid(v.total_tokens) && !valid(v.input_tokens) && !valid(v.output_tokens)) return null
+  const entries = fields.filter(k => valid(v[k])).map(k => [k, v[k]])
+  return entries.length ? Object.fromEntries(entries) : null
 }
 
 function restore(saved: string | null | undefined): CodexState {
-  const fresh: CodexState = { model: UNKNOWN_MODEL, cwd: '', lastTotal: null }
-  if (!saved) return fresh
-  const o = parse(saved)
-  if (!isObject(o)) return fresh
+  const o = saved ? parse(saved) : null
   return {
-    model: typeof o.model === 'string' && o.model ? o.model : fresh.model,
-    cwd: typeof o.cwd === 'string' ? o.cwd : fresh.cwd,
-    lastTotal: totalOf(o.lastTotal),
+    model: typeof o?.model === 'string' && o.model ? o.model : UNKNOWN_MODEL,
+    cwd: typeof o?.cwd === 'string' ? o.cwd : '',
+    anchor:typeof o?.anchor==='string'?o.anchor:undefined,
+    session: typeof o?.session === 'string' ? o.session : '',
+    origin: isObject(o) ? originOf(o) : 'unknown',
+    lastTotal: totalOf(o?.lastTotal),
+    lastEvent: typeof o?.lastEvent === 'string' ? o.lastEvent : '',
   }
 }
 
-/** `saved` é o `FileState.parser` de uma leitura anterior do mesmo arquivo. */
-export function createCodexParser(saved?: string | null): CodexParser {
-  const st = restore(saved)
+function sessionOrigin(p: Record<string, unknown>): UsageOrigin {
+  const source = p.source
+  if (isObject(source)) {
+    if (source.internal || source.subagent === 'compact' || source.subagent === 'review') return 'auxiliary'
+    if (source.subagent || source.sub_agent) return 'sub'
+  }
+  // cli, exec e cwd não demonstram a finalidade da chamada.
+  return originOf(p)
+}
+
+export function createCodexParser(saved?: string | null, fileIdentity?: string): CodexParser {
+  let st = restore(saved)
   return {
     feed(line: string): UsageRow | null {
-      if (!line.includes('"turn_context"') && !line.includes('"token_count"')) return null
+      if (!line.includes('"turn_context"') && !line.includes('"token_count"') && !line.includes('"session_meta"')) return null
       const o = parse(line)
       if (!isObject(o) || !isObject(o.payload)) return null
       const p = o.payload
+      if (o.type === 'session_meta') {
+        const id = typeof p.id === 'string' ? p.id : ''
+        if (id !== st.session) st = restore(null)
+        st.session = id
+        st.anchor = undefined
+        st.origin = sessionOrigin(p)
+        if (typeof p.cwd === 'string') st.cwd = p.cwd
+        return null
+      }
       if (o.type === 'turn_context') {
+        st.anchor=typeof p.turn_id==='string' && p.turn_id.length<=200?p.turn_id:undefined
         if (typeof p.model === 'string' && p.model) st.model = p.model
         if (typeof p.cwd === 'string') st.cwd = p.cwd
         return null
@@ -131,29 +181,40 @@ export function createCodexParser(saved?: string | null): CodexParser {
       if (o.type !== 'event_msg' || p.type !== 'token_count') return null
       const info = p.info
       if (!isObject(info) || !isObject(info.last_token_usage)) return null
-      // O Codex repete o token_count sem pedido novo; o total parado denuncia a repetição.
-      const total = totalOf(info.total_token_usage)
-      if (sameTotal(total, st.lastTotal)) return null
       const hour = hourOf(o.timestamp)
       if (!hour) return null
-      st.lastTotal = total
       const last = info.last_token_usage
-      const cached = count(last.cached_input_tokens)
+      const total = totalOf(info.total_token_usage)
+      const prev = st.lastTotal
+      const response = typeof info.response_id === 'string' ? info.response_id : ''
+      // Sem total, só consideramos cópia o evento idêntico, inclusive no instante.
+      const event = JSON.stringify([o.timestamp, response, fields.map(k => valid(last[k]) ? last[k] : null)])
+      if (total && prev) {
+        if (total.total_tokens !== undefined && prev.total_tokens !== undefined
+          ? total.total_tokens === prev.total_tokens : JSON.stringify(total) === JSON.stringify(prev)) return null
+      } else if (event === st.lastEvent) return null
+
+      // Queda = nova sequência. Conta só o último pedido, nunca o saldo acumulado.
+      const reset = total && prev && Object.keys(total).some(k => total[k] < prev[k])
+      st.lastTotal = total
+      st.lastEvent = event
+      // O protocolo Codex desserializa cache_write_input_tokens ausente como zero.
+      const counts = counters('codex', last.input_tokens, last.cached_input_tokens,
+        last.cache_write_input_tokens === undefined ? 0 : last.cache_write_input_tokens,
+        last.output_tokens, last.reasoning_output_tokens)
+      if (!total || reset) counts.flags |= gap.estimated
+      const explicit = originOf(p)
+      const origin = explicit === 'unknown' ? st.origin : explicit
+      // Sem resposta nem sessão, só há evidência de repetição no mesmo arquivo.
+      const scope = st.session ? 'session:' + st.session : fileIdentity && 'file:' + fileIdentity
+      const key = response ? 'response:' + response : scope && JSON.stringify([scope, total, event])
       return {
-        hour,
-        engine: 'codex',
-        model: st.model,
-        cwd: st.cwd,
-        input: Math.max(0, count(last.input_tokens) - cached),
-        output: count(last.output_tokens),
-        cacheRead: cached,
-        cacheWrite: count(last.cache_write_input_tokens),
-        reasoning: count(last.reasoning_output_tokens),
+        native:st.session, anchor:typeof p.turn_id==='string'?p.turn_id:st.anchor,
+        hour, engine: 'codex', model: st.model, cwd: st.cwd, origin,
+        eventKey: key ? 'codex:' + key : undefined, ...counts,
       }
     },
-    state(): string {
-      return JSON.stringify(st)
-    },
+    state: () => JSON.stringify(st),
   }
 }
 

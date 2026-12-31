@@ -201,7 +201,7 @@ account can draw from the same quota.
   file to reference it; type `@@` to name another terminal for the agent to talk to.
 - **Slash commands.** Autocomplete for each engine's commands, plus Claudinei's own:
   `/goal`, `/side`, `/btw`, `/fork`.
-- **Schedules.** Recurring tasks per terminal (every N minutes or hours, daily, weekly,
+- **Schedules.** Open **⋮ → Schedules** from the terminal header or sidebar. Recurring tasks per terminal (every N minutes or hours, daily, weekly,
   monthly or cron), each with its own engine, model and effort, and a history of
   results you can read later.
 - **Actions.** Commands a terminal repeats with one click (for example `npm run

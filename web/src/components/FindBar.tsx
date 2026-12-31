@@ -1,3 +1,4 @@
+import { useTemporaryText } from '../temporaryText'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from '../store'
@@ -21,6 +22,7 @@ export function FindBar({ localId }: { localId: string }) {
   const { t } = useTranslation()
   const find = useStore((s) => (s.find?.localId === localId ? s.find : null))
   const [draft, setDraft] = useState(find?.q ?? '')
+  useTemporaryText('search', !!draft)
   const [tools, setTools] = useState(find?.tools ?? false)
   const barRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)

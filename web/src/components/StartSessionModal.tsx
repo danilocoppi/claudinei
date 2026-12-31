@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { refreshChoices } from '../tabDirectory'
+import { useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { EngineMeta, Project } from '../types'
@@ -79,31 +80,44 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
   const [busy, setBusy] = useState(false)
 
   const engine = resolveEngine(offered, engineId)
+  const tabs=useStore(s=>create?undefined:s.tabs[(project as Project).id])?.filter(r=>!r.archived && r.engine===engine?.id)
+  const [revision, rememberRevision] = useState(engine?.catalogRevision)
+  const changed = !!revision && revision !== engine?.catalogRevision
+  const [chosen,choose]=useState('')
+  const needsTab=!!tabs && tabs.length>1
+  const tabId=needsTab?tabs.find(row=>row.tabId===chosen)?.tabId:undefined
   const models = engine?.models ?? []
   const permissions = engine?.permissions ?? []
   const [permTimeout] = usePermissionTimeout(permissions.length > 0 && permissionMode !== 'bypassPermissions')
-  // Valida o lembrado contra as listas atuais da engine (model removido/lista ainda
-  // carregando → Padrão; permission desconhecida → bypass) — nunca submete valor inválido.
-  const modelValue = models.includes(model) ? model : ''
+  // Servidor antigo não informa se o catálogo é completo.
+  const missing = !!model && engine?.catalogConfirmed !== undefined && !models.includes(model)
+  const blocked = missing && !(engine?.id === 'codex' && (!engine.catalogConfirmed || engine.allowUnlisted))
+  const missingId = useId()
+  const modelValue = missing || models.includes(model) ? model : ''
+  const issue = engine?.configuredIssue
   const permissionValue = permissions.includes(permissionMode) ? permissionMode : 'bypassPermissions'
 
   const pickEngine = (id: string) => {
+    choose('')
     setEngineId(id)
+    rememberRevision(offered.find(e=>e.id===id)?.catalogRevision)
     // a lista de modelos muda por engine — carrega o lembrado DELA (não vaza entre engines)
     setModel(recall(lastModelKey(id)))
     setPermissionMode((recall(lastPermissionKey(id)) || 'bypassPermissions') as PermissionMode)
   }
 
   const submit = async () => {
-    if (busy) return
+    if (busy || changed || blocked || (needsTab && !tabId)) return
     setBusy(true)
     try {
       const target = create ? (created.current ??= await create(engine?.id ?? engineId)) : project
       const info = await startSession(target.id, {
+        ...(tabId && {tabId}),
         continueConversation,
         ...(permissions.length > 0 ? { permissionMode: permissionValue } : {}),
         ...(modelValue ? { model: modelValue } : {}),
         engine: engine?.id ?? engineId,
+        catalogRevision: engine?.catalogRevision,
       })
       remember(LAST_ENGINE_KEY, engine?.id ?? engineId)
       remember(lastModelKey(engine?.id ?? engineId), modelValue)
@@ -111,7 +125,10 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
       openSession(info.localId)
       onClose()
     } catch (err) {
-      setError((err as Error).message)
+      if(!create && (err as any).code==='tab_ambiguous'){
+        await refreshChoices(project.id).catch(()=>{})
+        setError(t('tabs.choose'))
+      }else setError((err as Error).message)
     } finally {
       setBusy(false)
     }
@@ -165,6 +182,12 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
             </div>
           )}
 
+          {needsTab && <label className="option-row">{t('tabs.choose')}
+            <select value={chosen} onChange={e=>choose(e.target.value)}>
+              <option value="">{t('tabs.choose')}</option>
+              {tabs.map(tab=><option key={tab.tabId} value={tab.tabId}>{tab.name}</option>)}
+            </select>
+          </label>}
           <label className="option-row">
             <div className="opt-text">
               <div className="opt-title">{t('session.model')}</div>
@@ -172,19 +195,22 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
             </div>
             <select
               aria-label={t('session.model')}
+              aria-describedby={missing ? missingId : undefined}
               value={modelValue}
-              onChange={(e) => setModel(e.target.value)}
+              onChange={(e) => {setModel(e.target.value);rememberRevision(engine?.catalogRevision)}}
               style={{
                 background: 'rgba(0,0,0,.25)', color: 'var(--text)', border: '1px solid rgba(255,255,255,.15)',
-                borderRadius: 8, padding: '6px 10px', fontSize: 13, flex: 'none',
+                borderRadius: 8, padding: '6px 10px', fontSize: 13, maxWidth: '65%', flex: 'none',
               }}
             >
+              {missing && <option disabled value={model}>{model} · {t(engine?.catalogConfirmed ? 'studio.notListed' : 'studio.unconfirmed')}</option>}
               {models.map((m) => (
                 <option key={m || 'default'} value={m}>{MODEL_KEY[m] ? t(MODEL_KEY[m] as any) : modelDisplayName(engine, m)}</option>
               ))}
             </select>
           </label>
 
+          {issue && <small style={{overflowWrap:'anywhere'}}>CLI · {issue.model} · {t(issue.reason === 'not_listed' ? 'studio.notListed' : 'studio.unconfirmed')}</small>}
           <label className="option-row">
             <div className="opt-text">
               <div className="opt-title">{t('session.continueTitle')}</div>
@@ -231,11 +257,22 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
             </div>
           )}
 
+          {changed && <div className="notice-warn" role="alert">
+            {t('session.accessChanged')}
+            <button type="button" className="ghost" onClick={()=>rememberRevision(engine?.catalogRevision)}>{t('session.confirmAccount')}</button>
+          </div>}
+          {missing && (
+            <div id={missingId} role="status" className="notice-warn" style={{ overflowWrap: 'anywhere' }}>
+              {t(engine?.catalogConfirmed ? 'session.modelUnavailable' : 'session.modelUnconfirmed', { model })}
+            </div>
+          )}
           {error && <span style={{ color: 'var(--err)' }}>{error}</span>}
 
           <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 8 }}>
             <button className="ghost" onClick={onClose}>{t('common.cancel')}</button>
-            <button disabled={busy} onClick={submit}>{t('session.start')}</button>
+            <button disabled={busy || changed || blocked || (needsTab && !tabId)} aria-describedby={missing ? missingId : undefined} onClick={submit}>
+              {t('session.start')}
+            </button>
           </div>
         </div>
       </div>

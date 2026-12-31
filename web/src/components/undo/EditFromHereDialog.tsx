@@ -1,14 +1,14 @@
+import { ReviewedTextarea } from '../ReviewedField'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type {
-  Availability, RewindMode, RewindOptionsDto, RewindResultDto, RewindTarget, TurnDto, UndoPreview,
+  Availability, RewindMode, RewindOptionsDto, RewindResultDto, RewindTarget, UndoPreview,
 } from '../../../../shared/undo'
-import type { ChatItem, EngineMeta } from '../../types'
+import type { EngineMeta } from '../../types'
 import { useStore } from '../../store'
 import { useUndoStore } from '../../undo/undoStore'
-import { attachTurns, occurrenceOf } from '../../undo/attachTurns'
 import { changedPreview, fetchRewindOptions, rewind, type UndoDecision } from '../../undo/api'
 import { localizeServerError } from '../../serverErrors'
 import { parseBranchCommand } from '../../branch/commands'
@@ -16,19 +16,7 @@ import { UndoDialog } from './UndoDialog'
 import { useDialogKeys } from './useDialogKeys'
 import './undo.css'
 
-/**
- * A mensagem a editar como o servidor a acha: o turno casado pelo
- * `attachTurns` (com ele, o servidor tira a chave e a ocorrência das linhas
- * de turno, R22), o texto e a ocorrência contada no chat (vale só sem turno,
- * para a mensagem anterior ao recurso). Roda no clique, não no render.
- */
-export function editTargetOf(items: ChatItem[], turns: TurnDto[] | undefined, index: number): RewindTarget {
-  const it = items[index]
-  const text = it && 'text' in it && typeof it.text === 'string' ? it.text : ''
-  const { occurrence } = occurrenceOf(items, index)
-  const placed = turns && turns.length > 0 ? attachTurns(items, turns).find((p) => p.itemIndex === index) : undefined
-  return { ...(placed ? { turnId: placed.turn.id } : {}), text, occurrence }
-}
+export { editTargetOf } from '../../undo/attachTurns'
 
 interface Props {
   localId: string
@@ -230,7 +218,7 @@ export function EditFromHereDialog({ localId, target, initialText, itemKey, item
         return
       }
       setFiles(null)
-      setError(errMessage(e))
+      setError(!probe && !(e as {status?:number}).status ? t('chat.returns.uncertain') : errMessage(e))
     }
   }
 
@@ -287,7 +275,7 @@ export function EditFromHereDialog({ localId, target, initialText, itemKey, item
               <button type="button" className="ghost undo-panel__close" aria-label={t('common.close')} onClick={close}>×</button>
             </header>
             <div className="undo-dialog__body">
-              <textarea ref={textRef} className="undo-edit__text" aria-label={t('undo.edit.text')} rows={5}
+              <ReviewedTextarea pasteField="edit" reviewKey={[localId, itemKey ?? itemIndex].join(':')} ref={textRef} className="undo-edit__text" aria-label={t('undo.edit.text')} rows={5}
                         value={text} readOnly={!idle} onChange={(e) => setText(e.target.value)} />
               {opts.status === 'loading' && <p className="undo-section__msg">{t('undo.panel.loading')}</p>}
               {opts.status === 'error' && <p className="undo-dialog__err">{t('undo.panel.loadFailed', { message: opts.message })}</p>}

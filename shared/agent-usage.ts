@@ -1,5 +1,5 @@
 export interface AgentUsage {
-  role: 'main' | 'sub' | 'unknown'
+  role: import('./usage-tokens.js').UsageOrigin
   engine: string
   model: string
   sessions: number

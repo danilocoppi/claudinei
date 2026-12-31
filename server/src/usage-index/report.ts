@@ -1,36 +1,47 @@
+import { portions } from './attribution.js'
+import { cacheReuse, type NormalizedUsage, type UsageEngine, type UsageOrigin } from '../../../shared/usage-tokens.js'
+import { incompleteInput, quality } from './quality.js'
 import { cacheDrops } from './cache-health.js'
 import type { Db } from '../db.js'
 import type { AgentUsage } from '../../../shared/agent-usage.js'
 import type { Project } from '../projects.js'
-import { costUsd, priceFor } from './prices.js'
+import { readTariffs, type Catalog } from './prices.js'
+import { createPricing, emptyCoverage, addCoverage } from './pricing.js'
+import type { UsagePricing, CostCoverage } from '../../../shared/usage-pricing.js'
 
 export type UsagePeriod = '24h' | '7d' | '30d' | '90d'
 
 export interface UsageTotals { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number; spent: number }
 
 /** Custo equivalente em US$ (preço de API) por parte. `cold` = só a gravação dos pedidos frios. */
-export interface UsageCost { total: number; main: number; sub: number; cold: number }
+export interface UsageCost { total: number; main: number; sub: number; cold: number; unassigned?: number }
 
 export interface UsageReport {
+  byTab: import('../../../shared/usage-tabs.js').TabConsumption[]
   cacheDrops: ReturnType<typeof cacheDrops>
   agents: AgentUsage[]
   topAgents: Array<{ file: number; spent: number; cacheWrite: number; models: string; cwd: string }>
   period: UsagePeriod
   totals: UsageTotals
   cost: UsageCost & { byType: { read: number; write: number; output: number; input: number } }
-  /** Tokens de modelos sem preço (Codex, Claude desconhecido), fora do US$. */
+  pricing: UsagePricing
+  /** Categorias sem preço, excluídas do total em dólares. */
   unpriced: { tokens: number; models: string[] }
-  cachePct: number // 0..100, uma casa decimal; 0 sem entrada
+  normalized: NormalizedUsage[]
+  cacheReuse: number | null // fração sem arredondamento
+  cachePct: number | null // espelho para a tela atual, uma casa decimal
   terminals: Array<{
     projectIds: number[] // vazio = "Fora do Claudinei"; vários = pasta compartilhada
     names: string[]
     path: string | null
     byEngine: Record<string, UsageTotals>
+    engineCoverage: Record<string, CostCoverage>
     totals: UsageTotals
     cost: UsageCost
+    coverage: CostCoverage
   }> // ordenado por cost.total desc (empate: tokens)
-  models: Array<{ model: string; engine: string; totals: UsageTotals; cost: number | null }> // idem
-  series: Array<{ bucket: string; input: number; output: number; cacheWrite: number; spent: number; cacheRead: number; cost: number }> // horas (24h) ou dias locais
+  models: Array<{ model: string; engine: string; totals: UsageTotals; coverage: CostCoverage; cost: number | null }> // idem
+  series: Array<{ bucket: string; input: number; output: number; cacheWrite: number; spent: number; cacheRead: number; coverage: CostCoverage; cost: number }> // horas (24h) ou dias locais
   oldestHour: string | null // hora mais antiga indexada
 }
 
@@ -69,12 +80,37 @@ export function matchProject(cwd: string, projects: ProjectRef[]): ProjectRef[] 
 
 const zero = (): UsageTotals => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, spent: 0 })
 
-interface AggRow { hour: string; engine: string; model: string; cwd: string; input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number }
-/** Linha do Claude (usage_index_claude) já agregada; `cacheWrite` = 5 min + 1 h. */
-interface ClaudeAgg extends AggRow { kind: 'main' | 'sub'; cold: number; write5m: number; write1h: number }
+interface AggRow {
+  hour: string; engine: UsageEngine; model: string; cwd: string; kind: UsageOrigin; cold: number; flags: number
+  input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number
+  write5m: number; write1h: number; writeUnknown: number
+}
+
+function normalizedUsage(rows: AggRow[]): NormalizedUsage[] {
+  const parts = new Map<string, { usage: NormalizedUsage; flags: number }>()
+  for (const r of rows) {
+    const key = JSON.stringify([r.engine, r.model, r.kind])
+    let part = parts.get(key)
+    if (!part) {
+      part = { flags: 0, usage: {
+        engine: r.engine, model: r.model, origin: r.kind,
+        tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        details: { reasoning: 0, write5m: 0, write1h: 0, writeUnknown: 0 },
+        quality: quality(0, 0),
+      } }
+      parts.set(key, part)
+    }
+    const { tokens, details } = part.usage
+    for (const field of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) tokens[field] += r[field]
+    for (const field of ['reasoning', 'write5m', 'write1h', 'writeUnknown'] as const) details[field] += r[field]
+    part.flags |= r.flags
+  }
+  return Array.from(parts.values(), ({ usage, flags }) => ({ ...usage, quality: quality(flags, usage.details.writeUnknown) }))
+}
 
 const zeroCost = (): UsageCost => ({ total: 0, main: 0, sub: 0, cold: 0 })
 function addCost(c: UsageCost, part: UsageCost): void {
+  if (part.unassigned) c.unassigned = (c.unassigned ?? 0) + part.unassigned
   c.total += part.total; c.main += part.main; c.sub += part.sub; c.cold += part.cold
 }
 
@@ -118,7 +154,7 @@ const byCost = (a: { totals: UsageTotals; cost: UsageCost | number | null }, b: 
  */
 export function buildUsageReport(
   db: Db,
-  opts: { period: UsagePeriod; now: Date; tzOffsetMin: number; projects: ProjectRef[] },
+  opts: { tariffs?: Catalog; period: UsagePeriod; now: Date; tzOffsetMin: number; projects: ProjectRef[] },
 ): UsageReport {
   const { period, now, projects } = opts
 
@@ -126,40 +162,29 @@ export function buildUsageReport(
   const startMs = Math.floor((now.getTime() - PERIOD_DAYS[period] * DAY_MS) / HOUR_MS) * HOUR_MS
   const start = new Date(startMs).toISOString().slice(0, 13)
 
-  // Claude: só do detalhe (principal/subagente, frio, gravação por validade), para os totais
-  // baterem com o custo. Os demais motores (Codex) seguem da tabela por hora.
-  const claudeRows = db.prepare(`
-    SELECT hour, 'claude' AS engine, model, cwd, kind, cold,
+  // A vista usa uma única fonte por arquivo/hora/modelo/pasta, inclusive em bases
+  // antigas que só têm os totais por hora e já perderam o histórico original.
+  const rows = db.prepare(`
+    SELECT hour, engine, model, cwd, kind, cold, flags,
       SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cacheRead,
-      SUM(write_5m) AS write5m, SUM(write_1h) AS write1h, SUM(write_5m) + SUM(write_1h) AS cacheWrite, 0 AS reasoning
-    FROM usage_index_claude WHERE hour >= ?
-    GROUP BY hour, model, cwd, kind, cold
-  `).all(start) as ClaudeAgg[]
-  const otherRows = db.prepare(`
-    SELECT hour, engine, model, cwd,
-      SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cacheRead,
+      SUM(write_5m) AS write5m, SUM(write_1h) AS write1h, SUM(write_unknown) AS writeUnknown,
       SUM(cache_write) AS cacheWrite, SUM(reasoning) AS reasoning
-    FROM usage_index_hourly WHERE hour >= ? AND engine <> 'claude'
-    GROUP BY hour, engine, model, cwd
+    FROM usage_live_normalized WHERE hour >= ?
+    GROUP BY hour, engine, model, cwd, kind, cold, flags
   `).all(start) as AggRow[]
-  const rows: Array<AggRow | ClaudeAgg> = [...claudeRows, ...otherRows]
   const agents = db.prepare(`
-    SELECT kind AS role, 'claude' AS engine, model, COUNT(DISTINCT file) AS sessions,
-      SUM(input+output+write_5m+write_1h) AS spent, SUM(write_5m+write_1h) AS cacheWrite, SUM(cache_read) AS cacheRead
-    FROM usage_index_claude WHERE hour >= ? GROUP BY kind, model
-    UNION ALL
-    SELECT 'unknown', engine, model, COUNT(DISTINCT file), SUM(input+output+cache_write), SUM(cache_write), SUM(cache_read)
-    FROM usage_index_hourly WHERE hour >= ? AND engine <> 'claude' GROUP BY engine, model
-    ORDER BY spent DESC
-  `).all(start, start) as AgentUsage[]
+    SELECT kind AS role, engine, model, COUNT(DISTINCT file) AS sessions,
+      SUM(input+output+cache_write) AS spent, SUM(cache_write) AS cacheWrite, SUM(cache_read) AS cacheRead
+    FROM usage_live_normalized WHERE hour >= ? GROUP BY kind, engine, model ORDER BY spent DESC
+  `).all(start) as AgentUsage[]
   const topAgents = db.prepare(`
-    SELECT file, SUM(input+output+write_5m+write_1h) AS spent, SUM(write_5m+write_1h) AS cacheWrite,
+    SELECT file, SUM(input+output+cache_write) AS spent, SUM(cache_write) AS cacheWrite,
       GROUP_CONCAT(DISTINCT model) AS models, MIN(cwd) AS cwd
-    FROM usage_index_claude WHERE hour >= ? AND kind = 'sub'
+    FROM usage_live_normalized WHERE hour >= ? AND engine = 'claude' AND kind = 'sub'
     GROUP BY file ORDER BY spent DESC, file LIMIT 10
   `).all(start) as UsageReport['topAgents']
-  const oldest = db.prepare(`SELECT MIN(h) AS h FROM (SELECT MIN(hour) AS h FROM usage_index_claude
-    UNION ALL SELECT MIN(hour) FROM usage_index_hourly WHERE engine <> 'claude')`).get() as { h: string | null }
+  const oldest = db.prepare(`SELECT MIN(h) AS h FROM (SELECT MIN(hour) AS h FROM usage_live_claude
+    UNION ALL SELECT MIN(hour) FROM usage_live_hourly)`).get() as { h: string | null }
 
   // Série local, crescente e preenchida com zero do balde do início até o balde de agora.
   const hourly = period === '24h'
@@ -169,13 +194,15 @@ export function buildUsageReport(
   const seriesAt = new Map<string, UsageReport['series'][number]>()
   const lastBucket = bucketStart(now.getTime() - tzMs, hourly)
   for (let b = bucketStart(startMs - tzMs, hourly); b <= lastBucket; b += step) {
-    const point = { bucket: label(b, hourly), input: 0, output: 0, cacheWrite: 0, spent: 0, cacheRead: 0, cost: 0 }
+    const point = { coverage: emptyCoverage(), bucket: label(b, hourly), input: 0, output: 0, cacheWrite: 0, spent: 0, cacheRead: 0, cost: 0 }
     series.push(point)
     seriesAt.set(point.bucket, point)
   }
 
   const totals = zero()
   const cost: UsageReport['cost'] = { ...zeroCost(), byType: { read: 0, write: 0, output: 0, input: 0 } }
+  const tariffs=opts.tariffs ?? readTariffs(db)
+  const pricing = createPricing(tariffs)
   const unpricedModels = new Set<string>()
   let unpricedTokens = 0
   const terminals = new Map<string | null, UsageReport['terminals'][number]>()
@@ -185,19 +212,19 @@ export function buildUsageReport(
   for (const r of rows) {
     add(totals, r)
 
-    // Custo da linha: só Claude com preço conhecido; o resto conta em tokens, fora do US$.
-    const price = r.engine === 'claude' ? priceFor(r.model) : null
+    const { dollars: c, coverage } = pricing.charge(r, hourMs(r.hour))
+    if (coverage.unpricedTokens) {
+      unpricedTokens += coverage.unpricedTokens
+      unpricedModels.add(r.model)
+    }
     let part: UsageCost | null = null
-    if (price && 'kind' in r) {
-      const c = costUsd({ input: r.input, output: r.output, cacheRead: r.cacheRead, write5m: r.write5m, write1h: r.write1h }, price)
+    if (coverage.knownTokens || coverage.estimatedTokens) {
       part = r.kind === 'sub' ? { total: c.total, main: 0, sub: c.total, cold: 0 }
+        : r.kind !== 'main' ? { total: c.total, main: 0, sub: 0, cold: 0, unassigned: c.total }
         : r.cold ? { total: c.total, main: c.total - c.write, sub: 0, cold: c.write }
         : { total: c.total, main: c.total, sub: 0, cold: 0 }
       addCost(cost, part)
       cost.byType.read += c.read; cost.byType.write += c.write; cost.byType.output += c.output; cost.byType.input += c.input
-    } else {
-      unpricedTokens += r.input + r.output + r.cacheRead + r.cacheWrite
-      unpricedModels.add(r.model)
     }
 
     let owners = matchCache.get(r.cwd)
@@ -208,9 +235,11 @@ export function buildUsageReport(
     const key = owners.length ? trimSlashes(owners[0].path) || '/' : null
     let term = terminals.get(key)
     if (!term) {
-      term = { projectIds: owners.map(p => p.id), names: owners.map(p => p.name), path: key, byEngine: {}, totals: zero(), cost: zeroCost() }
+      term = { coverage: emptyCoverage(), projectIds: owners.map(p => p.id), names: owners.map(p => p.name), path: key, byEngine: {}, engineCoverage: {}, totals: zero(), cost: zeroCost() }
       terminals.set(key, term)
     }
+    addCoverage(term.coverage, coverage)
+    addCoverage(term.engineCoverage[r.engine] ??= emptyCoverage(), coverage)
     add(term.totals, r)
     add(term.byEngine[r.engine] ??= zero(), r)
     if (part) addCost(term.cost, part)
@@ -218,15 +247,17 @@ export function buildUsageReport(
     const modelKey = `${r.engine}\u0000${r.model}`
     let model = models.get(modelKey)
     if (!model) {
-      model = { model: r.model, engine: r.engine, totals: zero(), cost: null }
+      model = { coverage: emptyCoverage(), model: r.model, engine: r.engine, totals: zero(), cost: null }
       models.set(modelKey, model)
     }
+    addCoverage(model.coverage, coverage)
     add(model.totals, r)
     if (part) model.cost = (model.cost ?? 0) + part.total
 
     // Linhas além de agora (relógio adiantado) ficam fora da série, mas contam nos totais.
     const point = seriesAt.get(label(hourMs(r.hour) - tzMs, hourly))
     if (point) {
+      addCoverage(point.coverage, coverage)
       point.spent += r.input + r.output + r.cacheWrite
       point.input += r.input
       point.output += r.output
@@ -236,15 +267,20 @@ export function buildUsageReport(
     }
   }
 
-  const cacheBase = totals.input + totals.cacheRead + totals.cacheWrite
+  const coverage=pricing.result()
+  const reuse = cacheReuse(totals, !rows.some(r => r.flags & incompleteInput))
   return {
     period,
     agents, topAgents,
     totals,
     cost,
+    byTab: process.env.CLAUDINEI_TAB_COST==='0' ? [] : portions(db,start,totals,tariffs,cost.total,coverage),
+    pricing: coverage,
     unpriced: { tokens: unpricedTokens, models: [...unpricedModels].sort() },
     cacheDrops: cacheDrops(rows, now.getTime()),
-    cachePct: cacheBase ? Math.round((totals.cacheRead / cacheBase) * 1000) / 10 : 0,
+    normalized: normalizedUsage(rows),
+    cacheReuse: reuse,
+    cachePct: reuse === null ? null : Math.round(reuse * 1000) / 10,
     terminals: [...terminals.values()].filter(t => t.totals.spent > 0 || t.totals.cacheRead > 0).sort(byCost),
     models: [...models.values()].sort(byCost),
     series,

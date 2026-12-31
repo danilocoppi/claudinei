@@ -1,3 +1,5 @@
+import { getEngine, type Engine } from '../src/engine/index.js'
+import { appendFileSync, renameSync } from 'node:fs'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, openSync, writeSync, closeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -132,7 +134,7 @@ describe('searchableTexts', () => {
       usuario([{ type: 'tool_result', tool_use_id: 'tu-9', content: [{ type: 'text', text: 'linha com AGULHA aqui' }] }]),
     ])
     const hits = searchEvents(evts, 'agulha', true)
-    expect(hits).toEqual([{ pos: 100, toolUseId: 'tu-9', field: 'tool_output', snippet: 'linha com AGULHA aqui' }])
+    expect(hits).toEqual([{ pos: 100, eventIndex: 0, blockIndex: 0, toolUseId: 'tu-9', field: 'tool_output', snippet: 'linha com AGULHA aqui' }])
   })
 })
 
@@ -281,6 +283,85 @@ describe('rota de busca', () => {
   const textoLinha = (t: string) =>
     JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: t }] } })
 
+  it('H2 separa usuários e ferramentas, revalida após o cache e descarta a conversa substituída',async()=>{
+    const {registerHistorySearchRoutes}=await import('../src/routes/history-search.js')
+    const {SearchCache}=await import('../src/search-cache.js')
+    const {default:Fastify}=await import('fastify')
+    const service=Fastify()
+    const users=createAuthService({db}).users
+    const owners=['um','dois'].map(username=>users.create({username,password:'senha-ficticia',projectIds:[projectId]}))
+    let owner=owners[0]
+    service.addHook('onRequest',async req=>{req.authUser={...owner,kind:'user'};req.accessAllowed=()=>true})
+    registerHistorySearchRoutes(service,{db,manager:createSessionManager({db,sessionFactory:fakeFactory,broadcast:()=>{}})})
+    sessaoCom('local','arquivo')
+    const file=join(transcriptDir,'arquivo.jsonl')
+    writeFileSync(file,(textoLinha('x'.repeat(4096))+'\n').repeat(2100)+textoLinha('alvo')+'\n')
+    const engine=getEngine('claude') as Required<Engine>
+    const original=engine.readHistoryPage
+    const read=vi.spyOn(engine,'readHistoryPage')
+    const get=(extra='')=>service.inject('/api/sessions/local/search?q=alvo'+extra)
+    try{
+      expect((await get()).json().hits).toHaveLength(1)
+      await get()
+      expect(read).toHaveBeenCalledTimes(1)
+      owner=owners[1]
+      await get()
+      expect(read).toHaveBeenCalledTimes(2)
+      await get('&tools=1')
+      expect(read).toHaveBeenCalledTimes(3)
+      const real=SearchCache.prototype.get
+      vi.spyOn(SearchCache.prototype,'get').mockImplementationOnce(async function(this:InstanceType<typeof SearchCache>,...args){
+        const data=await real.apply(this,args)
+        appendFileSync(file,textoLinha('alvo novo')+'\n')
+        return data
+      })
+      expect((await get()).json().hits).toHaveLength(2)
+      read.mockImplementationOnce(async(...args)=>{
+        db.prepare("UPDATE sessions SET claude_session_id='nova' WHERE local_id='local'").run()
+        return original(...args)
+      })
+      expect((await get('&tools=1')).statusCode).toBe(409)
+    }finally{vi.restoreAllMocks();await service.close()}
+  })
+
+  it('H2 compara com leitura real sem cache, inclusive borda, rotação, redução e ramo',async()=>{
+    const file=join(transcriptDir,'orig.jsonl')
+    sessaoCom('local','orig')
+    const fill=(textoLinha('x'.repeat(4000))+'\n').repeat(2100)
+    const line=textoLinha('alvo de teste')
+    writeFileSync(file,fill+line.slice(0,-3))
+    const read=vi.spyOn(getEngine('claude') as Required<Engine>,'readHistoryPage')
+    const request=async(q:string)=>{
+      const res=await app.inject('/api/sessions/local/search?q='+q)
+      expect(res.statusCode).toBe(200)
+      return res.json()
+    }
+    try{
+      await Promise.all([request('alvo'),request('alvo')])
+      expect(read).toHaveBeenCalledTimes(1)
+      appendFileSync(file,line.slice(-3))
+      expect((await request('alvo')).hits).toHaveLength(1)
+      let seed=371
+      for(let i=0;i<12;i++){
+        seed=(seed*1664525+1013904223)>>>0
+        const q=['alvo','teste','zzz'][seed%3]+(seed%2?'&tools=1':'')
+        if(i===3)appendFileSync(file,'\n'+line)
+        if(i===5){renameSync(file,join(transcriptDir,'outro.jsonl'));writeFileSync(file,fill)}
+        if(i===7)writeFileSync(file,line)
+        if(i===9)db.prepare("UPDATE sessions SET claude_session_id='outro' WHERE local_id='local'").run()
+        const actual=await request(q)
+        const count=read.mock.calls.length
+        expect(await request(q)).toEqual(actual)
+        expect(read.mock.calls.length).toBe(count+(i===7||i===8?1:0))
+        vi.stubEnv('CLAUDINEI_SEARCH_CACHE','0')
+        const before=read.mock.calls.length
+        expect(await request(q)).toEqual(actual)
+        expect(read.mock.calls.length).toBe(before+1)
+        vi.unstubAllEnvs()
+      }
+    }finally{vi.unstubAllEnvs();read.mockRestore()}
+  },15000)
+
   it('fatia devolve before para continuar e atStart no fim', async () => {
     // ~20 MB: agulhas no começo, no meio e no fim; o resto é enchimento.
     const enchimento = textoLinha('palha '.repeat(160))
@@ -348,7 +429,7 @@ describe('rota de busca', () => {
     ].join('\n') + '\n')
     sessaoCom('s-3', 'sid-ferr')
     const sem = (await app.inject({ method: 'GET', url: '/api/sessions/s-3/search?q=arquivo-raro' })).json()
-    expect(sem).toEqual({ hits: [], before: 0, atStart: true })
+    expect(sem).toMatchObject({ hits: [], before: 0, atStart: true, generation: expect.any(String), unit: 'byte' })
     const com = (await app.inject({ method: 'GET', url: '/api/sessions/s-3/search?q=arquivo-raro&tools=1' })).json()
     expect(com.hits).toEqual([expect.objectContaining({ field: 'tool_output', toolUseId: 'tu-1' })])
   })
@@ -408,6 +489,18 @@ describe('controle de acesso da busca', () => {
     expect(alheia.statusCode).toBe(403)
     expect((await app.inject({ method: 'GET', url: '/api/sessions/dela/search?q=ok', cookies: anaCookie })).statusCode).toBe(200)
     expect((await app.inject({ method: 'GET', url: '/api/sessions/alheia/search?q=ok', cookies: adminCookie })).statusCode).toBe(200)
+    const engine=getEngine('claude')
+    db.prepare("UPDATE sessions SET claude_session_id='dela' WHERE local_id='dela'").run()
+    const ana=auth.users.list().find(u=>u.username==='ana')!
+    const read=vi.spyOn(engine as Required<Engine>,'readHistoryPage').mockImplementationOnce(async()=>{
+      auth.users.update(ana.id,{projectIds:[]})
+      return {events:comPos([usuario('ok privado')]),start:0,atStart:true}
+    })
+    try{
+      const revoked=await app.inject({method:'GET',url:'/api/sessions/dela/search?q=ok',cookies:anaCookie})
+      expect(revoked.statusCode).toBe(403)
+      expect(revoked.body).not.toContain('privado')
+    }finally{read.mockRestore()}
     // Sem login nenhum, nem chega à rota.
     expect((await app.inject({ method: 'GET', url: '/api/sessions/dela/search?q=ok' })).statusCode).toBe(401)
     await app.close()

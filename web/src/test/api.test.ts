@@ -32,3 +32,19 @@ describe('api req headers', () => {
     spy.mockRestore()
   })
 })
+
+it('endereça histórico e parada da aba sem confundir geração da execução com a do arquivo', async () => {
+  const {useStore} = await import('../store')
+  const {fetchHistory,stopSession} = await import('../api')
+  const before = useStore.getState().sessions
+  const spy = vi.spyOn(globalThis,'fetch').mockImplementation(async()=>okJson({}))
+  useStore.setState({sessions:{x:{localId:'x',tabId:'extra',generation:'proc',engineSessionId:'conv'} as any}})
+  try {
+    await fetchHistory('x')
+    await stopSession('x')
+    const [get,stop]=spy.mock.calls.map(([url])=>new URL(String(url),'http://localhost'))
+    expect(Object.fromEntries(get.searchParams)).toMatchObject({tabId:'extra',sessionGeneration:'proc',engineSessionId:'conv'})
+    expect(JSON.parse(String(spy.mock.calls[1][1]?.body))).toMatchObject({tabId:'extra',generation:'proc',engineSessionId:'conv'})
+    expect(stop.pathname).toContain('/stop')
+  } finally { useStore.setState({sessions:before}) }
+})

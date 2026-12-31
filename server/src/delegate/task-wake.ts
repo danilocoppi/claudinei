@@ -5,6 +5,7 @@ import type { RestartService } from '../restart/boot.js'
 import type { NextSend, NextSendProvider } from '../queue/next-send.js'
 import { createTasksService, type Task } from '../tasks.js'
 import { ACTIVE, createOrigins, keyOf, type Terminal } from './origin.js'
+import { tabsFor } from '../tabs/store.js'
 import { taskResultText } from './texts.js'
 
 /**
@@ -44,18 +45,18 @@ import { taskResultText } from './texts.js'
 export function createTaskWake(deps: {
   db: Db; manager: SessionManager; store: TerminalStateStore
   restart: Pick<RestartService, 'bringUp' | 'publish'>
-  nextSend: () => NextSend | undefined
+  nextSend: (tabId?:string) => NextSend | undefined
   /**
    * Aviso aberto no terminal (o mesmo `holds` do árbitro, montado no app.ts).
    * Só decide se um terminal PARADO pode ser revivido; a entrega em si é do
    * árbitro.
    */
-  holds: (projectId: number, engine: string) => boolean
+  holds: (projectId: number, engine: string, tabId?:string) => boolean
   /**
    * O aviso saiu para o terminal (depois do envio). Liga ao goal: o goal que
    * esperava as tarefas delegadas volta a ativo. Uma falha aqui só vai ao log.
    */
-  onDelivered?: (projectId: number, engine: string) => void
+  onDelivered?: (projectId: number, engine: string, tabId?:string) => void
   log?: (msg: string) => void
 }) {
   const { db, manager, store } = deps
@@ -63,6 +64,15 @@ export function createTaskWake(deps: {
   const tasks = createTasksService(db)
   const { engineForUnknown, originOf } = createOrigins(db, manager)
   const holds = deps.holds
+
+  function destination(t: Task) {
+    const engine = t.toEngine ?? t.requestedEngine
+    const id = t.toTabId ?? t.requestedTabId
+    if (!id || !engine) return t.toProjectName
+    const tabs = tabsFor(db,t.toProjectId).filter(tab=>tab.engine===engine && tab.state!=='removed')
+    const target = tabs.find(tab=>tab.tabId===id)
+    return target && tabs.length>1 ? t.toProjectName + ' (tab: ' + target.name + ')' : t.toProjectName
+  }
 
   /**
    * Terminais (chave `projeto:motor`) segurados até voltarem a trabalhar: pelo
@@ -77,7 +87,7 @@ export function createTaskWake(deps: {
   const wokenBy = new Map<string, { taskId: number }>()
   /** Refaz a marca pelo estado gravado: todo terminal com limite registrado. */
   const markLimitedRows = (): void => {
-    for (const r of store.list()) if (r.limitHitAt != null) held.add(keyOf(r))
+    for (const r of [...store.list(),...store.extras()]) if (r.limitHitAt != null) held.add(keyOf(r))
   }
   // Na construção (o buildApp, antes do startAfterListen): a subida do limite
   // roda antes da deste serviço e limpa o adiado que venceu com o Claudinei
@@ -86,31 +96,32 @@ export function createTaskWake(deps: {
   markLimitedRows()
   /** Marca o terminal se ele está no limite agora; devolve se está segurado. */
   const isHeld = (t: Terminal): boolean => {
-    if (store.get(t.projectId, t.engine).limitHitAt != null) held.add(keyOf(t))
+    if (store.get(t.projectId, t.engine,t.tabId).limitHitAt != null) held.add(keyOf(t))
     return held.has(keyOf(t))
   }
 
   /** Segurado agora? Só lê: com o limite registrado, conta mesmo antes de a marca nascer (ela nasce na próxima oferta). */
-  const heldNow = (projectId: number, engine: string): boolean =>
-    held.has(keyOf({ projectId, engine })) || store.get(projectId, engine).limitHitAt != null
+  const heldNow = (projectId: number, engine: string, tabId?:string): boolean =>
+    held.has(keyOf({ projectId, engine, tabId })) || store.get(projectId, engine,tabId).limitHitAt != null
 
-  const liveOf = (projectId: number, engine: string) =>
-    manager.list().find((s) => s.projectId === projectId && s.engine === engine && ACTIVE.has(s.status))
+  const liveOf = (projectId: number, engine: string, tabId?:string) =>
+    manager.list().find((s) => s.projectId === projectId && s.engine === engine && (tabId ? s.tabId===tabId : !s.extraTab) && ACTIVE.has(s.status))
 
   /**
    * Avisos pendentes do terminal, da tarefa mais antiga para a mais nova. As
    * sem motor de origem entram no terminal do motor que as recebe (veja acima).
    */
-  const pendingFor = (projectId: number, engine: string): Task[] => {
-    const own = tasks.pendingNotifyFor(projectId, engine)
+  const pendingFor = (projectId: number, engine: string, tabId?:string): Task[] => {
+    const own = tasks.pendingNotifyFor(projectId, engine,tabId)
+    if (tabId) return own
     const loose = tasks.pendingNotifyFor(projectId, null)
     if (loose.length === 0 || engineForUnknown(projectId, true) !== engine) return own
     return [...own, ...loose].sort((a, b) => a.id - b.id)
   }
 
   /** Publica o estado sem deixar uma falha da tela desfazer o que já foi feito. */
-  const publish = (projectId: number, engine: string): void => {
-    try { deps.restart.publish(projectId, engine) } catch (err) {
+  const publish = (projectId: number, engine: string, tabId?:string): void => {
+    try { deps.restart.publish(projectId, engine,...(tabId?[tabId] as const:[])) } catch (err) {
       log(`[aviso de tarefa] publicar ${projectId}/${engine} falhou: ${(err as Error)?.message ?? err}`)
     }
   }
@@ -130,7 +141,7 @@ export function createTaskWake(deps: {
       const target = originOf(x, true)
       if (target) shown.set(keyOf(target), target)
     }
-    for (const s of shown.values()) publish(s.projectId, s.engine)
+    for (const s of shown.values()) publish(s.projectId, s.engine,s.tabId)
   }
 
   /**
@@ -145,18 +156,18 @@ export function createTaskWake(deps: {
     if (manager.isShuttingDown()) return
     if (isHeld(t)) {
       // Nem cutuca nem revive: o resultado espera o terminal voltar a trabalhar.
-    } else if (liveOf(t.projectId, t.engine)) {
-      deps.nextSend()?.poke(t.projectId, t.engine)
-    } else if (store.get(t.projectId, t.engine).autoResume && !holds(t.projectId, t.engine)) {
+    } else if (liveOf(t.projectId, t.engine,t.tabId)) {
+      deps.nextSend(t.tabId)?.poke(t.projectId, t.engine)
+    } else if (store.get(t.projectId, t.engine,t.tabId).autoResume && !holds(t.projectId, t.engine,t.tabId)) {
       try {
-        deps.restart.bringUp(t.projectId, t.engine, null)
-        deps.nextSend()?.poke(t.projectId, t.engine)
+        deps.restart.bringUp(t.projectId, t.engine, null,...(t.tabId?[t.tabId] as const:[]))
+        deps.nextSend(t.tabId)?.poke(t.projectId, t.engine)
       } catch (err) {
         // Não subiu: o aviso fica à vista, e o Continuar tenta de novo.
         log(`[aviso de tarefa] terminal ${t.projectId}/${t.engine} não subiu: ${(err as Error)?.message ?? err}`)
       }
     }
-    if (pendingFor(t.projectId, t.engine).length > 0) publish(t.projectId, t.engine)
+    if (pendingFor(t.projectId, t.engine,t.tabId).length > 0) publish(t.projectId, t.engine,t.tabId)
   }
 
   const provider: NextSendProvider = {
@@ -165,7 +176,7 @@ export function createTaskWake(deps: {
     /** Todas as pendentes do terminal numa mensagem só, uma por bloco. */
     offer(ctx) {
       if (isHeld(ctx)) return false
-      const pending = pendingFor(ctx.projectId, ctx.engine)
+      const pending = pendingFor(ctx.projectId, ctx.engine,ctx.tabId)
       if (pending.length === 0) return false
       const ids = pending.map((t) => t.id)
       // Antes do envio: a morte pode vir dentro dele, antes de o aviso constar entregue.
@@ -179,7 +190,7 @@ export function createTaskWake(deps: {
       })
       try {
         manager.sendAsClaudinei(ctx.localId, taskResultText(pending.map((t) => ({
-          id: t.id, kind: t.kind, toProjectName: t.toProjectName, status: t.status as 'completed' | 'failed', result: t.result,
+          id: t.id, kind: t.kind, toProjectName: destination(t), status: t.status as 'completed' | 'failed', result: t.result,
         }))))
       } catch (err) {
         refused = true
@@ -194,9 +205,9 @@ export function createTaskWake(deps: {
       } catch (err) {
         log(`[aviso de tarefa] marcar entregue falhou em ${ctx.projectId}/${ctx.engine}: ${(err as Error)?.message ?? err}`)
       }
-      publish(ctx.projectId, ctx.engine)
+      publish(ctx.projectId, ctx.engine,ctx.tabId)
       try {
-        deps.onDelivered?.(ctx.projectId, ctx.engine)
+        deps.onDelivered?.(ctx.projectId, ctx.engine, ...(ctx.tabId ? [ctx.tabId] : []))
       } catch (err) {
         log(`[aviso de tarefa] onDelivered falhou em ${ctx.projectId}/${ctx.engine}: ${(err as Error)?.message ?? err}`)
       }
@@ -208,8 +219,8 @@ export function createTaskWake(deps: {
     provider,
 
     /** A tarefa do aviso que acordou o terminal, enquanto o turno dele não termina. */
-    wakeChainOf(projectId: number, engine: string): { taskId: number } | undefined {
-      return wokenBy.get(keyOf({ projectId, engine }))
+    wakeChainOf(projectId: number, engine: string, tabId?:string): { taskId: number } | undefined {
+      return wokenBy.get(keyOf({ projectId, engine, tabId }))
     },
 
     /**
@@ -217,8 +228,8 @@ export function createTaskWake(deps: {
      * que ela levava não chega ao `onTurnResult`: sem isto, a marca ficaria velha e
      * venceria a tarefa que uma sessão nova do terminal estivesse executando.
      */
-    onSessionEnded(projectId: number, engine: string): void {
-      wokenBy.delete(keyOf({ projectId, engine }))
+    onSessionEnded(projectId: number, engine: string, tabId?:string): void {
+      wokenBy.delete(keyOf({ projectId, engine, tabId }))
     },
 
     /** A tarefa terminou (concluída ou falha): marca o aviso e tenta entregar. */
@@ -229,7 +240,7 @@ export function createTaskWake(deps: {
       if (t.notify != null && t.notify !== 'pending') return
       const target = originOf(t, false)
       if (!target) { tasks.setNotify([t.id], 'none'); return }
-      tasks.setNotify([t.id], 'pending')
+      if (t.notify == null) tasks.setNotify([t.id], 'pending')
       route(target)
     },
 
@@ -238,14 +249,14 @@ export function createTaskWake(deps: {
      * parado e deixa o árbitro entregar. `false` se não há nada pendente (ou o
      * serviço está encerrando). Erro do revive sobe para quem chamou.
      */
-    continueNow(projectId: number, engine: string): boolean {
+    continueNow(projectId: number, engine: string, tabId?:string): boolean {
       if (manager.isShuttingDown()) return false
-      if (pendingFor(projectId, engine).length === 0) return false
+      if (pendingFor(projectId, engine,tabId).length === 0) return false
       // O Continuar é o operador pedindo a entrega: tira a marca (limite ou Esc), desde
       // que o limite já tenha saído (com ele ativo, o árbitro segura de todo jeito).
-      if (store.get(projectId, engine).limitHitAt == null) held.delete(keyOf({ projectId, engine }))
-      if (!liveOf(projectId, engine)) deps.restart.bringUp(projectId, engine, null)
-      deps.nextSend()?.poke(projectId, engine)
+      if (store.get(projectId, engine,tabId).limitHitAt == null) held.delete(keyOf({ projectId, engine, tabId }))
+      if (!liveOf(projectId, engine,tabId)) deps.restart.bringUp(projectId, engine, null,...(tabId?[tabId] as const:[]))
+      deps.nextSend(tabId)?.poke(projectId, engine)
       return true
     },
 
@@ -258,8 +269,8 @@ export function createTaskWake(deps: {
      * prova isso. O Esc segura mesmo num turno de compactação, e publica o
      * estado quando há resultado pendente.
      */
-    onTurnResult(projectId: number, engine: string, info: { isError: boolean; interrupted: boolean; limited: boolean; origin: LimitOrigin; compaction?: boolean }): void {
-      const key = keyOf({ projectId, engine })
+    onTurnResult(projectId: number, engine: string, info: { isError: boolean; interrupted: boolean; limited: boolean; origin: LimitOrigin; compaction?: boolean }, tabId?:string): void {
+      const key = keyOf({ projectId, engine, tabId })
       // Qualquer fim de turno (bom, com erro, interrompido, no limite) encerra o
       // turno acordado pelo aviso: a próxima delegação já não é irmã da tarefa dele.
       wokenBy.delete(key)
@@ -270,7 +281,7 @@ export function createTaskWake(deps: {
         held.add(key)
         // A tela precisa ver o aviso segurado (o Continuar) sem recarregar; só
         // publica se há resultado pendente, para não fazer barulho à toa.
-        if (pendingFor(projectId, engine).length > 0) publish(projectId, engine)
+        if (pendingFor(projectId, engine,tabId).length > 0) publish(projectId, engine,tabId)
         return
       }
       if (info.compaction) return
@@ -282,16 +293,16 @@ export function createTaskWake(deps: {
      * O × do aviso: os pendentes do terminal viram dispensados. O resultado segue
      * em list_tasks. Devolve quantos foram dispensados.
      */
-    dismiss(projectId: number, engine: string): number {
-      const ids = pendingFor(projectId, engine).map((t) => t.id)
+    dismiss(projectId: number, engine: string, tabId?:string): number {
+      const ids = pendingFor(projectId, engine,tabId).map((t) => t.id)
       tasks.setNotify(ids, 'dismissed')
-      publish(projectId, engine)
+      publish(projectId, engine,tabId)
       return ids.length
     },
 
     /** O terminal tem resultado de tarefa esperando para sair (segurado ou não). */
-    hasPending(projectId: number, engine: string): boolean {
-      return pendingFor(projectId, engine).length > 0
+    hasPending(projectId: number, engine: string, tabId?:string): boolean {
+      return pendingFor(projectId, engine,tabId).length > 0
     },
 
     /**
@@ -299,21 +310,21 @@ export function createTaskWake(deps: {
      * Os sem motor de origem vão ao que subir, seja qual for; os segurados (limite
      * de uso, Esc) seguem esperando.
      */
-    resultsOnStart(projectId: number, engine: string): number {
-      if (heldNow(projectId, engine)) return 0
-      return tasks.pendingNotifyFor(projectId, engine).length + tasks.pendingNotifyFor(projectId, null).length
+    resultsOnStart(projectId: number, engine: string, tabId?:string): number {
+      if (heldNow(projectId, engine,tabId)) return 0
+      return tasks.pendingNotifyFor(projectId, engine,tabId).length + (tabId?0:tasks.pendingNotifyFor(projectId, null).length)
     },
 
     /**
      * O pedaço do estado do terminal que é deste serviço: os avisos pendentes e
      * se a marca do limite (ou do Esc) os segura.
      */
-    decorate(projectId: number, engine: string): Pick<TerminalStateDto, 'taskResults' | 'taskResultsHeld'> {
+    decorate(projectId: number, engine: string, tabId?:string): Pick<TerminalStateDto, 'taskResults' | 'taskResultsHeld'> {
       return {
-        taskResults: pendingFor(projectId, engine).map((t) => ({
+        taskResults: pendingFor(projectId, engine,tabId).map((t) => ({
           id: t.id, toProjectName: t.toProjectName, status: t.status as 'completed' | 'failed',
         })),
-        taskResultsHeld: heldNow(projectId, engine),
+        taskResultsHeld: heldNow(projectId, engine,tabId),
       }
     },
 

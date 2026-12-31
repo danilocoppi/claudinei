@@ -1,7 +1,8 @@
+import { resolveDefault } from '../tabs/store.js'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Db } from '../db.js'
 import { createProjectsService } from '../projects.js'
-import { requireProjectAccess } from '../auth/guards.js'
+import { markFor, requireProjectAccess } from '../auth/guards.js'
 import {
   createMarksService, MARK_ORIGINS, MARK_STATES,
   type MarkOrigin, type MarkState, type NewOperatorMark, type OperatorMark,
@@ -48,12 +49,12 @@ function checkNewMark(projectId: number, body: Record<string, unknown>): Checked
  */
 export function registerOperatorMarksRoutes(
   app: FastifyInstance,
-  deps: { db: Db; broadcast?: (msg: object) => void },
+  deps: { db: Db; progress?:import('../progress.js').ProgressStore; broadcast?: (msg: object) => void },
 ) {
   const projects = createProjectsService(deps.db)
   const marks = createMarksService(deps.db)
-  const send = (projectId: number, engine: string) =>
-    deps.broadcast?.({ type: 'operator_marks', projectId, engine, marks: marks.list(projectId, engine) })
+  const send = (projectId: number, engine: string,tabId?:string) =>
+    deps.broadcast?.({ type: 'operator_marks', projectId, engine, ...(tabId && {tabId}), marks: marks.list(projectId, engine,tabId) })
 
   /** Projeto existente e acessível; senão já respondeu 404/403 e devolve null. */
   const projectOf = (req: FastifyRequest, reply: FastifyReply): number | null => {
@@ -68,6 +69,12 @@ export function registerOperatorMarksRoutes(
     reply.code(404).send({ error: 'marca não existe neste projeto' })
     return null
   }
+  const address = (req:FastifyRequest,reply:FastifyReply,p:number,e:string) => {
+    try {
+      const input={...req.query as {tabId?:string},...req.body as {tabId?:string}}
+      return projects.extraTab(p,e,input.tabId)
+    } catch { reply.code(409).send({code:'tab_unavailable'}); return null }
+  }
   const engineOf = (req: FastifyRequest) => String((req.query as { engine?: string }).engine ?? '')
 
   app.get('/api/projects/:id/marks', async (req, reply) => {
@@ -75,7 +82,9 @@ export function registerOperatorMarksRoutes(
     if (projectId === null) return
     const engine = engineOf(req)
     if (!engine) return reply.code(400).send({ error: 'engine é obrigatório' })
-    return { marks: marks.list(projectId, engine) }
+    const tabId=address(req,reply,projectId,engine)
+    if (tabId===null) return
+    return { ...(tabId && {tabId}), marks: marks.list(projectId, engine,tabId).map(m => markFor(req.authUser, m)) }
   })
 
   app.post('/api/projects/:id/marks', async (req, reply) => {
@@ -85,11 +94,19 @@ export function registerOperatorMarksRoutes(
     if (!checked.ok) return reply.code(400).send({ error: checked.error })
     // Outra tela pode ter negado o item enquanto este menu (ou "Aprovar todos") estava aberto.
     const { origin, state, engine, quote } = checked.value
-    if (origin === 'agent_waiting' && state === 'done' && marks.doneWaiting(projectId, engine).includes(quote)) {
+    const tabId=address(req,reply,projectId,engine)
+    if (tabId===null) return
+    const revision=(req.body as {waitingRevision?:unknown}).waitingRevision
+    if (origin==='agent_waiting' && revision!==undefined) {
+      const list=deps.progress?.get(projectId,engine,tabId)
+      if (!list || list.waitingIds[list.waiting.indexOf(quote)]!==revision || !list.waiting.includes(quote))
+        return reply.code(409).send({code:'waiting_changed',error:'A lista de pendências mudou.'})
+    }
+    if (origin === 'agent_waiting' && state === 'done' && marks.doneWaiting(projectId, engine,tabId).includes(quote)) {
       return reply.code(409).send({ code: 'waiting_resolved', error: 'Esta pendência já foi resolvida.' })
     }
-    const mark = marks.create(checked.value)
-    send(projectId, mark.engine)
+    const mark = marks.create(checked.value,tabId)
+    send(projectId, mark.engine,tabId)
     return mark
   })
 
@@ -98,24 +115,27 @@ export function registerOperatorMarksRoutes(
     if (projectId === null) return
     const mark = markOf(req, reply, projectId)
     if (!mark) return
+    const tabId=address(req,reply,projectId,mark.engine)
+    if (tabId===null) return
+    if (marks.tabOf(mark.id)!==(tabId ?? resolveDefault(deps.db,projectId,mark.engine))) return reply.code(404).send({error:'marca não existe nesta aba'})
     const body = (req.body ?? {}) as { state?: unknown; reopen?: unknown; pos?: unknown }
     if (body.state !== undefined) {
       if (!isState(body.state)) return reply.code(400).send({ error: 'state inválido' })
       const updated = marks.setState(mark.id, body.state)
-      send(projectId, mark.engine)
-      return { mark: updated }
+      send(projectId, mark.engine,tabId)
+      return { mark: markFor(req.authUser, updated) }
     }
     if (body.reopen !== undefined) {
       if (body.reopen !== true) return reply.code(400).send({ error: 'reopen precisa ser true' })
       const reopened = marks.reopen(mark.id)
-      send(projectId, mark.engine)
-      return { mark: reopened }
+      send(projectId, mark.engine,tabId)
+      return { mark: markFor(req.authUser, reopened) }
     }
     if (body.pos !== undefined) {
       if (!isPos(body.pos)) return reply.code(400).send({ error: 'pos precisa ser inteiro ≥ 0' })
       // A âncora só grava uma vez: a segunda devolve a marca como está, sem difundir.
-      if (marks.setPos(mark.id, body.pos)) send(projectId, mark.engine)
-      return { mark: marks.get(mark.id) }
+      if (marks.setPos(mark.id, body.pos)) send(projectId, mark.engine,tabId)
+      return { mark: markFor(req.authUser, marks.get(mark.id)) }
     }
     return reply.code(400).send({ error: 'informe state, reopen ou pos' })
   })
@@ -125,8 +145,11 @@ export function registerOperatorMarksRoutes(
     if (projectId === null) return
     const mark = markOf(req, reply, projectId)
     if (!mark) return
+    const tabId=address(req,reply,projectId,mark.engine)
+    if (tabId===null) return
+    if (marks.tabOf(mark.id)!==(tabId ?? resolveDefault(deps.db,projectId,mark.engine))) return reply.code(404).send({error:'marca não existe nesta aba'})
     marks.remove(mark.id)
-    send(projectId, mark.engine)
+    send(projectId, mark.engine,tabId)
     return reply.code(204).send()
   })
 
@@ -142,8 +165,10 @@ export function registerOperatorMarksRoutes(
     if (query.origin !== undefined && !MARK_ORIGINS.includes(query.origin as never)) {
       return reply.code(400).send({ error: 'origin inválido' })
     }
-    const removed = marks.clearDone(projectId, engine, query.origin as MarkOrigin | undefined)
-    if (removed > 0) send(projectId, engine)
+    const tabId=address(req,reply,projectId,engine)
+    if (tabId===null) return
+    const removed = marks.clearDone(projectId, engine, query.origin as MarkOrigin | undefined,tabId)
+    if (removed > 0) send(projectId, engine,tabId)
     return { removed }
   })
 }

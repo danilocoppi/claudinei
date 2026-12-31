@@ -1,14 +1,17 @@
+import { deferred } from '../deferred'
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { FileKind } from '../files'
 import { fetchTextFile, langOfPath, saveFileContent } from '../files'
 import { useStore } from '../store'
-import { CodeEditor, type EditorLang } from './CodeEditor'
+import { type EditorLang } from './CodeEditor'
 import { RenderedText } from './RenderedText'
 import { HtmlVisualEditor } from './HtmlVisualEditor'
 import { ConfirmDialog } from './ConfirmDialog'
 import { validHtmlFields } from '../../../shared/html-form'
 import { saveHtmlFields } from '../editor/html-form'
+
+const CodeEditor = deferred(() => import('./CodeEditor').then(m => m.CodeEditor))
 
 type Carga =
   | { status: 'loading' }
@@ -216,7 +219,7 @@ export function TextDocument({ kind, url, name, path, projectId, onSaved, html }
       {html?.view === 'page'
         ? editando && <HtmlVisualEditor value={rascunho} baseUrl={html.baseUrl} name={name} compact={html.compact} onChange={mudou} onSave={salvar} />
         : editando
-        ? <CodeEditor value={rascunho} lang={editorLang(kind, name)} onChange={mudou} onSave={salvar} />
+        ? <CodeEditor closeLoad={() => setEditando(false)} value={rascunho} lang={editorLang(kind, name)} onChange={mudou} onSave={salvar} />
         : <RenderedText kind={kind} text={html ? rascunho : carga.text} name={name} path={path} projectId={projectId} />}
       {confirmando && <ConfirmDialog title={t('fileViewer.discardTitle')} message={t('fileViewer.discardBody')}
         confirmLabel={t('fileViewer.discard')} onConfirm={concluir} onClose={() => setConfirmando(false)} />}

@@ -45,12 +45,15 @@ export function paintMarks(
 ): number {
   if (!suportado()) return 0
   const minhas = root ? daConversa(marks, engineSessionId) : []
+  // Uma marca provisória pertence à cauda viva. Um texto idêntico no
+  // histórico não pode atribuir a ela uma posição antiga.
+  const visit = root?.closest('.history-visit')
   const abertas: Range[] = []
   const feitas: Range[] = []
   const porPos = new Map<number, OperatorMark[]>()
   const semPos: OperatorMark[] = []
   for (const m of minhas) {
-    if (m.pos === null) { semPos.push(m); continue }
+    if (m.pos === null) { if (!visit) semPos.push(m); continue }
     const lista = porPos.get(m.pos)
     if (lista) lista.push(m)
     else porPos.set(m.pos, [m])
@@ -101,8 +104,8 @@ export function useMarksHighlight(
   rootRef: RefObject<HTMLElement | null>, marks: OperatorMark[], engineSessionId: string | null,
   onAnchor: (id: number, pos: number) => void,
 ): () => void {
-  const atual = useRef({ marks, engineSessionId, onAnchor })
-  atual.current = { marks, engineSessionId, onAnchor }
+  const atual = useRef({ rootRef, marks, engineSessionId, onAnchor })
+  atual.current = { rootRef, marks, engineSessionId, onAnchor }
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const pintado = useRef(false)
   const agendar = useCallback(() => {
@@ -112,10 +115,10 @@ export function useMarksHighlight(
     timer.current = setTimeout(() => {
       timer.current = undefined
       const a = atual.current
-      pintado.current = paintMarks(rootRef.current, a.marks, a.engineSessionId, a.onAnchor) > 0
+      pintado.current = paintMarks(a.rootRef.current, a.marks, a.engineSessionId, a.onAnchor) > 0
     }, ESPERA_MS)
-  }, [rootRef])
-  useEffect(() => { agendar() }, [marks, engineSessionId, agendar])
+  }, [])
+  useEffect(() => { agendar() }, [rootRef, marks, engineSessionId, agendar])
   useEffect(() => () => {
     clearTimeout(timer.current)
     if (suportado()) { CSS.highlights.delete(ABERTA); CSS.highlights.delete(FEITA) }

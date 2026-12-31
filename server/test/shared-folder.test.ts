@@ -201,6 +201,7 @@ describe('continuar conversa em pasta compartilhada', () => {
     db.prepare(`UPDATE sessions SET claude_session_id='conv-a' WHERE local_id=?`).run(s.localId)
     await mgr.openInTerminal(s.localId)
     storage.push('conv-a')
+    exits[0]() // O PTY saiu antes de simular a perda do id na sessão antiga.
     storage.push('conv-do-b')
     // A linha perdeu o id (servidor antigo, turno que não gravou), mas a POSSE
     // ficou registrada: é para isso que project_threads existe.

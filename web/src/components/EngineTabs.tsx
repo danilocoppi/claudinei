@@ -1,19 +1,74 @@
-import { useEffect, useRef, useState } from 'react'
+import { deferred } from '../deferred'
+import {sameAccess} from '../sameAccess'
+import { useResumeModel } from './ResumeModel'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { progressKey, useStore } from '../store'
+import { canOpenBeside, openBeside, progressKey, useStore } from '../store'
 import { isLive, sessionForEngine, startOrReviveEngine, displayStatusKey, dotClassOf } from '../engineSession'
 import { hiddenEngines, listedOf, tabEngines } from '../terminalEngines'
-import { setProjectEngines, stopSession } from '../api'
+import { TabDialog, type TabDialogAction } from './TabDialog'
+import { multi, tabName, tabsUrl, refreshChoices, type TabLabel } from '../tabDirectory'
+import { req, setProjectEngines, stopSession } from '../api'
 import type { SessionInfo, SessionStatus } from '../types'
 import { EngineIcon } from './EngineIcon'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ContextMeter } from './ContextMeter'
 import { ViewportPopover } from './ViewportPopover'
-import { NewProjectModal } from './NewProjectModal'
+import { ActionPopup, type PopupItem } from './ActionPopup'
 import { HandoffMenu } from './HandoffMenu'
 import { StopServersDialog } from '../browser/StopServersDialog'
 import { serversOf, stopAll, type EngineServer } from '../browser/serversOnStop'
+
+const TransferDialog = deferred(() => import('./TransferDialog').then(m => m.TransferDialog))
+const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
+
+/** Ações independentes da seleção. O menu nunca migra para outra sessão. */
+function EngineActions({ transfer, session, label, canSwap, onStop, extra }: {
+  transfer:(s:SessionInfo,button:HTMLElement|null)=>void
+  extra:PopupItem[]
+  session?: SessionInfo
+  label: string
+  canSwap: boolean
+  onStop(): void
+}) {
+  const { t } = useTranslation()
+  const button = useRef<HTMLButtonElement>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const [swap, setSwap] = useState(false)
+  const title = `${t('sidebar.options')} · ${label}`
+  function actions(): PopupItem[] {
+    const items: PopupItem[] = []
+    if (session && canOpenBeside(useStore.getState(), session.localId)) items.push({
+      key: 'beside', label: t('split.open'), run: () => { setMenu(null); openBeside(session.localId, button.current) },
+    })
+    if (canSwap) items.push({
+      key: 'swap', label: t('branch.handoff.button'),
+      run: () => { setMenu(null); if(session?.tabId && import.meta.env.VITE_CLAUDINEI_TRANSFER!=='0')transfer(session,button.current);else setSwap(true) },
+    })
+    if(session) items.push({
+      key: 'stop', label: t('chat.stopEngine', { engine: label }), danger: true,
+      run: () => { setMenu(null); onStop() },
+    })
+    return [...items,...extra.map(a=>({...a,run:()=>{setMenu(null);a.run()}}))]
+  }
+  return (
+    <>
+      <button ref={button} className="engine-tab__more" type="button" title={title}
+              aria-label={title} aria-haspopup="menu" aria-expanded={!!menu || swap}
+              onClick={event => {
+                const rect = event.currentTarget.getBoundingClientRect()
+                setMenu(menu ? null : { x: rect.left, y: rect.bottom + 6 })
+              }}>⋮</button>
+      {menu && <ActionPopup {...menu} label={title} groups={[actions()]} minWidth={185}
+                            opener={button.current} onClose={() => setMenu(null)} />}
+      {swap && session && canSwap && (
+        <HandoffMenu projectId={session.projectId} from={session.engine} anchorRef={button}
+                     onClose={() => { setSwap(false); button.current?.focus({ preventScroll: true }) }} />
+      )}
+    </>
+  )
+}
 
 /**
  * Abas por engine de um projeto — usadas no header do ChatView E na barra do
@@ -27,6 +82,15 @@ import { serversOf, stopAll, type EngineServer } from '../browser/serversOnStop'
  */
 export function EngineTabs({ projectId, activeLocalId }: { projectId: number; activeLocalId: string }) {
   const { t } = useTranslation()
+  const [transfer,setTransfer]=useState<{source:SessionInfo;button:HTMLElement|null}>()
+  const resumeModel=useResumeModel()
+  const directory=useStore(s=>s.tabs[projectId])
+  const admin=useStore(s=>s.me?.isAdmin!==false)
+  const create=useStore(s=>s.extraTabs) && admin
+  const managed=!!(create || directory?.some(t=>t.extra || t.name!==t.engine))
+  const [dialog,show]=useState<TabDialogAction>()
+  const [error,fail]=useState('')
+  const [shared,setShared]=useState(false)
   const engines = useStore((s) => s.engines)
   const enginesLoaded = useStore((s) => s.enginesLoaded)
   const sessions = useStore((s) => s.sessions)
@@ -46,9 +110,8 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   // O "editar" do aviso de nenhum motor instalado abre o formulário do terminal
   // aqui mesmo, o mesmo do ⋮ → Editar.
   const [editOpen, setEditOpen] = useState(false)
-  // ⇄ Continuar noutro motor: o menu da aba ativa (o botão é a âncora).
-  const [swapOpen, setSwapOpen] = useState(false)
-  const swapRef = useRef<HTMLButtonElement>(null)
+  const strip = useRef<HTMLDivElement>(null)
+  const selected = useRef<HTMLDivElement>(null)
   // Os servidores que o motor deixou no ar: consultados depois do "Encerrar"
   // e antes do stopSession. Com algum, a pergunta "Parar também?".
   const [checkingServers, setCheckingServers] = useState(false)
@@ -75,7 +138,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
     setCheckingServers(true)
     // Nunca lança: consulta que falha (rede, 403) conta como lista vazia e o
     // encerramento segue como antes.
-    const servers = await serversOf(projectId, [engine])
+    const servers = await serversOf(projectId, [engine],...(stopFor.session.tabId?[stopFor.session.tabId]:[]))
     if (stopRun.current !== run) return
     if (!mounted.current) { endSession(localId); return }
     setCheckingServers(false)
@@ -102,14 +165,22 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
     endSession(localId)
   }
 
-  const handleStartEngine = async (engineId: string) => {
+  const handleStartEngine = async (engineId: string, tabId?:string) => {
     if (startingEngine) return
-    setStartingEngine(engineId)
+    setStartingEngine(tabId ?? engineId)
+    const before=useStore.getState()
     try {
-      const localId = await startOrReviveEngine(projectId, engineId, sessions)
-      openSession(localId)
-    } catch {
-      /* 409 raro (a engine ficou viva entre render e clique): não corrompe estado */
+      const localId = await startOrReviveEngine(projectId, engineId, sessions,tabId)
+      const now=useStore.getState()
+      if (mounted.current && now.activeLocalId===before.activeLocalId && sameAccess(now.me,before.me) && now.view===before.view) openSession(localId)
+    } catch (err:any) {
+      if (!mounted.current || before.activeLocalId!==useStore.getState().activeLocalId || !sameAccess(before.me,useStore.getState().me)) return
+      if (err.code==='tab_ambiguous') {
+        await refreshChoices(projectId).catch(()=>{})
+        if(before.activeLocalId===useStore.getState().activeLocalId) show({kind:'list'})
+        return
+      }
+      if(!resumeModel.recover(err)) fail(err.message)
     } finally {
       setStartingEngine(null)
     }
@@ -133,11 +204,48 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   // Sem o terminal no store (ainda não carregou), a lista lida seria o padrão,
   // e gravar a partir dela apagaria a verdadeira: o "+" espera o terminal.
   const hidden = project ? hiddenEngines(engines, listed) : []
-  // O motor da conversa aberta: a origem do ⇄.
-  const activeSession = sessions[activeLocalId]
-  const activeEngine = isLive(activeSession) && activeSession.projectId === projectId ? activeSession.engine : undefined
-  // A conversa de origem caiu com o menu aberto: ele fecha (e não volta sozinho quando ela subir de novo).
-  useEffect(() => { if (!activeEngine) setSwapOpen(false) }, [activeEngine])
+  // Só a faixa se desloca, sem rolar a conversa nem disputar o gesto de leitura.
+  const inView=visible.concat(engines.filter(e=>!visible.includes(e) && directory?.some(t=>t.engine===e.id && t.extra && !t.archived)))
+  const rows = inView.flatMap(e=>{
+    const tabs=directory?.filter(tab=>tab.engine===e.id && !tab.archived && (tab.extra || visible.includes(e)))
+    return (tabs?.length ? tabs : [undefined]).map(tab=>({
+      ...e, tab,label:tab?tabName(tab,e.label):e.label,
+      session:sessionForEngine(projectId,e.id,sessions,tab?.tabId),
+    }))
+  }).sort((a,b)=>managed ? (directory?.indexOf(a.tab!)??0)-(directory?.indexOf(b.tab!)??0) : 0)
+  const order = rows.map(e => (e.tab?.tabId ?? e.id)+e.label).join(',')
+  const activity=rows.map(e=>isLive(e.session)?e.session?.localId:'').join(',')
+  useEffect(()=>{
+    let live=true
+    if(managed) req<{tabId:string;warning?:{code:string}}[]>(tabsUrl(projectId)).then(list=>{
+      if(live) setShared(list.some(r=>r.tabId===sessions[activeLocalId]?.tabId && r.warning?.code==='shared_worktree'))
+    }).catch(()=>{})
+    return ()=>{live=false;setShared(false)}
+  },[managed,projectId,activeLocalId,activity])
+  const move=async(tab:TabLabel,move:number)=>{
+    const neighbor=rows[rows.findIndex(r=>r.tab?.tabId===tab.tabId)+move]?.tab?.tabId
+    if(!neighbor)return
+    try{await req(tabsUrl(projectId)+'/'+tab.tabId,{method:'PATCH',body:JSON.stringify({move,neighbor})})}
+    catch {fail(t('tabs.changed'))}
+  }
+  // O aviso pode sair e voltar entre duas medições do ResizeObserver.
+  // Cada mudança da largura útil precisa revelar também o ⋮ da aba.
+  useLayoutEffect(() => {
+    const row = strip.current
+    const tab = selected.current
+    if (!row || !tab) return
+    const reveal = () => {
+      const left = tab.offsetLeft
+      const right = left + tab.offsetWidth
+      if (left < row.scrollLeft || tab.offsetWidth >= row.clientWidth) row.scrollLeft = left
+      else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth + 1
+    }
+    reveal()
+    const resize = new ResizeObserver(reveal)
+    resize.observe(row)
+    resize.observe(tab)
+    return () => resize.disconnect()
+  }, [activeLocalId, order, shared])
   // Há para onde levar a conversa: outro motor instalado na lista do terminal.
   const canSwapFrom = (from: string) => engines.some((e) => e.id !== from && e.available !== false && listed.includes(e.id))
   // Nenhum motor da lista do terminal está instalado (um id que o catálogo não
@@ -157,11 +265,13 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
     setAdding(engineId)
     setAddError('')
     try {
-      const updated = await setProjectEngines(projectId, [...listed, engineId])
+      const updated = directory ? await req<import('../types').Project>('/api/projects/'+projectId+'/engines',{
+        method:'PATCH',body:JSON.stringify({add:engineId}),
+      }) : await setProjectEngines(projectId, [...listed, engineId])
       // O servidor não avisa os outros clientes: quem mudou grava a resposta.
       // Lê o store na hora da resposta, não o do clique, para não desfazer o
       // que chegou enquanto o pedido estava em voo.
-      setProjects(useStore.getState().projects.map((p) => (p.id === updated.id ? updated : p)))
+      if(!directory) setProjects(useStore.getState().projects.map((p) => (p.id === updated.id ? updated : p)))
       setAddOpen(false)
     } catch (err) {
       setAddError((err as Error).message)
@@ -179,105 +289,113 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   }
 
   return (
-    <div className="engine-tabs" role="tablist" aria-label={t('session.engine')}>
-      {visible.map((e) => {
-        const tabSession = sessionForEngine(projectId, e.id, sessions)
-        const live = isLive(tabSession)
-        const active = !!tabSession && tabSession.localId === activeLocalId
-        // Não instalada e sem sessão viva: "não instalada" já diz tudo — mostrar
-        // "○ sem sessão" junto é redundância que come a largura da barra.
-        const missing = e.available === false && !live
-        const statusLabel = tabSession ? t(`status.${displayStatusKey(tabSession)}` as 'status.in_terminal') : t('sidebar.noSession')
-        return (
-          <div key={e.id} className={`engine-tab ${active ? 'active' : ''}`} role="tab" aria-selected={active}>
-            <button
-              type="button"
-              className="engine-tab__main"
-              title={tabSession && displayStatusKey(tabSession) === 'background' ? statusLabel : undefined}
-              disabled={!live}
-              onClick={() => { if (live && tabSession) switchTo(tabSession) }}
-            >
-              <EngineIcon className="engine-tab__icon" icon={e.icon} />
-              <span className="engine-tab__label">{e.label}</span>
-              {!missing && <span className={tabSession ? dotClassOf(tabSession) : 'status-dot status-none'} />}
-              {!missing && (
-                <span className="engine-tab__status">{statusLabel}</span>
+    <div className={'engine-bar'+(managed?' engine-bar--tabs':'')}>
+      {transfer && <TransferDialog source={transfer.source} close={()=>{
+        transfer.button?.focus({preventScroll:true})
+        setTransfer(undefined)
+      }}/>}
+      {managed && <button className="engine-tabs__add" title={t('tabs.list')} aria-label={t('tabs.list')} onClick={()=>show({kind:'list'})}>☰</button>}
+      <div className="engine-tabs" ref={strip} role="tablist" aria-label={t('session.engine')}>
+        {rows.map((e,index) => {
+          const {tab,session:tabSession}=e
+          const live = isLive(tabSession)
+          const active = tabSession?.localId === activeLocalId
+          const canSwap = active && (canSwapFrom(e.id) || !!(import.meta.env.VITE_CLAUDINEI_TRANSFER !== '0' && tabSession?.tabId && multi(directory) && rows.length>1))
+          const missing = e.available === false && !live
+          const state = tabSession ? displayStatusKey(tabSession) : null
+          const status = state ? t(`status.${state}` as 'status.in_terminal') : t('sidebar.noSession')
+          const hint = missing
+            ? `${t('chat.engineNotInstalledHint')}${e.installHint ? ' — ' + e.installHint : ''}`
+            : status
+          const actions:PopupItem[]=[]
+          if(managed && tab){
+            if(!live && !missing) actions.push({key:'resume',label:t('tabs.resume'),run:()=>void handleStartEngine(e.id,tab.tabId)})
+            if(admin){
+              actions.push({key:'rename',label:t('tabs.rename'),run:()=>show({kind:'rename',tab})})
+              if(index) actions.push({key:'left',label:t('tabs.left'),run:()=>void move(tab,-1)})
+              if(index<rows.length-1) actions.push({key:'right',label:t('tabs.right'),run:()=>void move(tab,1)})
+              if(tab.extra && !live) actions.push({key:'remove',danger:true,label:t('tabs.remove'),run:()=>show({kind:'remove',tab})})
+            }
+          }
+          return (
+            <div key={tab?.tabId ?? e.id} ref={active ? selected : undefined} className={`engine-tab${active ? ' active' : ''}`}>
+              <button type="button" className="engine-tab__main" role="tab" aria-selected={active}
+                      title={missing ? undefined : hint} disabled={!live && (!managed || missing)}
+                      onClick={() => { if (live && tabSession) switchTo(tabSession); else void handleStartEngine(e.id,tab?.tabId) }}>
+                <span className="engine-tab__name">
+                  <EngineIcon className="engine-tab__icon" icon={e.icon} />
+                  <span className="engine-tab__label">{e.label}</span>
+                </span>
+                <span className="engine-tab__info">
+                  {missing ? <span className="engine-tab__missing" title={hint}>{t('chat.engineNotInstalled')}</span> : (
+                    <>
+                      <span className={tabSession ? dotClassOf(tabSession) : 'status-dot status-none'} />
+                      <span className="engine-tab__status" aria-label={status}>
+                        {state ? t(`tabStatus.${state}` as 'tabStatus.idle') : status}
+                      </span>
+                    </>
+                  )}
+                  {tabSession && <ContextMeter session={tabSession} />}
+                </span>
+              </button>
+              {(live || actions.length>0) && (
+                <EngineActions transfer={(source,button)=>setTransfer({source,button})} extra={actions} key={(tabSession?.localId ?? '') + ':' + canSwap} session={live?tabSession:undefined} label={e.label}
+                               canSwap={canSwap}
+                               onStop={() => tabSession && setStopFor({ session: tabSession, label: e.label })} />
               )}
-              {/* O contexto é da SESSÃO, então mora na aba da engine dona dele. */}
-              {tabSession && <ContextMeter session={tabSession} />}
+              {!managed && !live && !missing && (
+                <button
+                  type="button"
+                  className="engine-tab__play"
+                  title={t('chat.startEngine', { engine: e.label })}
+                  disabled={startingEngine === e.id}
+                  onClick={() => handleStartEngine(e.id)}
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4.5v15a1 1 0 0 0 1.52.86l12.2-7.5a1 1 0 0 0 0-1.72L7.52 3.64A1 1 0 0 0 6 4.5Z" /></svg>
+                </button>
+              )}
+            </div>
+          )
+        })}
+        {noneInstalled && (
+          <div className="engine-tabs__none">
+            {t('session.noEngineInstalled')} —{' '}
+            <button type="button" className="engine-tabs__none-edit" onClick={() => setEditOpen(true)}>
+              {t('session.noEngineEdit')}
             </button>
-            {live && active && canSwapFrom(e.id) && (
-              <button
-                ref={swapRef}
-                type="button"
-                className="engine-tab__swap"
-                title={t('branch.handoff.button')}
-                aria-label={t('branch.handoff.button')}
-                aria-haspopup="menu"
-                aria-expanded={swapOpen}
-                onClick={() => setSwapOpen(true)}
-              >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
-                     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M4 8h15" /><path d="m15 4 4 4-4 4" /><path d="M20 16H5" /><path d="m9 12-4 4 4 4" />
-                </svg>
-              </button>
-            )}
-            {live && tabSession && (
-              <button
-                type="button"
-                className="engine-tab__stop"
-                title={t('chat.stopEngine', { engine: e.label })}
-                aria-label={t('chat.stopEngine', { engine: e.label })}
-                onClick={() => setStopFor({ session: tabSession, label: e.label })}
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"
-                     strokeLinecap="round" aria-hidden="true">
-                  <path d="M12 3v9" /><path d="M6.5 6.5a8 8 0 1 0 11 0" />
-                </svg>
-              </button>
-            )}
-            {!live && (e.available === false ? (
-              // CLI não instalada no servidor: não oferece o ▶ (a sessão nasceria
-              // morta) — badge com o comando de instalação no tooltip.
-              <span
-                className="engine-tab__missing"
-                title={`${t('chat.engineNotInstalledHint')}${e.installHint ? ` — ${e.installHint}` : ''}`}
-              >
-                {t('chat.engineNotInstalled')}
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="engine-tab__play"
-                title={t('chat.startEngine', { engine: e.label })}
-                disabled={startingEngine === e.id}
-                onClick={() => handleStartEngine(e.id)}
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4.5v15a1 1 0 0 0 1.52.86l12.2-7.5a1 1 0 0 0 0-1.72L7.52 3.64A1 1 0 0 0 6 4.5Z" /></svg>
-              </button>
-            ))}
           </div>
-        )
-      })}
-      {noneInstalled && (
-        <div className="engine-tabs__none">
-          {t('session.noEngineInstalled')} —{' '}
-          <button type="button" className="engine-tabs__none-edit" onClick={() => setEditOpen(true)}>
-            {t('session.noEngineEdit')}
+        )}
+      </div>
+      {resumeModel.dialog}
+      {dialog && <TabDialog key={dialog.kind} action={dialog} close={()=>show(undefined)} projectId={projectId} start={handleStartEngine}>
+        {create && engines.some(e=>e.available!==false) && <button onClick={()=>show({kind:'create'})}>+ {t('tabs.create')}</button>}
+        {shared && <small>{t('tabs.shared')}</small>}
+        {rows.map(e=>{
+          const selected=e.session?.localId===activeLocalId
+          return <button key={e.tab?.tabId ?? e.id} className="tab-choice ghost" aria-current={selected}
+            disabled={!isLive(e.session) && e.available===false}
+            onClick={()=>{show(undefined); if(e.session && isLive(e.session))switchTo(e.session);else void handleStartEngine(e.id,e.tab?.tabId)}}>
+            <span>{e.label} · {engines.find(m=>m.id===e.id)?.label}</span>
+            <small>{selected?'✓ '+t('tabs.current')+' · ':''}{e.session?t(`status.${displayStatusKey(e.session)}` as 'status.idle'):t('sidebar.noSession')}</small>
           </button>
-        </div>
-      )}
-      {hidden.length > 0 && (
+        })}
+        {hidden.filter(e=>e.available!==false).map(e=><button key={e.id} className="ghost" onClick={()=>void addEngine(e.id)}>+ {e.label}</button>)}
+        {addError && <p role="alert">{addError}</p>}
+        <small>{t('tabs.standard')}</small>
+        {directory?.filter(t=>t.archived).map(tab=><button key={tab.tabId} className="ghost" onClick={()=>show({kind:'archive',tab})}>{t('tabs.archive')} · {tab.name}</button>)}
+      </TabDialog>}
+      {shared && <button className="tab-warning ghost" title={t('tabs.shared')} aria-label={t('tabs.shared')} onClick={()=>show({kind:'list'})}>⚠</button>}
+      {error && <ConfirmDialog title={t('tabs.list')} message={error} confirmLabel="OK" onClose={()=>fail('')} onConfirm={()=>fail('')}/>}
+      {((create && engines.some(e=>e.available!==false)) || hidden.length > 0) && (
         <button
           ref={addRef}
           type="button"
           className="engine-tabs__add"
-          title={t('chat.addEngine')}
-          aria-label={t('chat.addEngine')}
+          title={t(create?'tabs.create':'chat.addEngine')}
+          aria-label={t(create?'tabs.create':'chat.addEngine')}
           aria-haspopup="menu"
           aria-expanded={addOpen}
-          onClick={() => { setAddError(''); setAddOpen(true) }}
+          onClick={() => { if(create) show({kind:'list'}); else {setAddError(''); setAddOpen(true)} }}
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"
                strokeLinecap="round" aria-hidden="true">
@@ -313,9 +431,6 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
           </ViewportPopover>
         </div>,
         document.body,
-      )}
-      {swapOpen && activeEngine && (
-        <HandoffMenu projectId={projectId} from={activeEngine} anchorRef={swapRef} onClose={() => setSwapOpen(false)} />
       )}
       {editOpen && project && <NewProjectModal editProject={project} onClose={() => setEditOpen(false)} />}
       {stopFor && (

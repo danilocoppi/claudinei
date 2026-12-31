@@ -269,6 +269,37 @@ describe('desfazer', () => {
     await t.idle()
   })
 
+  it('a nota e o turno são da aba, mas a proteção do arquivo cobre as duas', async () => {
+    const r = repo()
+    const A = ctxOf(project(r.dir,'Mesmo'), 'LA')
+    const B = ctxOf(A.projectId,'LB')
+    const {createExtraTab,resolveDefault} = await import('../src/tabs/store.js')
+    const a = resolveDefault(db,A.projectId,'claude')!
+    const b = createExtraTab(db,A.projectId,'claude','Outra',true).tabId
+    db.prepare("INSERT INTO sessions(local_id,project_id,engine,status,tab_id) VALUES(?,?,'claude','idle',?)").run('LB',B.projectId,b)
+    const {tracker:t,service}=setup()
+    const ta = await turn(t,A,()=>r.write('a.txt','Gestor'))
+    const tb = await turn(t,B,()=>r.write('a.txt','Executor'))
+    expect(store.terminalTurns(A.projectId,'claude',a).map(row=>row.id)).toEqual([ta])
+    expect(store.terminalTurns(B.projectId,'claude',b).map(row=>row.id)).toEqual([tb])
+    await expect(service.preview([ta], ADMIN)).rejects.toMatchObject({code:'undo_other_tab'})
+    await expect(service.preview([ta,tb], ADMIN)).rejects.toMatchObject({code:'undo_other_tab'})
+    const preview = await service.preview([tb],ADMIN)
+    expect(preview.files).toHaveLength(1)
+    store.addNote(B.projectId,'claude',['a.txt'],b)
+    expect(store.takeNote(A.projectId,'claude')).toBeNull()
+    expect(store.takeNote(B.projectId,'claude',b)).toEqual(['a.txt'])
+    const run=await service.apply([tb],{token:preview.token,decisions:{}},ADMIN)
+    expect(store.takeNote(A.projectId,'claude')).toBeNull()
+    expect(store.takeNote(B.projectId,'claude',b)).toEqual(['a.txt'])
+    const tc=await turn(t,A,()=>r.write('a.txt','terceiro'))
+    await expect(service.previewRedo(run.id,ADMIN)).rejects.toMatchObject({code:'undo_other_tab'})
+    db.prepare("UPDATE undo_turns SET end_mark=NULL, ended_at='2020-01-01' WHERE id=?").run(tb)
+    expect(store.mixedTabs([tc])).toBe(false)
+    db.prepare('UPDATE undo_turns SET ended_at=NULL WHERE id=?').run(tb)
+    expect(store.mixedTabs([tc])).toBe(true)
+  })
+
   it('bloqueado com outro terminal working no mesmo repo e com in_terminal; nome vira null sem acesso', async () => {
     const r = repo({ 'a.txt': 'a\n', 'sub/x.txt': 'x\n' })
     const outro = repo({ 'z.txt': 'z\n' })

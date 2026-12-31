@@ -1,6 +1,8 @@
+import { lazy } from '../deferred'
+import { ReviewedInput } from './ReviewedField'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
 
 // `emoji-picker-react` era 18,6% do bundle — carregado na tela de login para uma
 // aba que só abre quando se troca o ícone de um projeto. Baixa quando a aba abre.
@@ -128,7 +130,7 @@ export function IconPicker({ value, onSelect, onClose }: {
           </Suspense>
         ) : (
           <>
-            <input
+            <ReviewedInput pasteField="icons" reviewKey="icons"
               className="icon-picker__search" autoFocus data-testid="icon-search"
               value={query} placeholder={t('icons.search')}
               onChange={(e) => setQuery(e.target.value)}

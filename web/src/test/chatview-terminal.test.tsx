@@ -27,7 +27,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('botão Abrir no terminal no título', () => {
+describe('botão Terminal Raw no título', () => {
   it('idle → abre direto (view terminal)', () => {
     setup('idle')
     render(<WsContext.Provider value={{ send: vi.fn() }}><ChatView /></WsContext.Provider>)
@@ -40,6 +40,7 @@ describe('botão Abrir no terminal no título', () => {
     setup('working')
     render(<WsContext.Provider value={{ send }}><ChatView /></WsContext.Provider>)
     fireEvent.click(screen.getByRole('button', { name: /terminal/i }))
+    expect(screen.getByText('Abrir o Terminal Raw?')).toBeTruthy()
     expect(screen.getByText('O turno em andamento será interrompido para abrir esta conversa no terminal.')).toBeTruthy()
     fireEvent.click(screen.getByText('Confirmar'))
     expect(send).toHaveBeenCalledWith({ type: 'interrupt', localId: 's1' })

@@ -3,9 +3,9 @@
 import type { Browser } from 'playwright-core'
 
 /** Um terminal: o projeto e o motor (cada terminal tem a sua aba). */
-export interface TerminalKey { projectId: number; engine: string }
+export interface TerminalKey { tabId?:string; projectId: number; engine: string }
 
-export const keyOf = (k: TerminalKey): string => `${k.projectId}:${k.engine}`
+export const keyOf = (k: TerminalKey): string => `${k.projectId}:${k.engine}` + (k.tabId ? ":"+k.tabId : "")
 
 /** A costura do launch: o padrão carrega o playwright-core; os testes passam o dublê. */
 export type LaunchFn = (o: { executablePath: string; chromiumSandbox: boolean; env: NodeJS.ProcessEnv }) => Promise<Browser>

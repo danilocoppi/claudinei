@@ -1,3 +1,4 @@
+import { resolveStored } from '../tabs/store.js'
 import type { Db } from '../db.js'
 import type { SessionInfo, SessionManager } from '../claude/manager.js'
 import type { TerminalStateStore } from '../restart/terminal-state.js'
@@ -51,6 +52,7 @@ function liveOf(deps: SwitchDeps, projectId: number, engine: string): SessionInf
  * pé (a encerrar), se houver.
  */
 function checkTarget(deps: SwitchDeps, projectId: number, to: string): SessionInfo | undefined {
+  resolveStored(deps.db, projectId, to)
   // O desfazer escrevendo na pasta ou voltando a conversa do destino: o pacote
   // seria recusado. Recusa antes de parar o destino e de pausar o goal. O
   // código é o do destino ocupado; o contexto dá à tela o texto próprio.
@@ -95,6 +97,7 @@ function checkTarget(deps: SwitchDeps, projectId: number, to: string): SessionIn
  */
 export async function switchEngine(deps: SwitchDeps, req: { projectId: number; from: string; to: string; brief?: string }): Promise<SessionInfo> {
   const { projectId, from, to } = req
+  resolveStored(deps.db, projectId, from)
   if (from === to) throw new UserError('handoff_same_engine', 'O destino é o mesmo motor da conversa')
   const project = createProjectsService(deps.db).get(projectId)
   if (!project) throw new UserError('project_not_found', 'projeto não existe')

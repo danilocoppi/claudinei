@@ -20,12 +20,11 @@ function deferred<T = void>(): { promise: Promise<T>; resolve: (v: T) => void } 
 let fl: FakeLaunch
 let log: ReturnType<typeof vi.fn<(line: string) => void>>
 let host: BrowserHost
-const savedEnv = { ...process.env }
 
 beforeEach(() => {
   vi.useFakeTimers()
   // O host resolve o Chromium antes do launch: aponta para um arquivo que existe.
-  process.env.CLAUDINEI_CHROMIUM = process.execPath
+  vi.stubEnv('CLAUDINEI_CHROMIUM', process.execPath)
   fl = fakeLaunch()
   log = vi.fn<(line: string) => void>()
   host = createBrowserHost({ log, launch: fl.launch })
@@ -34,7 +33,7 @@ beforeEach(() => {
 afterEach(async () => {
   await host.shutdown()
   vi.useRealTimers()
-  process.env = { ...savedEnv }
+  vi.unstubAllEnvs()
 })
 
 describe('BrowserHost: o processo', () => {
@@ -51,7 +50,7 @@ describe('BrowserHost: o processo', () => {
   })
 
   it('launch recebe chromiumSandbox true e env sem CLAUDINEI_TERMINAL', async () => {
-    process.env.CLAUDINEI_TERMINAL = '1:x'
+    vi.stubEnv('CLAUDINEI_TERMINAL', '1:x')
     await host.tab(KEY)
     expect(fl.launches[0].chromiumSandbox).toBe(true)
     expect(fl.launches[0].executablePath).toBe(process.execPath)
@@ -78,8 +77,8 @@ describe('BrowserHost: o processo', () => {
   })
 
   it('sem Chromium (not_installed) → tab() e withIsolatedPage rejeitam browser_not_installed com o comando', async () => {
-    delete process.env.CLAUDINEI_CHROMIUM
-    process.env.PLAYWRIGHT_BROWSERS_PATH = '/nao/existe/claudinei-teste'
+    vi.stubEnv('CLAUDINEI_CHROMIUM', undefined)
+    vi.stubEnv('PLAYWRIGHT_BROWSERS_PATH', '/nao/existe/claudinei-teste')
     for (const p of [host.tab(KEY), host.withIsolatedPage(VIEW, async () => 1)]) {
       const err = await p.catch((e: unknown) => e)
       expect(err).toBeInstanceOf(BrowserUnavailableError)
@@ -92,7 +91,7 @@ describe('BrowserHost: o processo', () => {
   })
 
   it('CLAUDINEI_CHROMIUM apontando arquivo ausente → browser_not_installed com a dica de corrigir a variável, não a de instalar', async () => {
-    process.env.CLAUDINEI_CHROMIUM = '/nao/existe/chrome-claudinei'
+    vi.stubEnv('CLAUDINEI_CHROMIUM', '/nao/existe/chrome-claudinei')
     const err = await host.tab(KEY).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(BrowserUnavailableError)
     expect((err as BrowserUnavailableError).code).toBe('browser_not_installed')
@@ -457,8 +456,8 @@ describe('browserSelfTest', () => {
   })
 
   it('sem Chromium devolve 1', async () => {
-    delete process.env.CLAUDINEI_CHROMIUM
-    process.env.PLAYWRIGHT_BROWSERS_PATH = '/nao/existe/claudinei-teste'
+    vi.stubEnv('CLAUDINEI_CHROMIUM', undefined)
+    vi.stubEnv('PLAYWRIGHT_BROWSERS_PATH', '/nao/existe/claudinei-teste')
     const lines: string[] = []
     expect(await browserSelfTest((l) => lines.push(l), { launch: fl.launch })).toBe(1)
     expect(lines.join('\n')).toContain('browser_not_installed')

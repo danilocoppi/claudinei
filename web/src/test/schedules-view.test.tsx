@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, screen, fireEvent, within } from '@testing-library/react'
+import { render, cleanup, screen, fireEvent, within, act } from '@testing-library/react'
+import App from '../App'
 import { SchedulesView } from '../components/SchedulesView'
 import { describeCadence, formatRunTimes, formatShort } from '../cadenceText'
 import { useStore } from '../store'
@@ -45,7 +46,7 @@ beforeEach(() => {
   useStore.setState({
     // Lista com Claude e Codex: os testes de modelo escolhem entre os dois.
     projects: [{ id: 1, name: 'Alpha', path: '/tmp/a', color: '#fff', icon: '🅰️', engines: ['claude', 'codex'] }],
-    sessions: { s1: session }, activeLocalId: 's1', view: 'schedules',
+    sessions: { s1: session }, activeLocalId: 's1', view: 'schedules', schedulesProjectId: 1,
     engines: [CLAUDE], schedules: [], groups: [], sectors: [],
     chat: {}, unread: {}, streaming: {}, historyLoadedFor: {},
   })
@@ -69,6 +70,15 @@ describe('describeCadence', () => {
 })
 
 describe('feed de resultados', () => {
+  it('consulta o terminal escolhido na lateral, mesmo com outro chat aberto', async () => {
+    const spy = stubFetch({ '/schedules': [] })
+    useStore.setState(s => ({ projects: [...s.projects, { ...s.projects[0], id: 2, name: 'Beta' }] }))
+    useStore.getState().openSchedules(2)
+    render(<SchedulesView />)
+    expect(screen.getByText('Agendas · Beta')).toBeTruthy()
+    expect(spy.mock.calls.map(([url]) => String(url))).toEqual(['/api/projects/2/schedules'])
+  })
+
   it('mostra o último resultado ABERTO e os anteriores só com título', async () => {
     stubFetch({ '/runs?': [run(3, { title: 'Título 3' }), run(2, { title: 'Título 2' }), run(1, { title: 'Título 1' })] })
     render(<SchedulesView />)
@@ -163,6 +173,26 @@ describe('estados do agendamento', () => {
 })
 
 describe('editor', () => {
+  it('a troca de projeto em Agendas descarta o editor anterior antes de permitir salvar', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async url => String(url).includes('/api/auth/me')
+      ? Response.json({ setupRequired: false, id: 1, username: 'u', isAdmin: true })
+      : String(url).includes('/schedules')
+        ? Response.json([]) : new Response(null, { status: 404 }))
+    useStore.setState(s => ({ authStatus: 'ready', projects: [...s.projects, { ...s.projects[0], id: 2, name: 'Beta' }] }))
+    render(<App />)
+    await screen.findByText('Agendas · Alpha')
+    fireEvent.click(screen.getAllByText('＋ Novo')[0])
+    const editor = await screen.findByTestId('sched-editor')
+    const field = editor.querySelector('textarea')!
+    fireEvent.change(field, { target: { value: 'Só no Alpha' } })
+    act(() => useStore.getState().openSchedules(2))
+    await screen.findByText('Agendas · Beta')
+    expect(screen.queryByTestId('sched-editor')).toBeNull()
+    fireEvent.click(screen.getAllByText('＋ Novo')[0])
+    expect((await screen.findByTestId('sched-editor')).querySelector('textarea')?.value).toBe('')
+    expect(useStore.getState().activeLocalId).toBe('s1')
+  })
+
   /** O cartão e a lista têm overflow: hidden/auto; o modal precisa sair deles. */
   it('renderiza o editor no portal acima da lista para não recortar cabeçalho e rodapé', async () => {
     stubFetch()

@@ -15,6 +15,7 @@ interface Project {
   id: number
   name: string
   hasActiveSession: boolean
+  tabs?:{name:string;engine:string;tabId:string}[]
   activeEngines?: string[]
   /** O último motor de um terminal offline (rótulo); ausente se está aberto ou nunca foi usado. */
   lastEngine?: string
@@ -47,7 +48,7 @@ interface OrchestratorTask {
 }
 
 /** Sobe o servidor MCP hermes (stdio) com as tools de colaboração entre agentes e o acompanhamento de tarefas. Resolve quando o transporte fecha. */
-export async function runHermes(opts: { input?: import('node:stream').Readable; output?: import('node:stream').Writable; compactCatalog?:boolean; api: string; projectId: number; serviceToken?: string; serviceTokenFile?: string; engine?: string }): Promise<void> {
+export async function runHermes(opts: { tabId?:string; input?: import('node:stream').Readable; output?: import('node:stream').Writable; compactCatalog?:boolean; api: string; projectId: number; serviceToken?: string; serviceTokenFile?: string; engine?: string }): Promise<void> {
   const { api: API, projectId: PROJECT_ID, engine: ENGINE } = opts
 
   // Lido do ARQUIVO a cada chamada (não cacheado): o servidor reescreve o
@@ -108,7 +109,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
       description:
         'Lists the Claudinei projects you can reach and whether each one has an agent session running right now. '
         + 'Call it before ask_agent or dispatch_task: use the exact name and preserve any #engine requested by the operator. '
-        + 'Returns one line per project, with active engine ids for live sessions and "(offline, last engine: …)" for previously used offline projects; your own project is in the list too, use it only to reach a different engine. '
+        + 'Returns one line per project, with active engine ids for live sessions and "(offline, last engine: …)" for previously used offline projects; your own project is in the list too, use it only to reach a different engine or tab. Preserve the complete tab reference when listed. '
         + "A bare name has no engine on record or is open in the operator's own terminal; in the latter case ask_agent fails, and dispatch_task waits in the queue. "
         + 'An offline project can still receive dispatch_task and ask_agent: the request is saved and Claudinei itself asks the operator for permission to wake that terminal, so do not ask the operator yourself.',
       inputSchema: {},
@@ -122,7 +123,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
       }
       const duplicates = duplicateTerminalNames(projs)
       const label = (p: Project) => duplicates.has(p.name.toLowerCase()) ? terminalMention(p.name, undefined, p.id) : p.name
-      return text(projs.map((p) => `${label(p)}${mark(p)}`).join('\n') || 'no projects')
+      return text(projs.map((p) => `${label(p)}${mark(p)}` + (p.tabs?.map(t=>' '+terminalMention(p.name,t.engine,p.id,t)).join('')??'')).join('\n') || 'no projects')
     },
   )
 
@@ -144,7 +145,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
     async ({ project, engine, question }) => {
       const r = (await call('/api/hermes/ask', {
         method: 'POST',
-        body: JSON.stringify({ fromProjectId: PROJECT_ID, toProjectName: project, toEngine: engine, question, ...(ENGINE ? { fromEngine: ENGINE } : {}) }),
+        body: JSON.stringify({ fromProjectId: PROJECT_ID, fromTabId:opts.tabId, toProjectName: project, toEngine: engine, question, ...(ENGINE ? { fromEngine: ENGINE } : {}) }),
       })) as AskResponse
       return text(r.refused ? r.message : r.answer)
     },
@@ -166,7 +167,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
     async ({ title, content }) => {
       await call('/api/hermes/board', {
         method: 'POST',
-        body: JSON.stringify({ projectId: PROJECT_ID, title, content }),
+        body: JSON.stringify({ projectId: PROJECT_ID, tabId:opts.tabId, engine:ENGINE, title, content }),
       })
       return text('posted to board')
     },
@@ -209,7 +210,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
     async ({ project, engine, task }) => {
       const r = (await call('/api/orchestrator/dispatch', {
         method: 'POST',
-        body: JSON.stringify({ fromProjectId: PROJECT_ID, toProjectName: project, toEngine: engine, description: task, ...(ENGINE ? { fromEngine: ENGINE } : {}) }),
+        body: JSON.stringify({ fromProjectId: PROJECT_ID, fromTabId:opts.tabId, toProjectName: project, toEngine: engine, description: task, ...(ENGINE ? { fromEngine: ENGINE } : {}) }),
       })) as DispatchResponse
       // A recusa é texto normal (sem isError): o turno segue e o agente lê o que fazer.
       if (r.refused) return text(r.message)
@@ -280,7 +281,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
       try {
         await call('/api/hermes/progress', {
           method: 'POST',
-          body: JSON.stringify({ projectId: PROJECT_ID, engine: ENGINE || 'claude', state }),
+          body: JSON.stringify({ projectId: PROJECT_ID, engine: ENGINE || 'claude', tabId:opts.tabId, state }),
         })
         return text('progress updated')
       } catch (err) {
@@ -309,7 +310,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
       try {
         await call('/api/hermes/goal-done', {
           method: 'POST',
-          body: JSON.stringify({ projectId: PROJECT_ID, engine: ENGINE || 'claude', evidence }),
+          body: JSON.stringify({ projectId: PROJECT_ID, engine: ENGINE || 'claude', tabId:opts.tabId, evidence }),
         })
         return text('goal marked as done; the goal loop has ended')
       } catch (err) {
@@ -336,7 +337,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
       (await call(`/api/hermes/browser/${op}`, {
         method: 'POST',
         // Os argumentos antes: o terminal desta sessão sempre prevalece.
-        body: JSON.stringify({ ...args, projectId: PROJECT_ID, engine: ENGINE || 'claude' }),
+        body: JSON.stringify({ ...args, projectId: PROJECT_ID, engine: ENGINE || 'claude', tabId:opts.tabId }),
       })) as BrowserResult
     const failed = (tool: string, err: unknown) => {
       const e = err as Error & { code?: string; hint?: string }
@@ -554,7 +555,7 @@ export async function runHermes(opts: { input?: import('node:stream').Readable; 
       try {
         const r = await call('/api/hermes/pages', {
           method: 'POST',
-          body: JSON.stringify({ projectId: PROJECT_ID, engine: ENGINE || 'claude', html, path, title, height }),
+          body: JSON.stringify({ projectId: PROJECT_ID, engine: ENGINE || 'claude', tabId:opts.tabId, html, path, title, height }),
         }) as { id: string; bytes: number; warnings?: string[] }
         const head = `page shown to the operator (id ${r.id}, ${Math.max(1, Math.round(r.bytes / 1024))} KB)`
         return text([head, ...(r.warnings ?? [])].join('\n'))

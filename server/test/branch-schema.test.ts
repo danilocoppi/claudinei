@@ -27,7 +27,7 @@ describe('migrateBranch', () => {
     expect(() => { migrateBranch(db); migrateBranch(db) }).not.toThrow()
     expect(columns('projects')).toEqual(expect.arrayContaining(['forked_from', 'forked_cut_at']))
     expect(columns('sessions')).toContain('fork_source')
-    expect(columns('side_threads')).toEqual(['id', 'project_id', 'engine', 'thread_id', 'created_at'])
+    expect(columns('side_threads')).toEqual(['id', 'project_id', 'engine', 'thread_id', 'created_at', 'tab_id'])
   })
 
   it('apagar o original deixa forked_from nulo no ramo', () => {

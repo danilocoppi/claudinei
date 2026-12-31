@@ -38,6 +38,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   /** A ⭐ fixa para o usuário que clicou. */
   triage: TriageStore
   hasRace?: (projectId: number) => boolean
+  onTabsChanged?:(id:number)=>void
   broadcast?: (msg: object) => void
   /** O terminal vai ser excluído: o que não sai pela cascata (os arquivos das páginas) sai aqui. */
   onRemoving?: (projectId: number) => void
@@ -235,9 +236,11 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
     const id = Number((req.params as { id: string }).id)
     if (!Number.isSafeInteger(id) || id <= 0) return reply.code(400).send({ error: 'id inválido' })
     if (!requireProjectAccess(req, reply, id)) return
-    const engines = validateEnginesInput((req.body as { engines?: unknown } | undefined)?.engines, hasEngine)
+    const input = req.body as { engines?: unknown; add?: string } | undefined
+    const engines = validateEnginesInput(input?.add ? [...new Set([...(svc.get(id)?.engines ?? []),input.add])] : input?.engines, hasEngine)
     if (!engines) return reply.code(400).send(enginesRequired())
     const project = svc.setEngines(id, engines)
+    if(project) deps.onTabsChanged?.(id)
     return project ?? reply.code(404).send(fail('project_not_found', 'projeto não existe'))
   })
 
@@ -282,7 +285,13 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
       // Cada uma espera o processo encerrar de verdade antes da próxima.
       for (const s of openSessionsOf(id)) {
         if (s.status === 'in_terminal') await deps.terminalManager?.closeAndWait(s.localId)
-        else await deps.manager.stop(s.localId)
+        else try {
+          await deps.manager.stop(s.localId)
+          if (deps.manager.get(s.localId)?.status === 'in_terminal') await deps.terminalManager?.closeAndWait(s.localId)
+        } catch (err) {
+          if (err instanceof UserError) return reply.code(409).send(errorBody(err))
+          throw err
+        }
       }
       // Remover com um processo de pé deixaria um agente sem terminal na lista.
       if (stillOpen()) {

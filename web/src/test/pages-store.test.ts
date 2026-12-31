@@ -181,3 +181,27 @@ describe('pagesStore', () => {
     expect(usePagesStore.getState().byLocal.B).toBeUndefined()
   })
 })
+
+it('uma página em voo não volta ao cache ao mudar a geração', async () => {
+  const session={localId:'A',generation:'um'} as any
+  useStore.setState({sessions:{A:session}})
+  vi.spyOn(globalThis,'fetch').mockImplementation(async()=>okJson([page(PG1)]))
+  const req=usePagesStore.getState().load('A')
+  useStore.setState({sessions:{A:{...session,generation:'dois'}}})
+  await req
+  expect(usePagesStore.getState().byLocal.A).toBeUndefined()
+})
+
+it.each(['execução','usuário'])('descarta a lista que chega depois da troca de %s', async change => {
+  const a = {localId:'A',generation:'1'} as any
+  useStore.setState({authStatus:'ready',me:{id:1} as any,sessions:{A:a}})
+  vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(okJson([page(PG1)]))
+  const pending = usePagesStore.getState().load('A')
+  if (change === 'execução') useStore.setState({sessions:{A:{...a,generation:'2'}}})
+  else {
+    useStore.getState().setAuth('login',null)
+    useStore.getState().setAuth('ready',{id:2} as any)
+  }
+  await pending
+  expect(usePagesStore.getState().byId[PG1]).toBeUndefined()
+})

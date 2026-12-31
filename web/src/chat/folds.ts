@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { createContext, useContext, useCallback, useMemo, useState } from 'react'
 import { useStore } from '../store'
 
 /**
@@ -10,7 +10,14 @@ import { useStore } from '../store'
  * pela confirmada quando o histórico chega, e o store leva a dobra junto (ver
  * `renameFolds` e `setHistoryTail`).
  */
-export type FoldName = 'group' | 'tool' | 'more' | 'summary' | 'thinking'
+// Dobras da visita vivem apenas na árvore temporária. Nenhuma gravação no chat.
+export const VisitFolds = createContext<{
+  readOnly?: boolean
+  open: Set<string>
+  toggle(ids: string[], value: boolean): void
+} | null>(null)
+
+export type FoldName = 'steps' | 'group' | 'tool' | 'more' | 'summary' | 'thinking'
 
 /** Mensagens acima disso colapsam ("mostrar tudo"): mostra as primeiras linhas + botão de expandir. */
 export const COLLAPSE_LINES = 13
@@ -29,6 +36,7 @@ export function foldId(itemKey: string, name: FoldName): string {
  */
 export function useFold(localId: string | undefined, itemKey: string | undefined, name: FoldName): [boolean, (open: boolean) => void] {
   const id = localId && itemKey ? foldId(itemKey, name) : undefined
+  const visit = useContext(VisitFolds)
   const [local, setLocal] = useState(false)
   const stored = useStore((s) => (id ? !!s.folds[localId!]?.[id] : false))
   const setFold = useStore((s) => s.setFold)
@@ -36,6 +44,7 @@ export function useFold(localId: string | undefined, itemKey: string | undefined
     if (id) setFold(localId!, id, open)
     else setLocal(open)
   }, [id, localId, setFold])
+  if (visit && id) return [visit.open.has(id), value => visit.toggle([id], value)]
   return [id ? stored : local, set]
 }
 
@@ -54,6 +63,7 @@ export function useGroupFold(localId: string | undefined, itemKeys: (string | un
   // Assinatura estável das chaves: o array de itens é novo a cada render.
   const assinatura = usaStore ? itemKeys.filter((k) => k !== undefined).join('\n') : ''
   const ids = useMemo(() => (assinatura ? assinatura.split('\n').map((k) => foldId(k, 'group')) : []), [assinatura])
+  const visit = useContext(VisitFolds)
   const [local, setLocal] = useState(false)
   const stored = useStore(useCallback((s: { folds: Record<string, Record<string, true> | undefined> }) => {
     const f = localId ? s.folds[localId] : undefined
@@ -65,5 +75,6 @@ export function useGroupFold(localId: string | undefined, itemKeys: (string | un
     if (open) setFold(localId!, ids[0], true)
     else for (const id of ids) setFold(localId!, id, false)
   }, [usaStore, localId, ids, setFold])
+  if (visit && usaStore) return [ids.some(id => visit.open.has(id)), value => visit.toggle(ids, value)]
   return [usaStore ? stored : local, set]
 }

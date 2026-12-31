@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { runningSubagents } from '../subagents'
+import { observedWork, runningSubagents } from '../subagents'
 import type { ChatItem } from '../types'
 
 const agentCall = (id: string, description: string, opts: { result?: string; name?: string; type?: string } = {}): ChatItem => ({
@@ -77,4 +77,21 @@ describe('runningSubagents', () => {
     expect(out[0].description).toBe('')
     expect(out[0].type).toBe('')
   })
+})
+
+
+it('combina dados autorizados sem adivinhar conversas dos processos nem usar a descrição',()=>{
+  const parent = { projectId:1,localId:'pai',tabId:'tab',generation:'g' }
+  const task = { id:'t',toolUseId:'c',runId:'1',taskType:'local_agent',description:'igual',type:'',prompt:'privado' }
+  const codex = {id:'child',engine:'codex' as const,steps:[],recent:[],description:'igual'}
+  const rows = observedWork(parent,{via:'reconnect',sequence:4},{
+    reports:[codex,{id:'c',taskId:'t',runId:'1',steps:[],recent:[]}],
+    background:[task,{...task,taskType:'local_bash',id:'shell'},{...task,id:'ignorar',ambient:true}],
+    hermes:[{attempt:1,task:{id:7,status:'completed',description:'igual',updatedAt:'2026-01-01 00:00:00',parentTaskId:null}}],
+  })
+  expect(rows.map(r=>r.provider).sort()).toEqual(['claude','codex','hermes','process'])
+  expect(JSON.stringify(rows)).not.toMatch(/privado|ignorar/)
+  const child = runningSubagents([agentCall('c','igual')],[task])
+  expect(child).toHaveLength(1)
+  expect(child[0]).toMatchObject({id:'c',stopId:'t'})
 })

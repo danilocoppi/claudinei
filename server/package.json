@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
+    "verify:tab-migration": "node --import tsx scripts/verify-tab-migration.ts",
     "test:watch": "vitest",
     "setup:tagarela": "bash scripts/setup-tagarela.sh",
     "setup:turbo": "bash scripts/setup-turbo.sh",

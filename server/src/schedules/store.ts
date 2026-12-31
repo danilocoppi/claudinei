@@ -1,3 +1,4 @@
+import { migrated, resolveStored } from '../tabs/store.js'
 import { mkdirSync, readFileSync, rmSync, writeFileSync, openSync, readSync, closeSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Db } from '../db.js'
@@ -29,6 +30,8 @@ export interface ScheduleRun {
 }
 
 export interface Schedule {
+  removedTab?: boolean
+  tabId?: string
   id: number
   projectId: number
   name: string
@@ -47,6 +50,7 @@ export interface Schedule {
 }
 
 export interface ScheduleInput {
+  tabId?: string
   name: string
   task: string
   cadence: Cadence
@@ -85,6 +89,8 @@ const truncate = (content: string): string => {
 const rowToSchedule = (r: any): Schedule => ({
   id: r.id, projectId: r.project_id, name: r.name, task: r.task,
   cadence: JSON.parse(r.cadence) as Cadence,
+  ...(r.tab_id && {tabId:r.tab_id}),
+  ...(r.removed_tab && {removedTab:true}),
   engine: r.engine ?? null, model: r.model ?? null, effort: r.effort ?? null,
   expectsResult: !!r.expects_result, keepResults: r.keep_results,
   enabled: !!r.enabled, nextRunAt: r.next_run_at ?? null,
@@ -133,7 +139,8 @@ export function createSchedulesStore(db: Db, opts: { dir: string }) {
 
     /** Do terminal, cada um já com o último resultado (título + preview). */
     listByProject(projectId: number): Schedule[] {
-      return (db.prepare(`SELECT * FROM schedules WHERE project_id=? ORDER BY id ASC`).all(projectId) as any[])
+      const flag=migrated(db) ? ", EXISTS(SELECT 1 FROM terminal_tabs t WHERE t.tab_id=schedules.tab_id AND t.state='removed') AS removed_tab" : ''
+      return (db.prepare(`SELECT *${flag} FROM schedules WHERE project_id=? ORDER BY id ASC`).all(projectId) as any[])
         .map(rowToSchedule)
         .map((s) => ({ ...s, lastRun: store.lastRun(s.id) }))
     },
@@ -141,13 +148,15 @@ export function createSchedulesStore(db: Db, opts: { dir: string }) {
     create(projectId: number, input: ScheduleInput): Schedule {
       const problem = validateCadence(input.cadence)
       if (problem) throw new Error(problem)
+      const tabId = input.engine || input.tabId !== undefined
+        ? resolveStored(db,projectId,input.engine ?? '',input.tabId)?.tabId : undefined
       const info = db.prepare(`
-        INSERT INTO schedules (project_id, name, task, cadence, engine, model, effort, expects_result, keep_results, next_run_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        INSERT INTO schedules (project_id, name, task, cadence, engine, model, effort, expects_result, keep_results, next_run_at${tabId ? ',tab_id' : ''})
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${tabId ? ',?' : ''})`).run(
         projectId, input.name, input.task, JSON.stringify(input.cadence),
         input.engine ?? null, input.model ?? null, input.effort ?? null,
         input.expectsResult === false ? 0 : 1, input.keepResults ?? 10,
-        computeNext(input.cadence),
+        computeNext(input.cadence), ...(tabId ? [tabId] : []),
       )
       return store.get(Number(info.lastInsertRowid))!
     },
@@ -160,16 +169,19 @@ export function createSchedulesStore(db: Db, opts: { dir: string }) {
         if (problem) throw new Error(problem)
       }
       const next = { ...cur, ...patch }
+      const requested = patch.tabId ?? (cur.engine === next.engine ? cur.tabId : undefined)
+      const tabId = next.engine || requested !== undefined
+        ? resolveStored(db,cur.projectId,next.engine ?? '',requested)?.tabId : undefined
       db.prepare(`
         UPDATE schedules SET name=?, task=?, cadence=?, engine=?, model=?, effort=?,
-                             expects_result=?, keep_results=?, next_run_at=?
+                             expects_result=?, keep_results=?, next_run_at=?${migrated(db) ? ',tab_id=?' : ''}
         WHERE id=?`).run(
         next.name, next.task, JSON.stringify(next.cadence),
         next.engine ?? null, next.model ?? null, next.effort ?? null,
         next.expectsResult === false ? 0 : 1, next.keepResults ?? 10,
         // Trocar a cadência sem recalcular deixaria o agendamento preso ao horário
         // antigo até disparar uma vez.
-        cur.enabled ? computeNext(next.cadence) : null,
+        cur.enabled ? computeNext(next.cadence) : null, ...(migrated(db) ? [tabId ?? null] : []),
         id,
       )
       if (patch.keepResults !== undefined) prune(id, patch.keepResults)

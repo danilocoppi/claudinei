@@ -83,3 +83,32 @@
 .race-sent { width:fit-content; max-width:94%; margin:14px 0 12px auto; padding:8px 12px; background:color-mix(in srgb,var(--lane) 14%,transparent); border-radius:var(--radius-md) var(--radius-md) 2px var(--radius-md); white-space:pre-wrap; }
 .race-sent small { color:var(--text); font-weight:600; }
 .race-conversation { overflow-anchor:none; }
+
+.race-dialog.race-view { width:min(96vw,980px); max-height:92dvh; max-width:96vw; box-sizing:border-box; border:1px solid var(--border); border-radius:var(--radius-lg); color:var(--text); background:var(--surface-solid); }
+.race-prepare, .race-dialog button, .race-dialog select { min-height:40px; }
+.race-view .race-auto { flex-direction:row; align-items:center; min-height:40px; cursor:pointer; }
+.race-view .race-auto input { width:20px; height:20px; accent-color:var(--accent); }
+.race-criteria { display:grid; gap:6px; padding:12px; border:1px solid var(--border); border-radius:var(--radius); overflow-wrap:anywhere; }
+
+/* D3 · Comparação das tentativas */
+.race-comparison .race-entry { display:grid; align-content:start; gap:8px; border-radius:var(--radius-sm); padding:12px; background:var(--surface-solid); }
+.race-comparison dl { display:grid; grid-template-columns:1fr auto; gap:4px; margin:0; }
+.race-comparison dd { margin:0; text-align:end; font-variant-numeric:tabular-nums; }
+.race-account,.race-measure { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; }
+.race-comparison .race-measure small { flex-basis:100%; }
+.race-comparison .race-outcome { color:var(--warn); }
+.race-comparison [data-outcome=passed] { color:var(--ok); }
+.race-comparison :is([data-outcome=limits],[data-outcome=regression],[data-outcome=failed]) { color:var(--err); }
+.race-comparison :is(button,select,summary) { min-height:40px; max-width:100%; }
+.race-comparison summary { padding-block:10px; }
+.race-comparison details code { display:block; overflow-wrap:anywhere; white-space:normal; }
+.race-comparison :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+/* D4 */
+.race-repeat { display:flex; flex-wrap:wrap; gap:12px; }
+.race-repeat > div { flex:1 1 220px; display:grid; gap:6px; align-content:start; min-width:0;
+  padding:12px; border-radius:var(--radius-sm); background:var(--surface-solid); }
+.race-repeat label,.race-override { display:flex; align-items:center; gap:8px; min-height:42px; }
+.race-repeat input,.race-override input { flex:none; width:18px; height:18px; accent-color:var(--accent); }
+.race-override { color:var(--warn); }
+.race-override :focus-visible { outline:2px solid var(--accent); }

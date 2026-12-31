@@ -1,11 +1,20 @@
+import { CodexWaitNotice } from './CodexWaitNotice'
+import { localStamp } from '../chat/times'
+import {sameAccess} from '../sameAccess'
+import { withSibling } from '../../../shared/terminal-tabs'
 import { useShallow } from 'zustand/react/shallow'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useStore } from '../store'
-import { fetchTasks } from '../api'
-import { SilentTasks } from './WorkSignals'
+import { useMinuteTick } from '../useMinuteTick'
+import { fetchTasks, req, type Task } from '../api'
+import { ExecutionToggle } from './ExecutionDetail'
+import { observedWork } from '../subagents'
 import { TaskCost } from './TaskCost'
+import { TalkToExecutor } from './ExecutorPanel'
+import { UnavailableGuidance } from './Guidance'
+import { ExecutorLink } from './ExecutorLink'
 import { EngineIcon } from './EngineIcon'
 
 function statusLabel(t: TFunction, status: string): string {
@@ -37,9 +46,29 @@ function StatusChip({ status }: { status: string }) {
   )
 }
 
+function TaskEvidence({task}:{task:Task}) {
+  const {t}=useTranslation()
+  const {status}=task
+  if (status!=='queued' && status!=='in_progress' && status!=='completed' && status!=='failed') return null
+  // Uma tarefa isolada, sem atribuição a uma sessão ou tentativa presumida.
+  const [row]=observedWork({projectId:task.fromProjectId??0,tabId:task.fromTabId??'',localId:'',generation:''},
+    {via:'snapshot',sequence:1},{hermes:[{task:{...task,status,parentTaskId:task.parentTaskId??null},attempt:null}]})
+  return <ExecutionToggle key={task.executor?.attempt??row.key} row={row} label={t('execution.details')+' #'+task.id} tokens={task.spentTokens}><ExecutorLink task={task}/></ExecutionToggle>
+}
+
 export function TasksPanel() {
-  const { t } = useTranslation()
-  const { tasks, setTasks } = useStore(useShallow((s) => ({ tasks: s.tasks, setTasks: s.setTasks })))
+  const me=useStore(s=>s.me)
+  return <TaskList key={JSON.stringify([me?.id,me?.isAdmin,me?.projectIds])}/>
+}
+
+function TaskList() {
+  const { t, i18n } = useTranslation()
+  const tabs=useStore(s=>s.tabs)
+  const { tasks:all, setTasks, me } = useStore(useShallow(s=>({tasks:s.tasks,setTasks:s.setTasks,me:s.me})))
+  const tasks=me?.isAdmin===false?all.filter(task=>me.projectIds?.includes(task.toProjectId))
+    .map(task=>task.fromProjectId!=null && !me.projectIds?.includes(task.fromProjectId)
+      ? {...task,restricted:true,executor:undefined,fromProjectId:null,fromProjectName:null,fromEngine:null,fromTabId:null,
+        result:null,description:'',parentTaskId:null,rootTaskId:null} :task):all
   const [board,showBoard] = useState(false)
   const [filter,search] = useState('')
   const [pair,compare] = useState<number[]>([])
@@ -52,16 +81,25 @@ export function TasksPanel() {
 
   useEffect(() => {
     setLoading(true)
+    let live=true
+    const before=new Set(useStore.getState().tasks)
     fetchTasks()
-      .then(setTasks)
+      .then(rows=>{
+        if (!live || !sameAccess(useStore.getState().me,me)) return
+        const updates=useStore.getState().tasks.filter(t=>!before.has(t))
+        const ids=new Set(updates.map(t=>t.id))
+        setTasks([...updates,...rows.filter(t=>!ids.has(t.id))])
+      })
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false))
-  }, [])
+    return ()=>{live=false}
+  }, [me,setTasks])
 
   return (
     <div className="project-home task-home">
       <h2 style={{ marginTop: 0 }}>{t('tasks.title')}</h2>
-      <SilentTasks tasks={tasks} />
+      <SilentTasks tasks={tasks}/>
+      {!loading && <UnavailableGuidance visible={new Set(tasks.map(x=>x.id))}/>}
       <div className="studio studio-box">
         <div className="studio-row">
           <button type="button" className="ghost" aria-pressed={board} onClick={()=>showBoard(!board)}>Kanban</button>
@@ -71,7 +109,7 @@ export function TasksPanel() {
         </div>
         {selected.length===2 && <div className="pair">{selected.map(task=>
           <section className="studio studio-box" key={task.id}>
-            <b>#{task.id} · {task.toProjectName} · {task.toEngine ?? task.requestedEngine} · {statusLabel(t,task.status)}</b>
+            <b>#{task.id} · {task.toProjectName} · {withSibling(task.toEngine??task.requestedEngine??"",tabs[task.toProjectId],task.toEngine??task.requestedEngine,task.toTabId??task.requestedTabId)} · {statusLabel(t,task.status)}</b>
             <small>{task.spentTokens?.toLocaleString()??'—'} tokens</small>
             <p>{task.description}</p><p>{task.result??'—'}</p>
           </section>)}</div>}
@@ -99,23 +137,20 @@ export function TasksPanel() {
               >
                 {task.parentTaskId != null ? `#${task.id} ← #${task.parentTaskId}` : `#${task.id}`}
               </span>
-              <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>{task.createdAt}</span>
+              <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>{localStamp(task.createdAt, i18n.language)}</span>
             </div>
             <div style={{ color: 'var(--text-dim)', fontSize: 12, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span>{task.fromProjectName ?? t('tasks.operator')}</span>
-              <EngineTag id={task.fromEngine} />
+              <span>{task.restricted?t('execution.missing'):task.fromProjectName ?? t('tasks.operator')}</span>
+              <EngineTag project={task.fromProjectId} tab={task.fromTabId} id={task.fromEngine} />
               <span>→</span>
               <span>{task.toProjectName}</span>
-              <EngineTag id={task.toEngine ?? task.requestedEngine} />
+              <EngineTag project={task.toProjectId} tab={task.toTabId??task.requestedTabId} id={task.toEngine ?? task.requestedEngine} />
               {task.spentTokens != null && <span className="task-spent">{task.spentTokens.toLocaleString()} tokens</span>}
             </div>
             <div className="task-description">{task.description}</div>
-            {task.rootTaskId != null && <div style={{marginTop:8}}>
-              <button className="ghost" aria-expanded={expanded === task.id} onClick={() => expand(expanded === task.id ? undefined : task.id)}>
-                {t('studio.chain')} #{task.rootTaskId} {expanded === task.id ? '▴' : '▾'}
-              </button>
-              {expanded === task.id && <TaskCost root={task.rootTaskId} />}
-            </div>}
+            {task.status === 'queued' && <CodexWaitNotice projectId={task.toProjectId} tabId={task.requestedTabId} engine={task.requestedEngine}/>}
+            <TalkToExecutor task={task}/>
+            <TaskEvidence task={task}/>
             {task.result && (!board || selected.includes(task) ? (
               <div
                 style={{
@@ -127,6 +162,12 @@ export function TasksPanel() {
                 {task.result}
               </div>
             ) : <details><summary>{t('studio.outcome')}</summary><p style={{whiteSpace:'pre-wrap'}}>{task.result}</p></details>)}
+            {task.rootTaskId != null && <div style={{marginTop:8}}>
+              <button className="ghost" aria-expanded={expanded === task.id} onClick={() => expand(expanded === task.id ? undefined : task.id)}>
+                {t('studio.chain')} #{task.rootTaskId} {expanded === task.id ? '▴' : '▾'}
+              </button>
+              {expanded === task.id && <TaskCost root={task.rootTaskId} />}
+            </div>}
           </div>
         ))}
         </section>})}
@@ -137,14 +178,41 @@ export function TasksPanel() {
 
 /** Chip da engine (ícone + rótulo) ao lado do nome do projeto na task — entre
  * engines do MESMO projeto ("Vaexa → Vaexa") é o que diz quem mandou pra quem. */
-function EngineTag({ id }: { id?: string | null }) {
+function EngineTag({ id,project,tab }: { id?: string | null;project:number|null;tab?:string|null }) {
+  const tabs=useStore(s=>s.tabs[project??-1])
   const engines = useStore((s) => s.engines)
   if (!id) return null
   const meta = engines.find((e) => e.id === id)
   return (
-    <span className="task-engine" title={meta?.label ?? id}>
+    <span className="task-engine" title={withSibling(meta?.label??id,tabs,id,tab)}>
       {meta?.icon && <EngineIcon icon={meta.icon} />}
-      {meta?.label ?? id}
+      {withSibling(meta?.label??id,tabs,id,tab)}
     </span>
   )
+}
+
+type Silent = {localId:string; projectId:number; minutes:number}
+function SilentTasks({tasks}:{tasks:Task[]}) {
+  const {t}=useTranslation()
+  const sessions=useStore(s=>s.sessions)
+  const [rows,set]=useState<Silent[]>([])
+  const running=tasks.some(task=>task.status==='in_progress' && task.toTabId && !task.restricted)
+  const tick=useMinuteTick(!!running)
+  useEffect(()=>{
+    if (!running || document.hidden) {set([]);return}
+    const ctrl=new AbortController()
+    void req<Silent[]>('/api/sessions/silent',{signal:ctrl.signal})
+      .then(data=>{if (!ctrl.signal.aborted && Array.isArray(data)) set(data)})
+      .catch(()=>{if (!ctrl.signal.aborted) set([])})
+    return ()=>ctrl.abort()
+  },[running,tick])
+  return rows.map(row=>{
+    const session=sessions[row.localId]
+    const task=tasks.find(k=>!k.restricted && k.status==='in_progress' && k.toProjectId===row.projectId &&
+      k.toTabId && k.toTabId===session?.tabId && k.toEngine===session.engine)
+    return task && (!task.executor || (task.executor.localId===row.localId && task.executor.generation===session.generation)) && <div key={row.localId} className="studio-row studio-box">
+      <span>{t('studio.silence',{id:task.id,minutes:row.minutes})}</span>
+      <ExecutorLink key={task.executor?.attempt} task={task} inspect/>
+    </div>
+  })
 }

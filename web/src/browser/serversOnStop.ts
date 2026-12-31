@@ -1,7 +1,7 @@
 import { fetchServers, stopLocalServer, type LocalServer } from './api'
 
 /** Um servidor de pé, com o motor do terminal que o deixou (o Parar vai pela rota dele). */
-export type EngineServer = LocalServer & { engine: string }
+export type EngineServer = LocalServer & { engine: string; tabId?:string }
 
 /**
  * Os servidores que os terminais (motores) do projeto deixaram no ar, só os do
@@ -9,13 +9,13 @@ export type EngineServer = LocalServer & { engine: string }
  * pergunta. Uma consulta que falha (rede, 403) conta como nenhum servidor
  * daquele motor: a pergunta é um extra e não pode impedir o encerramento.
  */
-export async function serversOf(projectId: number, engines: string[]): Promise<EngineServer[]> {
+export async function serversOf(projectId: number, engines: string[], tabId?:string): Promise<EngineServer[]> {
   const unique = [...new Set(engines)]
   const lists = await Promise.all(unique.map(async (engine) => {
     try {
-      const r = await fetchServers(projectId, engine)
+      const r = await fetchServers(projectId, engine,...(tabId?[tabId]:[]))
       const servers = Array.isArray(r?.servers) ? r.servers : []
-      return servers.filter((s) => s.marker === 'exact').map((s) => ({ ...s, engine }))
+      return servers.filter((s) => s.marker === 'exact').map((s) => ({ ...s, engine,...(tabId && {tabId}) }))
     } catch (err) {
       // Sem rastro, uma consulta quebrada pareceria "nenhum servidor".
       console.warn('[servidores] consulta falhou; segue sem perguntar', projectId, engine, err)
@@ -44,7 +44,7 @@ export async function stopAll(projectId: number, list: EngineServer[]): Promise<
     seen.add(key)
     return true
   })
-  const results = await Promise.allSettled(targets.map((s) => stopLocalServer(projectId, s.engine, s.pid, s.startTime)))
+  const results = await Promise.allSettled(targets.map((s) => stopLocalServer(projectId, s.engine, s.pid, s.startTime,...(s.tabId?[s.tabId]:[]))))
   // A falha não interrompe nada, mas fica registrada: o servidor segue no ar.
   results.forEach((r, i) => {
     if (r.status === 'rejected') {

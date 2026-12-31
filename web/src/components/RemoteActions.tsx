@@ -1,44 +1,70 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { remoteCaps, type RemoteControls } from '../../../shared/remote'
+import type {QuestionChannel} from '../questionChannel'
 import { QuestionPanel } from './QuestionPanel'
 
 interface Props {
   id: string
   controls: RemoteControls
   disabled: boolean
+  channel?:QuestionChannel
+  decide?:import('../decisionFlow').Begin
+  activate?:boolean
+  onActivated?:()=>void
   perform: (body: object) => Promise<boolean>
 }
 
-export function RemoteActions({ id, controls: c, disabled, perform }: Props) {
+export function RemoteActions({ id, controls: c, disabled, perform, channel,decide,activate,onActivated }: Props) {
   const { t, i18n } = useTranslation()
   const [panel, show] = useState<'options' | 'pending' | 'stop'>()
   const dialog = useRef<HTMLDialogElement>(null)
   const [error, fail] = useState(false)
+  const [target, suggest] = useState<{id:string;model:string}>()
+  const alternative = target?.id===id && c.models.find(m=>m.id===target.model)
   const ctx = c.context
   const pct = ctx?.tokens != null && ctx.window ? Math.min(100, Math.round(ctx.tokens / ctx.window * 100)) : undefined
   const { question, permission } = c
   const pending = question || permission
   const stop = c.turn !== undefined
-  const close = () => show(undefined)
+  const [after,setAfter]=useState(false)
+  const close = () => {suggest(undefined);show(undefined);setAfter(false)}
   useEffect(() => {
     if (!panel) return
     fail(false)
     const el = dialog.current!
     el.showModal()
+    el.querySelector('h3')?.focus()
     return () => el.close()
   }, [panel])
   // Uma confirmação nunca deve atingir o turno ou cartão seguinte.
-  const identity = panel === 'stop' ? c.turn : panel === 'pending' ? question?.toolUseId ?? permission?.requestId : undefined
+  const identity = panel === 'stop' ? c.turn : panel === 'pending' ? question?.draftId ?? question?.toolUseId ?? permission?.requestId : undefined
   const displayed = useRef(identity)
+  useEffect(()=>{
+    if(!activate || !pending) return
+    displayed.current=question?.draftId??question?.toolUseId??permission?.requestId
+    show('pending')
+    onActivated?.()
+  },[activate,pending])
   useEffect(() => {
     if (panel && panel !== 'options' && identity !== displayed.current) close()
   }, [panel, identity])
   async function run(body: object) {
-    if (disabled) return
+    if (disabled) return false
     fail(false)
-    if (await perform(body)) close()
+    const before = displayed.current
+    const ok = await perform(body)
+    if (displayed.current !== before) return ok
+    if (ok) close()
     else fail(true)
+    return ok
+  }
+  async function permissionChoice(decision:'deny'|'once'){
+    if(!permission || disabled) return
+    const done=decide?.(after)
+    if (decide && !done) return
+    const ok=await run({action:'permission',requestId:permission.requestId,decision})
+    done?.(!ok?'uncertain':decision==='deny'?'declined':'confirmed')
   }
   const title = panel === 'stop' ? t('chat.stop') : panel === 'pending'
     ? (question ? t('status.question') : t('perm.title')) : t('controls.title')
@@ -54,7 +80,7 @@ export function RemoteActions({ id, controls: c, disabled, perform }: Props) {
         {pct != null ? <span className={pct >= 85 ? 'rc-danger' : ''}>{pct}%</span> : t('remote.options')}
       </button>
       {pending && <button className="rc-primary" disabled={disabled} onClick={() => {
-        displayed.current = question?.toolUseId ?? permission?.requestId
+        displayed.current = question?.draftId ?? question?.toolUseId ?? permission?.requestId
         show('pending')
       }}>{question ? t('remote.answer') : t('controls.permission')}</button>}
       {ctx?.result === 'done' && !ctx.full && c.ready && <button className="rc-primary" disabled={disabled}
@@ -67,9 +93,10 @@ export function RemoteActions({ id, controls: c, disabled, perform }: Props) {
     </div>
     {notice && <small className="rc-context-status" role="status">{notice}</small>}
     {panel && <dialog className="rc-popup rc-controls" ref={dialog} aria-label={title} onCancel={close}
+      onKeyDownCapture={e=>{if(e.key==='Enter' && e.repeat){e.stopPropagation();e.preventDefault()}}}
       onClick={e => { if (e.target === e.currentTarget) close() }}>
       <div>
-        <header><strong>{title}</strong><button aria-label={t('common.close')} onClick={close}>×</button></header>
+        <header><h3 tabIndex={-1}>{title}</h3><button aria-label={t('common.close')} onClick={close}>×</button></header>
         {error && <p role="alert">{t('remote.failed')}</p>}
         {panel === 'stop' && <>
           <p>{t('remote.stopHint')}</p>
@@ -78,13 +105,15 @@ export function RemoteActions({ id, controls: c, disabled, perform }: Props) {
               onClick={() => void run({ action: 'interrupt', turn: c.turn })}>{t('chat.stop')}</button></footer>
         </>}
         {panel === 'pending' && identity === displayed.current && (question ?
-          <fieldset disabled={disabled}><QuestionPanel localId={id} pending={question}
-            respond={answers => void run({ action: 'question', toolUseId: question.toolUseId, answers })} /></fieldset>
+          <fieldset disabled={disabled}><QuestionPanel advance={!!decide && question.transport} decide={decide} localId={id} pending={question} channel={channel}
+            respond={answers => run({ action: 'question', toolUseId: question.toolUseId, draftId:question.draftId, answers })} /></fieldset>
           : permission && <>
+            {decide && <label className="advance-toggle"><input type="checkbox" checked={after}
+              onChange={e=>setAfter(e.target.checked)}/>{t('advance.after')}</label>}
             <strong>{permission.tool}</strong><pre dir="ltr">{permission.input}</pre>
             <footer>{(['deny', 'once'] as const).map(decision => <button key={decision}
               disabled={disabled || permission.expiresAt <= Date.now()} className={decision === 'once' ? 'rc-primary' : ''}
-              onClick={() => void run({ action: 'permission', requestId: permission.requestId, decision })}>
+              onClick={() => void permissionChoice(decision)}>
               {t(decision === 'once' ? 'perm.once' : 'perm.deny')}</button>)}</footer>
           </>)}
         {panel === 'options' && <>
@@ -104,10 +133,20 @@ export function RemoteActions({ id, controls: c, disabled, perform }: Props) {
           {!c.ready && <small>{t('controls.workingHint')}</small>}
           {c.models.length > 0 && <label>{t('controls.model')}
             <select value={c.model} disabled={disabled || !c.ready}
-              onChange={e => void run({ action: 'model', model: e.target.value })}>
+              onChange={e => {
+                const model=e.target.value
+                if(c.models.find(m=>m.id===model)?.suggestedEffort) suggest({id,model})
+                else void run({action:'model',model})
+              }}>
               {!c.models.some(m => m.id === c.model) && <option disabled value={c.model}>{c.model || t('session.modelDefault')}</option>}
               {c.models.map(m => <option key={m.id} value={m.id}>{m.name || t('session.modelDefault')}</option>)}
             </select></label>}
+          {alternative && alternative.suggestedEffort && <div role="alert">
+            {t('serverErrors.effort_not_supported',{effort:c.effort,model:alternative.name || t('studio.default')})}
+            <button disabled={disabled || !c.ready} onClick={()=>void run({action:'model',model:alternative.id,effort:alternative.suggestedEffort})}>
+              {t('tabs.applyModel',{model:alternative.name || t('studio.default'),effort:alternative.suggestedEffort})}
+            </button>
+          </div>}
           {c.efforts.length > 0 && <label>{t('controls.effort')}
             <select value={c.effort} disabled={disabled || !c.ready}
               onChange={e => void run({ action: 'effort', effort: e.target.value })}>

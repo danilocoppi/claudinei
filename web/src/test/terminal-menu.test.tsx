@@ -39,6 +39,13 @@ const openMenu = async () => {
 }
 
 describe('ações locais no menu do terminal', () => {
+  it('abre a agenda do cartão mesmo sem sessão e sem acordar o terminal', async () => {
+    stubFetch()
+    const pop = await openMenu()
+    fireEvent.click(pop.getByRole('button', { name: 'Agendas' }))
+    expect(useStore.getState()).toMatchObject({ view: 'schedules', schedulesProjectId: 1, sessions: {} })
+  })
+
   it('oferece abrir pasta, VS Code e terminal quando a máquina tem os três', async () => {
     stubFetch()
     const pop = await openMenu()

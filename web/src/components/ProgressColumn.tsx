@@ -1,3 +1,7 @@
+import { chatKey, extraId, useChatKey } from '../tabScope'
+import { useMinuteTick } from '../useMinuteTick'
+import {useJourney,backToDecisions} from '../decisionFlow'
+import {decisionRows} from '../decisionQueue'
 import { memo, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -31,7 +35,7 @@ type Props = { projectId: number; engine: string; sessionStatus?: SessionStatus 
 const NADA: string[] = []
 
 function useProgress(projectId: number, engine: string) {
-  return useStore((s) => s.progress[progressKey(projectId, engine)])
+  return useStore((s) => s.progress[chatKey(projectId, engine, s)])
 }
 
 /**
@@ -42,12 +46,13 @@ function useProgress(projectId: number, engine: string) {
  * arquivo (vazio enquanto não chega, inclusive ao trocar de terminal).
  */
 function useProgressSync(projectId: number, engine: string): string {
+  const extra = useStore(s => extraId(s.activeLocalId ? s.sessions[s.activeLocalId] : undefined))
   const epoch = useStore((s) => s.progressEpoch)
   const [path, setPath] = useState('')
   useEffect(() => {
     let alive = true
     setPath('')
-    const key = progressKey(projectId, engine)
+    const key = chatKey(projectId, engine)
     const before = useStore.getState().progress[key]
     fetchProgress(projectId, engine)
       .then((r) => {
@@ -55,12 +60,12 @@ function useProgressSync(projectId: number, engine: string): string {
         const atual = useStore.getState().progress[key]
         // Uma limpeza (null) também é uma atualização, mas não tem updatedAt.
         const maisNovo = atual && r.progress && atual.updatedAt > r.progress.updatedAt
-        if (atual === before && !maisNovo) useStore.getState().setProgress(projectId, engine, r.progress)
+        if (atual === before && !maisNovo) useStore.getState().setProgress(projectId, engine, r.progress, extra)
         setPath(r.path)
       })
       .catch(() => { /* sem acompanhamento legível: fica o que já havia (ou o vazio) */ })
     return () => { alive = false }
-  }, [projectId, engine, epoch])
+  }, [projectId, engine, epoch, extra])
   return path
 }
 
@@ -107,7 +112,7 @@ const GOAL_CHIP: Record<GoalStatus, ProgressStatus> = {
  */
 const GoalBlock = memo(function GoalBlock({ projectId, engine }: { projectId: number; engine: string }) {
   const { t } = useTranslation()
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine)
   const criterion = useStore((s) => s.terminalStates[key]?.goal?.criterion ?? null)
   const status = useStore((s) => s.terminalStates[key]?.goal?.status ?? null)
   const pause = useStore((s) => s.terminalStates[key]?.goal?.pause ?? null)
@@ -145,6 +150,7 @@ const GoalBlock = memo(function GoalBlock({ projectId, engine }: { projectId: nu
 export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Props & { localId?: string }) {
   const { t } = useTranslation()
   const progress = useProgress(projectId, engine)
+  const extra = useStore(s => extraId(localId ? s.sessions[localId] : undefined))
   const setProgress = useStore((s) => s.setProgress)
   const path = useProgressSync(projectId, engine)
   const [confirm, setConfirm] = useState(false)
@@ -152,17 +158,11 @@ export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Pr
   const agentItems = progress?.waiting ?? NADA
   // As pendências do operador não dependem do acompanhamento: sem ele, o cartão fica sozinho.
   const waiting = hasWaitingItems(marks, agentItems)
-  // O relógio do rodapé ("há X min") anda sozinho, uma vez por minuto.
-  const [, tick] = useState(0)
-
-  useEffect(() => {
-    const id = setInterval(() => tick((n) => n + 1), 60_000)
-    return () => clearInterval(id)
-  }, [])
+  useMinuteTick()
 
   const discard = () => {
     setConfirm(false)
-    clearProgress(projectId, engine).then(() => setProgress(projectId, engine, null)).catch(() => {})
+    clearProgress(projectId, engine).then(() => setProgress(projectId, engine, null, extra)).catch(() => {})
   }
 
   const halted = isHalted(sessionStatus) && hasOpenTask(progress)
@@ -177,6 +177,7 @@ export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Pr
         <button className="ghost progress__back" aria-label={t('progress.close')} title={t('progress.close')} onClick={() => useColumnStore.getState().closeColumn()}>×</button>
         <strong>{t('progress.title')}</strong>
       </header>
+      <WaitingReturn localId={localId}/>
       {/* No topo, fora da rolagem do acompanhamento: o goal fica sempre à vista. */}
       <GoalBlock projectId={projectId} engine={engine} />
       {!progress && !waiting ? (
@@ -243,4 +244,17 @@ export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Pr
       )}
     </aside>
   )
+}
+
+function WaitingReturn({localId}:{localId?:string}) {
+  const {t}=useTranslation()
+  const {visit,pending,notice}=useJourney()
+  const lists=useStore(s=>visit?s.decisions:undefined)
+  const valid=!lists || decisionRows(useStore.getState()).some(r=>r.id===visit?.id)
+  if (!visit || visit.localId!==localId) return null
+  return <div className="progress__card">
+    <button type="button" className="ghost waiting-return" onClick={()=>backToDecisions()}>{t('advance.back')}</button>
+    <p role="status">{pending?t('answerDraft.sending'):notice?t(`advance.${notice}`)+' · '+visit.preview:
+      valid?t('advance.return')+' · '+visit.preview:t('advance.elsewhere')}</p>
+  </div>
 }

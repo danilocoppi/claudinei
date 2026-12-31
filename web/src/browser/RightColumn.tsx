@@ -1,6 +1,7 @@
+import { useChatKey } from '../tabScope'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { progressKey, useStore } from '../store'
+import { useStore } from '../store'
 import { useSideStore } from '../branch/sideStore'
 import type { SessionStatus } from '../types'
 import { ProgressColumn } from '../components/ProgressColumn'
@@ -82,7 +83,7 @@ function useArea(ref: React.RefObject<HTMLElement>, active: boolean): number {
  */
 export function RightColumn({ projectId, engine, localId, sessionStatus }: Props) {
   const { t } = useTranslation()
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine)
   useSideTakesColumn(key)
   const view = useEffectiveView(projectId, engine)
   const hasSide = useSideStore((s) => !!s.sides[key])

@@ -475,12 +475,33 @@ describe('delegar pendência', () => {
         { ...meta, id: 'kimi', label: 'Kimi', available: false }],
       projects: [1, 2, 3].map(id => ({ id, name: id === 1 ? 'Origem' : 'Aplicação', path: '/tmp/' + id,
         icon: '', color: '', engines: ['claude', 'codex', 'kimi'] })),
-      sessions: { c1: sess(), c2: sess({ projectId: 2, localId: 'c2', status: 'working' }),
+      sessions: { c1: sess({tabId:'origem'}), c2: sess({ projectId: 2, localId: 'c2', status: 'working' }),
         c3: sess({ projectId: 3, localId: 'c3', status: 'in_terminal' }) },
     })
     await abre(andamento())
     fireEvent.click(screen.getByRole('checkbox', { name: ITEM }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delegar…' }))
+  })
+
+  it('delegação registrada encerra a visita só após a confirmação',async()=>{
+    const {visitWaiting,useJourney,resetJourney}=await import('../decisionFlow')
+    const {decisionRows}=await import('../decisionQueue')
+    const p=andamento({waiting:[ITEM,'Seguinte']})
+    act(()=>{
+      useStore.setState({authStatus:'ready',view:'chat',me:{id:1,isAdmin:true} as never})
+      useStore.getState().setProgress(1,'claude',p)
+      useStore.getState().setMarks(1,'claude',[])
+      visitWaiting(decisionRows(useStore.getState()).find(d=>d.preview===ITEM)!)
+    })
+    let done!:(v:{id:number})=>void
+    vi.mocked(delegateWaiting).mockReturnValue(new Promise(resolve=>{done=resolve}))
+    fireEvent.click(screen.getByRole('radio',{name:/#3.*Codex/}))
+    fireEvent.click(screen.getByRole('button',{name:'Delegar'}))
+    expect(useStore.getState().view).toBe('chat')
+    await act(async()=>done({id:81}))
+    expect(useStore.getState().view).toBe('dashboard')
+    expect(useJourney.getState().notice).toBe('next')
+    resetJourney()
   })
 
   it('filtra terminal e engine, desambigua homônimos e exige destino explícito', async () => {
@@ -498,7 +519,7 @@ describe('delegar pendência', () => {
     fireEvent.click(send)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(delegateWaiting).toHaveBeenCalledWith({
-      fromProjectId: 1, fromEngine: 'claude', toProjectName: '@[Aplicação]:3#codex', toEngine: 'codex',
+      fromProjectId: 1, fromEngine: 'claude', fromTabId:'origem', toProjectName: '@[Aplicação]:3#codex', toEngine: 'codex',
       waitingItem: ITEM, description: expect.stringContaining('Verifique a pasta dist.'),
     })
     expect(vi.mocked(delegateWaiting).mock.calls[0][0].description).toContain('> ' + ITEM)
@@ -818,4 +839,54 @@ describe('cartão Esperando você: feitos', () => {
     // Só as do operador: o feito de um item que o agente ainda lista fica.
     await waitFor(() => expect(clearDoneMarks).toHaveBeenCalledWith(1, 'claude', 'message'))
   })
+})
+
+it('voltando à lista só avança após aceitar a mensagem condicional exata',async()=>{
+  const {visitWaiting,useJourney}=await import('../decisionFlow')
+  const {decisionRows}=await import('../decisionQueue')
+  const p=andamento({waiting:[ITEM,'Seguinte']})
+  useStore.setState({projects:[{id:1,name:'App',color:'',path:'',icon:''}],view:'chat',authStatus:'ready'})
+  useStore.getState().setProgress(1,'claude',p)
+  useStore.getState().setMarks(1,'claude',[])
+  const [first,next]=decisionRows(useStore.getState())
+  visitWaiting(first)
+  await abre(p)
+  expect(screen.getByText('Voltar às decisões')).toBeTruthy()
+  fireEvent.click(screen.getByRole('checkbox',{name:ITEM}))
+  fireEvent.click(screen.getByRole('menuitem',{name:'Aprovar com condições…'}))
+  fireEvent.change(screen.getByRole('textbox'),{target:{value:'Somente no laboratório.'}})
+  fireEvent.click(screen.getByText('Enviar aprovação'))
+  await waitFor(()=>expect(createMark).toHaveBeenCalledWith(1,expect.objectContaining({waitingRevision:p.updatedAt,decision:'conditional'})))
+  const message=useStore.getState().fieldRequests.c1
+  expect(message?.text).toContain('Somente no laboratório.')
+  expect(useStore.getState().view).toBe('chat')
+  if (message?.kind==='send') act(()=>message.receipt?.('confirmed'))
+  expect(useStore.getState().view).toBe('dashboard')
+  expect(useJourney.getState().current).toBe(next.id)
+})
+
+it.each(['geração','acesso'])('não leva a aprovação tardia a outro destino após troca de %s',async motivo=>{
+  const {visitWaiting,useJourney}=await import('../decisionFlow')
+  const {decisionRows}=await import('../decisionQueue')
+  const p=andamento()
+  const {resetJourney}=await import('../decisionFlow')
+  resetJourney()
+  useStore.setState({projects:[{id:1,name:'App',color:'',path:'',icon:''}],view:'chat',authStatus:'ready',
+    me:{id:2,isAdmin:false,projectIds:[1]} as never})
+  useStore.getState().setProgress(1,'claude',p)
+  useStore.getState().setMarks(1,'claude',[])
+  visitWaiting(decisionRows(useStore.getState())[0])
+  await abre(p)
+  let ok!:(m:OperatorMark)=>void
+  vi.mocked(createMark).mockReturnValue(new Promise(r=>{ok=r}))
+  fireEvent.click(screen.getByRole('checkbox',{name:ITEM}))
+  fireEvent.click(screen.getByRole('menuitem',{name:'Feito e avisar'}))
+  expect(createMark).toHaveBeenCalledOnce()
+  await act(async()=>{
+    if (motivo==='geração') useStore.setState({sessions:{c1:sess({generation:'nova'})}})
+    else useStore.setState({me:{id:2,isAdmin:false,projectIds:[]} as never})
+    ok(feitoDoAgente())
+  })
+  expect(useStore.getState().fieldRequests.c1).toBeUndefined()
+  expect(useJourney.getState().visit).toBeUndefined()
 })

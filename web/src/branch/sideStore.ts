@@ -1,3 +1,4 @@
+import { chatKey, useChatKey } from '../tabScope'
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { applyEvent, liveKey } from '../chat/applyEvent'
@@ -32,7 +33,7 @@ export const useSideStore = create<SideState>(() => ({ sides: {}, replaceAsk: nu
 
 /** Grava o estado da lateral. Lateral nova (outro id, o `replace`) começa sem os itens da antiga. */
 export function setSideInfo(info: SideInfo): void {
-  const key = progressKey(info.projectId, info.engine)
+  const key = progressKey(info.projectId, info.engine, info.tabId)
   useSideStore.setState((s) => {
     const cur = s.sides[key]
     const items = cur && cur.info.id === info.id ? cur.items : []
@@ -46,7 +47,7 @@ export function setSideInfo(info: SideInfo): void {
  * WebSocket não trouxe esta lateral.
  */
 export function setOpenedSide(info: SideInfo): void {
-  if (useSideStore.getState().sides[progressKey(info.projectId, info.engine)]?.info.id !== info.id) setSideInfo(info)
+  if (useSideStore.getState().sides[progressKey(info.projectId, info.engine, info.tabId)]?.info.id !== info.id) setSideInfo(info)
 }
 
 function withoutKey<T>(rec: Record<string, T>, key: string): Record<string, T> {
@@ -63,7 +64,7 @@ function removeSide(key: string): void {
  * null pode não vir, se o WebSocket caiu). Outra lateral no lugar fica.
  */
 export function dropSide(projectId: number, engine: string, id: string): void {
-  const key = progressKey(projectId, engine)
+  const key = chatKey(projectId, engine)
   if (useSideStore.getState().sides[key]?.info.id === id) removeSide(key)
 }
 
@@ -126,15 +127,15 @@ export function applySideMessage(msg: any): boolean {
   if (msg.type === 'side_state') {
     if (!isTarget(msg)) return true
     if (msg.side && typeof msg.side === 'object' && typeof msg.side.id === 'string') {
-      logRead(progressKey(msg.projectId, msg.engine), (log) => log.states.add(msg.side.id))
+      logRead(progressKey(msg.projectId, msg.engine, msg.tabId), (log) => log.states.add(msg.side.id))
       setSideInfo(msg.side as SideInfo)
     }
-    else if (msg.side === null) removeSide(progressKey(msg.projectId, msg.engine))
+    else if (msg.side === null) removeSide(progressKey(msg.projectId, msg.engine, msg.tabId))
     return true
   }
   if (msg.type === 'side_event') {
     if (!isTarget(msg) || !msg.event || typeof msg.event !== 'object') return true
-    const key = progressKey(msg.projectId, msg.engine)
+    const key = progressKey(msg.projectId, msg.engine, msg.tabId)
     // Anotado mesmo sem a lateral no store: ela pode ter aberto durante a queda,
     // e a releitura em curso é que a traz.
     if (typeof msg.sideId === 'string' && msg.event.kind !== 'stream') {
@@ -169,7 +170,7 @@ export function applySideMessage(msg: any): boolean {
 export function useSideRead(projectId: number, engine: string): void {
   const ready = useStore((s) => s.authStatus === 'ready')
   const epoch = useStore((s) => s.progressEpoch)
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine)
   useEffect(() => {
     if (!ready || !engine) return
     let alive = true
@@ -216,7 +217,8 @@ export function useSideRead(projectId: number, engine: string): void {
 /** `useSideRead` e a lateral do terminal, assinada (redesenha a cada evento dela). */
 export function useSideSync(projectId: number, engine: string): SideView | undefined {
   useSideRead(projectId, engine)
-  return useSideStore((s) => s.sides[progressKey(projectId, engine)])
+  const key = useChatKey(projectId, engine)
+  return useSideStore((s) => s.sides[key])
 }
 
 /** Pede ao campo da principal (`localId`) que acrescente o texto; cada pedido ganha um `seq` novo. */

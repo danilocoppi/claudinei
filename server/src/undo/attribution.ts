@@ -92,7 +92,8 @@ function runsOf(marks: MarkRow[], turnId: number): Run[] {
 
 const own = (c: FileChange, inProject: boolean): AttributedFile => ({ ...c, class: 'own', overlapped: false, inProject })
 
-export async function attributeTurn(repo: RepoInfo, store: UndoStore, turn: TurnRow, projectRel: string): Promise<AttributedFile[]> {
+export async function attributeTurn(repo: RepoInfo, store: UndoStore, turn: TurnRow, projectRel: string,
+  onChange?: (turnId:number, peers:number[], top:string, path:string) => void): Promise<AttributedFile[]> {
   const { start, end } = turnMarks(store, repo, turn)
   const inProject = inProjectOf(projectRel)
   if (start.id === end.id) return []
@@ -139,6 +140,11 @@ export async function attributeTurn(repo: RepoInfo, store: UndoStore, turn: Turn
       if (run.others.includes(SIDE_ACTIVE) && mine.has(c.path)) v.overlapped = true
       // Ninguém declarou, ou só outro declarou: incerto (R14).
       if (!mine.has(c.path)) v.uncertain = true
+      // Só o resumo de encerramento observa os intervalos. Uma falha de aviso
+      // não pode mudar o veredito de atribuição ou impedir o desfazer.
+      if (onChange && inProject(c.path)) {
+        try { onChange(turn.id,run.others,repo.top,c.path) } catch { /* sinal opcional */ }
+      }
     }
   }
 

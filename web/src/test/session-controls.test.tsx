@@ -118,6 +118,16 @@ describe('SessionControls', () => {
   })
   describe('catálogo atual do Codex', () => {
     beforeEach(() => useStore.setState({ engines: [{ ...CODEX, ...CODEX_FALLBACK_CATALOG }], sessionEffort: {} }))
+    it('confirma modelo e esforço compatível juntos',async()=>{
+      renderWithWs(sess({engine:'codex',model:'gpt-6-astra',effort:'ultra'}))
+      fireEvent.click(screen.getByTestId('session-controls-pill'))
+      fireEvent.click(screen.getByText('GPT-6-Luna'))
+      const accept=screen.getByRole('button',{name:/aplicar.*luna.*medium/i})
+      expect(globalThis.fetch).not.toHaveBeenCalledWith('/api/sessions/s1/options',expect.anything())
+      fireEvent.click(accept)
+      await vi.waitFor(()=>expect(globalThis.fetch).toHaveBeenCalledWith('/api/sessions/s1/options',
+        expect.objectContaining({body:JSON.stringify({model:'gpt-6-luna',effort:'medium'})})))
+    })
     it('Astra oferece max/ultra e envia ultra pelo PATCH, sem mensagem ao agente', async () => {
       const send = renderWithWs(sess({ engine: 'codex', model: 'gpt-6-astra' }))
       fireEvent.click(screen.getByTestId('session-controls-pill'))
@@ -549,4 +559,11 @@ describe('faixas do aviso de contexto no ⚙', () => {
     expect(screen.queryByTestId('ctx-steps-input')).toBeNull()
     useStore.setState({ me: null as never })
   })
+})
+
+it('mostra o modelo configurado fora do catálogo sem oferecê-lo como alternativa', () => {
+  useStore.setState({ engines: [{ ...CODEX, catalogConfirmed: true, configuredIssue: { model: 'removed-cli', reason: 'not_listed' } }] })
+  renderWithWs(sess({ engine: 'codex', model: null }))
+  fireEvent.click(screen.getByTestId('session-controls-pill'))
+  expect(screen.getByText(/removed-cli.*indisponível.*catálogo/i).closest('.sess-pop__item')).toBeNull()
 })

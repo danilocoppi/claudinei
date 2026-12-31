@@ -109,3 +109,11 @@ describe('UsageCard — barras agrupadas por engine', () => {
     await waitFor(() => expect(screen.getByText('Codex')).toBeTruthy())
   })
 })
+
+it.each([true,false])('explica a ausência da consulta sem dados antigos, página=%s',async page=>{
+  const {fetchUsage}=await import('../api')
+  vi.mocked(fetchUsage).mockResolvedValueOnce({limits:[],active:['codex'],codexLimitsUnavailable:true,tokens:{}})
+  render(<UsageCard page={page}/>)
+  expect(await screen.findByText(/Não foi possível consultar os limites desta conta/)).toBeTruthy()
+  expect(document.querySelector('.usage-bar')).toBeNull()
+})

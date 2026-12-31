@@ -1,3 +1,4 @@
+import { fakeProbes } from './fake-probes.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -19,6 +20,8 @@ import { historyConversationId } from '../src/routes/sessions.js'
 import { transcriptPath } from '../src/history.js'
 import { UserError } from '../src/user-error.js'
 import '../src/engine/index.js'
+
+fakeProbes('metadata')
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const CLAUDE_FIX = join(__dirname, 'fixtures', 'branch', 'claude-transcript.jsonl')
@@ -118,6 +121,19 @@ const waitUntil = async (cond: () => boolean, ms = 3000) => {
 }
 
 describe('conversa lateral', () => {
+  it('duas laterais da mesma engine sobrevivem ao fechamento da vizinha',async()=>{
+    const {createExtraTab}=await import('../src/tabs/store.js')
+    const tabId=createExtraTab(db,project.id,'claude','Outra',true).tabId
+    const svc=service({main:(_p,_e,id)=>({...mainState!,engineSessionId:id?'src-2':'src-1',tabId:id})})
+    await svc.open(project.id,'claude',null)
+    await svc.open(project.id,'claude',null,{tabId})
+    expect(fakes[1].opts.forkFrom?.sourceId).toBe('src-2')
+    svc.onSessionEnded(project.id,'claude',tabId)
+    await waitUntil(()=>!svc.snapshot(project.id,'claude',tabId))
+    expect(svc.snapshot(project.id,'claude')).toBeTruthy()
+    await svc.dispose()
+  })
+
   it('/side abre com fork nativo, ephemeral, readOnly, sem hermes, modelo e esforço da principal', async () => {
     const svc = service()
     const info = await svc.open(project.id, 'codex', 'pergunta', undefined)

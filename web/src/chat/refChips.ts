@@ -61,6 +61,8 @@ function withList(chips: Chips, localId: string, list: RefChip[]): Chips {
   return next
 }
 
+export const reloadRefChips = () => useRefChips.setState({chips:readAll()})
+
 let seq = 0
 /** `crypto.randomUUID` só existe em contexto seguro, e o Claudinei também roda por http na rede local. */
 const newId = () => `${Date.now().toString(36)}-${(seq++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`

@@ -1,3 +1,4 @@
+import { useTemporaryText } from '../temporaryText'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -96,6 +97,10 @@ export function NewProjectModal({ onClose, editProject }: { onClose: () => void;
     if (!folderTouched.current) setFolderName(folderSlug(value))
   }
   const folder = folderName.trim()
+  useTemporaryText('project', createdId === null && (
+    name !== (editProject?.name ?? '') || (newFolder && !!folder) || pathTouched.current ||
+    enginesChanged || profileChanged || color !== (editProject?.color ?? '#7c5cff') || icon !== (editProject?.icon ?? '📁')
+  ))
 
   // O banco não recusa mais pasta repetida (dois terminais na mesma pasta são
   // dois projetos). Quem cria duplicata por engano descobre aqui, e quem quer de

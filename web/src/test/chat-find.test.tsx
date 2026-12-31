@@ -6,7 +6,11 @@ import { WsContext } from '../wsContext'
 import { useStore } from '../store'
 import { DEFAULT_APPEARANCE } from '../appearance'
 import { chatFollow, chatListRef } from '../chat/listHandle'
-import { gotoMessage } from '../chat/findRun'
+import { gotoHit, gotoMessage } from '../chat/findRun'
+import { reducePage } from '../chat/reconcile'
+import { eventPositions, historyTarget } from '../../../shared/history-target'
+import { historyEvents } from '../../../shared/test/history-events'
+import { HISTORY_JUMP_GOALS } from './history-jump-goals'
 import { foldsToOpen, locateHit, locateLiveHit, matchRanges } from '../chat/find'
 import { paintFindMatches } from '../chat/findHighlight'
 import { groupActions } from '../chat/grouping'
@@ -66,6 +70,7 @@ function servidor(buscas: (unknown | 'pendente')[], paginas: unknown[] = []) {
       if (r === undefined || r === 'pendente') return new Promise<Response>(() => {})
       return json(r)
     }
+    if (u.includes('/history/window')) return new Response('{}', { status: 404 })
     if (u.includes('/history')) {
       return json(paginas.shift() ?? { events: [], before: 0, atStart: true })
     }
@@ -143,6 +148,70 @@ beforeEach(() => {
     json(String(url).includes('/history') ? { events: [], before: 0, atStart: true } : []))
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+describe('referência da janela antes da redução para a tela', () => {
+  it('preserva a ordem do servidor mesmo quando dois eventos viram três itens iguais', async () => {
+    const source = { localId: 's1', engine: 'claude', engineSessionId: 'c', generation: 'g1', unit: 'byte' } as const
+    const events: (ClaudeEvent & { pos: number })[] = await json(historyEvents()).json()
+    const positions = eventPositions(events)
+    const target = historyTarget(source, positions[2], { field: 'text', blockIndex: 0 })
+    expect(target).toEqual({ ...source, kind: 'stored', pos: 40, eventIndex: 1, blockIndex: 0, field: 'text' })
+    expect(eventPositions(events.slice(1, 3))[1]).toEqual({ pos: 40, eventIndex: 1 })
+    const { items } = reducePage(events)
+    expect(items.slice(1, 4).map(it => it.key)).toEqual(['p40', 'p40.1', 'p40.2'])
+  })
+
+  it('o resultado isolado fica órfão e o cartão reunido recebe a chave da chamada', () => {
+    const events = historyEvents()
+    expect(reducePage(events.slice(6)).orphanResults).toEqual({ t1: { result: 'saída', isError: false } })
+    expect(reducePage(events).items.find(it => it.kind === 'tool_call')).toMatchObject({
+      id: 't1', key: 'p140', result: 'saída',
+    })
+  })
+})
+
+describe('custo de ir a um alvo já encontrado', () => {
+  // A busca já terminou. Exercita gotoHit, fetchHistory e o store sem montar
+  // a lista virtual (ela também pode pedir páginas ao chegar ao topo).
+  async function medir(distancia: number) {
+    const topo = 1_000_000
+    const inicio = topo - distancia * 10
+    const alvo = inicio + 40 // quinta fala da página mais antiga
+    preparar(conversa(100, topo), { before: topo, atStart: false, conv: 'c' })
+    useStore.getState().openFind('s1')
+    useStore.getState().patchFind('s1', '', { hits: [hit(alvo)] })
+
+    const antes = urls('/history').length
+    let bytes = 0
+    vi.mocked(globalThis.fetch).mockImplementation(async (url) => {
+      const { pathname, searchParams } = new URL(String(url), 'http://teste')
+      if (pathname !== '/api/sessions/s1/history') throw new Error(pathname)
+      const fim = Number(searchParams.get('before'))
+      const before = fim - 200 * 10
+      if (before < inicio || fim > topo || searchParams.get('limit') !== '200') throw new Error(String(url))
+      const events = Array.from({ length: 200 }, (_, i) => evFala(before + i * 10))
+      const body = JSON.stringify({ events, before, atStart: before === inicio })
+      bytes += new TextEncoder().encode(body).byteLength
+      return new Response(body, { headers: { 'Content-Type': 'application/json' } })
+    })
+    await gotoHit(0)
+    expect(find()?.currentKey).toBe(`p${alvo}`)
+    return { pedidos: urls('/history').length - antes, itens: useStore.getState().chat.s1.length, bytes }
+  }
+
+  it.each([
+    [200, 1, 300, 25_043],
+    [1_000, 5, 1_100, 125_219],
+    [5_000, 25, 5_100, 626_099],
+    [10_000, 50, 10_100, 1_252_199],
+  ])('linha de base sequencial, %i eventos → %i pedidos, %i itens e %i bytes', async (distancia, pedidos, itens, bytes) => {
+    expect(await medir(distancia)).toEqual({ pedidos, itens, bytes })
+  })
+
+  it('o alvo já carregado dispensa HTTP e preserva os itens', async () => {
+    expect(await medir(0)).toEqual({ pedidos: HISTORY_JUMP_GOALS.loadedRequests, itens: 100, bytes: 0 })
+  })
+})
 
 describe('Ctrl+F no chat', () => {
   it('abre a barra com o foco nela; com a barra aberta, o segundo Ctrl+F é do navegador; Esc fecha', async () => {
@@ -293,6 +362,11 @@ describe('a busca em fatias', () => {
 })
 
 describe('ir a uma ocorrência', () => {
+  // Os índices absolutos destes casos pressupõem uma fala por linha.
+  const montarSemDobra = () => {
+    useStore.setState({ appearance: { ...DEFAULT_APPEARANCE, collapseSteps: false } })
+    return montar()
+  }
   it('ir a uma ocorrência antiga carrega páginas até achar, abre o grupo e marca chat-hit', async () => {
     preparar(conversa(100))
     const pagina1 = { events: Array.from({ length: 30 }, (_, i) => evFala(90_000 + i * 10)), before: 90_000, atStart: false }
@@ -304,7 +378,7 @@ describe('ir a uma ocorrência', () => {
     }
     servidor([{ hits: [hit(510, 'thinking')], before: 0, atStart: true }], [pagina1, pagina2])
     const rolagem = espiarRolagem()
-    await montar()
+    await montarSemDobra()
     await buscar('reinicio', { ferramentas: true })
     expect(urls('/history')).toEqual([
       `/api/sessions/s1/history?before=${TOPO}&limit=200`,
@@ -330,10 +404,11 @@ describe('ir a uma ocorrência', () => {
     const pagina2 = { events: Array.from({ length: 20 }, (_, i) => evFala(100 + i * 10)), before: 100, atStart: true }
     servidor([], [pagina1, pagina2])
     const rolagem = espiarRolagem()
-    await montar()
+    await montarSemDobra()
     await act(async () => { gotoMessage('s1', 150) })
     await esperar()
-    expect(urls('/history')).toEqual([
+    expect(urls('/history/window')).toHaveLength(1)
+    expect(urls('/history?')).toEqual([
       `/api/sessions/s1/history?before=${TOPO}&limit=200`,
       '/api/sessions/s1/history?before=90000&limit=200',
     ])
@@ -351,7 +426,7 @@ describe('ir a uma ocorrência', () => {
     ])
     servidor([{ hits: [hit(TOPO + 25, 'tool_output', 't2')], before: 0, atStart: true }])
     useStore.setState({ historyCursor: { s1: { before: TOPO, atStart: true, conv: 'c' } } })
-    await montar()
+    await montarSemDobra()
     await buscar('reinicio', { ferramentas: true })
     expect(urls('/history'), 'já estava carregada').toEqual([])
     expect(useStore.getState().folds.s1).toMatchObject({ [`p${TOPO + 10}:group`]: true, [`p${TOPO + 20}:tool`]: true })
@@ -365,7 +440,7 @@ describe('ir a uma ocorrência', () => {
     // A primeira fatia acha; a segunda fica pendente (a busca continua varrendo).
     servidor([{ hits: [hit(TOPO + 500)], before: 70_000, atStart: false }, 'pendente'])
     const rolagem = espiarRolagem()
-    await montar()
+    await montarSemDobra()
     await buscar('fala')
     expect(rolagem).toHaveBeenCalledTimes(1)
     expect(rolagem).toHaveBeenCalledWith({ index: 50, align: 'center' })
@@ -386,7 +461,7 @@ describe('ir a uma ocorrência', () => {
     preparar(conversa(100))
     // A penúltima: a tela continua no fim, e a lista não avisaria que saiu dele.
     servidor([{ hits: [hit(TOPO + 980)], before: 0, atStart: true }])
-    await montar()
+    await montarSemDobra()
     await buscar('fala')
     expect(find()!.currentKey).toBe(`p${TOPO + 980}`)
     act(() => { useStore.setState((s) => ({ chat: { s1: [...s.chat.s1, ...conversa(20, 900_000)] } })) })
@@ -398,7 +473,7 @@ describe('ir a uma ocorrência', () => {
   it('buscar sem ocorrência não solta o "grudado no fim"', async () => {
     preparar(conversa(100))
     servidor([{ hits: [], before: 0, atStart: true }])
-    await montar()
+    await montarSemDobra()
     await buscar('nada')
     expect(screen.queryByTestId('chat-tofoot')).toBeNull()
     act(() => { useStore.setState((s) => ({ chat: { s1: [...s.chat.s1, ...conversa(20, 900_000)] } })) })
@@ -416,7 +491,7 @@ describe('ir a uma ocorrência', () => {
       if (u.includes('/history')) return new Promise<Response>((r) => { responder = r })
       return json([])
     })
-    await montar()
+    await montarSemDobra()
     await buscar('fala')
     expect(urls('/history')).toHaveLength(1)
     fireEvent.keyDown(campoBusca(), { key: 'Escape' })
@@ -730,4 +805,111 @@ describe('find.ts', () => {
     expect(matchRanges('nada aqui', 'reinicio')).toEqual([])
     expect(matchRanges('qualquer', '')).toEqual([])
   })
+})
+
+describe('visita direta com alvo da busca', () => {
+  it.each([200, 1000, 5000, 10000])('salta %i eventos sem trazer intermediários à lista ativa', async distancia => {
+    const topo = 1_000_000
+    const pos = topo - distancia * 10 + 40
+    preparar(conversa(100, topo), { before: topo, atStart: false, conv: 'c' })
+    const { chat, historyCursor, orphanResults } = useStore.getState()
+    useStore.getState().openFind('s1')
+    const target = { ...hit(pos), generation: 'g', engineSessionId: 'c', eventIndex: 0, blockIndex: 0 }
+    useStore.getState().patchFind('s1', '', { hits: [target] })
+    let bytes = 0
+    vi.mocked(fetch).mockImplementation(async url => {
+      if (!String(url).includes('/history/window?')) throw new Error('sequencial')
+      const body = JSON.stringify({ status: 'ok', generation: 'g', unit: 'byte', direct: true, engineSessionId: 'c',
+        target: { ...target, kind: 'stored', localId: 's1', engine: 'claude', unit: 'byte' },
+        events: Array.from({ length: 105 }, (_, i) => evFala(pos - 40 + i * 10)), previous: null, next: pos + 1010,
+        limits: { eventsPerSide: 100, bytes: 1048576 } })
+      bytes += new TextEncoder().encode(body).length
+      return new Response(body, { headers: { 'Content-Type': 'application/json' } })
+    })
+    await gotoHit(0)
+    const pedidos = urls('/history').length
+    expect(pedidos).toBeGreaterThan(0)
+    expect(pedidos).toBeLessThanOrEqual(HISTORY_JUMP_GOALS.maxDistantRequests)
+    expect(find()?.currentKey).toBe('p' + pos)
+    await gotoHit(0)
+    expect(urls('/history').length - pedidos).toBe(HISTORY_JUMP_GOALS.loadedRequests)
+    expect(useStore.getState().chat.s1).toBe(chat.s1)
+    expect(useStore.getState().chat.s1.length - 100).toBe(HISTORY_JUMP_GOALS.intermediatePagesInChat)
+    expect(useStore.getState().historyCursor.s1).toBe(historyCursor.s1)
+    expect(useStore.getState().orphanResults).toBe(orphanResults)
+    console.log({ distancia, pedidos, itens: chat.s1.length, bytes })
+    useStore.getState().openDashboard()
+  })
+})
+
+it('passos concluídos, busca e marca de Esperando você apontam ao membro, inclusive em outra sequência', async () => {
+  preparar([fala(10), acao(20, 'b', 'ok'), { ...acao(30, 'c'), isError: true } as ChatItem,
+    fala(40), fala(50), fala(60)], { before: 0, atStart: true, conv: 'c' })
+  servidor([{ hits: [hit(50), hit(20, 'tool_output', 'b')], atStart: true, before: 0 }])
+  const scroll = espiarRolagem()
+  await montar()
+  await buscar('fala', { ferramentas: true })
+  expect(scroll).toHaveBeenLastCalledWith({ index: 4, align: 'center' })
+  expect(chaves()).toEqual(['s:p10', 'p30', 's:p40', 'p40', 'p50', 'p60'])
+  fireEvent.keyDown(campoBusca(), { key: 'Enter' })
+  await esperar()
+  expect(scroll).toHaveBeenLastCalledWith({ index: 2, align: 'center' })
+  expect(useStore.getState().folds.s1).toMatchObject({ 'p10:steps': true, 'p20:tool': true })
+  fireEvent.click(screen.getAllByRole('button', { name: /2 passos/ })[1])
+  await esperar()
+  expect(chaves()).not.toContain('p40')
+  act(() => gotoMessage('s1', 40))
+  await esperar()
+  expect(scroll).toHaveBeenLastCalledWith({ index: 5, align: 'center' })
+  expect(document.querySelector('[data-key="p40"] [data-msg-text]')?.textContent).toContain('fala 40')
+})
+
+it('passos de turno anterior durante streaming, confirmação da chave e nova busca após recarregar', async () => {
+  const events: ClaudeEvent[] = [
+    { kind: 'user', pos: 1, message: { role: 'user', content: 'Primeiro turno' }, raw: {} },
+    evFala(10), evFala(20), evFala(30),
+    { kind: 'user', pos: 40, message: { role: 'user', content: 'Próximo turno' }, raw: {} }]
+  const confirmed = reducePage(events).items
+  const cursor = { before: 0, atStart: true, conv: 'c' }
+  const montarTrabalhando = async (items: ChatItem[]) => {
+    preparar(items, cursor)
+    useStore.setState({ sessions: { s1: { ...sess, status: 'working' } } })
+    servidor([{ hits: [hit(20)], before: 0, atStart: true }])
+    await montar()
+    act(() => useStore.getState().applyWsMessage({
+      type: 'session_event', localId: 's1', event: { kind: 'stream', text: 'Agora', raw: {} },
+    }))
+  }
+  await montarTrabalhando([confirmed[0], { ...confirmed[1], key: 'l1' }, ...confirmed.slice(2)])
+  await buscar('antiga')
+  expect(useStore.getState().folds.s1).toEqual({ 'l1:steps': true })
+  act(() => useStore.getState().setHistoryTail('s1', { events, before: 0, atStart: true }, 'c'))
+  await esperar()
+  expect(useStore.getState().folds.s1).toEqual({ 'p10:steps': true })
+  expect(chaves()).toContain('p20')
+  cleanup()
+  await montarTrabalhando(confirmed)
+  expect(chaves()).not.toContain('p20')
+  await buscar('antiga')
+  expect(document.querySelector('[data-key="p20"] .chat-hit')?.textContent).toContain('antiga 20')
+  expect(screen.getByTestId('streaming-preview')).toBeTruthy()
+})
+
+it.each([false, true])('mede de novo a mensagem após o salto, gesto=%s', async gesture => {
+  preparar([fala(TOPO)])
+  await montar()
+  const el = screen.getByTestId('chat-scroll')
+  const entry = el.querySelector('[data-message-key]')!
+  const box = (top: number, height: number) => ({ top, bottom: top + height, height } as DOMRect)
+  vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(box(0, 300))
+  let extra = 0
+  vi.spyOn(entry, 'getBoundingClientRect').mockImplementation(() => box(130 + extra - el.scrollTop, 40))
+  gotoMessage('s1', TOPO)
+  await esperar(55)
+  const before = el.scrollTop
+  if (gesture) fireEvent.wheel(el)
+  extra = 700
+  await esperar(220)
+  if (gesture) expect(el.scrollTop).toBe(before)
+  else expect(entry.getBoundingClientRect().bottom).toBeLessThanOrEqual(300)
 })

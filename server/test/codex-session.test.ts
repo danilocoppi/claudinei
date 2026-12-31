@@ -1,8 +1,11 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { fakeProbes } from './fake-probes.js'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { CodexSession } from '../src/engine/codex/codex-session.js'
 import type { AgentEvent } from '../src/engine/types.js'
 import { fileURLToPath } from 'node:url'
 import http from 'node:http'
+
+fakeProbes('metadata')
 
 const FAKE = fileURLToPath(new URL('./fake-codex.mjs', import.meta.url))
 const sessions: CodexSession[] = []
@@ -82,13 +85,31 @@ describe('CodexSession (App Server)', () => {
     s.send('__options__'); await waitFor(() => s.status === 'needs_attention')
     expect(events.filter((e) => e.kind === 'result').at(-1)?.resultText).toBe('{"model":"default-model","effort":"medium"}')
   })
+  it.each(['__missing__','__catalog__'])('recusa %s renova sem repetir o turno e devolve a operação', async text => {
+    const { codexMetadata } = await import('../src/engine/codex/codex-metadata.js')
+    const refresh = vi.spyOn(codexMetadata,'afterRefusal').mockResolvedValue()
+    try {
+      const s = mk()
+      const events = eventsOf(s)
+      const onModelResult = vi.fn()
+      s.start()
+      s.send(text,{onModelResult})
+      await waitFor(() => s.status === 'needs_attention')
+      expect(events.filter(e => e.kind === 'result')).toHaveLength(1)
+      expect(refresh).toHaveBeenCalledOnce()
+      expect(onModelResult.mock.calls).toEqual([[true]])
+    } finally { refresh.mockRestore() }
+  })
   it('recusa da conta permite trocar o modelo na mesma conversa sem reenvio automático', async () => {
+    const { codexMetadata } = await import('../src/engine/codex/codex-metadata.js')
+    const refresh = vi.spyOn(codexMetadata,'afterRefusal').mockResolvedValue()
     const session = mk({ model: 'gpt-6.3-astra' })
     const events = eventsOf(session)
     session.start()
     session.send('__catalog__')
     await waitFor(() => session.status === 'needs_attention')
     expect(events.filter(event => event.kind === 'result').map(event => event.resultText)).toEqual([expect.stringContaining('gpt-6.3-astra')])
+    refresh.mockRestore()
     await session.setModel('gpt-6.2-sol')
     session.send('__options__')
     await waitFor(() => session.status === 'needs_attention')
@@ -210,6 +231,45 @@ describe('mensagens enviadas durante o trabalho', () => {
     s.send('depois')
     await waitFor(() => events.filter((e) => e.kind === 'result').length === 2)
     expect(events.filter((e) => e.kind === 'result').at(-1)?.resultText).toBe('echo:depois')
+  })
+
+  it('F2a devolve o controle ao árbitro já livre para outro steer',async()=>{
+    const s=mk(), outcomes:string[]=[]
+    s.start();s.send('__wait_for_steer__')
+    await waitFor(()=>!!(s as any).turnId)
+    s.send('first',{onSteer:state=>{
+      outcomes.push(state)
+      s.send('last',{onSteer:second=>outcomes.push(second)})
+    }})
+    await waitFor(()=>outcomes.length===2)
+    expect(outcomes).toEqual(['confirmed','confirmed'])
+  })
+
+  it('F2a aguarda a resposta de turn/start e o steer anterior sem abrir turno',async()=>{
+    const s=mk(),events=eventsOf(s),outcomes:string[]=[]
+    const send=(text:string)=>s.send(text,{onSteer:state=>outcomes.push(state)})
+    s.start();s.send('__wait_for_steer__')
+    send('ainda iniciando')
+    expect(outcomes).toEqual(['wait'])
+    await waitFor(()=>!!(s as any).turnId)
+    send('first');send('em andamento')
+    expect(outcomes).toEqual(['wait','wait'])
+    await waitFor(()=>outcomes.length===3 && !(s as any).steering)
+    send('last')
+    await waitFor(()=>s.status==='needs_attention')
+    expect(events.filter(e=>e.kind==='result').map(e=>e.resultText)).toEqual(['["first","last"]'])
+    expect(outcomes).toEqual(['wait','wait','confirmed','confirmed'])
+  })
+
+  it('F2a rejeição de steer no fim do turno nunca inicia outro turno',async()=>{
+    const s=mk({},['--reject-steer-race']),events=eventsOf(s), outcomes:string[]=[]
+    s.start(); s.send('__wait_for_steer__')
+    await waitFor(()=>!!(s as any).turnId)
+    s.send('apenas este turno',{onSteer:state=>outcomes.push(state)})
+    await waitFor(()=>events.some(e=>e.kind==='result'))
+    await new Promise(r=>setTimeout(r,80))
+    expect(outcomes).toEqual(['rejected'])
+    expect(events.filter(e=>e.kind==='result')).toHaveLength(1)
   })
 
   it('conclusão antes do ACK não reenvia mensagem já aceita', async () => {
@@ -351,4 +411,172 @@ it('separa o plano e as ações da thread filha do chat e do contexto principal'
   emit('turn/completed', {})
   expect(s.subagentProgress).toEqual([])
   expect(events).toEqual([])
+})
+
+it('data todo fragmento da thread filha no instantâneo e limita só a publicação de hora por filho', () => {
+  const s = mk({ resumeSessionId: 'parent' })
+  let now = 1_800_000_000_000
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  const emit = (threadId: string, method: string, data = {}) => (s as any).notification(method, { threadId, ...data })
+  const times = () => s.subagentProgress.map(p => p.lastActivityAt)
+  try {
+    emit('parent', 'item/completed', { item: { type: 'collabAgentToolCall', tool: 'spawnAgent',
+      status: 'completed', receiverThreadIds: ['a', 'b'] } })
+    const start = now
+    expect(times()).toEqual([start, start])
+    const publish = vi.fn()
+    s.on('subagentProgress', publish)
+    now += 29_900
+    for (let i = 0; i < 99; i++) {
+      now++
+      emit('a', 'item/commandExecution/outputDelta', { delta: 'não publicar' })
+    }
+    expect(times()).toEqual([now, start])
+    expect(publish).not.toHaveBeenCalled()
+    now++
+    emit('a', 'item/completed', { item: { type: 'reasoning', id: 'r' } })
+    expect(times()).toEqual([now, start])
+    expect(publish).toHaveBeenCalledTimes(1)
+    now++
+    emit('a', 'item/reasoning/textDelta')
+    emit('b', 'item/reasoning/textDelta')
+    expect(times()).toEqual([now, now])
+    expect(publish).toHaveBeenCalledTimes(2)
+    now++
+    emit('a', 'turn/plan/updated', { plan: [{ step: 'Testar', status: 'completed' }] })
+    expect(publish).toHaveBeenCalledTimes(3)
+    expect(times()).toEqual([now, now - 1])
+    now += 29_999
+    emit('a', 'item/agentMessage/delta')
+    expect(publish).toHaveBeenCalledTimes(3)
+    now++
+    emit('a', 'item/agentMessage/delta')
+    expect(publish).toHaveBeenCalledTimes(4)
+    expect(JSON.stringify(s.subagentProgress)).not.toContain('não publicar')
+  } finally { clock.mockRestore() }
+})
+
+it('o sinal de troca de conta da sessão invalida a leitura do seletor', async () => {
+  const { codexMetadata } = await import('../src/engine/codex/codex-metadata.js')
+  const invalidate = vi.spyOn(codexMetadata, 'invalidate').mockImplementation(() => {})
+  try {
+    const routine = mk({}, ['--routing-ready'])
+    routine.start()
+    routine.send('oi')
+    await waitFor(() => routine.status === 'needs_attention')
+    expect(invalidate).not.toHaveBeenCalled()
+    const s = mk({}, ['--account-change'])
+    s.start()
+    s.send('oi')
+    await waitFor(() => s.status === 'needs_attention')
+    expect(invalidate).toHaveBeenCalledTimes(1)
+  } finally { invalidate.mockRestore() }
+})
+
+it('não reabre despacho repetido nem fecha nova tentativa pelo resultado da anterior',()=>{
+  const s = mk({resumeSessionId:'parent'})
+  const emit = (method:string,data:object) => (s as any).notification(method,{threadId:'child',...data})
+  const start = (id:string) => emit('item/completed',{threadId:'parent',item:{id,type:'collabAgentToolCall',
+    tool:'spawnAgent',status:'completed',receiverThreadIds:['child']}})
+  start('c1')
+  emit('turn/started',{turn:{id:'r1'}})
+  emit('turn/plan/updated',{turnId:'r1',plan:[{step:'A',status:'completed'}]})
+  emit('turn/completed',{turn:{id:'r1'}})
+  start('c1')
+  expect(s.subagentProgress).toEqual([])
+  start('c2')
+  emit('turn/started',{turn:{id:'r2'}})
+  emit('turn/plan/updated',{turnId:'r1',plan:[{step:'antiga',status:'completed'}]})
+  emit('turn/completed',{turn:{id:'r1'}})
+  expect(s.subagentProgress).toMatchObject([{id:'child',runId:'c2',steps:[]}])
+  emit('turn/completed',{turn:{id:'r2'}})
+  expect(s.subagentProgress).toEqual([])
+})
+
+it('perda de telemetria do Codex não confirma término nem apaga o plano',()=>{
+  const s = mk({resumeSessionId:'parent'})
+  const emit = (method:string,data:object) => (s as any).notification(method,{threadId:'child',...data})
+  emit('item/completed',{threadId:'parent',item:{id:'a',type:'collabAgentToolCall',tool:'spawnAgent',
+    status:'completed',receiverThreadIds:['child']}})
+  emit('turn/plan/updated',{plan:[{step:'A',status:'completed'}]})
+  const before = s.subagentProgress[0].lastActivityAt!
+  const clock = vi.spyOn(Date,'now').mockReturnValue(before+1000)
+  try { emit('thread/status/changed',{status:{type:'notLoaded'}}) } finally { clock.mockRestore() }
+  expect(s.subagentProgress[0]?.lastActivityAt).toBe(before)
+  expect(s.subagentProgress[0]).toMatchObject({unavailable:true})
+  expect(s.subagentProgress).toMatchObject([{id:'child',steps:[{name:'A'}]}])
+  emit('turn/completed',{})
+  expect(s.subagentProgress).toEqual([])
+})
+
+it.each(['sendInput','wait','closeAgent'])('notFound em %s não cria nem mantém ocupação',tool=>{
+  const s=mk({resumeSessionId:'parent'})
+  const call=(tool:string,status:string)=>(s as any).notification('item/completed',{threadId:'parent',
+    item:{id:tool,type:'collabAgentToolCall',tool,status:'completed',receiverThreadIds:['c'],agentsStates:{c:{status}}}})
+  if(tool!=='sendInput') call('spawnAgent','running')
+  call(tool,'notFound')
+  expect(s.runningTool).toBe(false)
+  expect(s.subagentProgress).toEqual([])
+})
+it('turn/started repetido depois do fim não ressuscita atividade',()=>{
+  const s=mk({resumeSessionId:'parent'})
+  for(const method of ['turn/started','turn/completed','turn/started'])
+    (s as any).notification(method,{threadId:'child',turn:{id:'r1'}})
+  expect(s.runningTool).toBe(false)
+})
+
+it('separa o aceite do turn/start da recusa explícita do RPC',async()=>{
+  const s=mk()
+  s.start()
+  const onAccepted=vi.fn(),onRejected=vi.fn()
+  const options={onAccepted,onRejected}
+  s.send('oi',options)
+  await waitFor(()=>s.status==='needs_attention')
+  expect(onAccepted).toHaveBeenCalledTimes(1)
+  s.send('__refuse_start__',options)
+  await waitFor(()=>s.status==='needs_attention')
+  expect(onRejected).toHaveBeenCalledOnce()
+  expect(onAccepted).toHaveBeenCalledOnce()
+})
+
+it.each(['boot','disconnect','rpc'])('distingue escrita e recusa no caso %s',async mode=>{
+  const s=mk(mode==='boot'?{binOverride:'/bin/inexistente-c6'}:{})
+  s.start()
+  const onWritten=vi.fn(),onRejected=vi.fn()
+  s.send(mode==='disconnect'?'__crash__':'__refuse_start__',{onWritten,onRejected})
+  await waitFor(()=>s.status==='dead'||s.status==='needs_attention')
+  expect(onWritten).toHaveBeenCalledTimes(mode==='boot'?0:1)
+  expect(onRejected).toHaveBeenCalledTimes(mode==='disconnect'?0:1)
+  if(mode==='rpc')expect(onRejected).toHaveBeenCalledWith('rpc')
+})
+
+it('configuração recusada não impede o turno nem a retomada',async()=>{
+  for(const resumeSessionId of [undefined,'prior']){
+    const s=mk({resumeSessionId},['--deny-config'])
+    const events=eventsOf(s)
+    s.start()
+    await waitFor(()=>s.status!=='starting')
+    s.send('oi')
+    await waitFor(()=>events.some(e=>e.kind==='result'))
+    expect(events.at(-1)).toMatchObject({resultText:'echo:oi'})
+  }
+})
+it.each(['__auth__','__login__'])('recusa %s adia só o automático e deixa a pessoa tentar na mesma sessão',async text=>{
+  const {codexMetadata}=await import('../src/engine/codex/codex-metadata.js')
+  const read=vi.spyOn(codexMetadata,'afterRefusal').mockResolvedValue()
+  try {
+    const s=mk(), other=mk()
+    s.start(); other.start()
+    s.send(text)
+    await waitFor(()=>s.status==='needs_attention')
+    expect(codexMetadata.automaticWait(s)?.reason).toBe('refused')
+    expect(codexMetadata.automaticWait(other)).toBeUndefined()
+    expect(()=>s.send('terceira')).not.toThrow()
+    await waitFor(()=>s.status==='needs_attention')
+    expect(codexMetadata.automaticWait(s)).toBeUndefined()
+    expect(()=>other.send('oi')).not.toThrow()
+    await waitFor(()=>other.status==='needs_attention')
+    codexMetadata.invalidate()
+    expect(()=>s.send('agora')).not.toThrow()
+  } finally { read.mockRestore() }
 })

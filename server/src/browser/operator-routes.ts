@@ -20,7 +20,7 @@ export function registerBrowserOperatorRoutes(app: FastifyInstance, d: BrowserOp
   app.get('/api/browser/tabs', async (req) => ({
     tabs: d.listTabs()
       .filter((k) => canAccessProject(req.authUser, k.projectId))
-      .map((k) => ({ projectId: k.projectId, engine: k.engine })),
+      .map((k) => ({ ...k })),
   }))
 
   app.post('/api/projects/:id/terminals/:engine/browser', async (req, reply) => {

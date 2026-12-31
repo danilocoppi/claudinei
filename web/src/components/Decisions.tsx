@@ -1,79 +1,23 @@
+import {begin,selectDecision,useJourney,visitWaiting} from '../decisionFlow'
+import {decisionRows,type Decision} from '../decisionQueue'
 import { PermissionCard } from './PermissionCard'
 import { QuestionPanel } from './QuestionPanel'
 import { WakeRequestCard } from './WakeRequestCard'
-import { useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { progressKey, useStore } from '../store'
-import { isLive, sessionForEngine } from '../engineSession'
+import { useStore } from '../store'
+import { isLive } from '../engineSession'
 import { useColumnStore } from '../browser/columnStore'
-import type { SessionInfo, WakeCard } from '../types'
-
-type Decision = {
-  type: 'question' | 'permission' | 'waiting' | 'wake'
-  id: string
-  /** Ausente só no `wake` de um terminal sem sessão guardada: a linha abre o cartão. */
-  localId?: string
-  project: string
-  engine: string
-  /** No `wake`, o texto sai do cartão. */
-  preview?: string
-  question?: SessionInfo['pendingQuestion']
-  permission?: NonNullable<SessionInfo['pendingPermissions']>[number]
-  expiresAt?: number
-  wake?: { from: { projectId: number; engine: string }; card: WakeCard }
-}
-
 // Uma sessão concluída também pode estar em needs_attention. Só pedidos explícitos
 // entram aqui. As marcas pessoais continuam na coluna de acompanhamento.
 function useDecisions() {
-  const { sessions, projects, decisions, engines } = useStore(useShallow(s => ({
-    sessions: s.sessions, projects: s.projects, decisions: s.decisions, engines: s.engines,
+  const {sessions,projects,decisions,engines,me,tabs}=useStore(useShallow(s=>({
+    sessions:s.sessions,projects:s.projects,decisions:s.decisions,engines:s.engines,me:s.me,tabs:s.tabs,
   })))
-  // Só os terminais com cartão: o atalho mora na lateral, que não se redesenha com o estado dos outros.
-  const waking = useStore(useShallow(s => Object.values(s.terminalStates).filter(st => st.wakeRequests?.length)))
-  return useMemo(() => {
-    const names = new Map(projects.map(p => [p.id, p.name]))
-    const rows: Decision[] = []
-    const byTerminal = new Map<string, SessionInfo>()
-    for (const session of Object.values(sessions)) {
-      if (!isLive(session) || session.status === 'in_terminal' || !names.has(session.projectId)) continue
-      const key = progressKey(session.projectId, session.engine)
-      const actual = byTerminal.get(key)
-      if (!actual || actual.updatedAt < session.updatedAt) byTerminal.set(key, session)
-      const { localId, projectId, engine, pendingQuestion, pendingPermissions } = session
-      const base = { localId, project: names.get(projectId)!, engine: engines.find(e => e.id === engine)?.label ?? engine }
-      for (const p of pendingPermissions ?? []) {
-        rows.push({ ...base, type: 'permission', permission: p, id: localId + ':p:' + p.requestId,
-          preview: [p.toolName, p.description || p.blockedPath].filter(Boolean).join(' · '), expiresAt: p.expiresAt })
-      }
-      if (pendingQuestion?.questions.length) {
-        rows.push({ ...base, type: 'question', question: pendingQuestion, id: localId + ':q:' + pendingQuestion.toolUseId,
-          preview: pendingQuestion.questions.map(q => q.question || q.header).join(' · ') })
-      }
-    }
-    // Licenças mais próximas do vencimento primeiro. As perguntas vêm em seguida.
-    rows.sort((a, b) => (a.expiresAt ?? Number.MAX_SAFE_INTEGER) - (b.expiresAt ?? Number.MAX_SAFE_INTEGER))
-    // Pedidos a um terminal offline: esperam o operador mesmo com quem pediu parado.
-    for (const { projectId, engine, wakeRequests } of waking) {
-      if (!names.has(projectId)) continue
-      for (const card of wakeRequests) {
-        rows.push({ type: 'wake', id: progressKey(projectId, engine) + ':wake:' + card.projectId + ':' + (card.restricted ? card.requests[0]?.id : card.requestedEngine ?? 'any'), localId: sessionForEngine(projectId, engine, sessions)?.localId,
-          project: names.get(projectId)!, engine: engines.find(e => e.id === engine)?.label ?? engine,
-          wake: { from: { projectId, engine }, card } })
-      }
-    }
-    for (const [key, { projectId, localId, engine }] of byTerminal) {
-      const state = decisions[key]
-      if (!state?.waiting.length) continue
-      for (const text of new Set(state.waiting)) {
-        if (state.done.includes(text)) continue
-        rows.push({ type: 'waiting', id: key + ':w:' + text, localId, preview: text,
-          project: names.get(projectId)!, engine: engines.find(e => e.id === engine)?.label ?? engine })
-      }
-    }
-    return rows
-  }, [sessions, projects, decisions, engines, waking])
+  const waking=useStore(useShallow(s=>Object.values(s.terminalStates).filter(st=>st.wakeRequests?.length)))
+  return useMemo(()=>decisionRows({sessions,projects,decisions,engines,me,tabs},waking),
+    [sessions,projects,decisions,engines,me,waking,tabs])
 }
 
 export function DecisionShortcut() {
@@ -108,35 +52,85 @@ function goToDecision(row: Decision) {
 
 export function Decisions() {
   const { t } = useTranslation()
-  const rows = useDecisions()
-  const [expanded, setExpanded] = useState<string>()
-  if (!rows.length) return null
+  const fresh=useDecisions()
+  const {current:expanded,notice,pending,order,after,focus}=useJourney()
+  const [enabled,enable]=useState(()=>{try{return sessionStorage.getItem('decisions:advance')!=='off'}catch{return true}})
+  const heading=useRef<HTMLHeadingElement>(null)
+  const summary=useRef<HTMLHeadingElement>(null)
+  const opener=useRef<HTMLButtonElement|null>(null)
+  const rows=useMemo(()=>{
+    if (!order) return fresh
+    const priority=new Map(order.map((id,i)=>[id,i]))
+    return [...fresh].sort((a,b)=>(priority.get(a.id)??Infinity)-(priority.get(b.id)??Infinity))
+  },[order,fresh])
+  useLayoutEffect(()=>{
+    if (!focus) return
+    const target=heading.current??summary.current
+    target?.focus()
+    target?.scrollIntoView?.({block:'nearest'})
+    useJourney.setState({focus:undefined})
+  },[focus])
+  useEffect(()=>{
+    if (!expanded || pending || rows.some(row=>row.id===expanded && !row.restricted)) return
+    useJourney.setState({current:undefined,notice:useJourney.getState().late?'uncertain':'elsewhere',after:false,focus:{}})
+  },[expanded,pending,rows])
+  const result=notice && <p role="status">{t(`advance.${notice}`,{count:rows.length})}</p>
+  if (!rows.length) return pending || notice ? <div className="decisions">
+    <h2 ref={summary} tabIndex={-1}>{t('dashboard.decisions',{count:0})}</h2>
+    {pending?<span role="status">{t('answerDraft.sending')}</span>:result}
+  </div>:null
   return (
-    <section className="decisions" aria-labelledby="decisions-title">
-      <h2 id="decisions-title">{t('dashboard.decisions', { count: rows.length })}</h2>
+    <section className="decisions" aria-labelledby="decisions-title" onKeyDownCapture={e=>{
+      if (e.key==='Enter' && e.repeat) {e.preventDefault();e.stopPropagation()}
+    }} onKeyDown={e=>{
+      if (e.key==='Escape' && expanded && !pending && !e.defaultPrevented) {
+        e.preventDefault()
+        e.stopPropagation()
+        selectDecision()
+        opener.current?.focus()
+      }
+    }}>
+      <h2 id="decisions-title" tabIndex={-1} ref={summary}>{t('dashboard.decisions', { count: rows.length })}</h2>
+      <label className="advance-toggle"><input type="checkbox" disabled={!!pending} checked={enabled}
+        onChange={e=>{
+          enable(e.target.checked)
+          useJourney.setState({after:false})
+          try{sessionStorage.setItem('decisions:advance',e.target.checked?'on':'off')}catch{}
+        }}/>{t('advance.enable')}</label>
+      {result}
+      {pending && !rows.some(r=>r.id===expanded) && <p role="status">{t('answerDraft.sending')}</p>}
       <ul>
         {rows.map(row => (
           <li key={row.id}>
             <div className="decision-head"><button type="button" className="decision-row"
-              onClick={() => row.localId ? goToDecision(row) : setExpanded(row.id)}>
+              ref={el=>{if(el && row.type==='waiting' && expanded===row.id) opener.current=el}}
+              onClick={() => row.localId ? goToDecision(row) : selectDecision(row.id)}>
               <span className="decision-row__source">
                 <strong>{row.project}</strong>
                 <span>{row.engine}</span>
               </span>
               <span className="decision-row__request">
-                <strong>{t(`dashboard.${row.type}`)}</strong>
-                <span>{row.wake ? t('wakeRequest.title', { project: row.wake.card.projectName }) : row.preview}</span>
+                {!row.wake?.card.restricted && <strong>{t(`dashboard.${row.type}`)}</strong>}
+                <span>{row.wake?.card.restricted ? t('wakeRequest.restricted') : row.wake ? t('wakeRequest.title', { project: row.wake.card.projectName }) : row.preview}</span>
               </span>
               <span className="decision-row__open">{t(row.type === 'waiting' ? 'dashboard.seeProgress' : 'dashboard.seeChat')} ›</span>
             </button>
             {row.type !== 'waiting' && <button className="ghost" aria-expanded={expanded === row.id}
-              onClick={() => setExpanded(expanded === row.id ? undefined : row.id)}>
+              disabled={!!pending} ref={el=>{if(el && expanded===row.id) opener.current=el}}
+              onClick={e=>{opener.current=e.currentTarget;selectDecision(expanded===row.id?undefined:row.id)}}>
               {expanded === row.id ? t('common.close') : t('studio.resolveHere')}</button>}
+            {row.type==='waiting' && expanded!==row.id && enabled && row.revision && <button className="ghost" disabled={!!pending}
+              onClick={()=>{visitWaiting(row);goToDecision(row)}}>{t('advance.resolve')}</button>}
             </div>
             {expanded === row.id && <div className="decision-detail">
-              {row.question && row.localId && <QuestionPanel onChat={() => goToDecision(row)} pending={row.question} localId={row.localId} />}
-              {row.permission && row.localId && <PermissionCard pending={row.permission} localId={row.localId} />}
-              {row.wake && <WakeRequestCard {...row.wake} />}
+              <h3 tabIndex={-1} ref={heading}>{row.project} · {row.engine} · {t(`dashboard.${row.type}`)}</h3>
+              {row.type==='waiting' && enabled && row.revision && <button className="ghost" onClick={()=>{visitWaiting(row);goToDecision(row)}}>{t('advance.resolve')}</button>}
+              {enabled && !row.restricted && (row.permission || row.wake) && <label className="advance-toggle">
+                <input type="checkbox" checked={after} disabled={!!pending} onChange={e=>useJourney.setState({after:e.target.checked})}/>
+                {t('advance.after')}</label>}
+              {row.question && row.localId && <QuestionPanel advance={enabled} decide={next=>begin(row,next)} onChat={() => goToDecision(row)} pending={row.question} localId={row.localId} />}
+              {row.permission && row.localId && <PermissionCard decide={()=>begin(row,enabled&&after)} pending={row.permission} localId={row.localId} />}
+              {row.wake && <WakeRequestCard decide={()=>begin(row,enabled&&after)} {...row.wake} />}
             </div>}
           </li>
         ))}

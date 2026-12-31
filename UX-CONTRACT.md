@@ -13,6 +13,14 @@ Registro incremental dos fluxos verificados, não uma certificação de toda a i
 | Reinício e indicadores | `AGENTS.md` | Não reiniciar sem nova confirmação; preservar desenho, animações e otimizações |
 | Billing, exclusão e texto legal | Não envolvidos neste fluxo | Nenhuma política nova introduzida |
 
+## Falha ao carregar uma tela
+
+- O chat e o controle remoto reservam espaço no alto para uma única faixa de alerta por página. Falhas simultâneas compartilham o diagnóstico. A faixa acompanha a altura do texto, com rolagem própria se passar de 34% da altura da tela. Nunca cobre a conversa, a navegação, o campo de mensagem ou o botão de enviar, mesmo com o teclado do celular aberto.
+- Sem rede ou sem resposta à consulta da versão, mostrar “Sem conexão. Esta tela abre quando a rede voltar.” A única ação é **Agora não**, que cancela a espera. Ao reconectar, tentar abrir de novo as telas ainda pedidas, sem recarregar a página. Se o navegador continua indicando conexão, conferir a cada cinco segundos.
+- Com resposta do servidor, só anunciar “O Claudinei foi atualizado.” se o arquivo de entrada da página mudou. Sem essa prova, mostrar “Não foi possível carregar esta tela. Confira a conexão.” Nos dois casos, oferecer **Recarregar** e **Agora não**. O comando que abriu a tela fica disponível para uma nova tentativa. Depois de dispensar, só uma nova falha pode exibir a faixa.
+- Antes de oferecer a recarga no computador, incluir “O rascunho do chat fica guardado.” Em 320 px, o texto comum cabe em até três linhas. Acrescentar o pedido de cópia só para edições pendentes na busca, na conversa lateral, no dicionário pessoal ou do projeto e no formulário do projeto. No controle remoto, só pedir “Copie o que digitou antes de recarregar.” quando há texto no campo de algum terminal.
+- Falha ao colorir código não disputa a faixa. O bloco continua legível sem cor.
+
 ## Referenciar motores com `@#` e `@@`
 
 - `@#` lista os outros motores disponíveis no próprio terminal, inclusive os configurados que estão parados. As sessões em modo terminal externo não recebem pedidos do Hermes.
@@ -95,6 +103,10 @@ Enviar durante o ditado espera a transcrição. Enquanto o 🎤 grava ou transcr
 Verificação em 2026-10-10: `web/src/test/chat-ctrl-enter.test.tsx` (9 casos) e a suíte completa (1277 no frontend); sabotagens na espera pelo ditado e na guarda do próprio campo (que enviaria duas vezes) foram pegas. Ensaio em Chromium com microfone simulado e teclas reais numa instância isolada: Ctrl+Enter com o foco na página enviou; gravando com o foco no 🎤, encerrou, esperou a transcrição e enviou o texto final, e o campo ficou vazio; com o foco na busca da lateral, nada saiu.
 
 ## Editor de agendamentos
+
+As abas do chat e do Terminal Raw têm duas linhas. A primeira identifica o motor. A segunda mostra o estado e, quando disponível, a porcentagem do contexto usado naquela sessão. O menu ⋮ de cada sessão viva permite encerrá-la com confirmação. Na aba ativa, também oferece **Continuar noutro motor** quando há destino. Usar o menu de outra aba preserva a conversa ativa. O + fica fora da rolagem quando há motores para adicionar.
+
+**⋮ → Agendas**, abaixo de Adiar no menu do título ou da lateral, abre os agendamentos do terminal escolhido, mesmo parado. O chat de origem continua disponível em Voltar. Trocar de projeto remonta a lista e o editor. O cabeçalho mantém **Terminal Raw** para abrir a sessão na CLI, com a confirmação de interrupção durante o turno. A ação local de abrir o terminal do sistema continua separada.
 
 Ao criar ou editar, `ScheduleEditor` monta `.modal-overlay` diretamente em `document.body`. A lista e os cartões têm rolagem/recorte próprios; o diálogo fora dessa árvore ocupa a viewport e mantém título e Salvar/Cancelar acessíveis. Em altura reduzida, apenas o corpo do formulário rola. O diálogo expõe nome acessível e estado modal. Fechar ou salvar mantém os fluxos existentes de `SchedulesView`.
 
@@ -185,6 +197,9 @@ O lint de `DESIGN.md` terminou sem erros/avisos. A auditoria estática global em
 
 ## Acompanhamento de tarefas longas
 
+- O painel de subagentes mostra no detalhe o tempo desde a última atividade vinculada ao filho, em minutos completos. A partir de dez minutos o botão também indica “sem novidade há X min”. O filho continua trabalhando e uma etapa bloqueada fica identificada mesmo com o detalhe fechado.
+- No Claude e no Codex, o servidor informa a última atividade do filho mesmo quando ela não gera mensagem no chat. Ao recarregar, o painel usa o relatório atual. Sem esse horário, com data inválida ou futura, ou antes de completar um minuto, o tempo fica oculto. A hora de lançamento da chamada `Agent` nunca substitui o relatório. A coluna e o painel compartilham um relógio que pausa com a aba escondida e atualiza na volta, sem anúncios periódicos.
+
 - Obrigatório em todo pedido que muda arquivos ou tem três etapas ou mais: o agente publica o andamento pela ferramenta `update_progress` do Hermes antes de começar, a cada etapa concluída, ao travar ou precisar do operador, e no fim. Só perguntas, explicações e um comando rápido ficam de fora.
 - A regra vai nas instruções do Hermes (todos os motores; no Codex, como instruções da conversa) e, no Claude, também no prompt de sistema. O Claude congela o prompt de sistema de cada conversa: conversas abertas antes da instalação recebem a regra só pelo Hermes e pela descrição da ferramenta, até um `/compact` ou uma conversa nova.
 - Um acompanhamento por terminal (projeto + motor); o mais recente vence — rotina agendada e tarefa encaminhada também atualizam. O agente carrega para o estado novo o que ainda espera o operador.
@@ -257,6 +272,9 @@ Verificação: `web/src/test/delegate-cards.test.tsx` (cartões e aviso de resul
 - Links de documentos do Codex com `sandbox:/caminho` abrem o menu do arquivo na conversa. **Baixar** entrega o arquivo pelo servidor com as permissões do projeto e preserva o nome. **Abrir na pasta** só aparece em acesso local. Links com destino vazio ou protocolo bloqueado ficam como texto.
 - Instruções internas consecutivas do motor ficam em uma linha expansível com contagem. A conversa mantém os textos e a busca pode abrir a dobra. Uma mensagem escrita pelo operador continua visível mesmo quando contém exemplos desses textos.
 - Ações rotineiras e raciocínio ocupam linhas expansíveis. Três ou mais ações seguidas formam um grupo. Durante a execução, a última ação fica de fora. Falhas, perguntas e páginas visuais ficam à vista. Encaminhar é um botão com ícone e nome acessível.
+- **Aparência → Recolher passos ao terminar** vem ligado. Ao encerrar o turno, cada sequência de ferramentas, raciocínio e textos intermediários que ocupava duas ou mais linhas vira um botão com a contagem, a duração conhecida a partir de um segundo e o resumo das ferramentas. A mensagem do operador, a resposta final, falhas, perguntas e intervenções permanecem na ordem original. O turno em curso e a visita ao histórico conservam o agrupamento de ações.
+- Ao encerrar o turno, se o operador está lendo acima ou selecionou texto no chat, os passos aguardam. Eles recolhem ao acompanhar o fim sem seleção ou ao reabrir o terminal. Enquanto o texto está selecionado, a releitura de fim de turno espera para preservar a seleção. Uma reconexão recupera as mensagens imediatamente, mesmo que isso desfaça a seleção. Se a releitura omitir ações de um filho, o turno em leitura continua aberto e os anteriores preservam suas dobras. No fim, a resposta mantém a posição ao recolher. Acordar o terminal, compactar ou rodar um comando local preserva as dobras dos turnos encerrados. Trocar a preferência vale na hora e preserva a âncora de leitura ou a linha que a representa.
+- Enter, Espaço ou clique no botão de passos alternam a sequência sem tirar o foco. O estado é indicado por `aria-expanded`. Cada passo aberto é uma linha da lista virtual. Uma ação aberta mantém a sequência aberta ao terminar. Fechar pelo cabeçalho também fecha os cartões e grupos internos. O cabeçalho fica fora da seleção. Busca, citações e marcas abrem o trecho necessário para mostrar a mensagem. Marcas criadas ao vivo recebem a posição confirmada mesmo em passos recolhidos. A busca, a troca da preferência e a volta da visita corrigem a posição enquanto a lista mede as linhas. Um gesto de rolagem interrompe a correção.
 - **Precisa de mim** aparece no painel quando há permissões, perguntas ou pendências do agente em **Esperando você**. A lateral indica a quantidade e abre o painel. Permissões com vencimento próximo vêm primeiro. Uma resposta concluída, sozinha, não gera uma decisão.
 - Cada linha abre a conversa ou o acompanhamento do terminal correspondente. Abrir nunca envia uma resposta nem concede permissão. A lista respeita o acesso aos projetos, ignora terminais encerrados ou em modo interativo e omite pendências concluídas. Ao reconectar, a lista é refeita.
 
@@ -269,11 +287,19 @@ Pedido do operador em 2026-11-20 (spec `docs/superpowers/specs/2026-11-20-conver
 - **Lista e páginas**: só as mensagens perto da tela ficam na página. Subir até o topo carrega as anteriores (200 por vez) sem tirar a leitura do lugar; no começo aparece "início da conversa", e com uma página a caminho, "carregando mensagens anteriores…". Grupos de ações, cartões de ferramenta, "mostrar tudo", raciocínio e resumo da compactação continuam abertos ao sair e voltar à tela.
 - **Abrir**: **Ctrl+F** (**⌘+F** no Mac) abre a barra no topo da coluna do chat, com o foco nela, quando o foco está no chat, no campo de mensagem ou em nada. Em outro campo de texto (busca da lateral, campo de um modal), em qualquer ponto de um modal, no editor de arquivo ou no terminal interativo, fica o Ctrl+F do navegador. Com a barra aberta, um novo Ctrl+F também é do navegador. **Esc** fecha a barra (na barra ou com o foco na coluna do chat, fora de campos e menus) e cancela o pedido em andamento; com o foco em outro lugar ou em nada, o Esc é de quem está aberto lá (menus, visualizador de arquivo).
 - **Buscar**: a busca roda ao apertar **Enter** (de 2 a 200 caracteres), sem distinção de maiúsculas nem de acentos ("reinicio" acha "reinício"). O servidor lê a conversa de trás para a frente em fatias de 8 MB; a barra mostra "12 encontrados até agora…" enquanto varre. Uma rodada vai até 64 MB: passou disso sem chegar ao começo, aparece **buscar mais para trás**. Passando de 500 ocorrências, a busca para e mostra "500+ — refine a busca". Sem nada: "nada encontrado". Nova busca, Esc, troca de terminal, troca da conversa da sessão e bloqueio da conta cancelam o pedido; nada de uma busca cai em outra conversa. Uma fatia que não anda para trás para a busca com "a busca parou: o servidor não avançou na conversa".
-- **O que conta**: por padrão, o que aparece sem abrir ferramentas — mensagens do operador, respostas do agente (inclusive de subagente), cartões de tarefa, agendamento e Claudinei e o resumo da compactação. Com **incluir ferramentas**, também entradas e saídas de ferramentas e o raciocínio do agente. Marcar ou desmarcar com uma busca feita refaz a busca. Texto injetado pelo motor que a tela não mostra nunca conta.
+- **O que conta**: por padrão, o que aparece sem abrir ferramentas — mensagens do operador, textos do agente (inclusive intermediários recolhidos e de subagentes), cartões de tarefa, agendamento e Claudinei e o resumo da compactação. Com **incluir ferramentas**, também entradas e saídas de ferramentas e o raciocínio do agente. Marcar ou desmarcar com uma busca feita refaz a busca. Texto injetado pelo motor que a tela não mostra nunca conta.
 - **Navegar**: "3 de 27"; a primeira ocorrência (a mais recente) é visitada assim que aparece, se o operador ainda espera por ela (foco na barra e sem rolar a conversa desde o Enter); se ele voltou a ler, a barra só mostra "1 de n" e o próximo Enter leva até ela. **Enter** vai para a mais antiga seguinte e **Shift+Enter** volta (também pelos botões ↑ e ↓), dando a volta nas pontas. Uma ocorrência que não levou a nada (item ainda fora da tela) é tentada mais uma vez no Enter antes de seguir. Ocorrências do turno em andamento, que na tela ainda não têm posição confirmada, são achadas pelo trecho.
-- **Ir a uma ocorrência**: carrega as páginas anteriores até ela (sem o teto de páginas seguidas do topo da lista; Esc, nova busca ou troca de terminal interrompem), abre a dobra onde o texto está (grupo de ações, cartão da ferramenta, raciocínio, "mostrar tudo", resumo), rola até ela no meio da tela e marca o item com um contorno. O grupo de ações que a contém fica com o cabeçalho marcado. O termo é destacado nas mensagens montadas (CSS Custom Highlight API, onde houver); só o que está na tela é pintado, e só quando a faixa montada, a busca ou a ocorrência mudam (evento novo da conversa não repinta; textos enormes ficam sem destaque).
-- **Grudado no fim**: ir a uma ocorrência solta o "grudado no fim" (foi o operador que pediu), e evento novo que chega depois não move a tela nem muda a ocorrência atual. Buscar sem ir a lugar nenhum não solta.
+- **Ir a uma ocorrência ou marca de “Esperando você”** abre as dobras necessárias e centraliza o alvo. Se já está na conversa ativa, o salto volta ao vivo, solta o acompanhamento do fim e não pede histórico. A busca destaca o termo nos itens montados com CSS Custom Highlight quando disponível. Textos enormes ficam sem pintura.
+- **Visitar um trecho antigo** ocupa a área da lista e mantém o campo de mensagem. A faixa anuncia “Você está vendo um trecho antigo” e o dia do alvo quando há horário válido. O foco vai para o alvo. **Enter** e **Shift+Enter** continuam a busca e aproveitam os trechos em memória. Há no máximo três janelas por conversa, separadas da lista ativa, do cursor e das dobras ao vivo. O trecho antigo não exibe controles de edição, desfazer ou resposta a pedidos antigos.
+- **Perguntas e permissões ao vivo** ficam entre a lista e o campo. Responder nesses painéis mantém a visita aberta. As escolhas e o texto de “Outra resposta” sobrevivem à ida e à volta. Se um painel reduzir a área de leitura, a volta preserva a primeira mensagem visível, mesmo para quem estava no fim. Rolar até o fim retoma o acompanhamento.
+- **Datas** aparecem na primeira mensagem com horário válido do trecho, nas mudanças de dia entre mensagens ou janelas e após uma omissão. A regra do chat ignora horários de mensagens inseridas no meio do turno.
+- **Selecionar texto** na visita dá acesso ao mesmo menu pelo clique direito, tecla de menu, Shift+F10 ou “Mais” na barra de toque. “Citar e responder” acrescenta uma citação ao rascunho e “Conversar sobre” cria uma etiqueta. Essas ações mantêm a visita aberta. Seleções que atravessam lacunas não abrem o menu. As marcas seguem a posição da mensagem na conversa. Marcas provisórias aguardam confirmação ao vivo.
+- **Intervalo não carregado** oferece trazer as anteriores ou seguintes. O início da conversa, o encontro com a parte ao vivo, os grupos omitidos e os trechos grandes omitidos com tamanho têm indicações próprias. Um resultado sem chamada avisa que ela está antes do trecho. O OpenCode avisa que lê a conversa inteira em cada pedido.
+- **Voltar ao vivo** indica novas mensagens recebidas sem deslocar a visita. Ao voltar, recuperam-se o foco, a posição de leitura ou o acompanhamento do fim e, se ainda montada, a seleção. A primeira linha visível e seu recuo acompanham a confirmação da chave e a chegada de páginas antigas. O rascunho permanece no campo. Enviar volta ao vivo. **Esc** fecha primeiro a busca, depois a visita. Fechar, trocar terminal, conversa ou conta libera as janelas e cancela a leitura.
+- **Compatibilidade** mantém o carregamento página a página se o salto direto estiver indisponível, inclusive com servidor antigo ou falha de rede. Para referência obsoleta, uma única tentativa com a pista original. Havendo ambiguidade ou nova mudança, a tela avisa sem escolher uma mensagem.
 - A barra, o contorno e o destaque são estáticos, sem animação e sem filtro de fundo: a interface precisa andar sem GPU.
+
+A visita é verificada em `web/src/test/history-visit.test.tsx` e `node scripts/verify-history-visit.mjs` (Chrome sem GPU).
 
 Verificação: `web/src/test/chat-find.test.tsx` (fatias até o começo, teto de 500, rodada de 64 MB e "buscar mais para trás", cancelamento por Esc, por nova busca e pela troca de terminal, consulta codificada, ida a ocorrência antiga com páginas, grupo e raciocínio, saída de ferramenta, evento novo durante a busca, "grudado no fim", e a parte pura em `chat/find.ts`), `web/src/test/keyboard.test.ts` (onde o Ctrl+F é do Claudinei e onde é do navegador), `web/src/test/chat-virtual.test.tsx` e, no servidor, `server/test/history-search.test.ts`.
 
@@ -351,3 +377,97 @@ Verificação: `web/src/test/chat-find.test.tsx` (fatias até o começo, teto de
 O catálogo compacto foi verificado com o Codex CLI 0.179.0. Preserva as 19 ferramentas, mantém as regras de projeto e progresso na mensagem de desenvolvedor e reúne orientações do navegador na descrição do grupo. Outras versões mantêm as descrições completas.
 
 No pacote Linux com configuração padrão do Hermes, cada cliente Codex usa uma ponte local autenticada por socket Unix. Cada conexão recebe sua própria instância MCP no servidor. O cliente só começa a ler a entrada depois de autenticar a ponte. Se a conexão inicial falhar, carrega o Hermes independente. Uma falha após a conexão encerra aquele cliente sem repetir operações. A variável de ambiente `CLAUDINEI_HERMES_BRIDGE=0` seleciona o processo independente na próxima inicialização.
+
+### M4 · Abas do terminal
+
+O cabeçalho do chat e do Terminal Raw mostra nome e ícone na primeira linha, estado textual e contexto disponível na segunda. O ⋮ age sobre sua própria aba e Esc devolve o foco. Todas as abas permite saltar diretamente à aba escolhida. O + fica fora da rolagem. A opção de criar outra aba do mesmo motor só aparece com capacidade do servidor e permissão administrativa. Sem essa capacidade, as extras existentes continuam disponíveis.
+
+Mover uma aba usa a próxima aba visível. A leitura volta à posição anterior só entre abas do mesmo terminal. A remoção pausa as agendas afetadas e o editor permite escolher outro destino. O histórico abre a conversa mais recente, com data local e autoria.
+
+O nome é livre e não muda permissões. A lista explica por que a padrão fica. Antes de remover uma extra parada, mostram-se fila, tarefas abertas, agendas, rascunhos locais e entregas pendentes de conferência. A pasta fica e o histórico textual conservado abre pela lista. O aviso de pasta compartilhada sugere separar alterações em outra árvore de trabalho. Não cria arquivos.
+
+### C2 · Modelo e esforço
+
+Ao iniciar uma sessão ou criar uma aba, se o acesso ao Codex mudou enquanto a janela estava aberta, a tela pede que o operador confira a conta e confirme de novo. A escolha continua visível. Um esforço incompatível exige outra escolha explícita, inclusive para voltar ao automático. A sessão, o perfil e o celular oferecem aplicar o esforço compatível junto com o modelo. Se o modelo salvo desapareceu, Retomar permite escolher outro sem trocar a conversa. Atualizar a lista de modelos não interrompe um turno. A renovação das credenciais da mesma conta preserva a sessão. Uma indisponibilidade passageira pula o disparo e mantém a agenda ligada e os pedidos na fila.
+
+Se o Codex recusar o modelo, a conversa indica onde escolher outro. Uma recusa identificada pelo envio devolve a mensagem ao remetente para revisão, separada do rascunho atual. Nunca repetir a mensagem por conta própria. Uma agenda com configuração inválida fica desativada, mostra a causa e mantém a ação de editar. A fila do operador conserva o item e pausa até a correção.
+
+### Espera do Codex
+
+- Na fila ativa, mostrar o aviso junto à mensagem comum que aguarda envio. Uma pausa da fila ou uma orientação com estado próprio tem prioridade nesse item. Em **Tarefas**, mostrar o aviso só em pedidos na fila. Usar a sessão viva da aba de destino, inclusive depois de reconectar. Sem aba nem motor indicados, só mostrar quando houver um único destino ativo entre as abas padrão.
+- Anunciar como estado. Converter o horário da próxima tentativa para o fuso do aparelho e o idioma da interface. Se o Codex recusou o login durante o turno, usar “O Codex recusou o login. Nova tentativa às {hora}.” A espera começa em um minuto e dobra a cada nova recusa até o máximo de 15 minutos. Um turno bem-sucedido zera essa sequência.
+- Se o Codex confirma que exige login e está sem conta, o aviso de conta tem prioridade sobre a espera da sessão. Mostrar “O Codex está sem conta conectada. Vamos conferir de novo às {hora}.” Atualizar a hora enquanto a consulta está em curso. Quando o acesso voltar, retirar o aviso se não restar espera daquela sessão. A falha isolada da consulta de limites aparece em **Uso** e não aciona esses avisos.
+
+### M5 · Primeira aba extra
+
+A criação vem ligada para administradores com o banco migrado. Na primeira extra do banco, o formulário explica que voltar a uma versão antiga pode misturar conversas. Só cria a aba depois de **Confirmar criação**. Cancelar mantém a conversa atual. Desativar a criação conserva as abas existentes.
+
+### X1 · Edição simultânea
+
+O aviso existente acima do campo distingue intenção de editar, alteração já informada pela ferramenta e alteração com autoria incerta observada pelos marcos do desfazer. Nenhuma delas bloqueia a escrita. A inspeção abre a outra sessão. Só vê o aviso quem tem acesso aos dois projetos.
+
+No fim do turno só sai a intenção sem confirmação. O resultado de escrita atualiza o mesmo aviso. Uma alteração observada ou de autoria incerta continua visível ao recarregar ou reconectar, até dispensa ou substituição, dentro dos limites de memória do processo. Um marco atrasado ainda pode avisar se o outro participante continua no mesmo turno.
+
+### Duas conversas (V1)
+
+- **Abrir ao lado** no menu do terminal ou da aba mantém a conversa atual e abre outra sessão autorizada. A mesma sessão não pode ocupar os dois campos, pois ambos gravariam o mesmo rascunho. O acesso e a lista de sessões vêm da conexão já aberta.
+- A barra identifica os painéis, troca os lados e fecha a divisão sem parar os agentes. O separador aceita arraste e setas. A largura fica neste navegador. Abaixo de 860 px úteis, os botões da barra alternam as listas sem desmontar os campos.
+- O painel adicional tem histórico paginado, seleção e pesquisa com prévia independente. Comandos de ramo ficam no principal. Com a divisão aberta, atalhos de envio e voz exigem foco no campo. A conversa lateral continua sendo /side.
+
+### Edições simultâneas (X2)
+
+- Cada dupla envolvida vê um aviso, com horário, arquivos e indicação de intenção, alteração observada ou autoria incerta. Leituras não contam como escrita. Dispensar o aviso afeta apenas a conversa em que se clicou.
+- **Comparar alterações** mostra o arquivo atual em relação ao último commit. A prévia pode reunir mudanças de vários autores. A tela não decide quem tem razão e não aplica o diff.
+- **Orientar** identifica o destino e acrescenta uma sugestão editável ao campo. O administrador pode abrir a criação de worktree para trabalho futuro. As duas ações conferem a versão da prévia outra vez. Uma mudança exige nova revisão.
+
+### Busca entre terminais (S1 e S2)
+
+- A lateral abre a pesquisa entre conversas. Ctrl+F continua na conversa atual. O campo recebe foco ao abrir. Esc fecha e cancela a pesquisa. Alterar o termo ou os filtros interrompe o pedido anterior.
+- Projeto, terminal, aba, motor e período restringem as fontes. A busca inclui ferramentas somente quando o operador marca essa opção. Com período definido, entram apenas mensagens com data conhecida.
+- O painel distingue busca em andamento, nenhum resultado, fonte indisponível e cobertura parcial. Mostra os trechos por lotes, conta as fatias lidas e permite parar mantendo os resultados. Retira resultados e contagens quando o acesso é revogado. Cada resultado identifica o projeto, a aba, o motor, a data quando conhecida e o número da ocorrência no bloco.
+- Abrir um resultado destaca o texto em leitura, mesmo dentro de um passo recolhido ou em conversa arquivada. A leitura ocupa o lado do painel adicional quando o resultado é dele e o principal nos demais casos. Ela preserva ambas as conversas, as dobras e os rascunhos.
+- A janela mostra as mensagens vizinhas, com dia, hora e ações. Pode trazer anteriores e seguintes. **Abrir na conversa** verifica novamente o destino e mostra a visita na lista da aba correspondente. Conversa arquivada fica somente em leitura.
+- Resultados ou Esc devolvem a consulta, a posição da lista e o foco. Fechar cancela a leitura e a busca. Se a fonte mudou, a tela pede uma nova busca, sem tentar adivinhar outra posição.
+
+### Conversa adicional (V1)
+
+- A conversa adicional compartilha a montagem das ações, passos, horários e indicador de trabalho. Tem rolagem e botão de fim próprios. Abrir a divisão ou fechar a busca adicional focaliza o campo dela.
+- Perguntas, licenças, login, fila, limite, meta e retomada pertencem à sessão exibida. Só um painel visível com a janela em primeiro plano marca a leitura. Os comandos de ramo continuam na principal.
+
+### Comparação de arquivos em lote (X2)
+
+- A lista fechada anuncia a dupla e a quantidade. Os arquivos são montados ao expandir. Uma prévia está limitada a 1.200 linhas ou 256 KiB.
+- O diálogo guarda o nome do worktree quando o aviso termina e bloqueia as ações expiradas. Se a versão mudar ou a conferência falhar, a criação é cancelada e a comparação volta ao primeiro plano.
+- Orientar uma sessão já aberta no painel adicional preserva a divisão e prepara a mensagem no campo dela.
+
+### Troca com prévia (C6)
+
+No menu da aba ativa, escolher o destino por aba. Iniciar outra conversa encerra apenas a sessão ociosa do destino. Orientar mantém a conversa e usa as opções dela. A tela mostra o pacote, a conta somente como confirmada ou não confirmada, os cortes e o orçamento estimado. Espaço desconhecido exige revisão. O resumo manual sobrevive a mudanças de destino, recusas e recálculos enquanto o diálogo está aberto.
+
+O servidor refaz e confere a prévia por cinco minutos. Mudanças exigem outra confirmação. Antes de enviar reserva um recibo sem o texto, ligado ao operador e ao projeto. Uma consulta de recuperação nunca reenvia. Se houver dúvida, confira a conversa de destino. Para recuperar uma operação pendente depois de recarregar, o navegador guarda o identificador do recibo e a aba de destino. A edição do resumo fica separada, na janela atual. Clientes sem identidade de aba continuam com o fluxo anterior.
+
+### Consumo por aba (C4b)
+
+No relatório administrativo, abrir **Consumo por aba** mostra a parcela de cada aba no período, inclusive as removidas. O nome pode mudar. O identificador acompanha a aba e distingue homônimas. As linhas por tarefa e cadeia detalham os mesmos tokens. Leituras do cache aparecem à parte e entram na cobertura de preço. A cota e o saldo continuam no cartão da conta, uma única vez.
+
+**Sem atribuição** reúne as medições sem dono inequívoco e o Race, identificado separadamente quando há vínculo de participante. O detalhamento de tentativa só aparece quando o executor, a geração e a âncora nativa conferem.
+
+### Orientação ao executor (F2b)
+
+O gestor e a lista de tarefas abrem a conversa da tentativa em andamento no segundo painel. Em tela estreita alterna-se entre as duas conversas. Esc ou Fechar devolve o foco ao ponto de partida. A orientação exibe o destino e a tarefa, usa rascunho local à janela por usuário, aba e tentativa, e depende da capacidade de escrita confirmada pelo servidor. Sem a rota de orientação, o envio fica bloqueado. Os controles do painel e do envio estão no [guia de recursos](docs/desligar-recursos.md).
+
+Perguntas e permissões usam os cartões do executor. A orientação tem recibo próprio. Na fila e entrega incerta permitem consultar o envio sem repeti-lo. Entregue não comprova leitura pelo modelo. Quando a tarefa termina, o texto pode ser levado para revisão em outro turno. Filho nativo sem canal é somente leitura e orientar o pai exige ação explícita.
+
+### Destino dos gestos na divisão (V2)
+
+- Cada campo mostra terminal, aba e motor. Nos dois chats, voz, envio, fila, busca, Esc, parar, licença, pergunta e configurações pertencem ao painel usado. Terminal Raw abre a sessão do botão em tela inteira. A confirmação de interrupção perde efeito ao trocar de sessão ou execução.
+- Só uma captura pode usar o microfone por janela. A troca de foco durante o ditado preserva o destino original. A orientação vinculada à tarefa mantém seu campo de revisão e recibo próprio.
+- O navegador e o acompanhamento continuam na coluna do gestor. Alt+B exige foco nesse lado. Cada conversa mantém os detalhes dos próprios filhos. Esc no aviso de colagem cancela a colagem e devolve o foco ao campo, inclusive após clicar na explicação.
+- Em tela estreita, a lista oculta pausa as atualizações de mensagens e de texto em geração. Os dados continuam chegando e aparecem ao voltar. Perder o acesso fecha a divisão.
+
+### Recibo de transferência entre abas
+
+- O resumo automático e a edição são independentes. A prévia automática conserva o corte do turno fechado. O texto revisado segue inteiro em transferências posteriores.
+- Só a recusa antes da escrita permite corrigir e confirmar diretamente. Após escrever, a entrega pode ser incerta, confirmada, recebida com erro no turno ou recebida com a conversa encerrada. Morte e retomada não apagam a evidência de recebimento.
+- **Começar outra troca** abre um formulário limpo sem reenviar a operação anterior. Depois da consulta, se não houver destino nem aba identificados, **Conferi a conversa** permite preparar outra prévia.
+- A consulta do recibo nunca repete o envio. Nos desfechos com dúvida ou falha após a escrita, mostre o destino e ofereça abrir a conversa. Repetir exige ação separada com aviso de possível duplicação. Se a transferência encerrou a sessão anterior, ofereça retomá-la e peça confirmação antes de parar a nova.

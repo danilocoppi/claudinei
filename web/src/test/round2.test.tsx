@@ -42,6 +42,7 @@ it('só envia a evidência da revisão ao salvar e recupera o critério', async 
     expect(req).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText('Critérios e aceite'))
     fireEvent.click(await screen.findByText('Usar pedido como critério'))
+    expect(screen.getByText(/sem preço.*0\/1/i)).toBeTruthy()
     fireEvent.change(container.querySelector('input[type=file]')!, {
       target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] },
     })

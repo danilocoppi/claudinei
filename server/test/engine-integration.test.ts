@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { fakeProbes } from './fake-probes.js'
+import { describe, it, expect, beforeEach, onTestFinished } from 'vitest'
 import { openDb, type Db } from '../src/db.js'
 import { createSessionManager } from '../src/claude/manager.js'
 import { createProjectsService } from '../src/projects.js'
@@ -10,6 +11,8 @@ import { tmpdir } from 'node:os'
 import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
 import { CodexSession } from '../src/engine/codex/codex-session.js'
 import { OpenCodeSession } from '../src/engine/opencode/opencode-session.js'
+
+fakeProbes('models')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE_CLAUDE = join(__dirname, 'fake-claude.mjs')
@@ -27,6 +30,7 @@ const factory = (opts: any) =>
 let db: Db, project: { id: number; name: string; path: string }
 beforeEach(() => {
   db = openDb(':memory:')
+  onTestFinished(() => { db.close() })
   project = createProjectsService(db).create({ name: 'Alfa', path: mkdtempSync(join(tmpdir(), 'ei-')) })
 })
 
@@ -35,6 +39,7 @@ describe('1 Claude + 1 Codex no mesmo terminal', () => {
     // sessionFactory recebe as opts SEM saber a engine; para o teste, marcamos via closure
     let nextEngine = 'claude'
     const manager = createSessionManager({ db, broadcast: () => {}, sessionFactory: (o) => factory({ ...o, __engine: nextEngine }) })
+    onTestFinished(() => manager.stopAll())
     nextEngine = 'claude'; const c = manager.start(project as any, { engine: 'claude' })
     nextEngine = 'codex'; const x = manager.start(project as any, { engine: 'codex' })
     expect(c.engine).toBe('claude'); expect(x.engine).toBe('codex')
@@ -51,6 +56,7 @@ describe('1 Claude + 1 Codex + 1 OpenCode no mesmo terminal', () => {
     // sessionFactory recebe as opts SEM saber a engine; para o teste, marcamos via closure
     let nextEngine = 'claude'
     const manager = createSessionManager({ db, broadcast: () => {}, sessionFactory: (o) => factory({ ...o, __engine: nextEngine }) })
+    onTestFinished(() => manager.stopAll())
     nextEngine = 'claude'; const c = manager.start(project as any, { engine: 'claude' })
     nextEngine = 'codex'; const x = manager.start(project as any, { engine: 'codex' })
     nextEngine = 'opencode'; const o = manager.start(project as any, { engine: 'opencode' })

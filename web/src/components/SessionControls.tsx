@@ -1,3 +1,7 @@
+import { ControlsTrigger } from './SessionButton'
+import {sendTracked} from '../chat/restoreSend'
+import { CompetitionButton } from './EnginePickerMenu'
+import { extraId } from '../tabScope'
 import { useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -10,7 +14,7 @@ import { useCompactNow } from './useCompactNow'
 import { useStore, useEngineFor, useSessionSlashCommands, progressKey } from '../store'
 import { ExecutionProfiles } from './ExecutionProfiles'
 import { MODE_KEY, MODE_COLOR } from '../permissionLabels'
-import { effortsForModel, modelDisplayName } from '../../../shared/engine-options'
+import { suggestedEffort, effortsForModel, modelDisplayName } from '../../../shared/engine-options'
 
 /** Chaves i18n dos rótulos de modelo conhecidos (hoje só os do Claude). Modelos
  * sem entrada aqui usam o nome retornado pela engine, ou o id como fallback. */
@@ -68,7 +72,8 @@ function CodexAutoRest() {
   </>
 }
 
-export function SessionControls({ session, draft = '' }: { session: SessionInfo; draft?:string }) {
+export interface ControlsProps { session: SessionInfo; draft?: string; racePrompt?: () => string; uploading?: boolean }
+export function SessionControls({ session, draft = '', racePrompt, uploading, initial }: ControlsProps & { initial?: { bottom: number; right: number } }) {
   const { t } = useTranslation()
   const ws = useContext(WsContext)
   const addLocalUserText = useStore((st) => st.addLocalUserText)
@@ -80,8 +85,8 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
   // Lista de slash da sessão (protocolo do Claude ou curada de outra engine) — decide
   // se o /effort é enviado como mensagem de chat, sem hardcode por engine.
   const slashCommands = useSessionSlashCommands(session)
-  const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState({ bottom: 0, right: 0 })
+  const [open, setOpen] = useState(!!initial)
+  const [pos, setPos] = useState(initial ?? { bottom: 0, right: 0 })
   const [flash, setFlash] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const ref = useRef<HTMLButtonElement>(null)
@@ -102,13 +107,6 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  const toggle = () => {
-    const r = ref.current?.getBoundingClientRect()
-    // alinha a borda DIREITA do popover à do pill (que fica colado ao Enviar,
-    // perto da borda da tela) — abre para a esquerda, sem cortar no viewport.
-    if (r) setPos({ bottom: window.innerHeight - r.top + 8, right: window.innerWidth - r.right })
-    setOpen((o) => !o)
-  }
   // Sem control_request para effort no protocolo — quando a sessão tem 'effort' na
   // lista de slash (protocolo do Claude traz; curada de outras engines pode não
   // trazer), ele é um slash command headless-executável (spike 2026-07-12): envia
@@ -134,15 +132,16 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
   }
   // Reinício sem prejuízo: os dois interruptores são do terminal (projeto + motor da aba), em todas as engines.
   const tabEngine = session.engine ?? 'claude'
-  const phase = useStore(st=>st.progress[progressKey(session.projectId,tabEngine)]?.now?.title)
-  const restartState = useStore((st) => st.terminalStates[progressKey(session.projectId, tabEngine)])
+  const phase = useStore(st=>st.progress[progressKey(session.projectId, tabEngine, extraId(session))]?.now?.title)
+  const restartState = useStore((st) => st.terminalStates[progressKey(session.projectId, tabEngine, extraId(session))])
   const autostartOn = restartState?.autostart === true
   const autoResumeOn = restartState?.autoResume === true
   // "Continuar sozinho quando o limite reabrir": só o Claude tem o limite detectado.
   const autoResumeLimitOn = restartState?.autoResumeLimit === true
   const toggleRestart = (p: { autostart: boolean } | { autoResume: boolean } | { autoResumeLimit: boolean }) => {
     setError(null)
-    setTerminalRestart(session.projectId, tabEngine, p)
+    const tab: [string] | [] = session.tabId ? [session.tabId] : []
+    setTerminalRestart(session.projectId, tabEngine, p, ...tab)
       .then((saved) => useStore.getState().setTerminalState(saved))
       .catch((err: Error) => setError(err.message))
   }
@@ -204,34 +203,46 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
   const applyEffort = (level: string) => {
     if (slashCommands.includes('effort')) {
       const text = `/effort ${level}`
-      ws?.send({ type: 'send_message', localId: session.localId, text })
+      sendTracked(ws,session.localId,text)
       addLocalUserText(session.localId, text)
     }
     // persiste para o relaunch (--effort); ultracode é por sessão — a flag de
     // launch não o aceita, então não persistimos (a dica no popover explica)
     setError(null)
-    if (level !== 'ultracode') void setSessionOptions(session.localId, { effort: level }).catch((err) => setError((err as Error).message))
+    if (level !== 'ultracode') void setSessionOptions(session.localId, { effort: level, catalogRevision:engine?.catalogRevision }).catch((err) => setError((err as Error).message))
     setFlash(true); setTimeout(() => setFlash(false), 1200)
   }
 
-  const apply = async (opts: { model?: string; permissionMode?: PermissionMode }) => {
+  const [proposal, propose] = useState<{model:string; effort:string; revision?:string; id:string}>()
+  const apply = async (opts: { model?: string; effort?: string; permissionMode?: PermissionMode }) => {
     setError(null)
+    propose(undefined)
+    if (opts.model !== undefined && !opts.effort) {
+      const next = suggestedEffort(engine, opts.model, effort)
+      if (next) {
+        propose({model:opts.model,effort:next,revision:engine?.catalogRevision,id:session.localId})
+        return
+      }
+    }
     try {
-      await setSessionOptions(session.localId, opts)
+      await setSessionOptions(session.localId, { ...opts, catalogRevision:engine?.catalogRevision })
       setFlash(true); setTimeout(() => setFlash(false), 1200)
     } catch (err) { setError((err as Error).message) }
   }
 
   return (
     <>
-      <button ref={ref} data-testid="session-controls-pill" className="input-action sess-pill"
-              title={busy ? `${t('controls.title')} — ${t('controls.workingHint')}` : t('controls.title')} onClick={toggle}>
-        {session.resting && <span aria-label={t('studio.resting')} title={t('studio.resting')}>☾</span>}
-        <span className="sess-pill__gear" style={{ color: MODE_COLOR[mode] }}>⚙</span>
-        {flash && <span className="sess-pill__flash">✓</span>}
-      </button>
+      <ControlsTrigger ref={ref} session={session} flash={flash}
+        toggle={position => { setPos(position); setOpen(value => !value) }} />
       {open && createPortal(
-        <div className="sess-pop__overlay" onClick={() => setOpen(false)}>
+        <div className="sess-pop__overlay" onClick={() => setOpen(false)} onKeyDown={e=>{
+          if(e.key==='Escape'&&!e.defaultPrevented){
+            e.preventDefault()
+            e.stopPropagation()
+            setOpen(false)
+            ref.current?.focus()
+          }
+        }}>
           <div className="sess-pop sess-pop--controls glass" style={{
             '--pill-bottom': `${pos.bottom}px`, '--pill-right': `${pos.right}px`,
           } as CSSProperties} onClick={(e) => e.stopPropagation()}>
@@ -246,12 +257,14 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
                     setOpen(false)
                   } catch { setError(t('studio.restBusy')) } finally { park(false) }
                 }}>☾ {t('studio.rest')}</button>)}
+            {isAdmin && <CompetitionButton session={session} prepare={racePrompt}
+              disabled={uploading} close={()=>setOpen(false)}/>}
             {isAdmin && session.engine === 'codex' && <CodexAutoRest />}
             {engine && <ExecutionProfiles key={session.localId} prompt={draft.trim() || phase} model={model} engine={engine} busy={busy || !!session.authExpired || engine.available===false} apply={async choice => {
-              await setSessionOptions(session.localId, session.contextCap && choice.contextCap === undefined ? {...choice, contextCap:0} : choice)
+              await setSessionOptions(session.localId, { ...choice, catalogRevision:engine.catalogRevision, ...(session.contextCap && choice.contextCap === undefined ? {contextCap:0} : {}) })
               if (slashCommands.includes('effort') && ws) {
                 const text = '/effort ' + choice.effort
-                ws.send({type:'send_message', localId:session.localId, text})
+                sendTracked(ws,session.localId,text)
                 addLocalUserText(session.localId, text)
               }
               setFlash(true); setTimeout(() => setFlash(false), 1200)
@@ -261,6 +274,16 @@ export function SessionControls({ session, draft = '' }: { session: SessionInfo;
               {t('controls.model')}
               {busy && <span className="sess-pop__hint"> · {t('controls.workingHint')}</span>}
             </div>
+            {engine?.configuredIssue && <small style={{overflowWrap:'anywhere'}}>CLI · {engine.configuredIssue.model} · {t(engine.configuredIssue.reason === 'not_listed' ? 'studio.notListed' : 'studio.unconfirmed')}</small>}
+            {model && model !== engine?.configuredIssue?.model && !models.includes(model) && <small style={{overflowWrap:'anywhere'}}>
+              {model} · {t(engine?.catalogConfirmed ? 'studio.notListed' : 'studio.unconfirmed')}
+            </small>}
+            {proposal && proposal.id===session.localId && proposal.revision===engine?.catalogRevision && <div role="alert">
+              {t('serverErrors.effort_not_supported',{effort,model:proposal.model || t('studio.default')})}
+              <button type="button" disabled={busy} onClick={()=>void apply({model:proposal.model,effort:proposal.effort})}>
+                {t('tabs.applyModel',{model:proposal.model || t('studio.default'),effort:proposal.effort})}
+              </button>
+            </div>}
             {models.map((m) => (
               <div key={m || 'default'}
                    className={`sess-pop__item ${m === model ? 'active' : ''}${busy ? ' sess-pop__item--off' : ''}`}

@@ -40,7 +40,7 @@ if (process.env.KIMI_FAKE_HANG === '1') {
   }
   if (process.env.KIMI_FAKE_ECHO_HOME === '1') out({ role: 'assistant', content: `home:${process.env.KIMI_CODE_HOME}` })
   // O prompt `__home__` responde o data root que a sessão passou.
-  out({ role: 'assistant', content: prompt === '__home__' ? `${process.env.KIMI_CODE_HOME}` : `echo:${prompt}` })
+  out({ role: 'assistant', content: prompt === '__tab__' ? String(process.env.CLAUDINEI_TAB_ID) : prompt === '__home__' ? `${process.env.KIMI_CODE_HOME}` : `echo:${prompt}` })
   // A CLI real anuncia o id da conversa só no FIM do turno.
   out({ role: 'meta', type: 'session.resume_hint', session_id: sessionId, command: `kimi -r ${sessionId}`, content: 'To resume…' })
   if (process.env.KIMI_FAKE_HANG_AFTER_TURN === '1') {

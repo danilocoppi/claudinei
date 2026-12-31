@@ -1,3 +1,5 @@
+import { resolveDefault, migrated, isExtra, extraOfSession } from '../tabs/store.js'
+import { defaultRows } from '../tabs/migrate.js'
 import { randomUUID } from 'node:crypto'
 import type { Db } from '../db.js'
 import type { Question } from '../claude/session.js'
@@ -55,6 +57,7 @@ const LIMIT_ACTIONS: readonly string[] = ['none', 'armed', 'snoozed'] satisfies 
 const LIMIT_ORIGINS: readonly string[] = ['operator', 'schedule', 'task', 'claudinei'] satisfies LimitOrigin[]
 
 export interface TerminalStateRow {
+  tabId?: string
   projectId: number; engine: string
   autostart: boolean; autoResume: boolean
   interruptedAt: string | null; interruptedLocalId: string | null
@@ -78,8 +81,10 @@ export interface WakeCard {
   restricted?: true
   revision?: string
   /** O terminal de destino, o que está offline. */
-  projectId: number; projectName: string
+  projectId?: number
+  projectName?: string
   requestedEngine?: string
+  requestedTabId?: string
   /** Motor escolhido, ou o da origem quando disponível, ou o último usado. */
   suggested: string | null
   /**
@@ -99,6 +104,7 @@ export interface WakeCard {
 }
 
 export interface TerminalStateDto {
+  tabId?: string
   projectId: number; engine: string; autostart: boolean; autoResume: boolean
   interruption: null | { at: string; reason: HoldReason | 'queued'; question?: Question[] }
   autoResumeLimit: boolean
@@ -108,7 +114,7 @@ export interface TerminalStateDto {
    * pendentes). Vem do serviço do aviso de tarefa, pelo `decorate` do reinício;
    * o `toDto` sozinho dá a lista vazia.
    */
-  taskResults: { id: number; toProjectName: string; status: 'completed' | 'failed' }[]
+  taskResults: ({ id: number; restricted: true } | { id: number; restricted?: false; toProjectName: string; status: 'completed' | 'failed' })[]
   /**
    * Os resultados pendentes estão segurados pela marca do limite de uso (o lugar
    * 4 do árbitro): o limite está ativo, ou já saiu e o terminal ainda não voltou
@@ -193,21 +199,33 @@ function defaultRow(projectId: number, engine: string): TerminalStateRow {
 
 /** Grava a interrupção sem tocar nos interruptores nem no contador; zera o motivo de espera. */
 function markInterruptedSql(db: Db, projectId: number, engine: string, localId: string, question: Question[] | null): void {
+  const extra = extraOfSession(db,localId)
   db.prepare(
-    `INSERT INTO terminal_state (project_id, engine, interrupted_at, interrupted_local_id, lost_question, hold_reason)
-     VALUES (?, ?, datetime('now'), ?, ?, NULL)
-     ON CONFLICT(project_id, engine) DO UPDATE SET
+    `INSERT INTO ${extra ? 'terminal_state_v2 (tab_id,' : 'terminal_state ('}project_id, engine, interrupted_at, interrupted_local_id, lost_question, hold_reason)
+     VALUES (${extra ? '?,' : ''}?, ?, datetime('now'), ?, ?, NULL)
+     ON CONFLICT(${extra ? 'tab_id' : 'project_id, engine'}) DO UPDATE SET
        interrupted_at = datetime('now'),
        interrupted_local_id = excluded.interrupted_local_id,
        lost_question = excluded.lost_question,
        hold_reason = NULL, resume_pending = NULL,
        resume_stage = CASE WHEN resume_pending IS NOT NULL THEN 'interrupted' ELSE resume_stage END`,
-  ).run(projectId, engine, localId, question ? JSON.stringify(question) : null)
+  ).run(...(extra ? [extra] : []), projectId, engine, localId, question ? JSON.stringify(question) : null)
 }
 
-export function createTerminalStateStore(db: Db) {
-  const selectOne = db.prepare(`SELECT * FROM terminal_state WHERE project_id = ? AND engine = ?`)
-  const selectAll = db.prepare(`SELECT * FROM terminal_state ORDER BY project_id, engine`)
+// Até os demais consumidores de projeto + motor conhecerem abas, o
+// resultado da extra só pode liquidar a entrega da própria execução.
+export function settleExtra(db: Db, tabId: string, localId: string, stage: 'operator' | 'result', closing: boolean) {
+  const clear = stage === 'operator' || closing
+  db.prepare(`UPDATE terminal_state_v2 SET resume_count=0,
+    resume_stage=CASE WHEN resume_pending IS NOT NULL THEN ? ELSE resume_stage END,
+    resume_pending=NULL
+    ${clear ? ', interrupted_at=NULL,interrupted_local_id=NULL,hold_reason=NULL,lost_question=NULL' : ''}
+    WHERE tab_id=? AND (resume_pending IS NULL OR resume_pending=?)`).run(stage,tabId,localId)
+}
+
+export function createTerminalStateStore(db: Db, goalTabId?:string) {
+  const selectOne = db.prepare(`SELECT * FROM ${defaultRows(db, 'terminal_state')} WHERE project_id = ? AND engine = ?`)
+  const selectAll = db.prepare(`SELECT * FROM ${defaultRows(db, 'terminal_state')} ORDER BY project_id, engine`)
   const clearSql = db.prepare(
     `UPDATE terminal_state
         SET interrupted_at = NULL, interrupted_local_id = NULL, lost_question = NULL, hold_reason = NULL
@@ -215,23 +233,47 @@ export function createTerminalStateStore(db: Db) {
   )
   // Não mexe em `limit_tries`: a tentativa automática conta por janela, e só um
   // turno sem erro a zera (resetLimitTries).
-  const clearLimitSql = db.prepare(
-    `UPDATE terminal_state
-        SET limit_hit_at = NULL, limit_resets_at = NULL, limit_action = 'none', limit_origin = NULL
-      WHERE project_id = ? AND engine = ?`,
-  )
+  // Só a padrão escreve na tabela compatível. A extra nunca passa pelos
+  // gatilhos de sincronização da versão anterior.
+  function updateState(projectId: number, engine: string, tabId: string | undefined,
+    set: string, values: (number | string | null)[] = [], create = false) {
+    const extra = isExtra(db,tabId)
+    const table = extra ? 'terminal_state_v2' : 'terminal_state'
+    if (create) {
+      db.prepare(`INSERT INTO ${table}(project_id,engine${extra?',tab_id':''})
+        VALUES(?,?${extra?',?':''}) ON CONFLICT DO NOTHING`)
+        .run(projectId,engine,...(extra?[tabId!]:[]))
+    }
+    db.prepare(`UPDATE ${table} SET ${set} WHERE project_id=? AND engine=?${extra?' AND tab_id=?':''}`)
+      .run(...values,projectId,engine,...(extra?[tabId!]:[]))
+  }
+  const clearLimit = (p:number,e:string,tabId?:string) => updateState(p,e,tabId,
+    "limit_hit_at=NULL, limit_resets_at=NULL, limit_action='none', limit_origin=NULL")
   const selectByAction = db.prepare(
-    `SELECT * FROM terminal_state
+    `SELECT * FROM ${defaultRows(db, 'terminal_state')}
       WHERE limit_action = ? AND limit_hit_at IS NOT NULL ORDER BY project_id, engine`,
   )
 
-  function get(projectId: number, engine: string): TerminalStateRow {
+  function get(projectId: number, engine: string, tabId = goalTabId): TerminalStateRow {
+    if (isExtra(db,tabId)) {
+      const row = db.prepare('SELECT * FROM terminal_state_v2 WHERE project_id=? AND engine=? AND tab_id=?')
+        .get(projectId,engine,tabId) as RawRow | undefined
+      return row ? fromRaw(row) : defaultRow(projectId,engine)
+    }
     const r = selectOne.get(projectId, engine) as RawRow | undefined
     return r ? fromRaw(r) : defaultRow(projectId, engine)
   }
 
   return {
     get,
+
+    defaultTabId: (p:number,e:string) => resolveDefault(db,p,e),
+    extras() {
+      if (!migrated(db)) return []
+      const rows = db.prepare(`SELECT s.* FROM terminal_state_v2 s JOIN terminal_tabs t USING(tab_id)
+        WHERE t.is_default=0 AND t.state!='removed' ORDER BY s.project_id,s.engine,t.sort_order`).all()
+      return (rows as (RawRow & {tab_id:string})[]).map(r => ({...fromRaw(r),tabId:r.tab_id}))
+    },
 
     list(): TerminalStateRow[] {
       return (selectAll.all() as RawRow[]).map(fromRaw)
@@ -240,12 +282,20 @@ export function createTerminalStateStore(db: Db) {
     /** Grava só os interruptores que vieram; o que ficou de fora mantém o valor. */
     setPrefs(
       projectId: number, engine: string,
-      p: { autostart?: boolean; autoResume?: boolean; autoResumeLimit?: boolean },
+      p: { autostart?: boolean; autoResume?: boolean; autoResumeLimit?: boolean }, tabId?: string,
     ): TerminalStateRow {
       const bit = (v: boolean | undefined) => (v === undefined ? null : v ? 1 : 0)
       const autostart = bit(p.autostart)
       const autoResume = bit(p.autoResume)
       const autoResumeLimit = bit(p.autoResumeLimit)
+      if (isExtra(db,tabId)) {
+        db.prepare(`INSERT INTO terminal_state_v2(tab_id,project_id,engine,autostart,auto_resume,auto_resume_limit)
+          VALUES(?,?,?,coalesce(?,0),coalesce(?,0),coalesce(?,0))
+          ON CONFLICT(tab_id) DO UPDATE SET autostart=coalesce(?,autostart),auto_resume=coalesce(?,auto_resume),
+            auto_resume_limit=coalesce(?,auto_resume_limit)`)
+          .run(tabId,projectId,engine,autostart,autoResume,autoResumeLimit,autostart,autoResume,autoResumeLimit)
+        return get(projectId,engine,tabId)
+      }
       db.prepare(
         `INSERT INTO terminal_state (project_id, engine, autostart, auto_resume, auto_resume_limit)
          VALUES (?, ?, COALESCE(?, 0), COALESCE(?, 0), COALESCE(?, 0))
@@ -261,7 +311,11 @@ export function createTerminalStateStore(db: Db) {
       markInterruptedSql(db, projectId, engine, localId, question)
     },
 
-    setHold(projectId: number, engine: string, reason: HoldReason): void {
+    setHold(projectId: number, engine: string, reason: HoldReason, tabId?: string): void {
+      if (isExtra(db,tabId)) {
+        db.prepare('UPDATE terminal_state_v2 SET hold_reason=? WHERE tab_id=?').run(reason,tabId)
+        return
+      }
       db.prepare(
         `INSERT INTO terminal_state (project_id, engine, hold_reason) VALUES (?, ?, ?)
          ON CONFLICT(project_id, engine) DO UPDATE SET hold_reason = excluded.hold_reason`,
@@ -273,9 +327,16 @@ export function createTerminalStateStore(db: Db) {
      * dois pedidos simultâneos (Continuar e a subida, por exemplo) não levam a
      * mesma interrupção duas vezes.
      */
-    takeInterruption: db.transaction((projectId: number, engine: string, deliveryLocalId?: string): (TerminalStateRow & { deliveryId?: string }) | null => {
-      const row = get(projectId, engine)
+    takeInterruption: db.transaction((projectId: number, engine: string, deliveryLocalId?: string, tabId?: string): (TerminalStateRow & { deliveryId?: string }) | null => {
+      const row = get(projectId, engine,tabId)
       if (row.interruptedAt == null) return null
+      if (isExtra(db,tabId)) {
+        const deliveryId = randomUUID()
+        db.prepare(`UPDATE terminal_state_v2 SET interrupted_at=NULL, interrupted_local_id=NULL,
+          lost_question=NULL, hold_reason=NULL, resume_pending=?, resume_id=?, resume_stage='sending' WHERE tab_id=?`)
+          .run(deliveryLocalId ?? null,deliveryId,tabId)
+        return {...row,deliveryId}
+      }
       clearSql.run(projectId, engine)
       // Só o resultado confirma a retomada. O envio ao processo é assíncrono.
       if (deliveryLocalId) {
@@ -288,12 +349,21 @@ export function createTerminalStateStore(db: Db) {
     }),
 
     // Um registro por terminal. A aceitação local não comprova o efeito externo.
-    acceptDelivery(id: string): void {
+    acceptDelivery(id: string, tabId?: string): void {
+      if (isExtra(db,tabId)) {
+        db.prepare("UPDATE terminal_state_v2 SET resume_stage='accepted' WHERE tab_id=? AND resume_id=? AND resume_stage='sending'").run(tabId,id)
+        return
+      }
       db.prepare("UPDATE terminal_state SET resume_stage='accepted' WHERE resume_id=? AND resume_stage='sending'").run(id)
     },
 
     failDelivery: db.transaction((projectId: number, engine: string, localId: string, question: Question[] | null) => {
       markInterruptedSql(db, projectId, engine, localId, question)
+      const extra = extraOfSession(db,localId)
+      if (extra) {
+        db.prepare("UPDATE terminal_state_v2 SET resume_stage='failed',hold_reason='failed' WHERE tab_id=?").run(extra)
+        return
+      }
       db.prepare("UPDATE terminal_state SET resume_stage='failed', hold_reason='failed' WHERE project_id=? AND engine=?")
         .run(projectId, engine)
     }),
@@ -303,18 +373,30 @@ export function createTerminalStateStore(db: Db) {
         .run(stage, projectId, engine)
     },
 
-    clearInterruption(projectId: number, engine: string): void {
+    clearInterruption(projectId: number, engine: string, tabId?: string): void {
+      if (isExtra(db,tabId)) {
+        db.prepare('UPDATE terminal_state_v2 SET interrupted_at=NULL,interrupted_local_id=NULL,lost_question=NULL,hold_reason=NULL WHERE tab_id=?').run(tabId)
+        return
+      }
       clearSql.run(projectId, engine)
     },
 
-    bumpResume(projectId: number, engine: string): void {
+    bumpResume(projectId: number, engine: string, tabId?: string): void {
+      if (isExtra(db,tabId)) {
+        db.prepare('UPDATE terminal_state_v2 SET resume_count=resume_count+1 WHERE tab_id=?').run(tabId)
+        return
+      }
       db.prepare(
         `INSERT INTO terminal_state (project_id, engine, resume_count) VALUES (?, ?, 1)
          ON CONFLICT(project_id, engine) DO UPDATE SET resume_count = resume_count + 1`,
       ).run(projectId, engine)
     },
 
-    resetResume(projectId: number, engine: string): void {
+    resetResume(projectId: number, engine: string, tabId?: string): void {
+      if (isExtra(db,tabId)) {
+        db.prepare('UPDATE terminal_state_v2 SET resume_count=0 WHERE tab_id=?').run(tabId)
+        return
+      }
       db.prepare(`UPDATE terminal_state SET resume_count = 0 WHERE project_id = ? AND engine = ?`).run(projectId, engine)
     },
 
@@ -323,131 +405,79 @@ export function createTerminalStateStore(db: Db) {
      * (o operador decide de novo) e não toca na marca do reinício, nos
      * interruptores nem em `limit_tries`.
      */
-    recordUsageLimit(projectId: number, engine: string, p: { resetsAt: number | null; origin: LimitOrigin }): TerminalStateRow {
-      db.prepare(
-        `INSERT INTO terminal_state (project_id, engine, limit_hit_at, limit_resets_at, limit_action, limit_origin)
-         VALUES (?, ?, datetime('now'), ?, 'none', ?)
-         ON CONFLICT(project_id, engine) DO UPDATE SET
-           limit_hit_at = datetime('now'),
-           limit_resets_at = excluded.limit_resets_at,
-           limit_action = 'none',
-           limit_origin = excluded.limit_origin`,
-      ).run(projectId, engine, p.resetsAt, p.origin)
-      return get(projectId, engine)
+    recordUsageLimit: db.transaction((projectId: number, engine: string, p: { resetsAt: number | null; origin: LimitOrigin }, tabId?: string) => {
+      updateState(projectId,engine,tabId,"limit_hit_at=datetime('now'), limit_resets_at=?, limit_action='none', limit_origin=?",
+        [p.resetsAt,p.origin],true)
+      return get(projectId,engine,tabId)
+    }),
+
+    setLimitAction(projectId: number, engine: string, action: LimitAction, tabId?: string): void {
+      updateState(projectId,engine,tabId,'limit_action=?',[action])
     },
 
-    /** Só muda a ação de uma linha que já existe: sem limite gravado não há o que armar. */
-    setLimitAction(projectId: number, engine: string, action: LimitAction): void {
-      db.prepare(`UPDATE terminal_state SET limit_action = ? WHERE project_id = ? AND engine = ?`).run(action, projectId, engine)
-    },
-
-    /**
-     * Limpa o limite e devolve o que havia; `null` se não havia. Na transação,
-     * o relógio e o clique em "Continuar agora" não retomam a mesma janela duas vezes.
-     */
-    takeLimit: db.transaction((projectId: number, engine: string): TerminalStateRow | null => {
-      const row = get(projectId, engine)
+    takeLimit: db.transaction((projectId: number, engine: string, tabId?: string): TerminalStateRow | null => {
+      const row = get(projectId, engine,tabId)
       if (row.limitHitAt == null) return null
-      clearLimitSql.run(projectId, engine)
+      clearLimit(projectId,engine,tabId)
       return row
     }),
 
-    clearLimit(projectId: number, engine: string): void {
-      clearLimitSql.run(projectId, engine)
+    clearLimit,
+
+    bumpLimitTries(projectId: number, engine: string, tabId?: string): void {
+      updateState(projectId,engine,tabId,'limit_tries=limit_tries+1',[],true)
     },
 
-    bumpLimitTries(projectId: number, engine: string): void {
-      db.prepare(
-        `INSERT INTO terminal_state (project_id, engine, limit_tries) VALUES (?, ?, 1)
-         ON CONFLICT(project_id, engine) DO UPDATE SET limit_tries = limit_tries + 1`,
-      ).run(projectId, engine)
-    },
-
-    resetLimitTries(projectId: number, engine: string): void {
-      db.prepare(`UPDATE terminal_state SET limit_tries = 0 WHERE project_id = ? AND engine = ?`).run(projectId, engine)
+    resetLimitTries(projectId: number, engine: string, tabId?: string): void {
+      updateState(projectId,engine,tabId,'limit_tries=0')
     },
 
     /** Terminais com limite ativo e retomada armada. */
     listArmed(): TerminalStateRow[] {
       return (selectByAction.all('armed') as RawRow[]).map(fromRaw)
+        .concat(this.extras().filter(r => r.limitHitAt != null && r.limitAction === 'armed'))
     },
 
     /** Terminais com limite ativo e aviso adiado até a reabertura. */
     listSnoozed(): TerminalStateRow[] {
       return (selectByAction.all('snoozed') as RawRow[]).map(fromRaw)
+        .concat(this.extras().filter(r => r.limitHitAt != null && r.limitAction === 'snoozed'))
     },
 
     /**
      * Inicia (ou substitui) o goal do terminal: ativo, sem turnos e sem
      * evidência. Não toca nos interruptores, na marca do reinício nem no limite.
      */
-    startGoal(projectId: number, engine: string, criterion: string): void {
-      db.prepare(
-        `INSERT INTO terminal_state (project_id, engine, goal_criterion, goal_status, goal_pause_reason, goal_turns, goal_evidence, goal_started_at)
-         VALUES (?, ?, ?, 'active', NULL, 0, NULL, datetime('now'))
-         ON CONFLICT(project_id, engine) DO UPDATE SET
-           goal_criterion = excluded.goal_criterion,
-           goal_status = 'active', goal_pause_reason = NULL, goal_turns = 0,
-           goal_evidence = NULL, goal_started_at = excluded.goal_started_at`,
-      ).run(projectId, engine, criterion)
+    startGoal(projectId:number,engine:string,criterion:string) {
+      updateState(projectId,engine,goalTabId,`goal_criterion=?,goal_status='active',goal_pause_reason=NULL,
+        goal_turns=0,goal_evidence=NULL,goal_started_at=datetime('now')`,[criterion],true)
     },
-
-    /** Troca o estado do goal; o motivo da pausa só fica com `paused`. */
-    setGoalStatus(projectId: number, engine: string, status: GoalStatus, pause?: GoalPause | null): void {
-      db.prepare(`UPDATE terminal_state SET goal_status = ?, goal_pause_reason = ? WHERE project_id = ? AND engine = ? AND goal_criterion IS NOT NULL`)
-        .run(status, status === 'paused' ? (pause ?? null) : null, projectId, engine)
+    setGoalStatus(projectId:number,engine:string,status:GoalStatus,pause?:GoalPause|null) {
+      if (get(projectId,engine).goalCriterion != null)
+        updateState(projectId,engine,goalTabId,'goal_status=?,goal_pause_reason=?',[status,status==='paused'?pause??null:null])
     },
-
-    /** O `/goal resume`: ativo de novo, com os turnos zerados. */
-    resumeGoal(projectId: number, engine: string): void {
-      db.prepare(
-        `UPDATE terminal_state SET goal_status = 'active', goal_pause_reason = NULL, goal_turns = 0
-          WHERE project_id = ? AND engine = ? AND goal_criterion IS NOT NULL`,
-      ).run(projectId, engine)
+    resumeGoal(projectId:number,engine:string) {
+      if (get(projectId,engine).goalCriterion != null)
+        updateState(projectId,engine,goalTabId,"goal_status='active',goal_pause_reason=NULL,goal_turns=0")
     },
-
-    /** Conta um turno do goal e devolve o total. */
-    bumpGoalTurn(projectId: number, engine: string): number {
-      db.prepare(`UPDATE terminal_state SET goal_turns = goal_turns + 1 WHERE project_id = ? AND engine = ? AND goal_criterion IS NOT NULL`)
-        .run(projectId, engine)
-      return get(projectId, engine).goalTurns
+    bumpGoalTurn(projectId:number,engine:string) {
+      if (get(projectId,engine).goalCriterion != null)
+        updateState(projectId,engine,goalTabId,'goal_turns=goal_turns+1')
+      return get(projectId,engine).goalTurns
     },
-
-    /** O goal_done: cumprido, com a evidência. */
-    finishGoal(projectId: number, engine: string, evidence: string): void {
-      db.prepare(
-        `UPDATE terminal_state SET goal_status = 'done', goal_pause_reason = NULL, goal_evidence = ?
-          WHERE project_id = ? AND engine = ? AND goal_criterion IS NOT NULL`,
-      ).run(evidence, projectId, engine)
+    finishGoal(projectId:number,engine:string,evidence:string) {
+      if (get(projectId,engine).goalCriterion != null)
+        updateState(projectId,engine,goalTabId,"goal_status='done',goal_pause_reason=NULL,goal_evidence=?",[evidence])
     },
-
-    /**
-     * Devolve o goal a um retrato tirado antes (a partida de um goal novo que não
-     * saiu). Retrato sem goal limpa.
-     */
-    restoreGoal(projectId: number, engine: string, snap: Pick<TerminalStateRow,
-      'goalCriterion' | 'goalStatus' | 'goalPause' | 'goalTurns' | 'goalEvidence' | 'goalStartedAt'>): void {
-      db.prepare(
-        `UPDATE terminal_state
-            SET goal_criterion = ?, goal_status = ?, goal_pause_reason = ?, goal_turns = ?,
-                goal_evidence = ?, goal_started_at = ?
-          WHERE project_id = ? AND engine = ?`,
-      ).run(
-        snap.goalCriterion, snap.goalCriterion == null ? null : snap.goalStatus,
-        snap.goalCriterion == null ? null : snap.goalPause, snap.goalCriterion == null ? 0 : snap.goalTurns,
-        snap.goalCriterion == null ? null : snap.goalEvidence, snap.goalCriterion == null ? null : snap.goalStartedAt,
-        projectId, engine,
-      )
+    restoreGoal(projectId:number,engine:string,snap:Pick<TerminalStateRow,
+      'goalCriterion' | 'goalStatus' | 'goalPause' | 'goalTurns' | 'goalEvidence' | 'goalStartedAt'>) {
+      if (snap.goalCriterion == null) return this.clearGoal(projectId,engine)
+      updateState(projectId,engine,goalTabId,`goal_criterion=?,goal_status=?,goal_pause_reason=?,goal_turns=?,
+        goal_evidence=?,goal_started_at=?`,[snap.goalCriterion,snap.goalStatus,snap.goalPause,snap.goalTurns,snap.goalEvidence,snap.goalStartedAt])
     },
-
-    /** O `/goal stop`: o terminal fica sem goal. */
-    clearGoal(projectId: number, engine: string): void {
-      db.prepare(
-        `UPDATE terminal_state
-            SET goal_criterion = NULL, goal_status = NULL, goal_pause_reason = NULL, goal_turns = 0,
-                goal_evidence = NULL, goal_started_at = NULL
-          WHERE project_id = ? AND engine = ?`,
-      ).run(projectId, engine)
+    clearGoal(projectId:number,engine:string) {
+      updateState(projectId,engine,goalTabId,`goal_criterion=NULL,goal_status=NULL,goal_pause_reason=NULL,
+        goal_turns=0,goal_evidence=NULL,goal_started_at=NULL`)
     },
   }
 }
@@ -497,16 +527,22 @@ export function captureCrashed(db: Db): number {
   return db.transaction(() => {
     // Se uma queda aconteceu no meio da retomada, a CLI pode ter executado
     // efeitos externos. Preservar a pergunta pendente e exigir conferência.
-    const uncertain = db.prepare(`UPDATE terminal_state
+    const uncertain = ['terminal_state', ...(migrated(db) ? ['terminal_state_v2'] : [])].flatMap(table =>
+      db.prepare(`UPDATE ${table}
       SET interrupted_at = datetime('now'), interrupted_local_id = resume_pending,
           hold_reason = 'uncertain', resume_stage = 'uncertain', resume_pending = NULL
       WHERE resume_pending IS NOT NULL AND interrupted_at IS NULL
-      RETURNING project_id, engine, interrupted_local_id`).all() as
+        ${table === 'terminal_state' ? '' : 'AND tab_id IN (SELECT tab_id FROM terminal_tabs WHERE is_default=0)'}
+      RETURNING project_id, engine, interrupted_local_id`).all()) as
       { project_id: number; engine: string; interrupted_local_id: string }[]
     const pending = new Set(uncertain.map(r => r.interrupted_local_id))
     for (const r of rows) {
       if (pending.has(r.local_id)) {
-        if (parseQuestions(r.pending_question)?.length) db.prepare(
+        if (!parseQuestions(r.pending_question)?.length) continue
+        const extra = extraOfSession(db,r.local_id)
+        if (extra) db.prepare("UPDATE terminal_state_v2 SET lost_question=?, hold_reason='question' WHERE tab_id=?")
+          .run(r.pending_question,extra)
+        else db.prepare(
           "UPDATE terminal_state SET lost_question=?, hold_reason='question' WHERE project_id=? AND engine=?",
         ).run(r.pending_question, r.project_id, r.engine)
       } else markInterruptedSql(db, r.project_id, r.engine, r.local_id, parseQuestions(r.pending_question))

@@ -667,3 +667,17 @@ describe('rastreador de turnos', () => {
     expect(r.run('ls-tree', '-r', '--name-only', start.commitSha).split('\n')).not.toContain('solto0.txt')
   })
 })
+
+it('atribui só o identificador da resposta do Claude ao turno aberto',async()=>{
+  const ctx={localId:'C',engine:'claude',projectId:project(repo().dir)}
+  const t=tracker()
+  const anchor=vi.spyOn(store,'usageMessage')
+  send(t,ctx,'iniciar','task')
+  const id=t.openSegment('C')
+  const event={kind:'assistant',raw:{},message:{id:'msg-1',role:'assistant',content:'feito'}} as const
+  t.onEvent(ctx,event)
+  finish(t,ctx)
+  t.onEvent(ctx,event)
+  expect(anchor).toHaveBeenCalledExactlyOnceWith(id,'msg-1')
+  await t.idle()
+})

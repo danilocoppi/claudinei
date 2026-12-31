@@ -1,10 +1,10 @@
-import { RemotePhone } from './components/RemoteControl'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import './i18n'
-import App from './App'
+import { initLocale, initialLocale, startupText } from './i18n'
 import './styles.css'
+import { ScreenNotices } from './deferred'
 
+import { fetchMe } from './api'
 import { useStore } from './store'
 import { applyAppearance, readCachedAppearance } from './appearance'
 
@@ -21,8 +21,18 @@ window.addEventListener('beforeinstallprompt', (e) => {
 })
 window.addEventListener('appinstalled', () => useStore.getState().clearInstallPrompt())
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    {location.pathname === "/remote" ? <RemotePhone /> : <App />}
-  </React.StrictMode>,
-)
+const root = ReactDOM.createRoot(document.getElementById('root')!)
+const locale = initialLocale()
+// Sobrepõe a consulta inicial à leitura do módulo, sem consultar a conta
+// do computador durante o pareamento por QR.
+const phone = location.pathname === '/remote'
+const auth = phone ? undefined : fetchMe().catch(() => null)
+const page = phone
+  ? import('./components/RemoteControl').then(m => m.RemotePhone)
+  : import('./App').then(m => m.default)
+Promise.all([page, initLocale(locale)]).then(([Page]) => {
+  root.render(<React.StrictMode><ScreenNotices><Page initialAuth={auth} /></ScreenNotices></React.StrictMode>)
+}).catch(() => {
+  const { unavailable, reload } = startupText(locale)
+  root.render(<div role="alert">{unavailable} <button onClick={() => location.reload()}>{reload}</button></div>)
+})

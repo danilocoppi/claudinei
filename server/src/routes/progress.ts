@@ -9,7 +9,7 @@ import { UserError, errorBody } from '../user-error.js'
 /**
  * Acompanhamento de tarefas longas (ver src/progress.ts). O Hermes publica pelo
  * POST; a coluna da interface lê e descarta pelas rotas do projeto. Toda mudança
- * vai às telas como `{ type: 'progress', projectId, engine, progress }` — o
+ * vai às telas como `{ type: 'progress', projectId, engine, progress,...(tabId && {tabId}) }` — o
  * WebSocket só entrega a quem tem acesso ao projeto.
  *
  * O feito que o operador deu a um item do agente (marca `agent_waiting`) dura
@@ -21,12 +21,12 @@ export function registerProgressRoutes(
   deps: { db: Db; store: ProgressStore; marks: MarksService; broadcast?: (msg: object) => void },
 ) {
   const projects = createProjectsService(deps.db)
-  const send = (projectId: number, engine: string, progress: unknown) =>
-    deps.broadcast?.({ type: 'progress', projectId, engine, progress })
+  const send = (projectId: number, engine: string, progress: unknown,tabId?:string) =>
+    deps.broadcast?.({ type: 'progress', projectId, engine, progress,...(tabId && {tabId}) })
   /** Esquece os feitos dos itens que não estão em `keep`; se algum saiu, difunde as marcas do terminal. */
-  const forgetWaiting = (projectId: number, engine: string, keep?: readonly string[]) => {
-    if (deps.marks.forgetAgentWaiting(projectId, engine, keep) === 0) return
-    deps.broadcast?.({ type: 'operator_marks', projectId, engine, marks: deps.marks.list(projectId, engine) })
+  const forgetWaiting = (projectId: number, engine: string, keep?: readonly string[],tabId?:string) => {
+    if (deps.marks.forgetAgentWaiting(projectId, engine, keep,tabId) === 0) return
+    deps.broadcast?.({ type: 'operator_marks', projectId, engine, ...(tabId && {tabId}),marks: deps.marks.list(projectId, engine,tabId) })
   }
   /** Erro de motor/projeto inválido do store vira 400; o resto sobe. */
   const badRequest = (err: unknown) => {
@@ -43,9 +43,10 @@ export function registerProgressRoutes(
     const checked = validateProgress(body.state)
     if (!checked.ok) return reply.code(400).send({ error: checked.error })
     try {
-      const progress = deps.store.set(project.id, engine, checked.value)
-      send(project.id, engine, progress)
-      forgetWaiting(project.id, engine, progress.waiting)
+      const tabId=projects.extraTab(project.id,engine,(req.body as {tabId?:string}).tabId)
+      const progress = deps.store.set(project.id, engine, checked.value,tabId)
+      send(project.id, engine, progress,tabId)
+      forgetWaiting(project.id, engine, progress.waiting,tabId)
       return progress
     } catch (err) {
       return reply.code(400).send(badRequest(err))
@@ -62,7 +63,8 @@ export function registerProgressRoutes(
     if (!project) return reply.code(404).send({ error: 'projeto não existe' })
     if (!requireProjectAccess(req, reply, project.id)) return
     try {
-      return { progress: deps.store.get(project.id, engine), path: deps.store.pathOf(project.id, engine) }
+      const tabId=projects.extraTab(project.id,engine,(req.query as {tabId?:string}).tabId)
+      return { progress: deps.store.get(project.id, engine,tabId), path: deps.store.pathOf(project.id, engine,tabId) }
     } catch (err) {
       return reply.code(400).send(badRequest(err))
     }
@@ -73,12 +75,13 @@ export function registerProgressRoutes(
     if (!project) return reply.code(404).send({ error: 'projeto não existe' })
     if (!requireProjectAccess(req, reply, project.id)) return
     try {
-      deps.store.clear(project.id, engine)
+      const tabId=projects.extraTab(project.id,engine,(req.query as {tabId?:string}).tabId)
+      deps.store.clear(project.id, engine,tabId)
+      send(project.id,engine,null,tabId)
+      forgetWaiting(project.id,engine,undefined,tabId)
     } catch (err) {
       return reply.code(400).send(badRequest(err))
     }
-    send(project.id, engine, null)
-    forgetWaiting(project.id, engine)
     return reply.code(204).send()
   })
 }

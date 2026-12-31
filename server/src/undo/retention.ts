@@ -1,3 +1,4 @@
+import { migrated } from '../tabs/store.js'
 import type { Db } from '../db.js'
 import type { RepoInfo } from '../checkpoint/repo.js'
 import type { createSerialQueue } from '../checkpoint/serial.js'
@@ -8,7 +9,7 @@ import type { UndoStore } from './store.js'
  * Retenção do desfazer: na subida e a cada 24 h.
  *
  * 1. Saem os turnos terminados há mais de 30 dias e os que passam dos 200 mais
- *    novos de cada terminal (projeto + motor).
+ *    novos de cada aba (projeto + motor no modo legado).
  * 2. Saem os desfazeres sem nenhum turno restante.
  * 3. Um marco fica se é início ou fim de turno restante, se cai na janela de um
  *    (mesmo repositório, `n` entre o início e o fim; turno aberto segura tudo do
@@ -56,7 +57,7 @@ export async function runRetention(deps: RetentionDeps): Promise<{ turns: number
         SELECT id FROM undo_turns WHERE ended_at IS NOT NULL AND ended_at < @cutoff
         UNION
         SELECT id FROM (
-          SELECT id, ROW_NUMBER() OVER (PARTITION BY project_id, engine ORDER BY id DESC) AS rn FROM undo_turns
+          SELECT id, ROW_NUMBER() OVER (PARTITION BY project_id, engine${migrated(db) ? ', tab_id' : ''} ORDER BY id DESC) AS rn FROM undo_turns
         ) WHERE rn > @perTerminal)`).run({ cutoff, perTerminal }).changes
 
     db.prepare(`DELETE FROM undo_runs WHERE NOT EXISTS (

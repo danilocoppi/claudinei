@@ -41,7 +41,7 @@ export function TreeRemovalNotice({project}:{project:Project}) {
   </div>
 }
 
-export function TreeDialog({project, close}:{project:Project;close:()=>void}) {
+export function TreeDialog({project, close, verify, expired=false}:{expired?:boolean;project:Project;close:()=>void;verify?:()=>Promise<boolean>}) {
   const {t} = useTranslation()
   const {url,tree,error,fail,refresh} = useTree(project)
   const [name, change] = useState('')
@@ -50,9 +50,10 @@ export function TreeDialog({project, close}:{project:Project;close:()=>void}) {
   const ref = useRef<HTMLDivElement>(null)
   const onKeyDown = useDialogKeys(ref, () => { if (!busy) close() })
   async function create() {
-    if (!tree || busy) return
+    if (!tree || busy || expired) return
     setBusy(true); fail('')
     try {
+      if (verify && !await verify()) return
       const added = await req<Project>(url, {method:'POST',body:JSON.stringify({name,head:tree.head, branch:tree.branch})})
       useStore.setState(s => ({projects:[...s.projects.filter(p => p.id !== added.id), added]}))
       done(added)
@@ -62,11 +63,12 @@ export function TreeDialog({project, close}:{project:Project;close:()=>void}) {
     <div role="dialog" aria-modal="true" aria-label="Git worktree" tabIndex={-1} ref={ref} onKeyDown={onKeyDown}
       className="studio studio-box" style={{background:'var(--surface-solid)', maxHeight:'88dvh',overflowY:'auto',width:'min(540px,92vw)',padding:20}}>
       <h3>Git worktree · {project.name}</h3>
+      {expired && <p role="status">{t('conflict.ended')}</p>}
       {created ? <><b>{created.name}</b><p>{created.path}</p><small>{t('studio.created')}</small></> : tree ? <>
         <Status tree={tree} project={project}/>
         <small>{t('studio.treeHelp')}</small>
         <label>claudinei/ <input aria-label="Branch" placeholder="feature" maxLength={48} disabled={busy} value={name} onChange={e => change(e.target.value)} /></label>
-        <div className="studio-row"><button type="button" disabled={busy || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(name)} onClick={create}>{t('studio.createTree')}</button>
+        <div className="studio-row"><button type="button" disabled={expired || busy || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(name)} onClick={create}>{t('studio.createTree')}</button>
           <button className="ghost" disabled={busy} onClick={refresh}>{t('studio.verify')}</button></div>
       </> : !error && '…'}
       {error && <p role="alert" style={{color:'var(--err)'}}>{error}</p>}

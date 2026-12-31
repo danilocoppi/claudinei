@@ -3,9 +3,11 @@ import i18n from '../i18n'
 import { searchHistory } from '../api'
 import type { SearchHit, SearchSlice } from '../types'
 import { FIND_HIT_LIMIT, FIND_ROUND_BYTES, FIND_SLICE_BYTES, foldsToOpen, locateHit, locateLiveHit } from './find'
-import { groupActions } from './grouping'
+import { settleScroll } from './scrollTarget'
+import { currentRows } from './rows'
 import { nodeIndexOfItem } from './nodes'
-import { chatFollow, chatListRef, chatUserScroll } from './listHandle'
+import { chatFollow, chatScroller, chatUserScroll } from './listHandle'
+import { cancelVisitRequest, closeVisit, conversationChanged, visitHit } from './historyVisit'
 import { loadOlderPage } from './olderPages'
 
 /**
@@ -30,11 +32,15 @@ const get = () => useStore.getState()
 // A busca some do store por outros caminhos (bloqueio da conta, conversa
 // trocada na sessão): o pedido no ar e a ida em curso param junto.
 useStore.subscribe((s, prev) => {
-  if (prev.find && (!s.find || s.find.localId !== prev.find.localId)) cancelFind()
+  if (conversationChanged(s, prev)) {
+    cancelFind()
+    if (prev.find && s.find === prev.find) get().closeFind()
+  } else if (prev.find && (!s.find || s.find.localId !== prev.find.localId)) cancelFind()
 })
 
 /** Cancela o pedido de fatia no ar e a ida em curso a uma ocorrência. */
 export function cancelFind(): void {
+  cancelVisitRequest()
   busca?.abort()
   busca = null
   idaSeq++
@@ -108,7 +114,9 @@ async function rodada(): Promise<void> {
       return
     }
     const antes = g.hits.length
-    let hits = antes ? g.hits.concat(fatia.hits) : fatia.hits
+    const { generation, engineSessionId, unit, direct } = fatia
+    const slice = generation ? fatia.hits.map(hit => ({ ...hit, generation, engineSessionId, unit, direct })) : fatia.hits
+    let hits = antes ? g.hits.concat(slice) : slice
     const capped = hits.length > FIND_HIT_LIMIT
     if (capped) hits = hits.slice(0, FIND_HIT_LIMIT)
     // A primeira fatia vem do fim do arquivo, de tamanho desconhecido aqui: conta a fatia cheia.
@@ -141,16 +149,28 @@ function precisaDeMais(localId: string, pos: number, toolUseId: string | undefin
 
 /**
  * Leva a tela ao item de `alvo` na conversa `localId`:
- *  1. carrega as páginas anteriores (pelo mesmo carregador do topo da lista,
- *     sem o teto de páginas seguidas) até o item aparecer ou a conversa
- *     chegar ao começo;
+ *  1. visita em separado o que falta. Servidor sem a capacidade mantém
+ *     o carregador sequencial original;
  *  2. abre as dobras onde ele está;
  *  3. solta o "grudado no fim" e rola até o item, no meio da tela.
  * Devolve a chave do item, null quando ele não apareceu, ou undefined quando
  * `vale` deixou de valer no caminho (a ida foi cancelada).
  */
 async function irAoItem(localId: string, alvo: SearchHit, vale: () => boolean): Promise<string | null | undefined> {
-  let key = locateHit(get().chat[localId] ?? [], alvo)
+  if (!vale()) return
+  cancelVisitRequest()
+  const items = get().chat[localId] ?? []
+  let key = locateHit(items, alvo)
+  const older = precisaDeMais(localId, alvo.pos, alvo.toolUseId)
+  if (!key && !older) key = locateLiveHit(items, alvo)
+  // Uma busca antiga não anuncia geração. Marcas só têm a pista, inclusive
+  // em servidores novos. O item ao vivo ainda sem posição aguarda o refetch.
+  if (!key && (alvo.generation || !alvo.snippet)) {
+    const visited = await visitHit(localId, alvo)
+    if (!vale()) return
+    if (visited !== false) return visited
+  }
+  closeVisit()
   let parado = 0
   while (key === null && precisaDeMais(localId, alvo.pos, alvo.toolUseId)) {
     const antes = get().historyCursor[localId]?.before
@@ -170,9 +190,9 @@ async function irAoItem(localId: string, alvo: SearchHit, vale: () => boolean): 
   if (key === null && !precisaDeMais(localId, alvo.pos, alvo.toolUseId)) key = locateLiveHit(get().chat[localId] ?? [], alvo)
   if (key === null) return null
 
+  const gestures = chatUserScroll.n
   const st = get()
-  const working = st.sessions[localId]?.status === 'working'
-  for (const id of foldsToOpen(groupActions(st.chat[localId] ?? [], working), st.chat[localId] ?? [], key, alvo.field)) {
+  for (const id of foldsToOpen(currentRows(st, localId), st.chat[localId] ?? [], key, alvo.field)) {
     st.setFold(localId, id, true)
   }
   chatFollow.release()
@@ -190,9 +210,11 @@ async function irAoItem(localId: string, alvo: SearchHit, vale: () => boolean): 
     if (nova === null) return null
     key = nova
   }
-  const nodes = groupActions(itens, st2.sessions[localId]?.status === 'working')
+  const nodes = currentRows(st2, localId)
   const at = nodeIndexOfItem(nodes, key)
-  if (at >= 0) chatListRef.current?.scrollToIndex({ index: at, align: 'center' })
+  if (at >= 0 && gestures === chatUserScroll.n && chatScroller.current) {
+    settleScroll(chatScroller.current, { index: at, key, align: 'center' }, vale)
+  }
   return key
 }
 

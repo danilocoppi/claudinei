@@ -264,3 +264,16 @@ describe('a conversa principal pinta as marcas do terminal', () => {
     expect(pinturas.length, 'streaming não repinta').toBe(antes)
   })
 })
+
+it('mensagens da extra não sobrescrevem as marcas e o progresso da padrão',()=>{
+  const send=useStore.getState().applyWsMessage
+  for(const tabId of [undefined,'segunda']){
+    const envelope={projectId:308,engine:'codex',tabId}
+    send({...envelope,type:'operator_marks',marks:[{id:tabId?2:1}]})
+    send({...envelope,type:'progress',progress:{title:tabId??'principal'}})
+  }
+  for(const [key,id,title] of [['308:codex',1,'principal'],['308:codex:segunda',2,'segunda']] as const) {
+    expect(useStore.getState().marks[key]?.[0]?.id).toBe(id)
+    expect(useStore.getState().progress[key]).toMatchObject({title})
+  }
+})

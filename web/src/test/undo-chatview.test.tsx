@@ -106,3 +106,19 @@ describe('ChatView com as linhas do turno', () => {
     await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.map(([u]) => String(u))).toContain('/api/undo/runs/6/redo/preview'))
   })
 })
+
+it('passos concluídos mantêm dia, cartão publicado, linha de desfazer e duração na dobra', async () => {
+  const at = new Date(2026, 11, 20, 23, 59).getTime()
+  const call = (i: number): ChatItem => ({ kind: 'tool_call', name: 'Read', id: 't' + i, key: 'p' + i, input: {}, at: at + i * 60000 })
+  useStore.setState({ chat: { a: [{ ...ITEMS[0], at }, call(1), call(2), ...ITEMS.slice(3)] }, folds: {} })
+  vi.mocked(globalThis.fetch).mockImplementation(async url => json(String(url).includes('/undo/') ? dto :
+    String(url).endsWith('/pages') ? [{ localId: 'a', id: 'pg_0123456789abcdef', turnId: 1, turnKey: 'faça X', title: 'Gráfico' }] : []))
+  render(<WsContext.Provider value={{ send: vi.fn() }}><ChatView /></WsContext.Provider>)
+  const button = await screen.findByRole('button', { name: /2 passos · 1 min/ })
+  expect(entradaDe(await screen.findByText('3 arquivos'))).toBe('s:p1')
+  expect(entradaDe(await screen.findByText('Gráfico'))).toBe('s:p1')
+  expect(button.closest('.chat-entry')?.querySelector('.chat-day')).toBeTruthy()
+  fireEvent.click(button)
+  await waitFor(() => expect(entradaDe(screen.getByText('3 arquivos'))).toBe('p2'))
+  expect(entradaDe(screen.getByText('Gráfico'))).toBe('p2')
+})

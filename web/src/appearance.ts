@@ -33,6 +33,7 @@ export interface Appearance {
   accent: string
   radius: string
   glass: string
+  collapseSteps: boolean
   reducedMotion: boolean
 }
 
@@ -49,6 +50,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   accent: 'theme',
   radius: 'theme',
   glass: 'theme',
+  collapseSteps: true,
   reducedMotion: false,
 }
 
@@ -177,6 +179,7 @@ export function normalize(input?: Partial<Appearance> | null): Appearance {
     // Compatibilidade: antes o vidro era booleano. `false` era um "desligado"
     // explícito e precisa continuar valendo; `true` vira "o que o pacote quiser".
     glass: typeof a.glass === 'boolean' ? (a.glass ? 'theme' : 'off') : find(GLASS, a.glass, 'theme').id,
+    collapseSteps: a.collapseSteps !== false,
     reducedMotion: typeof a.reducedMotion === 'boolean' ? a.reducedMotion : false,
   }
 }

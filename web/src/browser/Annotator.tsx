@@ -1,3 +1,4 @@
+import { ReviewedInput } from '../components/ReviewedField'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { requestAppend } from '../branch/sideStore'
@@ -283,14 +284,18 @@ function TextField({ at, vp, label, onChange, onDone, onCancel }: {
   useLayoutEffect(() => { ref.current?.focus({ preventScroll: true }) }, [])
   const finish = (fn: () => void) => { if (done.current) return; done.current = true; fn() }
   return (
-    <input ref={ref} className="browser-annot__text" aria-label={label} autoComplete="off" spellCheck={false}
+    <div onBlur={e => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) finish(onDone)
+    }}>
+      <ReviewedInput pasteField="annotation" reviewKey={[at.x, at.y].join(':')}
+           ref={ref} className="browser-annot__text" aria-label={label} autoComplete="off" spellCheck={false}
            style={{ left: `${(at.x / vp.width) * 100}%`, top: `${(at.y / vp.height) * 100}%` }}
            onChange={(e) => onChange(e.target.value)}
            onKeyDown={(e) => {
              if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(onDone) }
              else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(onCancel) }
              else e.stopPropagation()
-           }}
-           onBlur={() => finish(onDone)} />
+           }} />
+    </div>
   )
 }

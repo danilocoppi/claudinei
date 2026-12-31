@@ -1,3 +1,4 @@
+import { tabQuery } from '../tabScope'
 import type { BrowserClientMsg, BrowserStateMsg, FrameHeader } from '../../../shared/browser'
 import { parseFrame } from './frame'
 
@@ -29,7 +30,7 @@ export function connectBrowser(projectId: number, engine: string, h: BrowserSock
   close(): void
 } {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const url = `${proto}//${location.host}/ws/browser/${projectId}/${encodeURIComponent(engine)}`
+  const url = `${proto}//${location.host}/ws/browser/${projectId}/${encodeURIComponent(engine)}${tabQuery(projectId, engine)}`
   let ws: WebSocket | null = null
   let attempt = 0
   let timer: ReturnType<typeof setTimeout> | null = null

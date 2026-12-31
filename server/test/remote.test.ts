@@ -111,3 +111,11 @@ it('revokes from either device and never silently extends a grant', async () => 
   expect((await phone(next, { action: 'leave' })).statusCode).toBe(200)
   expect((await phone(next, read)).statusCode).toBe(401)
 })
+
+it('autorizar uma sessão não concede a outra do mesmo motor e projeto', async () => {
+  const invite = (await manage({action:'start', ids:['b'], hours:1})).json().invite
+  const token = await pair(invite)
+  expect((await phone(token,{...read,id:'b'})).json().targets.map((t:any)=>t.localId)).toEqual(['b'])
+  expect((await phone(token,{action:'send',id:'a',text:'oi'})).statusCode).toBe(403)
+  expect(send).not.toHaveBeenCalled()
+})

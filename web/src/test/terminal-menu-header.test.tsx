@@ -39,14 +39,25 @@ describe('as três bolinhas no título do terminal aberto', () => {
   it('estão no cabeçalho, ANTES do ícone', () => {
     render(<ChatView />)
     const head = document.querySelector('.chat-header')!
-    const botao = within(head as HTMLElement).getByTitle(/opções/i)
+    const botao = within(head as HTMLElement).getByTitle('Opções')
     const icone = head.querySelector('.icon')!
     expect(botao.compareDocumentPosition(icone) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('leva Agendas para o menu, preservando a conversa para voltar', () => {
+    render(<ChatView />)
+    const head = within(document.querySelector('.chat-header') as HTMLElement)
+    expect(head.queryByTitle('Agendamentos deste terminal')).toBeNull()
+    expect(head.getByRole('button', { name: 'Terminal Raw' })).toBeTruthy()
+    fireEvent.click(head.getByTitle('Opções'))
+    fireEvent.click(screen.getByRole('button', { name: 'Agendas' }))
+    expect(document.querySelector('.sess-pop')).toBeNull()
+    expect(useStore.getState()).toMatchObject({ view: 'schedules', schedulesProjectId: 1, activeLocalId: 's1' })
+  })
+
   it('abrem o mesmo menu do cartão', async () => {
     render(<ChatView />)
-    fireEvent.click(within(document.querySelector('.chat-header') as HTMLElement).getByTitle(/opções/i))
+    fireEvent.click(within(document.querySelector('.chat-header') as HTMLElement).getByTitle('Opções'))
     const pop = within(document.querySelector('.sess-pop') as HTMLElement)
     await vi.waitFor(() => expect(pop.getByText(/abrir pasta/i)).toBeTruthy())
     expect(pop.getByText(/editar/i)).toBeTruthy()
@@ -57,10 +68,10 @@ describe('as três bolinhas no título do terminal aberto', () => {
   /** Editar é a razão mais provável de abrir isto daqui: renomear o que se está lendo. */
   it('editar abre o formulário do terminal', async () => {
     render(<ChatView />)
-    fireEvent.click(within(document.querySelector('.chat-header') as HTMLElement).getByTitle(/opções/i))
+    fireEvent.click(within(document.querySelector('.chat-header') as HTMLElement).getByTitle('Opções'))
     const pop = within(document.querySelector('.sess-pop') as HTMLElement)
     await vi.waitFor(() => expect(pop.getByText(/editar/i)).toBeTruthy())
     fireEvent.click(pop.getByText(/editar/i))
-    expect(screen.getByDisplayValue('Alpha')).toBeTruthy()
+    expect(await screen.findByDisplayValue('Alpha')).toBeTruthy()
   })
 })

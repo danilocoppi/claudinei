@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { TasksPanel } from '../components/TasksPanel'
 import { useStore } from '../store'
 
@@ -100,4 +100,55 @@ describe('engine responsável (quem despachou → quem executou)', () => {
     expect(await screen.findByText('antiga')).toBeTruthy()
     expect(document.querySelectorAll('.task-engine')).toHaveLength(0)
   })
+})
+
+it('registra o desfecho sem adivinhar uma conversa nem consultar por filho',async()=>{
+  useStore.setState({tasks:[]})
+  const mock=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>jsonResponse([
+    {id:1,toProjectId:1,status:'in_progress',description:'Planejar'},
+    {id:2,toProjectId:1,status:'completed',description:'Conferir',spentTokens:42,result:'privado'},
+  ]))
+  render(<TasksPanel/>)
+  ;(await screen.findByRole('button',{name:/Detalhes.*#2/})).click()
+  const region=await screen.findByRole('region')
+  expect(region.textContent).toMatch(/Concluída/i)
+  expect(region.textContent).toContain('42')
+  expect(region.textContent).not.toMatch(/privado|Abrir conversa/)
+  expect(screen.getByText('privado')).toBeTruthy()
+  expect(mock).toHaveBeenCalledTimes(1)
+})
+
+it('mantém o resultado no quadro e na comparação e mede o silêncio em lote na aba efetiva',async()=>{
+  const initial=useStore.getState()
+  const rows=[{id:1,status:'failed',result:'motivo'},{id:2,status:'completed',result:'saída'},
+    {id:3,status:'in_progress',toTabId:'efetiva',executor:{tabId:'efetiva',localId:'s',attempt:'a',generation:'g'}},{id:4,status:'in_progress',toTabId:'vizinha'}]
+    .map(k=>({...k,toProjectId:1,toEngine:'codex',description:'testar'}))
+  useStore.setState({tasks:[],sessions:{s:{projectId:1,engine:'codex',tabId:'efetiva',generation:'g'} as never}})
+  const calls=vi.spyOn(globalThis,'fetch').mockImplementation(async url=>jsonResponse(String(url).includes('silent')
+    ? [{localId:'s',projectId:1,minutes:30}] : rows))
+  try {
+    render(<TasksPanel/>)
+    expect(await screen.findByText(/#3 · 30 min/)).toBeTruthy()
+    expect(screen.queryByText(/#4 · 30 min/)).toBeNull()
+    expect(screen.getByText('Ver terminal')).toBeTruthy()
+    fireEvent.click(screen.getByText('Kanban'))
+    expect(screen.getByText('motivo').closest('details')).toBeTruthy()
+    for(const id of [1,2]) fireEvent.click(screen.getByRole('checkbox',{name:new RegExp('#'+id+'$')}))
+    expect(document.querySelector('.pair')?.textContent).toMatch(/motivo.*saída/)
+    expect(calls).toHaveBeenCalledTimes(2)
+    const {act}=await import('@testing-library/react')
+    act(()=>useStore.setState(s=>({sessions:{s:{...s.sessions.s,generation:'seguinte'}}})))
+    expect(screen.queryByText(/#3 · 30 min/)).toBeNull()
+  } finally {cleanup();useStore.setState(initial)}
+})
+
+it('401 explica a espera na tarefa da aba certa',async()=>{
+  const until=new Date(2026,11,31,15,32).getTime()
+  useStore.setState({tasks:[],sessions:{x:{projectId:2,tabId:'t1',engine:'codex',status:'idle',codexWait:{reason:'refused',until}} as never}})
+  vi.spyOn(globalThis,'fetch').mockImplementation(()=>Promise.resolve(jsonResponse(['t1','t2'].map((requestedTabId,i)=>({
+    id:i+1,toProjectId:2,requestedTabId,requestedEngine:'codex',toProjectName:'Alvo',status:'queued',description:'tarefa'+i,createdAt:'2026-12-31 13:00:00',
+  })))))
+  render(<TasksPanel/>)
+  await screen.findByText('tarefa1')
+  expect(screen.getAllByText(/Codex.*15:32/)).toHaveLength(1)
 })

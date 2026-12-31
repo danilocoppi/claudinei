@@ -427,7 +427,7 @@ npx -y playwright-core@1.65.1 install --no-remove chromium-headless-shell
 3. Chat away — or click the **🎤** and speak (text appears live; review and send). Tool calls, diffs and subagents render structured.
 4. **⚙** next to Send: hot-swap model, **effort** and permission mode — and, when the context bar in the title climbs, **Compact now** (or set auto-compact once and forget it).
 5. Claude working and you want to stop? **■** (or Esc). Forgot something in your instruction? **✏** on the message → fix → resend.
-6. Need the TUI (approve a permission, interactive command)? **🖥 Open in terminal** on the title. **← Back to chat** brings the session back ready.
+6. Need the TUI (approve a permission, interactive command)? **Terminal Raw** on the title. **← Back to chat** brings the session back ready.
 7. **Board** and **Tasks** in the sidebar show agent collaboration — the **ⓘ** next to "Terminal Interaction" explains everything with examples.
 8. The **Usage** card shows your plan limits in real time (color = pace: green = sustainable until reset).
 9. Repeating the same commands in a terminal? The **⋮** menu has **Actions** — register them once, run with a click. And a message starting with **`!`** (`!git status`) runs right there instead of going to the agent.

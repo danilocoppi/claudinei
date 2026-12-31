@@ -1,12 +1,16 @@
+import { rememberRollout } from './search-rollout.js'
 import { action, brief, emptyProgress, planSteps, recordAction, type AgentProgress } from '../../../../shared/subagent-progress.js'
 import { execFile } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
-import type { EngineSession, EngineSessionOptions, AgentEvent } from '../types.js'
+import type { SendReceipt, EngineSession, EngineSessionOptions, AgentEvent } from '../types.js'
 import type { SessionStatus } from '../../claude/session.js'
+import { recordActivity, withFile } from '../subagent-activity.js'
 import { userEchoEvent } from '../echo.js'
 import { buildAppServerArgs } from './codex-args.js'
 import { codexSandbox } from './sandbox.js'
+import { accountChanged } from './codex-app-server.js'
+import { codexMetadata } from './codex-metadata.js'
 import { CodexRpc, CodexRpcError } from './codex-rpc.js'
 import { codexItemEvents, tokenNumber, usageTotals, type CodexUsage } from './codex-items.js'
 import { latestThreadForCwd, sessionsRoot } from './rollout.js'
@@ -47,20 +51,45 @@ export class CodexSession extends EventEmitter implements EngineSession {
   private children = new Set<string>()
   // Only expose threads explicitly linked by this parent's collaboration events.
   private reports = new Map<string, AgentProgress>()
+  private dispatches = new Set<string>()
+  private childTurns = new Map<string,string>()
+  private closedTurns = new Set<string>()
+  private remember(set:Set<string>,key:string) {
+    set.add(key)
+    if (set.size>512) set.delete(set.values().next().value!)
+  }
   get subagentProgress() { return [...this.reports.values()] }
 
   private closeChild(id: string) {
+    const turn = this.childTurns.get(id)
+    if (turn) this.remember(this.closedTurns,JSON.stringify([id,turn]))
+    this.childTurns.delete(id)
     this.children.delete(id)
     if (this.reports.delete(id)) this.emit('subagentProgress')
+  }
+
+  private childAvailability(id:string,unavailable:boolean) {
+    if (unavailable) this.children.delete(id)
+    else this.children.add(id)
+    const report = this.reports.get(id)
+    if (report && !!report.unavailable !== unavailable) {
+      report.unavailable = unavailable
+      this.emit('subagentProgress')
+    }
   }
 
   private childActivity(method: string, p: any) {
     const report = this.reports.get(p.threadId)
     if (!report) return
+    if (recordActivity(report, this.updateChildReport(report, method, p))) this.emit('subagentProgress')
+  }
+
+  private updateChildReport(report: AgentProgress, method: string, p: any): boolean {
     const item = p.item
     if (method === 'turn/plan/updated') {
       const steps = planSteps(p.plan)
-      if (!steps) return
+      if (!steps) return false
+      report.planDeclared = true
       report.steps = steps
       if (p.explanation) report.summary = brief(p.explanation)
     } else if (method === 'item/completed' && item?.type === 'agentMessage') {
@@ -78,11 +107,15 @@ export class CodexSession extends EventEmitter implements EngineSession {
         case 'fileChange': name = 'Edit'; input = { file_path: item.changes?.[0]?.path }; break
         case 'webSearch': name = 'WebSearch'; input = { query: item.query }; break
         case 'mcpToolCall': name = brief(item.tool) || 'MCP'; break
-        default: return
+        default: return false
       }
-      recordAction(report, action(item.id, name, input, state))
-    } else return
-    this.emit('subagentProgress')
+      const a = action(item.id, name, input, state)
+      if (item.type==='fileChange' && item.changes?.length===1) withFile(a,item.changes[0]?.path,'changed')
+      if (item.type==='commandExecution' && item.commandActions?.length===1 && item.commandActions[0]?.type==='read')
+        withFile(a,item.commandActions[0].path,'read')
+      recordAction(report, a)
+    } else return false
+    return true
   }
   get runningTool(): boolean { return this.openItems.size > 0 || this.children.size > 0 }
   get resting(): boolean { return this.asleep }
@@ -113,9 +146,11 @@ export class CodexSession extends EventEmitter implements EngineSession {
   private total?: CodexUsage
   private turnBaseline?: CodexUsage
   private lastText = ''
+  private acted = false
   private preCompactTokens?: number
   private compactUsage?: { tokens: number; window?: number }
-  private pendingInputs: { text: string }[] = []
+  private modelResult?: (refused: boolean, authRetry?: boolean) => void
+  private pendingInputs: { text: string; onWritten?:()=>void; onModelResult?: (refused: boolean, authRetry?: boolean) => void }[] = []
   private steering = false
   private deferSteeringFor?: string
 
@@ -160,7 +195,8 @@ export class CodexSession extends EventEmitter implements EngineSession {
       // MCPs dele nascem na folha do terminal.
       placeTerminal(this.rpc.pid, this.opts.terminalMarker)
       await this.rpc.initialize()
-      const config = await this.rpc.request('config/read', { includeLayers: false })
+      // A CLI também aplica os próprios padrões se não puder listá-los.
+      const config = await this.rpc.request('config/read', { includeLayers: false }).catch(() => undefined)
       this.configuredModel = config?.config?.model ?? undefined
       this.configuredEffort = config?.config?.model_reasoning_effort ?? undefined
       const resumed = !!this.sessionId
@@ -185,6 +221,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
       if (!response?.thread?.id) throw new Error('codex: thread sem identificador')
       if (waking && response.thread.id !== this.sessionId) throw new Error('O Codex retomou uma conversa diferente.')
       this.sessionId = response.thread.id
+      rememberRollout(response.thread.id,response.thread.path)
       this.configuredModel ??= response.model
       this.event({ kind: 'init', sessionId: this.sessionId!, model: response.model ?? this.model ?? '', slashCommands: [], raw: {} })
       this.turnBaseline = this.total
@@ -215,20 +252,42 @@ export class CodexSession extends EventEmitter implements EngineSession {
     }
   }
 
-  send(text: string, opts?: { echoToClients?: boolean }): void {
+  send(text: string, opts?: SendReceipt & { onSteer?:(state:'confirmed'|'uncertain'|'rejected'|'wait')=>void; echoToClients?: boolean; onModelResult?: (refused: boolean, authRetry?: boolean) => void }): void {
     if (typeof text !== 'string') throw new Error('mensagem inválida')
+    // Orientação restrita a este turno. Nunca vai para pendingInputs, cuja
+    // política para mensagens comuns admite começar outro turno após rejeição.
+    if (opts?.onSteer) {
+      const done=opts.onSteer, expectedTurnId=this.turnId
+      if (this.stopping || !this.operation) return done('rejected')
+      if (!this.rpc || !expectedTurnId || this.operation!=='message' || this.steering ||
+          this.interrupting || this.pendingInputs.length) return done('wait')
+      this.steering=true
+      const finish=(state:'confirmed'|'rejected'|'uncertain')=>{
+        this.steering=false
+        try { done(state) } finally { this.flushInputs() }
+      }
+      void this.rpc.request('turn/steer',{threadId:this.sessionId,expectedTurnId,
+        input:[{type:'text',text,text_elements:[]}]}).then(()=>{
+          if(opts.echoToClients)this.event(userEchoEvent(text))
+          finish('confirmed')
+        },err=>finish(err instanceof CodexRpcError?'rejected':'uncertain'))
+      return
+    }
     if (text.trim() === '/compact') { this.compact(); return }
     if (!['starting', 'idle', 'needs_attention', 'working'].includes(this.status)) throw new Error(`sessão não aceita mensagem no status ${this.status}`)
     if ((this.status === 'working' && this.operation) || this.steering || this.pendingInputs.length) {
       if (this.interrupting) throw new Error('aguarde a interrupção terminar antes de enviar outra mensagem')
-      this.pendingInputs.push({ text })
+      this.pendingInputs.push({ text, onWritten:opts?.onWritten, onModelResult: opts?.onModelResult })
       if (opts?.echoToClients) this.event(userEchoEvent(text))
       this.flushInputs()
       return
     }
     this.reserve('message')
+    this.modelResult = opts?.onAuthRetry
+      ? (refused, authRetry) => { if (authRetry) opts.onAuthRetry?.(); else opts.onModelResult?.(refused) }
+      : opts?.onModelResult
     if (opts?.echoToClients) this.event(userEchoEvent(text))
-    void this.begin(text).catch((err) => this.fail(err))
+    void this.begin(text,opts).catch((err) => this.fail(err))
   }
   compact(): void {
     if (!this.sessionId) throw new Error('inicie uma conversa antes de compactar')
@@ -238,12 +297,13 @@ export class CodexSession extends EventEmitter implements EngineSession {
   private reserve(operation: 'message' | 'compact'): void {
     if (!['idle', 'needs_attention', 'starting'].includes(this.status) || this.operation) throw new Error(`sessão não aceita operação no status ${this.status}`)
     this.operation = operation; this.turnId = undefined; this.interrupting = false
-    this.lastText = ''; this.turnBaseline = this.total
+    this.acted = false; this.lastText = ''; this.turnBaseline = this.total
     this.setStatus('working')
   }
-  private async begin(text?: string): Promise<void> {
+  private async begin(text?: string, receipt?:SendReceipt): Promise<void> {
     const waking = this.asleep
     try { await this.ensureReady() } catch (err) {
+      receipt?.onRejected?.()
       if (waking && text) this.deliveryError(text, 'A retomada falhou antes do envio. Copie a mensagem para tentar novamente.')
       throw err
     }
@@ -255,18 +315,22 @@ export class CodexSession extends EventEmitter implements EngineSession {
       if (text === undefined) {
         await this.rpc!.request('thread/compact/start', { threadId: this.sessionId })
       } else {
-        const result = await this.rpc!.request('turn/start', {
+        const request = this.rpc!.request('turn/start', {
           threadId: this.sessionId, input: [{ type: 'text', text, text_elements: [] }],
           ...(this.model || this.configuredModel ? { model: this.model || this.configuredModel } : {}),
           effort: this.effort || this.configuredEffort || null,
         })
+        receipt?.onWritten?.()
+        const result = await request
+        if (result?.turn?.id) receipt?.onAccepted?.()
         // Um turno curto pode completar antes da confirmação do RPC.
         if (this.operation && result?.turn?.id && !this.completedTurns.has(result.turn.id)) this.turnId = result.turn.id
       }
       if (this.interrupting && this.turnId && this.operation) await this.cancelTurn()
       this.flushInputs()
     } catch (err) {
-      if (!this.stopping && !['dead', 'stopped'].includes(this.status)) this.finish(false, (err as Error).message)
+      if (err instanceof CodexRpcError) receipt?.onRejected?.('rpc')
+      if (!this.stopping && !['dead', 'stopped'].includes(this.status)) this.finish(false, (err as Error).message, undefined, err instanceof CodexRpcError ? err.code : undefined)
     }
   }
 
@@ -274,9 +338,10 @@ export class CodexSession extends EventEmitter implements EngineSession {
   private flushInputs(): void {
     if (this.steering || !this.pendingInputs.length || this.stopping || ['dead', 'stopped'].includes(this.status)) return
     if (!this.operation && ['idle', 'needs_attention'].includes(this.status)) {
-      const { text } = this.pendingInputs.shift()!
+      const { text, onModelResult, onWritten } = this.pendingInputs.shift()!
       this.reserve('message')
-      void this.begin(text).catch((err) => this.fail(err))
+      this.modelResult = onModelResult
+      void this.begin(text,{onWritten}).catch((err) => this.fail(err))
       return
     }
     const turnId = this.turnId
@@ -288,10 +353,16 @@ export class CodexSession extends EventEmitter implements EngineSession {
       threadId: this.sessionId, expectedTurnId: turnId,
       input: [{ type: 'text', text, text_elements: [] }],
     }).then(() => {
+      if (this.pendingInputs.includes(input)) input.onModelResult?.(false)
       this.pendingInputs = this.pendingInputs.filter((it) => it !== input)
     }).catch((err: Error) => {
       if (!this.pendingInputs.includes(input)) return // fail/stop/interrupt já avisou sobre este envio
-      if (err instanceof CodexRpcError) {
+      if (err instanceof CodexRpcError && /model_not_found|model_not_in_accessible_catalog/.test(err.message)) {
+        this.pendingInputs = this.pendingInputs.filter(it => it !== input)
+        input.onModelResult?.(true)
+        void codexMetadata.afterRefusal()
+        this.deliveryError(text, 'Modelo indisponível. Confira as opções do motor.')
+      } else if (err instanceof CodexRpcError) {
         // O turno pode ter terminado antes de o RPC chegar. Houve REJEIÇÃO,
         // então é seguro iniciar outro turno assim que chegar turn/completed.
         // Não insiste neste turno (também cobre CLIs sem suporte a steer).
@@ -299,6 +370,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
       } else {
         // Timeout não prova rejeição: não reenviar silenciosamente e duplicar trabalho.
         this.pendingInputs = this.pendingInputs.filter((it) => it !== input)
+        input.onModelResult?.(false)
         this.deliveryError(text, `Não foi possível confirmar a entrega: ${err.message}`)
       }
     }).finally(() => { this.steering = false; this.flushInputs() })
@@ -308,17 +380,50 @@ export class CodexSession extends EventEmitter implements EngineSession {
     this.event({ kind: 'system', subtype: 'message_error', raw: { message: `Mensagem pendente do Codex: ${text}\n\n${error}` } })
   }
   private cancelInputs(reason: string): void {
-    for (const { text } of this.pendingInputs.splice(0)) this.deliveryError(text, reason)
+    for (const input of this.pendingInputs.splice(0)) {
+      input.onModelResult?.(false)
+      this.deliveryError(input.text, reason)
+    }
   }
 
   private notification(method: string, p: any): void {
-    if (!p || this.stopping || this.status === 'dead') return
+    if (this.stopping || this.status === 'dead') return
+    if (accountChanged(method, p)) {
+      codexMetadata.invalidate()
+      return
+    }
+    if (!p) return
     // Subagentes não podem mudar a medição nem encerrar o turno principal.
     if (p.threadId && p.threadId !== this.sessionId) {
+      const turn = p.turn?.id ?? p.turnId
+      if (typeof turn==='string') {
+        const key = JSON.stringify([p.threadId,turn])
+        if (this.closedTurns.has(key)) return
+        const current = this.childTurns.get(p.threadId)
+        if (current && current!==turn && method!=='turn/started') return
+        if (method==='turn/started' && current!==turn) {
+          if (current) {
+            this.remember(this.closedTurns,JSON.stringify([p.threadId,current]))
+            const prev = this.reports.get(p.threadId)
+            if (prev) {
+              this.reports.set(p.threadId,{...emptyProgress(prev.id),engine:'codex',type:prev.type,
+                description:prev.description,runId:turn})
+              this.emit('subagentProgress')
+            }
+          }
+          this.childTurns.set(p.threadId,turn)
+        }
+        if (method==='turn/completed') this.remember(this.closedTurns,key)
+      }
       if (method === 'turn/started' || (method === 'thread/status/changed' && p.status?.type === 'active'))
-        this.children.add(p.threadId)
+        this.childAvailability(p.threadId,false)
+      if (method==='thread/status/changed' && p.status?.type==='notLoaded') {
+        // A thread saiu da memória do servidor. Não prova que o filho acabou.
+        this.childAvailability(p.threadId,true)
+        return
+      }
       if (method === 'turn/completed' || method === 'thread/closed' ||
-          (method === 'thread/status/changed' && ['idle','notLoaded','systemError'].includes(p.status?.type)))
+          (method === 'thread/status/changed' && ['idle','systemError','notFound'].includes(p.status?.type)))
         this.closeChild(p.threadId)
       else this.childActivity(method, p)
       return
@@ -327,23 +432,37 @@ export class CodexSession extends EventEmitter implements EngineSession {
       const { tool, receiverThreadIds, agentsStates } = p.item
       if (Array.isArray(receiverThreadIds)) for (const id of receiverThreadIds) {
         if (typeof id !== 'string' || id === this.sessionId) continue
+        // A reentrega do item de colaboração não inicia uma nova tentativa.
+        if (typeof p.item.id==='string') {
+          const dispatch = JSON.stringify([id,p.item.id])
+          if (this.dispatches.has(dispatch)) continue
+          this.remember(this.dispatches,dispatch)
+        }
         const state = agentsStates?.[id]?.status
-        if (['completed','errored','shutdown','notFound'].includes(state) ||
+        if (state==='notLoaded') this.childAvailability(id,true)
+        else if (['completed','errored','shutdown','notFound'].includes(state) ||
             (tool === 'closeAgent' && p.item.status === 'completed')) this.closeChild(id)
         else if (state === 'running' || state === 'pendingInit' ||
             (['spawnAgent','sendInput','resumeAgent'].includes(tool) && p.item.status !== 'failed')) {
-          this.children.add(id)
+          this.childAvailability(id,false)
           if (!this.reports.has(id)) {
             const report = emptyProgress(id)
             report.engine = 'codex'
+            report.runId = typeof p.item.id==='string' ? p.item.id : this.childTurns.get(id)
             report.type = 'Codex'
-            report.description = brief(p.item.prompt, 100)
+            report.description = brief(p.item.prompt, 100) || brief(p.item.description, 100)
+            report.model = brief(p.item.model,80) || undefined
+            recordActivity(report, true)
             this.reports.set(id, report)
             this.emit('subagentProgress')
           }
         }
       }
     }
+    // Pode haver um 401 depois de uma ferramenta ou resposta parcial. Nunca
+    // repita esse trabalho às cegas, ainda que o próximo envio deva esperar.
+    if (method.startsWith('item/') && !method.startsWith('item/reasoning/') && !['userMessage','reasoning','contextCompaction'].includes(p.item?.type)
+        && !(method==='item/started' && p.item?.type==='agentMessage')) this.acted = true
     if (method.startsWith('item/') || method.startsWith('turn/')) this.emit('activity')
     if (method === 'item/started' && p.item?.id && !['agentMessage','reasoning','userMessage','plan'].includes(p.item.type)) {
       this.openItems.add(p.item.id)
@@ -396,26 +515,44 @@ export class CodexSession extends EventEmitter implements EngineSession {
         if (this.completedTurns.size > 100) this.completedTurns.delete(this.completedTurns.values().next().value!)
       }
       const failure = p.turn?.status === 'failed' ? p.turn.error : undefined
-      this.finish(p.turn?.status === 'interrupted', p.turn?.status === 'failed' ? failure?.message ?? 'codex turn failed' : undefined, failure?.additionalDetails)
+      this.finish(p.turn?.status === 'interrupted', p.turn?.status === 'failed' ? failure?.message ?? 'codex turn failed' : undefined, failure && JSON.stringify(failure))
     }
   }
   private publishContext(): void {
     this.event({ kind: 'context', contextTokens: this.contextTokens, contextWindow: this.contextWindow, raw: {} })
   }
-  private finish(interrupted = false, error?: string, details?: string): void {
+  private finish(interrupted = false, error?: string, details?: string, code?: number): void {
     const compact = this.operation === 'compact'
     const operation = this.operation
     this.operation = undefined; this.turnId = undefined; this.compactingSince = undefined
     if (!operation) return
-    if (error && /model_not_in_accessible_catalog|model is not supported when using Codex with a ChatGPT account/i.test([error, details].join(' '))) {
+    const refused = !!error && /model_not_found|model_not_in_accessible_catalog|model is not supported when using Codex with a ChatGPT account/i.test([error, details].join(' '))
+    let authRetry = false
+    if (!compact && !interrupted && !this.stopping) {
+      if (!error) codexMetadata.turnAccepted(this)
+      else if (!refused && (code === 401 ||
+        /\b(?:unauthorized|authentication (?:required|failed)|invalid (?:access )?token|not logged in|token_expired)\b/i.test([error, details].join(' ')))) {
+        codexMetadata.turnDenied(this)
+        authRetry = !this.acted && !this.lastText
+        void codexMetadata.afterRefusal()
+      }
+    }
+    const notify = this.modelResult
+    this.modelResult = undefined
+    if (refused) {
+      void codexMetadata.afterRefusal()
       const model = this.model || this.configuredModel || 'padrão'
       error = `O Codex recusou o modelo ${model} para esta conta. Em ⚙ → Modelo, escolha outro modelo e reenvie a mensagem. (model_not_in_accessible_catalog)`
     }
-    if (error) this.event({ kind: 'system', subtype: 'message_error', raw: { message: error } })
+    if (authRetry) notify?.(false, true)
+    else notify?.(refused)
+    if (error) this.event({ kind: 'system', subtype: 'message_error', raw: {
+      message: error, ...(refused && {i18nKey:'serverErrors.codex_model_refused', i18nParams:{model:this.model || this.configuredModel || 'Codex'}}),
+    } })
     const delta = (key: keyof CodexUsage) => Math.max(0, (this.total?.[key] ?? 0) - (this.turnBaseline?.[key] ?? 0))
     this.event({
       kind: 'result', subtype: error ? 'error' : compact ? 'compact' : interrupted ? 'interrupted' : 'success',
-      isError: !!error, resultText: error ?? this.lastText, costUsd: 0, raw: {},
+      isError: !!error, ...(authRetry && {authRetry}), resultText: error ?? this.lastText, costUsd: 0, raw: {},
       tokens: this.total ? { input: delta('inputTokens'), cachedInput: delta('cachedInputTokens'), output: delta('outputTokens'), reasoning: delta('reasoningOutputTokens'), total: delta('totalTokens') } : undefined,
     })
     this.setStatus(interrupted ? 'idle' : 'needs_attention')
@@ -425,6 +562,8 @@ export class CodexSession extends EventEmitter implements EngineSession {
     if (this.stopping || this.status === 'dead' || this.status === 'stopped') return
     this.stderrTail = (this.stderrTail + '\n' + err.message).slice(-16_384)
     this.cancelInputs(`O processo encerrou antes da confirmação de entrega: ${err.message}`)
+    if (!this.operation && /model_not_found|model_not_in_accessible_catalog/.test(err.message))
+      void codexMetadata.afterRefusal()
     this.finish(false, err.message)
     this.setStatus('dead')
     void this.rpc?.stop()
@@ -497,6 +636,8 @@ export class CodexSession extends EventEmitter implements EngineSession {
   async setEffort(effort: string): Promise<void> { this.effort = effort || undefined }
   async setPermissionMode(_mode: string): Promise<void> {} // full-access como na integração anterior
   async stop(): Promise<void> {
+    this.modelResult?.(false)
+    this.modelResult = undefined
     this.stopping = true; this.operation = undefined; this.compactingSince = undefined
     this.cancelInputs('A sessão foi encerrada antes da confirmação de entrega. Reenvie ao retomá-la.')
     await this.parking

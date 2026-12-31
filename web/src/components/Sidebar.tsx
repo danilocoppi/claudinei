@@ -1,5 +1,10 @@
+import { deferred } from '../deferred'
+import { lazy, Loading } from '../deferred'
+import {sameAccess} from '../sameAccess'
+import { siblingName, withSibling } from '../../../shared/terminal-tabs'
+import { useResumeModel } from './ResumeModel'
 import { useShallow } from 'zustand/react/shallow'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { GoalStatus, Project, SessionInfo, TerminalState } from '../types'
@@ -9,7 +14,6 @@ import { displayStatusKey, dotClassOf, isWaitingForYou, liveSessionsOf, primaryS
 import { buildEntries, entryKey, filterEntries, moveEntry, moveInto, projectsOf, railRows, type Entry, type RailGuide } from '../sidebarEntries'
 import { movePinned, nextExpiry, splitSections, triageStateOf } from '../triageSections'
 import { applyTriage, reorderPins } from '../triageActions'
-import { NewProjectModal } from './NewProjectModal'
 import { StartSessionModal } from './StartSessionModal'
 import { EngineIcon } from './EngineIcon'
 import { EnginePickerMenu } from './EnginePickerMenu'
@@ -34,6 +38,10 @@ import { BrandMark } from './BrandMark'
 import { WorkingStrip, WorkingRail } from './WorkingStrip'
 import { AwaySummary } from './AwaySummary'
 import { DecisionShortcut } from './Decisions'
+
+const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
+
+const TerminalSearch=lazy(()=>import('./TerminalSearch').then(m=>({default:m.TerminalSearch})))
 
 // Grupos colapsados (estado de VISÃO): por navegador, sobrevive ao reload.
 const COLLAPSED_KEY = 'claudinei:collapsedGroups'
@@ -170,6 +178,7 @@ export function Sidebar() {
   // Ícone da engine da sessão (badge ao lado do status) — distingue 1 Claude + 1
   // Codex no mesmo projeto. Não é um hook: `engines` já veio do useStore() acima
   // (subscrito), então isto é só uma busca simples, segura dentro do .map de cards.
+  const tabs=useStore(s=>s.tabs)
   const engineOf = (s: SessionInfo | undefined) =>
     (s ? engines.find((e) => e.id === s.engine) : undefined) ?? engines.find((e) => e.id === 'claude') ?? engines[0]
   const openTerminal = useStore((s) => s.openTerminal)
@@ -177,9 +186,11 @@ export function Sidebar() {
   // Conveniência de UI: sem auth (me nulo) libera tudo. A autorização real
   // acontece no backend — isto NÃO é uma fronteira de segurança.
   const isAdmin = !me || me.isAdmin !== false
+  const [across,searchAcross]=useState(false)
   const [showNew, setShowNew] = useState(false)
   const [startFor, setStartFor] = useState<Project | null>(null)
   const [menuFor, setMenuFor] = useState<{ p: Project; x: number; y: number } | null>(null)
+  const resumeModel=useResumeModel()
   const [reviveFor, setReviveFor] = useState<{ s: SessionInfo; x: number; y: number } | null>(null)
   const [showInfo, setShowInfo] = useState(false)
   const [showAppearance, setShowAppearance] = useState(false)
@@ -571,7 +582,7 @@ export function Sidebar() {
             <span className="term-card__dots">
               {live.map((ls) => (
                 <span key={ls.localId} className={dotClassOf(ls)}
-                      title={`${engineOf(ls)?.label ?? ls.engine} · ${t(`status.${displayStatusKey(ls)}` as 'status.in_terminal')}`} />
+                      title={`${withSibling(engineOf(ls)?.label??ls.engine,tabs[p.id],ls.engine,ls.tabId)} · ${t(`status.${displayStatusKey(ls)}` as 'status.in_terminal')}`} />
               ))}
             </span>
           )}
@@ -651,7 +662,7 @@ export function Sidebar() {
                     <span
                       key={ls.localId}
                       className={dotClassOf(ls)}
-                      title={`${engineOf(ls)?.label ?? ls.engine} · ${t(`status.${displayStatusKey(ls)}` as 'status.in_terminal')}`}
+                      title={`${withSibling(engineOf(ls)?.label??ls.engine,tabs[p.id],ls.engine,ls.tabId)} · ${t(`status.${displayStatusKey(ls)}` as 'status.in_terminal')}`}
                     />
                   ))}
                 </span>
@@ -659,7 +670,7 @@ export function Sidebar() {
               {engineOf(s) && (
                 <EngineIcon className="engine-badge" title={engineOf(s)!.label} icon={engineOf(s)!.icon} />
               )}
-              <span className="term-card__status-text">{t(`status.${displayStatusKey(s)}` as 'status.in_terminal')}</span>
+              <span className="term-card__status-text">{siblingName(tabs[p.id],s.engine,s.tabId) && siblingName(tabs[p.id],s.engine,s.tabId)+" · "}{t(`status.${displayStatusKey(s)}` as 'status.in_terminal')}</span>
             </>
           ) : (
             <><span className="status-dot status-none" /><span className="term-card__status-text">{t('sidebar.noSession')}</span></>
@@ -953,6 +964,7 @@ export function Sidebar() {
         </div>
       </div>
 
+      {across&&<Suspense fallback={<Loading />}><TerminalSearch close={()=>searchAcross(false)}/></Suspense>}
       <DecisionShortcut />
       <AwaySummary shortcut />
       {railMode ? renderRail() : (<>
@@ -999,6 +1011,7 @@ export function Sidebar() {
       </div>
 
       {projects.length > 0 && (
+        <>
         <div className="term-search" role="search">
           <SearchIcon size={13} />
           <input
@@ -1024,6 +1037,8 @@ export function Sidebar() {
                     onClick={() => { setQuery(''); searchRef.current?.focus() }}>×</button>
           )}
         </div>
+        <button type="button" className="ghost open-wide-search" onClick={()=>searchAcross(true)}>{t('globalSearch.title')}</button>
+        </>
       )}
 
       <div className="term-list">
@@ -1132,8 +1147,9 @@ export function Sidebar() {
         document.body,
       )}
 
+      {resumeModel.dialog}
       {reviveFor && (
-        <EnginePickerMenu
+        <EnginePickerMenu session={reviveFor.s}
           engines={pickableEngines(engines, listedOf(projects.find((p) => p.id === reviveFor.s.projectId)))}
           x={reviveFor.x}
           y={reviveFor.y}
@@ -1141,9 +1157,11 @@ export function Sidebar() {
           onPick={(engineId) => {
             const { s } = reviveFor
             setReviveFor(null)
+            const before=useStore.getState()
+            const here=()=>before.activeLocalId===useStore.getState().activeLocalId && before.view===useStore.getState().view && sameAccess(before.me,useStore.getState().me)
             void startOrReviveEngine(s.projectId, engineId, useStore.getState().sessions)
-              .then((localId) => openSession(localId))
-              .catch(() => {})
+              .then(localId=>{if(here()) openSession(localId)})
+              .catch(error=>{if(here()) resumeModel.recover(error)})
           }}
         />
       )}

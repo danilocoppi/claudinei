@@ -86,3 +86,14 @@ describe('atualização do catálogo sem recarregar a página', () => {
     expect(useStore.getState().engines).toEqual([old])
   })
 })
+
+it('antecipa a atualização depois de uma recusa sem duplicar consulta em voo',async()=>{
+  renderHook(()=>useEngineCatalog(true))
+  await flush()
+  fetchCatalog.mockResolvedValue([current])
+  window.dispatchEvent(new Event('claudinei:catalog-refused'))
+  window.dispatchEvent(new Event('claudinei:catalog-refused'))
+  await flush()
+  expect(fetchCatalog).toHaveBeenCalledTimes(2)
+  expect(useStore.getState().engines).toEqual([current])
+})

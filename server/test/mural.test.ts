@@ -44,3 +44,10 @@ describe('board service', () => {
     expect(svc.list(2)).toHaveLength(2)
   })
 })
+
+it('guarda a aba de quem publicou e não atribui posts antigos à aba vizinha',()=>{
+  const svc=createMuralService(db)
+  svc.publish(p1.id,'antes','texto')
+  svc.publish(p1.id,'agora','texto','executor')
+  expect(svc.list().map(p=>p.tabId)).toEqual(['executor',undefined])
+})

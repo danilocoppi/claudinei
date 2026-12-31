@@ -1,5 +1,5 @@
 import { DICTATION_NOTE } from '../../shared/speech.js'
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { WebSocket } from 'ws'
 import { buildApp } from '../src/app.js'
 import { openDb, type Db } from '../src/db.js'
@@ -26,7 +26,7 @@ beforeEach(async () => {
   db = openDb(':memory:')
   const hub = createWsHub()
   manager = createSessionManager({ db, sessionFactory: fakeFactory, broadcast: (m) => hub.broadcast(m) })
-  app = await buildApp({ config: loadConfig({}), db, manager, wsHub: hub })
+  app = await buildApp({ config: loadConfig({ CLAUDINEI_PROGRESS: mkdtempSync(join(tmpdir(), "ws-progress-")) }), db, manager, wsHub: hub })
   await app.listen({ port: 0, host: '127.0.0.1' })
   port = (app.server.address() as { port: number }).port
 })
@@ -104,6 +104,32 @@ describe('websocket hub', () => {
     expect(msgs.some((m: any) => m.event?.resultText === 'eco: olá')).toBe(true)
     ws.send(JSON.stringify({ type: 'send_message', localId, text: 'confira o build', dictated: true }))
     await waitUntil(() => msgs.some((m: any) => m.event?.resultText === 'eco: ' + DICTATION_NOTE + '\n\nconfira o build'))
+    const stale = {localId, tabId:manager.get(localId)!.tabId,generation:'old',engineSessionId:'old'}
+    const read=vi.spyOn(manager,'markRead')
+    ws.send(JSON.stringify({...stale,type:'mark_read'}))
+    ws.send(JSON.stringify({...stale,type:'mark_read',tabId:'foreign'}))
+    ws.send(JSON.stringify({...stale,type:'send_message',operationId:'one',text:'retorno'}))
+    ws.send(JSON.stringify({...stale,type:'send_message',tabId:'outra',operationId:'two',text:'errada'}))
+    ws.send(JSON.stringify({...stale,type:'interrupt'}))
+    ws.send(JSON.stringify({...stale,type:'send_message',operationId:'action',text:'/compact'}))
+    await waitUntil(()=>msgs.filter((m:any)=>['message_accepted','error'].includes(m.type)).length>=4)
+    expect(read).toHaveBeenCalledExactlyOnceWith(localId)
+    expect(msgs.filter((m:any)=>m.type==='error')).toHaveLength(3)
+    expect(msgs).toContainEqual(expect.objectContaining({type:'message_accepted',operationId:'one'}))
+    expect(msgs).toContainEqual(expect.objectContaining({type:'error',operationId:'two'}))
+    expect(msgs).toContainEqual(expect.objectContaining({type:'error',operationId:'action',code:'tab_replaced'}))
+    await waitUntil(()=>msgs.some((m:any)=>m.event?.resultText==='eco: retorno'))
+    const operationId=crypto.randomUUID()
+    const send=vi.spyOn(manager,'send')
+    for(const text of ['uma','uma','outra'])ws.send(JSON.stringify({type:'send_message',localId,operationId,text}))
+    await waitUntil(()=>msgs.filter((m:any)=>m.operationId===operationId).length>=3)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(msgs.filter((m:any)=>m.type==='error' && m.operationId===operationId)).toHaveLength(1)
+    const lost=crypto.randomUUID()
+    send.mockImplementationOnce(()=>{throw Error('interrupção')})
+    ws.send(JSON.stringify({type:'send_message',localId,operationId:lost,text:'incerto'}))
+    await waitUntil(()=>msgs.some((m:any)=>m.operationId===lost))
+    expect(msgs).toContainEqual(expect.objectContaining({operationId:lost,type:'error',uncertain:true}))
     ws.close()
   })
 
@@ -199,6 +225,20 @@ describe('websocket hub', () => {
     ws.close()
   })
 
+  it('não consome uma pergunta expirada entre exibição e envio', async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
+    const msgs: any[] = collect(ws)
+    const localId = await abrirComPergunta(ws,msgs)
+    const snapshot = manager.get(localId)!
+    const question = snapshot.pendingQuestion!
+    const spy = vi.spyOn(manager,'get').mockReturnValue({...snapshot,pendingQuestion:{...question,expiresAt:Date.now()-1}})
+    try {
+      ws.send(JSON.stringify({type:'dismiss_question',localId,toolUseId:question.toolUseId}))
+      await waitUntil(()=>msgs.some(m=>m.type==='error' && /pendente/.test(m.message)))
+    } finally { spy.mockRestore(); ws.close() }
+    expect(manager.get(localId)?.pendingQuestion).toBeDefined()
+  })
+
   it('dismiss_question pelo socket nega a pergunta', async () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
     const msgs: any[] = collect(ws)
@@ -233,6 +273,21 @@ describe('websocket hub', () => {
     return localId
   }
 
+  it('confirma só a operação que resolveu, mesmo com duas janelas',async()=>{
+    const a=new WebSocket(`ws://127.0.0.1:${port}/ws`),b=new WebSocket(`ws://127.0.0.1:${port}/ws`)
+    const first=collect(a) as any[],second=collect(b) as any[]
+    try {
+      const localId=await abrirComCartao(a,first)
+      const ask={type:'answer_permission',localId,requestId:'p-req-1',decision:'deny'}
+      a.send(JSON.stringify({...ask,operationId:'a'}))
+      b.send(JSON.stringify({...ask,operationId:'b'}))
+      await waitUntil(()=>first.some(x=>x.operationId==='a') && second.some(x=>x.operationId==='b'))
+      expect([...first,...second].filter(x=>x.type==='message_accepted')).toHaveLength(1)
+      expect([...first,...second].filter(x=>x.type==='error' && x.operationId)).toHaveLength(1)
+      expect(first.some(x=>x.operationId==='b')).toBe(false)
+    } finally {a.close();b.close()}
+  })
+
   it('answer_permission pelo socket libera a ferramenta e o cartão some', async () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
     const msgs: any[] = collect(ws)
@@ -265,4 +320,28 @@ describe('websocket hub', () => {
     await waitUntil(() => msgs.some((m) => m.type === 'error' && /não está pendente/.test(m.message)))
     ws.close()
   })
+})
+
+it('reconexão recebe as pendências distintas de cada aba', async () => {
+  const { createExtraTab, resolveDefault } = await import('../src/tabs/store.js')
+  const project = (await app.inject({method:'POST',url:'/api/projects',payload:{
+    name:'Dois',path:mkdtempSync(join(tmpdir(),'decisions-'))}})).json()
+  const first = resolveDefault(db, project.id,'claude')!
+  const second = createExtraTab(db, project.id,'claude','Extra',true).tabId
+  for (const tabId of [first, second]) {
+    manager.start(project, {engine:'claude', tabId})
+    const res = await app.inject({method:'POST',url:'/api/hermes/progress',payload:{
+      projectId:project.id,engine:'claude',tabId,state:{
+        title:'Teste', now:{title:'Revisar'},tasks:[{name:'Plano',status:'in_progress'}],waiting:[tabId],
+      }}})
+    expect(res.statusCode).toBe(200)
+  }
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
+  try {
+    const msgs = collect(ws) as any[]
+    await waitUntil(()=>msgs.some(m=>m.type==='sessions_snapshot'))
+    const {decisions} = msgs.find(m=>m.type==='sessions_snapshot')
+    expect(decisions).toContainEqual({projectId:project.id,engine:'claude',waiting:[second],done:[],tabId:second})
+    expect(decisions).toContainEqual({projectId:project.id,engine:'claude',waiting:[first],done:[]})
+  } finally { ws.close() }
 })

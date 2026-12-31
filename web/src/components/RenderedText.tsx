@@ -1,6 +1,5 @@
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import rehypeHighlight from 'rehype-highlight'
 import type { Components } from 'react-markdown'
 import type { FileKind } from '../files'
 import { fileContentUrl, kindOfPath, langOfPath } from '../files'
@@ -48,7 +47,7 @@ export function RenderedText({ kind, text, name, path, projectId }: {
   if (kind === 'markdown') {
     return (
       <div className="markdown" style={{ lineHeight: 1.6 }}>
-        <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={mdComponents}
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}
           urlTransform={(url, key) => key === 'src' && localProtocol.test(url) ? url : defaultUrlTransform(url)}>
           {text}
         </ReactMarkdown>
@@ -56,7 +55,7 @@ export function RenderedText({ kind, text, name, path, projectId }: {
     )
   }
 
-  // Código: colore com o MESMO pipeline do chat (fence markdown → rehypeHighlight,
+  // Código: colore com o MESMO pipeline do chat (fence markdown → MarkdownPre,
   // sem innerHTML). Fence maior que qualquer sequência de ``` do arquivo (não
   // quebra em arquivos que contêm markdown); cap de 300KB — acima disso o
   // highlight travaria a UI e cai no <pre> puro.
@@ -66,7 +65,7 @@ export function RenderedText({ kind, text, name, path, projectId }: {
     const fence = '`'.repeat(Math.max(3, ...(runs?.map((r) => r.length + 1) ?? [0])))
     return (
       <div className="markdown code-preview" style={{ lineHeight: 1.55 }}>
-        <ReactMarkdown rehypePlugins={[rehypeHighlight]} components={{ pre: MarkdownPre }}>
+        <ReactMarkdown components={{ pre: MarkdownPre }}>
           {`${fence}${lang}\n${text}\n${fence}`}
         </ReactMarkdown>
       </div>

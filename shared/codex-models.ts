@@ -23,6 +23,7 @@ const modelOptions: Record<string, ModelOptions> = {
  * https://learn.chatgpt.com/docs/models
  */
 export const CODEX_FALLBACK_CATALOG: ModelCatalog = {
+  catalogConfirmed: false,
   models: ['', ...Object.keys(modelOptions)],
   efforts: ['auto', ...new Set(Object.values(modelOptions).flatMap(options => options.efforts))],
   modelOptions,

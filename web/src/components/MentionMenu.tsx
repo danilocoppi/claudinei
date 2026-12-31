@@ -1,3 +1,4 @@
+import { multi, type TabLabel } from '../tabDirectory'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { duplicateTerminalNames } from '../../../shared/terminal-mentions'
@@ -10,7 +11,7 @@ import { listedOf } from '../terminalEngines'
 import { displayStatusKey, isLive } from '../engineSession'
 import type { Project, SessionInfo } from '../types'
 
-type Option = { project: Project; engineId?: string; session?: SessionInfo; pin?: boolean }
+type Option = { project: Project; engineId?: string; session?: SessionInfo; tab?:TabLabel; pin?: boolean }
 
 /** Só observa sessões enquanto o seletor está aberto. Uma linha por motor,
  * sem uma segunda etapa de escolha nem varrer todas as sessões por projeto. */
@@ -19,13 +20,15 @@ export function MentionMenu({ projects, projectId, engine, trigger, onPick, onCl
   projectId?: number
   engine: string
   trigger: '@@' | '@#'
-  onPick: (name: string, engine?: string, projectId?: number) => void
+  onPick: (name: string, engine?: string, projectId?: number,tab?:TabLabel) => void
   onClose: () => void
 }) {
   const { t } = useTranslation()
   const [busca, setBusca] = useState('')
   const [ativo, setAtivo] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const tabs=useStore(s=>s.tabs)
+  const active=useStore(s=>s.activeLocalId)
   const sessions = useStore(s => s.sessions)
   const engines = useStore(s => s.engines)
   const catalog = useMemo(() => new Map(engines.map(e => [e.id, e])), [engines])
@@ -42,6 +45,16 @@ export function MentionMenu({ projects, projectId, engine, trigger, onPick, onCl
     const rows: Option[] = []
     for (const project of projects) {
       if ((project.id === projectId) !== local) continue
+      const directory=tabs[project.id]
+      if(multi(directory) || directory?.some(t=>!t.archived && t.name!==t.engine)){
+        for(const tab of directory){
+          if(tab.archived || (local && active && sessions[active]?.tabId===tab.tabId)) continue
+          const session=Object.values(sessions).find(s=>s.tabId===tab.tabId && isLive(s))
+          if(session?.status==='in_terminal' || (!session && (!listedOf(project).includes(tab.engine) || catalog.get(tab.engine)?.available===false))) continue
+          rows.push({project,engineId:tab.engine,tab,session,pin:true})
+        }
+        continue
+      }
       const running = live.get(project.id)
       const ids = new Set(running?.keys())
       if (local) {
@@ -61,11 +74,11 @@ export function MentionMenu({ projects, projectId, engine, trigger, onPick, onCl
       }
     }
     return rows
-  }, [sessions, projects, projectId, engine, local, catalog])
+  }, [sessions, projects, projectId, engine, local, catalog, tabs,active])
 
-  const achados = options.filter(({ project, engineId }) => matchesSearch(
-    engineId ? `${project.name} ${catalog.get(engineId)?.label ?? ''} ${engineId}` : project.name, busca))
-  const pick = (row: Option) => onPick(row.project.name, row.pin ? row.engineId : undefined, duplicateId(row.project))
+  const achados = options.filter(({ project, engineId,tab }) => matchesSearch(
+    engineId ? `${project.name} ${catalog.get(engineId)?.label ?? ''} ${engineId} ${tab?.name??''}` : project.name, busca))
+  const pick = (row: Option) => onPick(row.project.name, row.pin ? row.engineId : undefined, duplicateId(row.project),...(row.tab?[row.tab]:[]))
   const indice = Math.min(ativo, Math.max(0, achados.length - 1))
 
   useEffect(() => { inputRef.current?.focus() }, [])
@@ -109,13 +122,13 @@ export function MentionMenu({ projects, projectId, engine, trigger, onPick, onCl
           const meta = engineId ? catalog.get(engineId) : undefined
           return (
             <div
-              key={`${p.id}:${engineId ?? ''}`}
+              key={row.tab?.tabId ?? `${p.id}:${engineId ?? ''}`}
               data-testid="mention-item"
               className={`mention-item ${i === indice ? 'active' : ''}`}
               onMouseDown={(e) => { e.preventDefault(); pick(row) }}
             >
               <Icon value={p.icon ?? '📁'} size={14} />
-              <span className="mention-item__name" title={duplicateId(p) ? p.path : p.name}>{p.name}</span>
+              <span className="mention-item__name" title={duplicateId(p) ? p.path : p.name}>{p.name}{row.tab && ' · '+row.tab.name}</span>
               {duplicateId(p) && <small>#{p.id}</small>}
               {engineId && (
                 <span className="mention-item__engine">

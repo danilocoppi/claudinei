@@ -1,15 +1,24 @@
+import { publicBackground, chatReports, publicSession, publicTask, visibleTask } from './execution-evidence.js'
+import type { Task } from '../tasks.js'
+import type { AgentProgress } from '../../../shared/subagent-progress.js'
+import type { BackgroundTask } from '../../../shared/background-tasks.js'
+import { tabDirectory, migrated } from '../tabs/store.js'
+import { followsTab } from '../../../shared/terminal-tabs.js'
+import { conflictDetail, checkSession } from '../tabs/store.js'
 import { withDictation } from '../../../shared/speech.js'
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
 import type { SessionManager } from '../claude/manager.js'
 import type { AuthUser } from '../auth/plugin.js'
 import type { TerminalStateDto } from '../restart/terminal-state.js'
-import { canAccessProject, terminalStateFor } from '../auth/guards.js'
+import type { OperatorMark } from '../operator-marks.js'
+import { canAccessProject, markFor, terminalStateFor } from '../auth/guards.js'
 import { isTrustedLocal } from '../auth/plugin.js'
 import { originAllowed } from '../auth/origin.js'
 import { runShell } from '../shell.js'
 import { createProjectsService, type ProjectsService } from '../projects.js'
 import type { Db } from '../db.js'
+import { operationReceipts } from '../operation-receipts.js'
 import { watchSocketAccess } from '../auth/socket-access.js'
 import { errorBody, UserError } from '../user-error.js'
 
@@ -54,6 +63,7 @@ export function createWsHub() {
   // O manager chega no register(); broadcast antes disso (não ocorre em produção)
   // cai no comportamento sem filtro por localId.
   let mgr: SessionManager | undefined
+  let db: Db | undefined
   /** Só o `!comando` precisa: é dele que sai a PASTA em que o comando roda. */
   let projectsSvc: ProjectsService | undefined
 
@@ -68,6 +78,7 @@ export function createWsHub() {
       if (id === null || id !== msg.userId) return false
       return !user || canAccessProject(user, msg.item?.projectId)
     }
+    if (msg.type === 'task_update') return !!msg.task && visibleTask(user,msg.task)
     if (msg.type === 'file_overlap') return canAccessProject(user,msg.projectId) && canAccessProject(user,msg.peerProjectId)
     if (!user || user.kind === 'service' || user.isAdmin) return true
     const projectId: number | undefined =
@@ -84,28 +95,51 @@ export function createWsHub() {
   }
 
   /** Executa e devolve o resultado APENAS para o socket que pediu. */
-  async function runShellFor(client: Client, localId: unknown, command: unknown): Promise<void> {
+  async function runShellFor(client: Client, localId: unknown, command: unknown, receipt?: { operationId:string }): Promise<void> {
     if (typeof localId !== 'string' || typeof command !== 'string') return
     const responde = (output: string, isError: boolean) =>
       client.access.send(JSON.stringify({ type: 'shell_result', localId, command, output, isError }))
 
-    if (!client.local) return responde('o comando só roda da máquina do servidor', true)
+    const reject = (message:string) => receipt
+      ? client.access.send(JSON.stringify({ type:'error',localId,...receipt,message }))
+      : responde(message,true)
+    if (!client.local) return reject('o comando só roda da máquina do servidor')
     const info = mgr?.get(localId)
-    if (!info) return responde(`sessão ${localId} não existe`, true)
+    if (!info) return reject(`sessão ${localId} não existe`)
     if (client.user && client.user.kind === 'user' && !canAccessProject(client.user, info.projectId)) {
-      return responde('sem acesso a este terminal', true)
+      return reject('sem acesso a este terminal')
     }
     const projeto = projectsSvc?.get(info.projectId)
-    if (!projeto) return responde('terminal sem pasta', true)
+    if (!projeto) return reject('terminal sem pasta')
 
-    const r = await runShell(command, projeto.path)
+    const result = runShell(command, projeto.path)
+    if (receipt) client.access.send(JSON.stringify({type:'message_accepted',localId,...receipt}))
+    const r = await result
     responde(r.output, r.isError)
   }
 
   return {
     broadcast(msg: object): void {
+      const packet=msg as {type?:string;projectId:number;localId?:string;agents?:AgentProgress[];backgroundTasks?:BackgroundTask[]}
+      if (packet.type==='session_event') {
+        const event=(msg as {event?:{kind:string;subtype?:string;raw?:Record<string,unknown>}}).event
+        const raw=event?.raw
+        if (event?.kind==='system' && event.subtype) {
+          if (['task_started','task_updated','task_progress','background_tasks_changed'].includes(event.subtype)) return
+          if (event.subtype==='task_notification' && raw) {
+            const {summary,task_id,tool_use_id,status,ambient}=raw
+            msg={...msg,event:{...event,raw:{summary,task_id,tool_use_id,status,ambient,
+              event:typeof raw.event==='string'?raw.event:undefined,result:raw.result!=null?true:undefined}}}
+          }
+        }
+      }
+      if (packet.type==='subagent_progress' && packet.agents)
+        msg={type:packet.type,projectId:packet.projectId,localId:packet.localId,
+          agents:chatReports(packet.agents,packet.projectId,projectsSvc)}
+      if (packet.type==='session_status' && packet.backgroundTasks)
+        msg={...msg,backgroundTasks:publicBackground(packet.backgroundTasks)}
       let data: string | undefined
-      const event = msg as { type?: string; state?: TerminalStateDto }
+      const event = msg as { type?: string; marks?: OperatorMark[]; state?: TerminalStateDto; code?: string; conflictOwner?: {id:number;name:string} }
       const state = event.type === 'terminal_state' ? event.state : undefined
       for (const c of clients) {
         if (c.ws.readyState !== c.ws.OPEN || !c.access.allowed() || !canSee(c.user, msg)) continue
@@ -114,7 +148,21 @@ export function createWsHub() {
         // acima do teto, derruba a conexão; ele reconecta e ressincroniza
         // pelo snapshot em vez de segurar memória indefinidamente.
         if (c.ws.bufferedAmount > MAX_BUFFERED_BYTES) { c.ws.close(1013, 'backpressure'); continue }
-        const visible = state && terminalStateFor(c.user, state)
+        if (event.type==='task_update') {
+          c.access.send(JSON.stringify({type:event.type,task:publicTask(c.user,(msg as {task:Task}).task)}))
+          continue
+        }
+        if (event.type === 'session_status' && event.code === 'conversation_active') {
+          const { conflictOwner, ...safe } = event
+          const {code,params,error} = conflictDetail(conflictOwner,id=>canAccessProject(c.user,id))
+          c.access.send(JSON.stringify({...safe,code,params,detail:error}))
+          continue
+        }
+        if (event.type === 'operator_marks' && event.marks && c.user?.kind === 'user' && !c.user.isAdmin) {
+          c.access.send(JSON.stringify({ ...event, marks: event.marks.map(m => markFor(c.user, m)) }))
+          continue
+        }
+        const visible = state && terminalStateFor(c.user, state, db)
         c.access.send(visible === state ? (data ??= serializeBroadcast(msg)) : JSON.stringify({ ...msg, state: visible }))
       }
     },
@@ -132,9 +180,12 @@ export function createWsHub() {
     register(app: FastifyInstance, deps: {
       manager: SessionManager
       db?: Db
-      decisionState?: (projectId: number, engine: string) => { waiting: string[]; done: string[] } | undefined
+      extraTabs?: boolean
+      decisionState?: (projectId: number, engine: string, tabId?: string) => { waiting: string[]; done: string[];revision?:string;itemIds?:string[] } | undefined
     }): void {
       mgr = deps.manager
+      db = deps.db
+      const operations=db && operationReceipts({db})
       if (deps.db) projectsSvc = createProjectsService(deps.db)
       app.get('/ws', { websocket: true }, (socket, req) => {
         // Bloqueia cross-site WebSocket hijacking: no pré-setup (0 usuários) o
@@ -149,15 +200,22 @@ export function createWsHub() {
         const client: Client = { ws: socket, user: req.authUser, local: isTrustedLocal(req), access }
         clients.add(client)
         const sessions = deps.manager.list().filter((s) =>
-          !client.user || client.user.kind !== 'user' || canAccessProject(client.user, s.projectId))
+          !client.user || client.user.kind !== 'user' || canAccessProject(client.user, s.projectId)).map(s=>publicSession(s,projectsSvc))
         // O mesmo filtro de acesso das sessões vale para as pendências. Carregar
         // no snapshot evita uma requisição por terminal e corridas com o WS.
-        const decisions = sessions.flatMap(({ projectId, engine, status }) => {
+        const decisions = sessions.flatMap(({ projectId, engine, status, extraTab, tabId }) => {
           if (status === 'dead' || status === 'stopped' || status === 'in_terminal') return []
-          const state = deps.decisionState?.(projectId, engine)
-          return state ? [{ projectId, engine, ...state }] : []
+          const state = deps.decisionState?.(projectId, engine, extraTab ? tabId : undefined)
+          return state ? [{ projectId, engine, ...(extraTab && {tabId}), ...state }] : []
         })
-        access.send(JSON.stringify({ type: 'sessions_snapshot', sessions, decisions }))
+        access.send(JSON.stringify({ type: 'sessions_snapshot', sessions,
+          waitingRevisions:decisions.map(d=>d.revision),waitingItemIds:decisions.map(d=>d.itemIds),
+          decisions:decisions.map(({revision,itemIds,...d})=>d),
+          ...(client.user?.kind==='user' && projectsSvc && {access:{
+            user:client.user, projects:projectsSvc.list().filter(p=>canAccessProject(client.user,p.id)),
+          }}),
+          conflicts:deps.manager.pendingConflicts?.().filter(c=>canSee(client.user,c)),
+          ...(db && migrated(db) && {tabs:tabDirectory(db,id=>canAccessProject(client.user,id)), extraTabs:!!deps.extraTabs}) }))
         socket.on('close', () => clients.delete(client))
         socket.on('message', (data) => {
           if (!access.allowed()) return
@@ -168,6 +226,9 @@ export function createWsHub() {
           // msg.localId, então o TypeError escapa do try e vira
           // uncaughtException (processo inteiro cai com 1 frame `null`).
           if (!msg || typeof msg !== 'object') return
+          const receipt = (['send_message','shell','answer_permission','answer_question','dismiss_question'].includes(msg.type)) && typeof msg.operationId === 'string' && msg.operationId.length <= 128
+            ? {operationId:msg.operationId} : undefined
+          let intentWritten=false
           try {
             const u = client.user
             if (u && u.kind === 'user' && !u.isAdmin) {
@@ -175,11 +236,38 @@ export function createWsHub() {
               // better-sqlite3 lançar no bind — fora do try isso derrubava o processo.
               const info = deps.manager.get(msg.localId)
               if (!info || !u.projectIds.includes(info.projectId)) {
-                access.send(JSON.stringify({ type: 'error', localId: msg.localId, message: 'forbidden' }))
+                if (msg.type !== 'mark_read' || typeof msg.localId !== 'string') access.send(JSON.stringify({ type: 'error', localId: msg.localId, ...receipt, message: 'forbidden' }))
                 return
               }
             }
-            if (msg.type === 'send_message') deps.manager.send(msg.localId, withDictation(msg.text, msg.dictated))
+            if (deps.db && typeof msg.localId === 'string') {
+              const session = deps.manager.get(msg.localId)
+              if (session) {
+                // A mensagem acompanha a aba na reconexão. As ações de turno exigem a execução exata.
+                if (followsTab(msg)) checkSession(deps.db,session,{tabId:msg.tabId},false)
+                else checkSession(deps.db,session,msg)
+              }
+            }
+            if (msg.type === 'send_message') {
+              const watch = receipt && msg.text?.trim() !== '/compact' && deps.manager.get(msg.localId)?.engine === 'codex'
+              const text = withDictation(msg.text, msg.dictated)
+              const op=operations && receipt && /^[0-9a-f-]{36}$/i.test(receipt.operationId)
+                ? operations.begin({owner:'ws:'+ (u?.kind==='user'?u.id:0)+':'+msg.localId,
+                    operationId:receipt.operationId,command:[msg.tabId,text]}) : undefined
+              if(op && !op.fresh){
+                const {state}=op.receipt
+                access.send(JSON.stringify({type:state==='confirmed'?'message_accepted':'error',localId:msg.localId,
+                  ...receipt,uncertain:state==='uncertain',message:state==='confirmed'?undefined:'operation_'+state}))
+                return
+              }
+              intentWritten=!!op?.fresh
+              const started = watch ? deps.manager.send(msg.localId, text, {
+                onModelResult: refused => access.send(JSON.stringify({type:'model_result',...receipt,refused})),
+              }) : deps.manager.send(msg.localId, text)
+              if(op?.fresh) operations!.complete(op.receipt.operationId,'confirmed')
+              if (receipt) access.send(JSON.stringify({ type:'message_accepted', localId:msg.localId, ...receipt,
+                ...(watch && started && {watchModel:true}) }))
+            }
             else if (msg.type === 'mark_read') deps.manager.markRead(msg.localId)
             else if (msg.type === 'interrupt') void deps.manager.interrupt(msg.localId).catch((err) => access.send(JSON.stringify({ type: 'error', localId: msg.localId, ...wsError(err) })))
             // Pergunta do agente (AskUserQuestion): responder ou dispensar. Ação de
@@ -188,11 +276,13 @@ export function createWsHub() {
             else if (msg.type === 'answer_question' || msg.type === 'dismiss_question') {
               // Sem await entre conferir a pergunta viva e consumir a resposta.
               const current = deps.manager.get(msg.localId)?.pendingQuestion
-              if (!current || !msg.toolUseId || current.toolUseId !== msg.toolUseId) {
+              if (!current || !msg.toolUseId || current.toolUseId !== msg.toolUseId ||
+                  (current.expiresAt != null && current.expiresAt <= Date.now())) {
                 throw new UserError('question_changed', 'Pergunta pendente mudou. Atualize a página antes de responder.')
               }
               if (msg.type === 'answer_question') deps.manager.answerQuestion(msg.localId, msg.answers)
               else deps.manager.dismissQuestion(msg.localId)
+              if (receipt) access.send(JSON.stringify({ type:'message_accepted', localId:msg.localId, ...receipt }))
             }
             // Cartão de permissão: a mesma ação de chat. O payload é conferido aqui,
             // e não só na sessão, porque `decision` e `message` seguem até a CLI.
@@ -202,6 +292,7 @@ export function createWsHub() {
                 throw new UserError('invalid_permission_answer', 'resposta de permissão inválida')
               }
               deps.manager.answerPermission(msg.localId, msg.requestId, msg.decision, msg.message)
+              if (receipt) access.send(JSON.stringify({ type:'message_accepted', localId:msg.localId, ...receipt }))
             }
             // Botão do aviso do plugin "You should know" (heads-up.ts): o plugin
             // redesenha ou tira o cartão, e o heads_up seguinte confirma.
@@ -221,9 +312,9 @@ export function createWsHub() {
              * máquina já podia pedir o mesmo a um agente, que roda com
              * `--dangerously-skip-permissions`: o atalho tira fricção, não muro.)
              */
-            else if (msg.type === 'shell') runShellFor(client, msg.localId, msg.command)
+            else if (msg.type === 'shell') runShellFor(client, msg.localId, msg.command, receipt)
           } catch (err) {
-            access.send(JSON.stringify({ type: 'error', localId: msg.localId, ...wsError(err) }))
+            if (msg.type !== 'mark_read' || typeof msg.localId !== 'string') access.send(JSON.stringify({ type: 'error', localId: msg.localId, ...receipt, ...(intentWritten && {uncertain:true}), ...wsError(err) }))
           }
         })
       })

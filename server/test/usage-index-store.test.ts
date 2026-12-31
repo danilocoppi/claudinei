@@ -20,23 +20,23 @@ const state = (path: string, offset: number): FileState => ({
 })
 
 const somaInput = (): number =>
-  (db.prepare('SELECT COALESCE(SUM(input), 0) AS n FROM usage_index_hourly').get() as { n: number }).n
+  (db.prepare('SELECT COALESCE(SUM(input), 0) AS n FROM usage_v2_hourly').get() as { n: number }).n
 
 /** Chaves guardadas, como os hashes que o repositório grava, em ordem. */
 const chaves = (): bigint[] =>
-  (db.prepare('SELECT key FROM usage_index_keys ORDER BY key').safeIntegers().all() as { key: bigint }[]).map(r => r.key)
+  (db.prepare('SELECT key FROM usage_v2_keys ORDER BY key').safeIntegers().all() as { key: bigint }[]).map(r => r.key)
 
 const hashes = (...keys: string[]): bigint[] => keys.map(usageKeyHash).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 
 const fileId = (path: string): number | undefined =>
-  (db.prepare('SELECT id FROM usage_index_files WHERE path = ?').get(path) as { id: number } | undefined)?.id
+  (db.prepare('SELECT id FROM usage_v2_files WHERE path = ?').get(path) as { id: number } | undefined)?.id
 
 describe('createUsageIndexStore', () => {
   it('commitSlice soma na mesma hora/motor/modelo/pasta', () => {
     const store = createUsageIndexStore(db)
     expect(store.commitSlice(state('a.jsonl', 100), [{ row: row({ input: 10 }) }])).toBe(1)
     expect(store.commitSlice(state('a.jsonl', 200), [{ row: row({ input: 7 }) }])).toBe(1)
-    const linhas = db.prepare('SELECT * FROM usage_index_hourly').all() as Array<Record<string, unknown>>
+    const linhas = db.prepare('SELECT * FROM usage_v2_hourly').all() as Array<Record<string, unknown>>
     expect(linhas).toHaveLength(1)
     expect(linhas[0]).toMatchObject({ input: 17, output: 10, cache_read: 6, cache_write: 4, reasoning: 0 })
     expect(store.file('a.jsonl')).toEqual({ ...state('a.jsonl', 200), pluginV: 0 })
@@ -80,9 +80,9 @@ describe('createUsageIndexStore', () => {
     expect(somaInput()).toBe(15)
     expect(chaves()).toEqual(hashes('msg_01:req_01', 'msg_01:req_02', 'msg_02', 'msg_03:req_03'))
     // nem a chave nem o caminho vão como texto para as linhas de chave e de uso
-    const tipos = db.prepare('SELECT DISTINCT typeof(key) AS k, typeof(file) AS f FROM usage_index_keys').all()
+    const tipos = db.prepare('SELECT DISTINCT typeof(key) AS k, typeof(file) AS f FROM usage_v2_keys').all()
     expect(tipos).toEqual([{ k: 'integer', f: 'integer' }])
-    expect(db.prepare('SELECT DISTINCT typeof(file) AS f FROM usage_index_hourly').all()).toEqual([{ f: 'integer' }])
+    expect(db.prepare('SELECT DISTINCT typeof(file) AS f FROM usage_v2_hourly').all()).toEqual([{ f: 'integer' }])
   })
 
   it('usageKeyHash: os 8 primeiros bytes do sha256 da chave, com sinal', () => {
@@ -102,8 +102,8 @@ describe('createUsageIndexStore', () => {
     expect(fileId('a.jsonl')).toBe(id)
     expect(store.file('a.jsonl')).toEqual({ ...state('a.jsonl', 300), pluginV: 0 })
     // as linhas e as chaves das três fatias continuam presas ao mesmo id
-    expect(db.prepare('SELECT DISTINCT file FROM usage_index_hourly WHERE hour = ?').all('2026-11-20T11')).toEqual([{ file: id }])
-    expect((db.prepare('SELECT COUNT(*) AS n FROM usage_index_keys WHERE file = ?').get(id) as { n: number }).n).toBe(2)
+    expect(db.prepare('SELECT DISTINCT file FROM usage_v2_hourly WHERE hour = ?').all('2026-11-20T11')).toEqual([{ file: id }])
+    expect((db.prepare('SELECT COUNT(*) AS n FROM usage_v2_keys WHERE file = ?').get(id) as { n: number }).n).toBe(2)
     expect(store.fileCount()).toBe(2)
   })
 
@@ -128,9 +128,9 @@ describe('createUsageIndexStore', () => {
   it('ensureUsageSchema cria as tabelas e pode rodar de novo', () => {
     ensureUsageSchema(db)
     ensureUsageSchema(db)
-    const nomes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'usage_index_%' ORDER BY name").all() as { name: string }[])
+    const nomes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'usage_v2_%' ORDER BY name").all() as { name: string }[])
       .map(r => r.name)
-    expect(nomes).toEqual(['usage_index_claude', 'usage_index_files', 'usage_index_hourly', 'usage_index_keys', 'usage_index_plugins'])
+    expect(nomes).toEqual(['usage_v2_claude', 'usage_v2_files', 'usage_v2_hourly', 'usage_v2_keys', 'usage_v2_plugins'])
     createUsageIndexStore(db)
   })
 })

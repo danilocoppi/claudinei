@@ -257,3 +257,16 @@ describe('hermes com engine (marca quem despacha nas tasks)', () => {
     expect(cfg.mcpServers.hermes.env.CLAUDINEI_ENGINE).toBe('claude')
   })
 })
+
+it('só acusa escrita depois de escrever e recusa ao parar',async()=>{
+  const session=makeSession(), signals:string[]=[]
+  const r={onWritten:()=>signals.push('write'),onRejected:()=>signals.push('reject')}
+  session.start()
+  try{
+    await waitFor(session,'idle')
+    session.send('texto',r)
+    expect(signals).toEqual(['write'])
+  }finally{await session.stop()}
+  expect(()=>session.send('texto',r)).toThrow()
+  expect(signals).toEqual(['write','reject'])
+})

@@ -1,3 +1,4 @@
+import { migrateTabs } from './tabs/migrate.js'
 import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -166,6 +167,7 @@ export function openDb(path: string): Db {
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
   db.exec(SCHEMA)
+  if (!(db.pragma("table_info(mural)") as {name:string}[]).some(c=>c.name==="tab_id")) db.exec("ALTER TABLE mural ADD COLUMN tab_id TEXT")
   // NULL preserves unrestricted access for existing installations.
   const userColumns = db.prepare('PRAGMA table_info(users)').all() as { name: string }[]
   if (!userColumns.some(c => c.name === 'access_hours')) db.exec('ALTER TABLE users ADD COLUMN access_hours TEXT')
@@ -531,5 +533,6 @@ export function openDb(path: string): Db {
   }
   migrateBranch(db)
   migratePages(db)
+  migrateTabs(db, path)
   return db
 }

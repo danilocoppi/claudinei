@@ -71,7 +71,7 @@ export const isClosedFailure = (f: BrowserFailure | undefined): boolean =>
 /** A vista Navegador do terminal `key` está à mostra (ele é o do chat à vista, com a coluna nela). */
 function showingBrowser(key: string): boolean {
   const t = activeTerminal()
-  if (!t || progressKey(t.projectId, t.engine) !== key) return false
+  if (!t || progressKey(t.projectId, t.engine, t.tabId) !== key) return false
   return effectiveView(columnState(key), availFor(key)) === 'browser'
 }
 
@@ -85,7 +85,7 @@ export function applyBrowserMessage(msg: any): boolean {
   if (!msg || typeof msg !== 'object' || msg.type !== 'browser_tab') return false
   if (typeof msg.projectId !== 'number' || typeof msg.engine !== 'string') return true
   const open = msg.open === true
-  const key = progressKey(msg.projectId, msg.engine)
+  const key = progressKey(msg.projectId, msg.engine, msg.tabId)
   // Fechada pelo sistema (o Chromium caiu, ociosidade, despejo) com a vista à
   // mostra: ela fica, à espera do último `state` do socket da tela, que diz o
   // motivo. Com `browser_closed` vira "O navegador fechou — Reabrir"; com outro
@@ -98,7 +98,7 @@ export function applyBrowserMessage(msg: any): boolean {
   if (!open) useColumnStore.getState().unmark(key, 'browser')
   if (open && msg.by === 'agent') {
     const t = activeTerminal()
-    if (t && t.projectId === msg.projectId && t.engine === msg.engine) useColumnStore.getState().agentOpened()
+    if (t && t.projectId === msg.projectId && t.engine === msg.engine && t.tabId === msg.tabId) useColumnStore.getState().agentOpened()
   }
   return true
 }
@@ -123,7 +123,7 @@ export function useBrowserTabsSync(): void {
         const cur = useBrowserStore.getState().tabs
         const tabs: Record<string, true> = {}
         for (const t of r.tabs) {
-          if (typeof t?.projectId === 'number' && typeof t.engine === 'string') tabs[progressKey(t.projectId, t.engine)] = true
+          if (typeof t?.projectId === 'number' && typeof t.engine === 'string') tabs[progressKey(t.projectId, t.engine, t.tabId)] = true
         }
         for (const key of mine) {
           if (cur[key]) tabs[key] = true

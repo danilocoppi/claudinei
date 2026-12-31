@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { parseTerminalMention } from '../../../shared/terminal-mentions'
 import { applyMention, filterTerminals, marcaDe, mentionAt } from '../mentions'
 
 /**
@@ -10,6 +11,9 @@ import { applyMention, filterTerminals, marcaDe, mentionAt } from '../mentions'
  * agente — que era justamente a subjetividade que esta tela veio remover.
  */
 describe('o gatilho @@', () => {
+  it.each(['-#-[4:', 'algo#nome[resto'])('preserva colchete no projeto %s',name=>{
+    expect(parseTerminalMention(`@[${name}]`)?.name).toBe(name)
+  })
   it('abre quando os dois arrobas acabam de ser digitados', () => {
     expect(mentionAt('peça para @@', 12)).toBe(10)
     expect(mentionAt('@@', 2)).toBe(0)
@@ -96,4 +100,10 @@ it('@# exige começo de palavra e uma escolha de motor', () => {
   expect(mentionAt('(@#)', 3, '@#')).toBe(1)
   expect(applyMention('@#', 2, 'App')).toEqual({ text: '@#', cursor: 2 })
   expect(applyMention('@#', 2, 'App', 'codex').text).toBe('@[App]#codex ')
+})
+
+it.each(['@#', '@@'])('%s mantém a aba, inclusive em nomes com delimitadores', trigger => {
+  const tab = { name: 'Exec [1] 100%', tabId: '11111111-3333-4444-aaaa-aaaaaaaaaaaa' }
+  const r = applyMention(trigger, 2, 'Loja', 'codex', 42, tab)
+  expect(parseTerminalMention(r.text.trim())).toEqual({ name: 'Loja', id: 42, engine: 'codex', tab })
 })

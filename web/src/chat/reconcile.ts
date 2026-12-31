@@ -72,11 +72,24 @@ function contentSig(it: ChatItem): string {
   }
 }
 
+type Note = Extract<ChatItem, { kind: 'system_note' }>
+
+// Só cair no resumo quando um dos lados é legado. Duas tarefas diferentes
+// podem anunciar exatamente o mesmo texto, até em ordem inversa.
+function noticeSig(it: Note, phase = it.status ?? it.event ?? '', tool = it.toolUseId ?? '') {
+  return JSON.stringify([it.parentId, it.taskId, tool, phase, it.text])
+}
+
+function returnSig(it: Note) {
+  if (it.taskId && (it.hasResult || ['completed', 'failed', 'killed', 'stopped'].includes(it.status ?? '')))
+    return noticeSig(it)
+}
+
 /**
  * Ao vivo sem par no transcript que FICA na tela mesmo ANTES do último ao vivo
  * que casou (depois dele, fica tudo: o transcript só não chegou lá ainda). A
  * mensagem do operador (o transcript ainda não a gravou, ou o motor a perdeu)
- * e o que o transcript nunca guarda: aviso de erro (`message_error`, falha de
+ * e os avisos sem confirmação. Também o que o transcript nunca guarda: aviso de erro (`message_error`, falha de
  * envio do WebSocket, "Mensagem pendente…" com o texto que se perdeu) e o
  * `!comando` com a saída dele. O resto (texto do agente, raciocínio,
  * ferramentas, injeções da engine) tem par no transcript; sem par, foi
@@ -89,7 +102,7 @@ function contentSig(it: ChatItem): string {
  */
 function keepsUnmatched(it: ChatItem): boolean {
   if (it.kind === 'user_text') return isOperatorText(it)
-  return it.kind === 'command_output' || it.kind === 'local_command'
+  return it.kind === 'command_output' || it.kind === 'local_command' || it.kind === 'system_note'
 }
 
 /** Digitado pelo operador: nem injeção da engine (resumo de compactação incluído), nem prompt de subagente. */
@@ -160,6 +173,15 @@ export function reconcileByKey(prev: ChatItem[], next: ChatItem[]): { items: Cha
     else queues.set(sig, { idx: [i], at: 0 })
   }
   live.forEach((it, i) => {
+    if (it.kind === 'system_note') {
+      if (it.taskId) {
+        enqueue(noticeSig(it), i)
+        enqueue('any:' + noticeSig(it, ''), i)
+        enqueue('no-tool:' + noticeSig(it, undefined, ''), i)
+      } else enqueue('legacy:' + it.text, i)
+      enqueue(contentSig(it), i)
+      return
+    }
     enqueue(contentSig(it), i)
     // O slash command ao vivo também casa com o chip que o transcript grava.
     if (it.kind === 'user_text') {
@@ -171,22 +193,36 @@ export function reconcileByKey(prev: ChatItem[], next: ChatItem[]): { items: Cha
   const matchedTo: (string | undefined)[] = []
   let lastMatched = -1
   const renamed: Record<string, string> = {}
+  const match = (n: ChatItem, sig: string) => {
+    const q = queues.get(sig)
+    // Um item ao vivo pode estar em duas filas: pula o que já casou.
+    while (q && q.at < q.idx.length && matchedTo[q.idx[q.at]] !== undefined) q.at++
+    if (!q || q.at === q.idx.length) return false
+    const i = q.idx[q.at++]
+    matchedTo[i] = n.key ?? ''
+    if (i > lastMatched) lastMatched = i
+    const k = live[i].key
+    if (k && n.key) renamed[k] = n.key
+    return true
+  }
+  const missing: Note[] = []
   const items = next.map((n) => {
     const old = n.key !== undefined ? byKey.get(n.key) : undefined
-    if (old) return itemsEqual(old, n) ? old : n
-    if (live.length === 0) return n
-    const q = queues.get(contentSig(n))
-    // Um item ao vivo pode estar em duas filas (slash command): pula o que já casou.
-    while (q && q.at < q.idx.length && matchedTo[q.idx[q.at]] !== undefined) q.at++
-    if (q && q.at < q.idx.length) {
-      const i = q.idx[q.at++]
-      matchedTo[i] = n.key ?? ''
-      if (i > lastMatched) lastMatched = i
-      const k = live[i].key
-      if (k && n.key) renamed[k] = n.key
-    }
-    return n
+    if (live.length && n.kind === 'system_note') {
+      if (!old && (!n.taskId || !match(n, noticeSig(n)))) missing.push(n)
+    } else if (!old && live.length) match(n, contentSig(n))
+    return old && itemsEqual(old, n) ? old : n
   })
+  // Só depois dos pares exatos aceitar uma pista incompleta. Não casar
+  // dois estados distintos apenas porque trazem o mesmo texto.
+  for (const n of missing) {
+    if (!n.taskId) match(n, contentSig(n))
+    else {
+      const tool = (n.toolUseId ? '' : 'no-tool:') + noticeSig(n, undefined, '')
+      const phase = (n.status || n.event ? '' : 'any:') + noticeSig(n, '')
+      if (!match(n, tool) && !match(n, phase)) match(n, 'legacy:' + n.text)
+    }
+  }
   if (live.length === 0) return { items, renamed }
 
   // Âncora: o último item de `prev` antes do ao vivo que continua na lista nova.
@@ -202,7 +238,27 @@ export function reconcileByKey(prev: ChatItem[], next: ChatItem[]): { items: Cha
   const loose: ChatItem[] = []
   let anchor: string | undefined
   let li = 0
+  // Reenvio de um retorno já confirmado. Não avançar a âncora nem
+  // descartar o que chegou no intervalo. Posições distintas prevalecem.
+  const returns = new Map<string, string>()
   for (const it of prev) {
+    if (!it.midTurn && !it.duringTurn && !it.fromSubagent &&
+        ((it.kind === 'user_text' && isOperatorText(it)) || it.kind === 'task_message' || it.kind === 'scheduled_message' || it.kind === 'claudinei_message'))
+      returns.clear()
+    if (it.kind === 'system_note') {
+      const sig = returnSig(it)
+      const confirmed = it.key && inNext.has(it.key) ? it.key : undefined
+      const to = isLive(it) ? matchedTo[li] : confirmed
+      if (sig && to) returns.set(sig, to)
+      else if (sig && isLive(it) && to === undefined) {
+        const earlier = returns.get(sig)
+        if (earlier) {
+          if (it.key) renamed[it.key] = earlier
+          li++
+          continue
+        }
+      }
+    }
     if (!isLive(it)) {
       if (inNext.has(it.key!)) anchor = it.key
       continue
@@ -257,7 +313,9 @@ export function pageSigs(events: ClaudeEvent[], into = new Set<string>()): Set<s
 export function reducePage(events: ClaudeEvent[]): { items: ChatItem[]; orphanResults: OrphanResults } {
   const items: ChatItem[] = []
   const orphanResults: OrphanResults = {}
-  const onOrphan = (id: string, result: string, isError: boolean) => { orphanResults[id] = { result, isError } }
+  const onOrphan = (id: string, result: string, isError: boolean) => {
+    orphanResults[id] = { result, isError }
+  }
   for (const evt of events) applyEventInto(items, evt, onOrphan)
   return { items, orphanResults }
 }
@@ -274,7 +332,7 @@ function fillOrphans(list: ChatItem[], orphans: OrphanResults): ChatItem[] {
     const found = orphans[it.id]
     if (!found || it.result !== undefined) continue
     if (out === list) out = list.slice()
-    out[i] = { ...it, result: found.result, isError: found.isError }
+    out[i] = { ...it, ...found }
     delete orphans[it.id]
   }
   return out

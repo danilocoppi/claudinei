@@ -65,7 +65,7 @@ export interface UndoServiceDeps {
   resolver: Pick<ReturnType<typeof createRepoResolver>, 'get' | 'peek'>
   /** Não usado: os marcos já passam pela fila no `takeMark`, e o serviço só lê o git. */
   queue?: ReturnType<typeof createSerialQueue>
-  manager: Pick<SessionManager, 'list'>
+  manager: Pick<SessionManager, 'list'> & Partial<Pick<SessionManager,'editInterval'>>
   /** As conversas laterais trabalhando (projeto + motor): bloqueiam como um turno em andamento na pasta. */
   sides?(): Array<{ projectId: number; engine: string }>
   projects: { get(id: number): { id: number; name: string; path: string } | undefined }
@@ -208,6 +208,8 @@ export function createUndoService(deps: UndoServiceDeps) {
     if (turns.some(t => t.projectId !== first.projectId || t.engine !== first.engine)) {
       throw new UserError('undo_mixed_terminals', 'os turnos são de terminais diferentes')
     }
+    if (mode === 'undo' && store.mixedTabs(ids)) throw new UserError('undo_other_tab',
+      'Outra aba trabalhou nesta pasta. Não é seguro restaurar este retrato.')
     if (turns.some(t => t.snapshot === 'lost')) throw new UserError('snapshot_lost', 'o retrato deste turno sumiu do repositório')
     const allowed = mode === 'undo' ? ['ok'] : ['ok', 'late']
     for (const t of turns) {
@@ -450,6 +452,8 @@ export function createUndoService(deps: UndoServiceDeps) {
     const run = store.run(runId)
     if (!run) throw new UserError('undo_run_not_found', `desfazer ${runId} não encontrado`, { id: runId })
     requireProject(viewer, run.projectId)
+    if (store.mixedTabs(run.turnIds)) throw new UserError('undo_other_tab',
+      'Outra aba trabalhou nesta pasta. Não é seguro refazer esta alteração.')
     if (run.kind !== 'undo') throw new UserError('undo_not_redoable', 'só um desfazer pode ser refeito')
     if (run.redoneAt !== null) throw new UserError('undo_already_redone', 'este desfazer já foi refeito')
     const pre = run.preMark === null ? undefined : store.mark(run.preMark)
@@ -634,7 +638,8 @@ export function createUndoService(deps: UndoServiceDeps) {
         if (t.endedAt !== null && (t.snapshot === 'ok' || t.snapshot === 'late') && t.startMark !== null && t.endMark !== null) {
           try {
             const scope = await scopeOf([turnId], null, 'view')
-            store.setSummary(turnId, summarize(await attribute(scope, 0), { isAdmin: false }))
+            const files = await attributeTurn(scope.repo, store, t, scope.projectRel, deps.manager.editInterval)
+            store.setSummary(turnId, summarize(files, { isAdmin: false }))
           } catch (e) {
             // Retrato perdido já ficou gravado; o turno sai sem resumo.
             if (!(e instanceof UserError) || e.code === 'snapshot_check_failed') log(`resumo do turno ${turnId}: ${errText(e)}`)
@@ -680,7 +685,7 @@ export function createUndoService(deps: UndoServiceDeps) {
           preMark, postMark, files,
         })
         const reverted = files.filter(f => WRITTEN.has(f.result)).map(f => f.path)
-        if (opts.note !== false && reverted.length) store.addNote(scope.projectId, scope.engine, reverted)
+        if (opts.note !== false && reverted.length) store.addNote(scope.projectId, scope.engine, reverted,store.tabForTurn(ids[0]))
         return id
       })
       return write({
@@ -712,9 +717,9 @@ export function createUndoService(deps: UndoServiceDeps) {
           // Sem nota: e a que espera do desfazer perde o que voltou (o agente
           // nunca soube que esses arquivos saíram).
           const back = new Set(files.filter(f => WRITTEN.has(f.result)).map(f => f.path))
-          const pending = store.takeNote(s.run.projectId, s.run.engine)
+          const pending = store.takeNote(s.run.projectId, s.run.engine,store.tabForTurn(s.run.turnIds[0]))
           const rest = pending?.filter(p => !back.has(p)) ?? []
-          if (rest.length) store.addNote(s.run.projectId, s.run.engine, rest)
+          if (rest.length) store.addNote(s.run.projectId, s.run.engine, rest,store.tabForTurn(s.run.turnIds[0]))
           return store.run(id)!
         },
       })

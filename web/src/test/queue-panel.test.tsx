@@ -51,6 +51,14 @@ const abrir = () => render(<QueuePanel projectId={1} engine="claude" />)
 const linha = (texto: RegExp) => screen.getByText(texto).closest('li') as HTMLElement
 
 describe('painel da fila', () => {
+  it("isola a fila extra do mesmo motor",()=>{
+    poe(fila({items:[A]}))
+    useStore.getState().setQueue(fila({items:[B],tabId:"x"}))
+    render(<QueuePanel projectId={1} engine="claude" tabId="x" extraTab />)
+    expect(screen.queryByText(/primeiro: rode/)).toBeNull()
+    expect(screen.getByText(/segundo: abra/)).toBeTruthy()
+    expect(api.fetchQueue).toHaveBeenCalledWith(1,"claude","x")
+  })
   it('mostra os itens e esconde quando vazia', () => {
     poe(fila({ items: [A, B] }))
     abrir()
@@ -350,4 +358,42 @@ describe('fila: Zen e erros do servidor', () => {
     }
     await i18n.changeLanguage('pt-BR')
   })
+})
+
+it('F2a mostra o corpo da orientação retida, sem lápis, e permite enviar como comum',()=>{
+  poe(fila({items:[{...A,text:'[Orientação]\ntexto completo',guidance:{state:'held',reason:'changed'}}]}))
+  abrir()
+  const row=within(linha(/texto completo/))
+  expect(row.queryByText('✎')).toBeNull()
+  fireEvent.click(row.getByText('Enviar como mensagem comum'))
+  expect(api.sendQueueItemNow).toHaveBeenCalledWith(1,'claude',11)
+})
+
+it('separa a orientação da ordem e da contagem durante um envio',()=>{
+  poe(fila({items:[{...A,guidance:{state:'held',reason:'refused'}},{...B,guidance:{state:'sending'}}]}))
+  abrir()
+  expect(screen.getByText('Enviando…')).toBeTruthy()
+  expect(screen.getByText('O motor recusou a orientação.')).toBeTruthy()
+  expect(screen.getByText(i18n.t('queue.count',{count:1}))).toBeTruthy()
+  expect(screen.getAllByText('↑')).toHaveLength(1)
+  fireEvent.click(screen.getByText(i18n.t('queue.discard')))
+  expect(api.removeQueueItem).toHaveBeenCalledWith(1,'claude',11)
+})
+
+it('mostra o início da orientação e não conta retidas como fila vazia',()=>{
+  poe(fila({items:[{...A,text:'[Orientação do operador sobre tarefa #1]\nconfira a pasta\nmais uma linha'}]}))
+  abrir()
+  expect(screen.getByText(/#1.*confira a pasta/)).toBeTruthy()
+  act(()=>poe(fila({items:[{...B,guidance:{state:'held',reason:'finished'}}]})))
+  expect(screen.queryByText(i18n.t('queue.count',{count:0}))).toBeNull()
+})
+
+it('401 na aba espera com motivo e hora, sem afetar as demais',()=>{
+  const until=new Date(2026,11,31,15,32).getTime()
+  useStore.setState({sessions:{x:{projectId:1,localId:'x',engine:'codex',status:'needs_attention',codexWait:{reason:'refused',until}} as never},
+    queues:{'1:codex':fila({engine:'codex',items:[A]})}})
+  render(<QueuePanel projectId={1} engine="codex" />)
+  expect(screen.getByText(/Codex.*15:32/)).toBeTruthy()
+  act(()=>useStore.setState({sessions:{}}))
+  expect(screen.queryByText(/Codex.*15:32/)).toBeNull()
 })

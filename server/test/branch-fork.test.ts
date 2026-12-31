@@ -1,3 +1,4 @@
+import { fakeProbes } from './fake-probes.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
@@ -27,6 +28,8 @@ import { branchName } from '../src/branch/fork.js'
 import type { BranchService } from '../src/branch/service.js'
 import { isSharedPath } from '../src/project-threads.js'
 import type { NextSend } from '../src/queue/next-send.js'
+
+fakeProbes('metadata')
 
 /**
  * O ramo (`/fork`): terminal irmão na mesma pasta com a cópia da conversa até o
@@ -327,8 +330,8 @@ describe('o terminal do ramo', () => {
     expect(raiz).toEqual([`s${s.id}`, `g${g.id}`, `p${c.id}`, `p${d.id}`, `s${s2.id}`])
 
     // Terminal solto num setor: o ramo fica no mesmo setor, logo abaixo.
-    doisTurnos(c.path)
-    startMain(projects.get(c.id)!, 'claude', SRC)
+    doisTurnos(c.path,U(99))
+    startMain(projects.get(c.id)!, 'claude', U(99))
     const r2 = (await forkOk(c.id, { engine: 'claude', name: 'Gama B' })).project
     expect(r2).toMatchObject({ name: 'Gama B', sectorId: s.id, groupId: null, sortOrder: projects.get(c.id)!.sortOrder + 1 })
     expect(projects.get(d.id)!.sortOrder).toBeGreaterThan(r2.sortOrder)

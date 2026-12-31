@@ -40,13 +40,18 @@ interface CaptureOptions {
 
 /** PCM mono de 16 kHz. Apenas a prévia do ditado pode ser pulada pelo VAD.
  * O teste do painel nunca acumula mais de um intervalo nem envia áudio. */
+let reserved=false
 export async function startMicCapture(
   onBuffer: (pcm: Float32Array) => void,
   intervalMs = 1500,
   { prefs = defaultVoice, onEnd, onInput, signal, preview = false }: CaptureOptions = {},
 ): Promise<MicHandle> {
   signal?.throwIfAborted()
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(prefs) })
+  if(reserved) throw new DOMException('Microphone in use','NotReadableError')
+  reserved=true
+  let stream:MediaStream
+  try { stream=await navigator.mediaDevices.getUserMedia({audio:micConstraints(prefs)}) }
+  catch(error){ reserved=false; throw error }
   const track = stream.getTracks()[0]
   let ac: AudioContext | undefined
   let source: MediaStreamAudioSourceNode | undefined
@@ -61,6 +66,7 @@ export async function startMicCapture(
   function teardown() {
     if (stopped) return
     stopped = true
+    reserved=false
     signal?.removeEventListener('abort', teardown)
     clearInterval(timer)
     track?.removeEventListener?.('ended', interrupted)

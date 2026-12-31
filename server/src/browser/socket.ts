@@ -128,7 +128,10 @@ export function registerBrowserSocket(app: FastifyInstance, d: BrowserSocketDeps
     live.add(entry)
     socket.once('close', () => { live.delete(entry) })
 
-    const tab = d.host.existingTab({ projectId: project.id, engine })
+    let tabId
+    try { tabId = projects.extraTab(projectId,engine,(req.query as {tabId?:string}).tabId) }
+    catch { socket.close(1008,'tab'); return }
+    const tab = d.host.existingTab({ projectId: project.id, engine,...(tabId && {tabId}) })
     const gone: TabCloseReason | null = tab ? tab.closedReason() : null
     if (!tab || gone) {
       if (!tab && d.host.status().state === 'unavailable') {

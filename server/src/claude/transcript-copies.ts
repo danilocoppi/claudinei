@@ -42,12 +42,13 @@ async function readRange(fh: Handle, from: number, to: number): Promise<Buffer> 
 /** Percorre `[from, to)` em pedaços; `visit` devolve quantos bytes do fim quer rever junto do pedaço seguinte. */
 async function forEachChunk(
   fh: Handle, from: number, to: number, chunkBytes: number, maxKeep: number,
-  visit: (buf: Buffer, base: number) => number | 'stop' | Promise<number>,
+  signal: AbortSignal | undefined, visit: (buf: Buffer, base: number) => number | 'stop' | Promise<number>,
 ): Promise<void> {
   const buf = Buffer.allocUnsafe(maxKeep + Math.min(chunkBytes, Math.max(0, to - from)))
   let kept = 0
   let pos = from
   while (pos < to) {
+    signal?.throwIfAborted()
     const { bytesRead } = await fh.read(buf, kept, Math.min(buf.length - kept, to - pos), pos)
     if (bytesRead === 0) return
     const filled = kept + bytesRead
@@ -59,10 +60,10 @@ async function forEachChunk(
   }
 }
 
-async function hasBoundary(fh: Handle, from: number, to: number, chunkBytes: number): Promise<boolean> {
+async function hasBoundary(fh: Handle, from: number, to: number, chunkBytes: number, signal?: AbortSignal): Promise<boolean> {
   let found = false
   const overlap = BOUNDARY_BYTES.length - 1
-  await forEachChunk(fh, from, to, chunkBytes, overlap, (buf) => {
+  await forEachChunk(fh, from, to, chunkBytes, overlap, signal, (buf) => {
     found = buf.includes(BOUNDARY_BYTES)
     return found ? 'stop' : Math.min(overlap, buf.length)
   })
@@ -81,15 +82,15 @@ function recordUuid(buf: Buffer, start: number, end: number): string | null {
 interface CopyIndex {
   // Primeira linha ainda não processada (pode ter ficado incompleta).
   from: number
-  seen: Map<string, CopiedRange | true>
+  seen: Map<string, CopiedRange & { verified?: boolean }>
   inBlock: boolean
 }
 
 /** Os blocos de linhas cujo `uuid` já apareceu antes. Linha sem `uuid` entre duas cópias faz parte do bloco. */
 async function scanCopies(
-  fh: Handle, size: number, chunkBytes: number, index: CopyIndex, previous: CopiedRange[],
+  fh: Handle, size: number, chunkBytes: number, index: CopyIndex, previous: CopiedRange[], signal?: AbortSignal,
 ): Promise<CopiedRange[]> {
-  // true = identidade já confirmada. A posição permite conferir o original
+  // verified = identidade já confirmada. A posição permite conferir o original
   // quando a primeira cópia chegar, sem guardar o texto do histórico.
   const { seen, from } = index
   let window: Buffer = Buffer.alloc(0)
@@ -97,8 +98,10 @@ async function scanCopies(
   const verify = async (start: number, end: number) => {
     // As cópias vêm em sequência. Uma leitura por bloco, não uma por linha.
     if (start < offset || end > offset + window.length) {
+      signal?.throwIfAborted()
+      const until = Math.min(size, Math.max(end, start + 1024 * 1024))
       offset = start
-      window = await readRange(fh, start, Math.min(size, Math.max(end, start + 1024 * 1024)))
+      window = await readRange(fh, start, until)
     }
     return recordUuid(window, start - offset, end - offset)
   }
@@ -113,7 +116,7 @@ async function scanCopies(
   let next = from
   const maxKeep = UUID_FIELD.length + UUID_LENGTH - 1
 
-  await forEachChunk(fh, from, size, chunkBytes, maxKeep, async (buf, base) => {
+  await forEachChunk(fh, from, size, chunkBytes, maxKeep, signal, async (buf, base) => {
     let i = next - base
     // O próximo campo do pedaço: procurado uma vez, serve às linhas até chegar nele.
     let field = buf.indexOf(UUID_FIELD, i)
@@ -139,14 +142,14 @@ async function scanCopies(
       if (check) uuid = lineStart >= base ? recordUuid(buf, lineStart - base, nl) : await verify(lineStart, end)
       if (uuid !== null) {
         const first = seen.get(uuid)
-        let duplicate = first === true
-        if (first && first !== true) {
+        let duplicate = !!first?.verified
+        if (first && !duplicate) {
           const original = first.start >= base ? recordUuid(buf, first.start - base, first.end - base)
             : await verify(first.start, first.end)
           duplicate = original === uuid
         }
-        if (check) seen.set(uuid, true)
-        else seen.set(uuid, { start: lineStart, end })
+        if (first && duplicate) first.verified = true
+        else seen.set(uuid, { start: lineStart, end, verified: check })
         if (!duplicate) {
           block = null
         } else if (block) {
@@ -199,7 +202,17 @@ const MARK_BYTES = 4096
 const scans = new Map<string, Promise<Scanned | null>>()
 const MAX_SCANS = 500
 
-async function scan(file: string, previous: Scanned | null, chunkBytes: number, boundaryInTail: boolean): Promise<Scanned | null> {
+interface ScanOptions {
+  chunkBytes?: number
+  boundaryInTail?: boolean
+  signal?: AbortSignal
+  originalAt?: number
+  onIndex?: (index: CopyIndex) => void
+}
+
+async function scan(file: string, previous: Scanned | null, opts: ScanOptions): Promise<Scanned | null> {
+  const { signal, boundaryInTail = false, chunkBytes = CHUNK } = opts
+  signal?.throwIfAborted()
   let fh
   try { fh = await open(file, 'r') } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -207,15 +220,23 @@ async function scan(file: string, previous: Scanned | null, chunkBytes: number, 
   }
   try {
     const { size, dev, ino, ctimeMs } = await fh.stat()
-    const markOf = (end: number) => readRange(fh, Math.max(0, end - MARK_BYTES), end)
+    const markOf = (end: number) => {
+      signal?.throwIfAborted()
+      return readRange(fh, Math.max(0, end - MARK_BYTES), end)
+    }
     const same = previous !== null && previous.dev === dev && previous.ino === ino
       && (size > previous.size || (size === previous.size && ctimeMs === previous.ctimeMs))
       && previous.mark.equals(await markOf(previous.size))
-    if (same && size === previous.size) return previous
+    // Os intervalos sobrevivem à expulsão do mapa de UUIDs. Só é preciso
+    // reconstruí-lo sem fronteira nova se o alvo estiver dentro de uma cópia.
+    const pos = opts.originalAt
+    const rebuild = same && !indexes.has(previous) && pos !== undefined
+      && previous.ranges.some(r => r.start <= pos && pos < r.end)
+    if (same && size === previous.size && !rebuild) return previous
     // Uma leitura da cauda já provou que há fronteira: na primeira visita
     // evitamos ler o arquivo inteiro duas vezes. Depois basta testar o delta.
     const from = same ? Math.max(0, previous.size - BOUNDARY_BYTES.length) : 0
-    const compacted = (!same && boundaryInTail) || await hasBoundary(fh, from, size, chunkBytes)
+    const compacted = rebuild || (!same && boundaryInTail) || await hasBoundary(fh, from, size, chunkBytes, signal)
     let index = previous ? takeIndex(previous) : undefined
     if (!same) index = undefined
     let ranges = same ? previous.ranges : []
@@ -224,10 +245,13 @@ async function scan(file: string, previous: Scanned | null, chunkBytes: number, 
         index = { from: 0, seen: new Map(), inBlock: false }
         ranges = []
       }
-      ranges = await scanCopies(fh, size, chunkBytes, index, ranges)
+      ranges = await scanCopies(fh, size, chunkBytes, index, ranges, signal)
     }
     const state = { size, dev, ino, ctimeMs, mark: await markOf(size), ranges }
-    if (index) retainIndex(state, index)
+    if (index) {
+      retainIndex(state, index)
+      opts.onIndex?.(index)
+    }
     return state
   } finally {
     await fh.close().catch(() => { /* já fechado/sumiu */ })
@@ -237,16 +261,58 @@ async function scan(file: string, previous: Scanned | null, chunkBytes: number, 
 /**
  * Os blocos copiados do transcript, em ordem. Compartilha a leitura em curso.
  */
-export async function copiedRanges(file: string, opts: { chunkBytes?: number; boundaryInTail?: boolean } = {}): Promise<CopiedRange[]> {
-  const current = (scans.get(file) ?? Promise.resolve(null)).catch(() => null).then((p) => scan(file, p, opts.chunkBytes ?? CHUNK, !!opts.boundaryInTail))
+const readers = new Map<string, { controller: AbortController; count: number }>()
+
+async function enqueue(file: string, opts: ScanOptions) {
+  const { signal } = opts
+  signal?.throwIfAborted()
+  const shared = readers.get(file) ?? { controller: new AbortController(), count: 0 }
+  readers.set(file, shared)
+  shared.count++
+  // Cada interessado revalida o tamanho após o anterior. Enquanto alguém
+  // espera, a varredura em curso pertence à fila, e não ao primeiro cliente.
+  const previous = scans.get(file) ?? Promise.resolve(null)
+  const current = previous.then(p => {
+    if (!signal?.aborted) return scan(file, p, { ...opts, signal: shared.controller.signal })
+    return p
+  })
   scans.delete(file)
-  scans.set(file, current)
+  scans.set(file, current.catch(() => previous))
   if (scans.size > MAX_SCANS) scans.delete(scans.keys().next().value!)
-  return (await current)?.ranges ?? []
+  let cancel: (() => void) | undefined
+  try {
+    if (!signal) return await current
+    const aborted = new Promise<never>((_, reject) => {
+      cancel = () => reject(signal.reason)
+      signal.addEventListener('abort', cancel, { once: true })
+    })
+    return await Promise.race([current, aborted])
+  } finally {
+    if (cancel) signal?.removeEventListener('abort', cancel)
+    if (--shared.count === 0) {
+      readers.delete(file)
+      shared.controller.abort()
+    }
+  }
+}
+
+export async function copiedRanges(file: string, opts: ScanOptions = {}): Promise<CopiedRange[]> {
+  return (await enqueue(file, opts))?.ranges ?? []
+}
+
+/** Um índice maior que o cache ainda serve ao pedido que o construiu. */
+export async function windowCopies(file: string, signal?: AbortSignal, originalAt?: number) {
+  let built: CopyIndex | undefined
+  const state = await enqueue(file, { signal, originalAt, chunkBytes: 256 * 1024, onIndex: i => { built = i } })
+  const index = built ?? (state && indexes.get(state))
+  return {
+    ranges: state?.ranges ?? [],
+    original(uuid: string) { return index?.seen.get(uuid)?.start },
+  }
 }
 
 /** `readLinesBefore` do transcript do Claude, sem as cópias. `maxBytes` conta só o que é lido. */
-async function transcriptLinesBefore(file: string, before: number | undefined, maxBytes: number, remaining?: number, fromTail = false): Promise<LinesBefore> {
+async function transcriptLinesBefore(file: string, before: number | undefined, maxBytes: number, remaining?: number, fromTail = false, signal?:AbortSignal): Promise<LinesBefore> {
   let ranges: CopiedRange[] | undefined
   if (before === undefined) {
     // Se a cauda contém cópias e a versão não mudou, vá direto aos trechos
@@ -264,14 +330,15 @@ async function transcriptLinesBefore(file: string, before: number | undefined, m
     // compactação (nenhum registro entre os dois, nos 48 medidos).
     const tail = await readLinesBefore(file, before, maxBytes, 0, remaining)
     if (!tail.lines.some((l) => l.text.includes(BOUNDARY))) return tail
-    ranges = await copiedRanges(file, { boundaryInTail: true })
+    ranges = await copiedRanges(file, { boundaryInTail: true,signal })
     if (!ranges.some((r) => r.end > tail.start)) return tail
   }
-  ranges ??= await copiedRanges(file)
+  ranges ??= await copiedRanges(file,{signal})
   const parts: PositionedLine[][] = []
   let end = before
   let budget = maxBytes
   for (;;) {
+    signal?.throwIfAborted()
     const limit = end ?? Infinity
     const inside = ranges.find((r) => r.start < limit && limit <= r.end)
     if (inside) end = inside.start
@@ -292,7 +359,7 @@ export function readTranscriptTail<T>(
 ): Promise<{ items: T[]; start: number; atStart: boolean }> {
   let needsIndex = opts.before !== undefined
   return readPositionedTail(file, parseLines, { ...opts, readLines: async (path, before, size, remaining) => {
-    const result = await transcriptLinesBefore(path, before, size, remaining, !needsIndex)
+    const result = await transcriptLinesBefore(path, before, size, remaining, !needsIndex,opts.signal)
     // Antes de encontrar a primeira fronteira na cauda, nenhum bloco
     // anterior pode ser uma cópia sem sua fronteira nas linhas lidas.
     if (!needsIndex && result.lines.some(line => line.text.includes(BOUNDARY))) needsIndex = true

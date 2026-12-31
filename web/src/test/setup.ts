@@ -14,8 +14,12 @@ for (const key of ['localStorage', 'sessionStorage'] as const) {
   }
 }
 
-import i18n from '../i18n'
-void i18n.changeLanguage('pt-BR') // asserções existentes são pt-BR
+import i18n, { initLocale } from '../i18n'
+import en from '../i18n/en'
+import es from '../i18n/es'
+await initLocale('pt-BR')
+i18n.addResourceBundle('en', 'translation', en)
+i18n.addResourceBundle('es', 'translation', es)
 
 // jsdom não implementa Blob.prototype.arrayBuffer (gap conhecido: jsdom/jsdom#2555).
 // pcmToWav() devolve um Blob e os testes leem os bytes de volta — sem isso, todo

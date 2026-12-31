@@ -1,4 +1,7 @@
 import type { FastifyInstance } from 'fastify'
+import { registerExecutionLinks, type LinkedTask, type Executor } from './execution-links.js'
+import { visibleTask, publicTask } from './execution-evidence.js'
+import { migrated, isExtra } from '../tabs/store.js'
 import type { Db } from '../db.js'
 import type { SessionManager } from '../claude/manager.js'
 import { createProjectsService, type Project } from '../projects.js'
@@ -9,7 +12,7 @@ import { binAvailableCached } from '../engine/available.js'
 import { inTerminal } from '../delegate/offline.js'
 import type { MarksService } from '../operator-marks.js'
 import type { ProgressStore } from '../progress.js'
-import { destination, destinationError } from '../delegate/destination.js'
+import { destination, destinationError, resolveAgentTabs } from '../delegate/destination.js'
 import { RESTART_FAIL_TEXT } from '../restart/terminal-state.js'
 import { ancestorWalkStart, decideDispatch, type ChainFrom } from '../delegate/chain.js'
 import { offlineTaskNote, TASK_CONTRACT, wakeErrorText } from '../delegate/texts.js'
@@ -23,6 +26,8 @@ export interface AgentRequest {
   fromProjectId: number | null
   fromEngine: string | null
   target: Project
+  fromTabId?:string
+  requestedTabId?:string
   requestedEngine?: string
   text: string
   kind: TaskKind
@@ -43,6 +48,7 @@ export interface OrchestratorHooks {
    * oferece a sessão que ficou livre, lugar 5).
    */
   drain(projectId: number, localId?: string): boolean
+  removed?(projectId:number,tabId:string):void
   /**
    * Religa uma tarefa `in_progress` ao turno da sessão (reinício: o turno
    * interrompido foi retomado). Fecha como o dispatch fecharia. `false` se a
@@ -68,8 +74,8 @@ export function registerOrchestratorRoutes(
      * aviso aberto esperando o operador: a tarefa espera, como a fila do
      * operador. Ausente = todos podem.
      */
-    originTurn?: (projectId: number, engine: string) => number | undefined
-    canTake?: (projectId: number, engine: string) => boolean
+    originTurn?: (projectId: number, engine: string,tabId?:string) => number | undefined
+    canTake?: (projectId: number, engine: string, tabId?:string) => boolean
     /**
      * A tarefa terminou (concluída ou falha) e o resultado já está gravado: o
      * aviso ao terminal que a encaminhou. Uma falha dele não pode desfazer o fim.
@@ -80,7 +86,7 @@ export function registerOrchestratorRoutes(
      * aviso), enquanto o turno dele não termina. Quem delega nesse turno cria uma
      * irmã dela. Ausente = nenhum terminal conta como acordado.
      */
-    wakeChainOf?: (projectId: number, engine: string) => { taskId: number } | undefined
+    wakeChainOf?: (projectId: number, engine: string,tabId?:string) => { taskId: number } | undefined
     /** Quem está respondendo a uma pergunta agora, dividido com a rota do Hermes: a pergunta guardada conta para a profundidade. */
     answering?: Answering
     /** A fila do projeto alvo mudou: um pedido entrou, foi entregue ou voltou. Uma falha dele não desfaz a mudança. */
@@ -91,6 +97,7 @@ export function registerOrchestratorRoutes(
 ): OrchestratorHooks {
   const projects = createProjectsService(deps.db)
   const tasks = createTasksService(deps.db)
+  const links=registerExecutionLinks(app,deps.db,deps.manager)
   const budget = Number(process.env.CLAUDINEI_CHAIN_TOKEN_BUDGET ?? 0)
   if (!Number.isSafeInteger(budget) || budget < 0) throw new Error('CLAUDINEI_CHAIN_TOKEN_BUDGET inválido')
 
@@ -101,11 +108,12 @@ export function registerOrchestratorRoutes(
   app.get('/api/task-cost/:root', async (req, reply) => {
     const id = Number((req.params as {root:string}).root)
     if (!Number.isSafeInteger(id) || id <= 0) return reply.code(400).send({ error: 'invalid_root' })
-    const chain = deps.db.prepare(`SELECT id, to_project_id AS project, to_engine AS engine, status, spent_tokens AS tokens,
+    const chain = deps.db.prepare(`SELECT id, from_project_id AS source, to_project_id AS project, to_engine AS engine, status, spent_tokens AS tokens,
       usage_json AS usage, started_at AS started, updated_at AS ended FROM tasks WHERE root_task_id=? OR id=? ORDER BY id`)
-      .all(id,id) as Array<{id:number;project:number;usage:string|null}>
-    if (!chain.some(r => r.id === id && canAccessProject(req.authUser, r.project))) return reply.code(404).send({ error: 'not_found' })
-    const rows = chain.filter(r => canAccessProject(req.authUser, r.project)).map(r => ({ ...r, usage: r.usage ? JSON.parse(r.usage) : null }))
+      .all(id,id) as Array<{id:number;source:number|null;project:number;usage:string|null}>
+    const allowed = (r:typeof chain[number]) => visibleTask(req.authUser,{fromProjectId:r.source,toProjectId:r.project})
+    if (!chain.some(r => r.id === id && allowed(r))) return reply.code(404).send({ error: 'not_found' })
+    const rows = chain.filter(r => allowed(r)).map(({source, ...r}) => ({ ...r, usage: r.usage ? JSON.parse(r.usage) : null }))
     const parent = deps.db.prepare(`SELECT u.id, u.project_id AS project, u.usage_json AS usage
       FROM tasks t JOIN undo_turns u ON u.id=t.origin_turn AND u.project_id=t.from_project_id AND u.engine=t.from_engine
       WHERE t.id=?`).get(id) as { id:number; project:number; usage:string|null } | undefined
@@ -127,7 +135,7 @@ export function registerOrchestratorRoutes(
   const broadcastTask = (id: number): void => {
     const task = tasks.get(id)
     // Uma falha da tela não desfaz o que já foi gravado, nem vira erro a quem pediu.
-    try { if (task) deps.broadcast?.({ type: 'task_update', task }) } catch (err) { console.error('[orchestrator] publicar a tarefa falhou', err) }
+    try { if (task) deps.broadcast?.({ type: 'task_update', task:links.attach([task])[0] }) } catch (err) { console.error('[orchestrator] publicar a tarefa falhou', err) }
   }
 
   const taskEnded = (id: number): void => {
@@ -144,8 +152,14 @@ export function registerOrchestratorRoutes(
 
   // Fim do turno que executa a tarefa: grava o resultado e avisa. Mesmo fecho
   // para a entrega (drain) e para a tarefa religada depois de um reinício.
-  const onTaskEnd = (task: Task, release?: () => void) => (status: 'completed' | 'failed', result: string, spent?: number): void => {
+  const onTaskEnd = (task: Task, release?: () => void, attempt?:Executor) => (status: 'completed' | 'failed', result: string, spent?: number): void => {
     release?.()
+    if (tasks.get(task.id)?.status!=='in_progress') return
+    if (attempt) {
+      const link=links.get(task.id)
+      if (link?.attempt!==attempt.attempt) return
+      links.remember(link,deps.manager.get(attempt.localId))
+    }
     tasks.setResult(task.id, status, result, spent)
     broadcastTask(task.id)
     taskEnded(task.id)
@@ -161,8 +175,9 @@ export function registerOrchestratorRoutes(
   // sozinho a um destino offline (só o clique do operador); com outra sessão
   // viva (outro motor), porém, não há cartão, e sem este drain o pedido ficaria
   // parado em silêncio.
-  const onStillborn = (task: Task, release?: () => void) => (reason: string): void => {
+  const onStillborn = (task: Task, release?: () => void, attempt?:Executor) => (reason: string): void => {
     release?.()
+    if (attempt && links.get(task.id)?.attempt!==attempt.attempt) return
     if (!tasks.requeue(task.id, wakeErrorText(reason))) return
     // Quem perguntou foi excluído nesse meio tempo: a resposta não teria a quem chegar.
     if (task.kind === 'question' && tasks.get(task.id)?.fromProjectId == null) {
@@ -185,23 +200,28 @@ export function registerOrchestratorRoutes(
   // aviso sair, e o árbitro cutuca quando ele sai. A escolha vai inteira ao
   // manager, antes de marcar a tarefa: sem sessão que sirva, ela segue queued.
   const drain = (projectId: number, localId?: string): boolean => {
-    const available = deps.manager.freeTaskEngines(projectId, {
-      localId, accept: deps.canTake ? engine => deps.canTake!(projectId, engine) : undefined,
-    })
-    const next = tasks.nextQueued(projectId, available)
+    const available = deps.manager.freeTaskTargets(projectId,{localId}).filter(s =>
+      (s.engine !== 'codex' || !deps.manager.get(s.localId)?.codexWait) &&
+      (!deps.canTake || deps.canTake(projectId,s.engine,s.extra ? s.tabId : undefined)))
+    const next = tasks.nextForTabs(projectId,available)
     if (!next) return false
-    const chosen = next.requestedEngine ?? available[0]
-    const target = { localId, accept: (engine: string) => engine === chosen }
-    tasks.markInProgress(next.id)
-    // A pergunta marca quem a recebe: a mesma escolha do dispatchTask, sem await no meio.
-    const release = markAnswering(next, localId ?? deps.manager.askTarget(projectId, target)?.localId)
+    const chosen = available.find(s=>next.requestedTabId ? s.tabId===next.requestedTabId :
+      !s.extra && (!next.requestedEngine || next.requestedEngine===s.engine))
+    if (!chosen || !tasks.markInProgress(next.id,chosen.engine,chosen.tabId)) return false
+    const attempt=links.start(tasks.get(next.id)!,deps.manager.get(chosen.localId))
+    const target = { localId:chosen.localId, tabId:chosen.tabId }
+    const release = markAnswering(next,chosen.localId)
     // O contrato vai só na mensagem entregue, e só na tarefa; o banco guarda a descrição como veio.
     const text = next.kind === 'question' ? next.description : next.description + TASK_CONTRACT
-    const delivered = deps.manager.dispatchTask(next.toProjectId, next.fromProjectName ?? 'unknown', text, onTaskEnd(next, release), undefined,
-      { ...target, kind: next.kind, onStillborn: onStillborn(next, release) })
-    // A engine que executa só é conhecida na entrega (o dispatch pega a 1ª sessão
-    // livre do projeto — pode ser o Claude, o Codex ou o OpenCode dele).
-    if (delivered) tasks.setToEngine(next.id, delivered)
+    const delivered = deps.manager.dispatchTask(next.toProjectId, next.fromProjectName ?? 'unknown', text, onTaskEnd(next, release, attempt), undefined,
+      { ...target, kind: next.kind, onStillborn: onStillborn(next, release, attempt),
+        onDeferred: reason => {
+          if (attempt && links.get(next.id)?.attempt!==attempt.attempt) return
+          release?.()
+          tasks.requeue(next.id, reason==='codex_login' ? null : wakeErrorText(reason))
+          broadcastTask(next.id)
+          queueChanged(next.toProjectId)
+        } })
     broadcastTask(next.id)
     queueChanged(next.toProjectId)
     return !!delivered
@@ -216,32 +236,32 @@ export function registerOrchestratorRoutes(
    * sem ele a tarefa abre uma cadeia nova (só o corte ainda vale). Tarefa sem cadeia
    * gravada (de antes dos freios) vale como raiz dela mesma, no nível 0.
    */
-  const chainFrom = (fromProjectId: number | null, fromEngine: string | null): ChainFrom => {
+  const chainFrom = (fromProjectId: number | null, fromEngine: string | null,fromTabId?:string): ChainFrom => {
     if (fromProjectId == null || fromEngine == null) return { kind: 'root' }
-    const wokenId = deps.wakeChainOf?.(fromProjectId, fromEngine)?.taskId
+    const wokenId = deps.wakeChainOf?.(fromProjectId, fromEngine,fromTabId)?.taskId
     const woken = wokenId != null ? tasks.get(wokenId) : undefined
     if (woken) {
       return { kind: 'sibling', woken: { id: woken.id, parentTaskId: woken.parentTaskId, rootTaskId: woken.rootTaskId ?? woken.id, depth: woken.depth ?? 0 } }
     }
     // A mais recente: o turno em andamento é o da última tarefa entregue.
-    const mother = tasks.inProgressFor(fromProjectId, fromEngine).at(-1)
+    const mother = tasks.inProgressFor(fromProjectId, fromEngine,fromTabId).at(-1)
     if (mother) {
       return { kind: 'child', mother: { id: mother.id, rootTaskId: mother.rootTaskId ?? mother.id, depth: mother.depth ?? 0 } }
     }
     return { kind: 'root' }
   }
 
-  const enqueue = ({ fromProjectId, fromEngine, target, requestedEngine, text, kind, askLevel }: AgentRequest,
+  const enqueue = ({ fromProjectId, fromEngine, target, requestedEngine, text, kind, askLevel, fromTabId,requestedTabId }: AgentRequest,
     link?: (id: number) => void): EnqueueResult => {
     // Os freios, antes de criar o pedido.
-    const from = chainFrom(fromProjectId, fromEngine)
+    const from = chainFrom(fromProjectId, fromEngine,fromTabId)
     const walkStart = ancestorWalkStart(from)
     const root = from.kind === 'child' ? from.mother.rootTaskId : from.kind === 'sibling' ? from.woken.rootTaskId : null
     const decision = decideDispatch({
       from,
       targetProjectId: target.id,
       targetName: target.name,
-      openAncestorOrigins: walkStart != null ? tasks.openAncestorOrigins(walkStart) : [],
+      openAncestorOrigins: kind === 'task' && walkStart != null ? tasks.openAncestorOrigins(walkStart,requestedTabId) : [],
       tasksInRoot: root != null ? tasks.countInRoot(root) : 0,
       recent: fromProjectId != null ? tasks.recentOutcomes(fromProjectId, fromEngine, target.id, RECENT_OUTCOMES) : [],
       now: Date.now(),
@@ -249,8 +269,8 @@ export function registerOrchestratorRoutes(
     if (!decision.ok) return { refused: true, reason: decision.reason, message: decision.message }
     if (fromProjectId && fromEngine) {
       const active = deps.db.prepare(`SELECT id FROM tasks WHERE from_project_id=? AND from_engine=? AND to_project_id=?
-        AND requested_engine IS ? AND status IN ('queued','in_progress') AND kind=? AND description=? AND (? IS NULL OR root_task_id=?) LIMIT 1`)
-        .get(fromProjectId, fromEngine, target.id, requestedEngine ?? null, kind, text, root, root) as { id: number } | undefined
+        AND requested_engine IS ? ${migrated(deps.db)?'AND from_tab_id IS ? AND requested_tab_id IS ?':''} AND status IN ('queued','in_progress') AND kind=? AND description=? AND (? IS NULL OR root_task_id=?) LIMIT 1`)
+        .get(fromProjectId, fromEngine, target.id, requestedEngine ?? null,...(migrated(deps.db)?[fromTabId??null,requestedTabId??null]:[]), kind, text, root, root) as { id: number } | undefined
       if (active) {
         return {
           refused: true, reason: 'duplicate',
@@ -266,13 +286,13 @@ export function registerOrchestratorRoutes(
     }
 
     // Lido antes de criar: depois que o pedido existe, nada mais pode recusá-lo.
-    const origin = from.kind === 'root' && fromProjectId && fromEngine ? deps.originTurn?.(fromProjectId, fromEngine) : undefined
+    const origin = from.kind === 'root' && fromProjectId && fromEngine ? deps.originTurn?.(fromProjectId, fromEngine,fromTabId) : undefined
     // Sempre nasce queued; drain entrega na hora se o alvo já estiver livre
     // (cobrindo também a janela entre o check de disponibilidade e o insert).
     // A tarefa e o vínculo com a pendência precisam existir antes da entrega,
     // inclusive quando o destino termina o turno de forma síncrona.
     const id = deps.db.transaction(() => {
-      const task = tasks.create(fromProjectId, target.id, text, 'queued', fromEngine, decision.chain, { kind, askLevel, requestedEngine })
+      const task = tasks.create(fromProjectId, target.id, text, 'queued', fromEngine, decision.chain, { kind, askLevel, requestedEngine,fromTabId,requestedTabId })
       if (origin) deps.db.prepare('UPDATE tasks SET origin_turn=? WHERE id=?').run(origin, task.id)
       link?.(task.id)
       return task.id
@@ -284,14 +304,15 @@ export function registerOrchestratorRoutes(
   }
 
   app.get('/api/orchestrator/tasks', async (req) => {
-    const { limit, id } = req.query as { limit?: string; id?: string }
+    const { limit, id, view } = req.query as { limit?: string; id?: string; view?:string }
+    const project = (t:LinkedTask) => view==='evidence' || req.authUser?.kind==='user' ? publicTask(req.authUser,t,view==='evidence') : t
     if (id !== undefined) {
       const task = Number.isSafeInteger(Number(id)) ? tasks.get(Number(id)) : undefined
-      return task && canAccessProject(req.authUser, task.toProjectId) ? [task] : []
+      return task && visibleTask(req.authUser,task) ? links.attach([task]).map(project) : []
     }
     const parsed = limit ? Number(limit) : undefined
-    return tasks.list(parsed && parsed > 0 ? parsed : undefined)
-      .filter((t) => canAccessProject(req.authUser, t.toProjectId))
+    return links.attach(tasks.list(parsed && parsed > 0 ? parsed : undefined)
+      .filter(t=>visibleTask(req.authUser,t))).map(project)
   })
 
   // Consulta explícita: não insere resultados antigos no prompt de toda sessão.
@@ -309,7 +330,7 @@ export function registerOrchestratorRoutes(
   })
 
   app.post('/api/orchestrator/dispatch', async (req, reply) => {
-    const body = req.body as { fromProjectId?: number; toProjectName?: string; description?: string; fromEngine?: string; toEngine?: unknown; waitingItem?: unknown }
+    const body = req.body as { fromProjectId?: number; toProjectName?: string;fromTabId?:string;toTabId?:string; description?: string; fromEngine?: string; toEngine?: unknown; waitingItem?: unknown; waitingRevision?:string }
     if (typeof body?.toProjectName !== 'string' || !body.toProjectName.trim() || typeof body.description !== 'string' || !body.description.trim()) {
       return reply.code(400).send({ error: 'toProjectName and description are required' })
     }
@@ -317,9 +338,14 @@ export function registerOrchestratorRoutes(
     if (body.description.length > 50_000) {
       return reply.code(400).send({ error: 'description must be at most 50000 chars' })
     }
-    const dest = destination(projects.list(), body.toProjectName, body.toEngine)
-    if (!dest.target) return reply.code(dest.status).send({ error: dest.error })
-    const { target, requested } = dest
+    const dest = destination(projects.list().filter(p=>canAccessProject(req.authUser,p.id)), body.toProjectName, body.toEngine)
+    if (!dest.target) {
+      // Para um usuário restrito, projeto inexistente e inacessível são indistinguíveis.
+      if (dest.status === 404 && req.authUser?.kind === 'user' && !req.authUser.isAdmin)
+        return reply.code(403).send({ error: 'forbidden_project' })
+      return reply.code(dest.status).send({ error: dest.error })
+    }
+    const { target } = dest
     if (!requireProjectAccess(req, reply, target.id)) return
 
     const fromProject = body.fromProjectId ? projects.get(Number(body.fromProjectId)) : undefined
@@ -329,43 +355,53 @@ export function registerOrchestratorRoutes(
     const fromProjectId = fromProject?.id ?? null
     if (fromProjectId != null && !requireProjectAccess(req, reply, fromProjectId)) return
 
-    const error = destinationError(deps.manager, target, requested, fromProject?.id, fromEngine)
+    const address=resolveAgentTabs(deps.db,dest,body,fromProject,fromEngine,deps)
+    if (address.status !== undefined) return reply.code(address.status).send({error:address.error})
+    const {fromTabId,requestedTabId,differentTab,requested}=address
+    const error = destinationError(deps.manager, target, requested, fromProject?.id, fromEngine,differentTab)
     if (error) return reply.code(400).send({ error })
     let link: ((id: number) => void) | undefined
     const { waiting } = deps
+    const sourceExtra=isExtra(deps.db,fromTabId)?fromTabId:undefined
     const quote = body.waitingItem
     if (quote !== undefined) {
       if (!waiting || !fromProjectId || !fromEngine || !requested || typeof quote !== 'string' || !quote.trim()) {
         return reply.code(400).send({ error: 'invalid waiting item or missing source or target engine' })
       }
-      if (!waiting.store.get(fromProjectId, fromEngine)?.waiting.includes(quote)
-          || waiting.marks.doneWaiting(fromProjectId, fromEngine).includes(quote)) {
+      const list=waiting.store.get(fromProjectId, fromEngine,sourceExtra)
+      if (!list?.waiting.includes(quote) || (body.waitingRevision!==undefined && list.waitingIds[list.waiting.indexOf(quote)]!==body.waitingRevision)
+          || waiting.marks.doneWaiting(fromProjectId, fromEngine,sourceExtra).includes(quote)) {
         return reply.code(409).send({ code: 'waiting_resolved', error: 'Esta pendência já foi resolvida.' })
       }
-      if (inTerminal(deps.db, target.id, requested)
-          || (!deps.manager.hasActiveSession(target.id, requested) && !binAvailableCached(getEngine(requested).bin()))) {
+      if (inTerminal(deps.db, target.id, requested,requestedTabId)
+          || (!deps.manager.hasActiveSession(target.id, requested,requestedTabId) && !binAvailableCached(getEngine(requested).bin()))) {
         return reply.code(409).send({ code: 'handoff_engine_unavailable', error: 'Engine indisponível neste terminal.' })
       }
       link = id => {
         waiting.marks.create({ projectId: fromProjectId, engine: fromEngine, engineSessionId: null, pos: null,
-          origin: 'agent_waiting', state: 'done', quote, prefix: '', suffix: '', delegatedTaskId: id })
+          origin: 'agent_waiting', state: 'done', quote, prefix: '', suffix: '', delegatedTaskId: id },sourceExtra)
       }
     }
-    const r = enqueue({ fromProjectId, fromEngine, target, requestedEngine: requested, text: body.description, kind: 'task' }, link)
+    const r = enqueue({ fromProjectId, fromEngine, target, fromTabId, requestedTabId, requestedEngine: requested, text: body.description, kind: 'task' }, link)
     // A recusa volta como resposta normal (200), para o hermes entregá-la ao agente
     // como texto, sem quebrar o turno.
     if (r.refused) return r
     if (link && waiting && fromProjectId && fromEngine) {
-      deps.broadcast?.({ type: 'operator_marks', projectId: fromProjectId, engine: fromEngine, marks: waiting.marks.list(fromProjectId, fromEngine) })
+      deps.broadcast?.({ type: 'operator_marks', projectId: fromProjectId, engine: fromEngine, ...(sourceExtra && {tabId:sourceExtra}),marks: waiting.marks.list(fromProjectId, fromEngine,sourceExtra) })
     }
     return deps.hasCard?.(r.id) ? { id: r.id, note: offlineTaskNote(requested ? `${target.name} (${requested})` : target.name) } : { id: r.id }
   })
 
   const reattach = (taskId: number, localId: string): boolean => {
     const task = tasks.get(taskId)
-    if (task?.status !== 'in_progress') return false
+    if (task?.status !== 'in_progress' || (task.toTabId && deps.manager.get(localId)?.tabId!==task.toTabId)) return false
     const release = markAnswering(task, localId)
-    if (deps.manager.watchTurn(localId, onTaskEnd(task, release))) return true
+    const attempt=links.get(task.id)
+    if (deps.manager.watchTurn(localId, onTaskEnd(task, release, attempt))) {
+      links.reattach(task,deps.manager.get(localId))
+      broadcastTask(taskId)
+      return true
+    }
     release?.()
     return false
   }
@@ -378,5 +414,14 @@ export function registerOrchestratorRoutes(
     taskEnded(taskId)
   }
 
-  return { drain, reattach, failInterrupted, enqueue }
+  function removed(projectId:number,tabId:string) {
+    for (const task of tasks.queuedTo(projectId)) {
+      if (task.requestedTabId!==tabId) continue
+      tasks.setResult(task.id,'failed','Destination tab was removed.')
+      broadcastTask(task.id)
+      taskEnded(task.id)
+    }
+    queueChanged(projectId)
+  }
+  return { drain, reattach, failInterrupted, enqueue, removed }
 }

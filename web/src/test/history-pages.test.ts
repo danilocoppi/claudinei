@@ -636,6 +636,21 @@ describe('loadHistoryTail: turno maior que uma página', () => {
     expect(pedidos).toEqual([''])
   })
 
+  it('uma geração nova invalida a resposta da anterior mesmo com o mesmo cursor',async()=>{
+    telaComPaginasAntigas()
+    const trocar = (generation:string) => useStore.setState({sessions:{s:{localId:'s',projectId:1,
+      engine:'claude',status:'idle',engineSessionId:'c',updatedAt:'',generation}}})
+    trocar('a')
+    let responde!: (r:Response)=>void
+    vi.spyOn(globalThis,'fetch').mockImplementation(()=>new Promise<Response>(res=>{responde=res}))
+    const aplicar=vi.fn()
+    const pending=loadHistoryTail('s','c',aplicar)
+    trocar('b')
+    responde(ok(page([texto('a-130',130)],130)))
+    await expect(pending).resolves.toBe(false)
+    expect(aplicar).not.toHaveBeenCalled()
+  })
+
   it('releituras concorrentes: só a mais recente é aplicada, e a velha que chega depois é ignorada', async () => {
     telaComPaginasAntigas()
     const respostas: ((r: Response) => void)[] = []

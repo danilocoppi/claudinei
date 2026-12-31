@@ -24,7 +24,7 @@ if (process.argv.includes('--hermes')) {
     projectId: Number(process.env.CLAUDINEI_PROJECT_ID || '0'),
     serviceToken: process.env.CLAUDINEI_SERVICE_TOKEN,
     serviceTokenFile: process.env.CLAUDINEI_SERVICE_TOKEN_FILE,
-    engine: process.env.CLAUDINEI_ENGINE,
+    engine: process.env.CLAUDINEI_ENGINE, tabId:process.env.CLAUDINEI_TAB_ID,
   })
 } else if (process.argv.includes('--music-guard')) {
   const { runMusicGuard } = await import('./speech/music.js')
@@ -263,7 +263,9 @@ if (process.argv.includes('--hermes')) {
     bridge = await startBridge({ api: config.selfUrl, serviceTokenFile, hasProject: id => !!project.get(id) })
       .catch(() => { console.warn('[hermes] ponte indisponível, usando processo independente'); return undefined })
   }
+  const { installedEngine } = await import('./engine/selection.js')
   const manager = createSessionManager({
+    installed: installedEngine,
     db,
     broadcast: (m) => wsHub.broadcast(m),
     hermes: { bridgePath: bridge?.path, command: config.hermesCommand, args: config.hermesArgs, apiUrl: config.selfUrl, serviceTokenFile },
@@ -294,7 +296,7 @@ if (process.argv.includes('--hermes')) {
       () => branch?.onSessionEnded(projectId, engine, localId),
       () => taskWake?.onSessionEnded(projectId, engine)),
     onPresenceChanged: (projectId) => wakeOffline?.refresh(projectId),
-    onAgentAnswered: (projectId, engine) => wakeOffline?.onAgentAnswered(projectId, engine),
+    onAgentAnswered: (projectId, engine, tabId) => wakeOffline?.onAgentAnswered(projectId, engine, tabId),
     onOperatorMessage: (projectId, engine, info) => both('mensagem do operador',
       () => restart?.onOperatorMessage(projectId, engine),
       () => limit?.onOperatorMessage(projectId, engine),
@@ -303,6 +305,7 @@ if (process.argv.includes('--hermes')) {
     // O `/goal` digitado (ou vindo da fila) é do goal; antes de ele existir, segue como mensagem comum.
     interceptCommand: (ctx, text) => goal?.command(ctx, text) ?? false,
     // Também pelo both: só para a falha sair no log (o manager engole o erro).
+    get tabLimit() { return limit },
     onUsageLimit: (projectId, engine, p) => both('limite de uso',
       () => limit?.onUsageLimit(projectId, engine, p)),
     // Limite detectado só pelo texto, sem rate_limit_event: o horário vem do último 429 do uso.

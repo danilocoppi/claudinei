@@ -223,3 +223,12 @@ describe('requestAppend', () => {
     expect(useSideStore.getState().appendRequest).toEqual({ localId: 'c1', text: 'outro', attachments: [['[arq]', '/tmp/x.md']], seq: 2 })
   })
 })
+
+it('fechar a lateral da extra preserva a da padrão', () => {
+  for (const tabId of [undefined,'segunda']) {
+    applySideMessage({type:'side_state',projectId:1,engine:'claude',tabId,side:info({tabId,id:tabId??'s1'})})
+  }
+  expect(useSideStore.getState().sides['1:claude:segunda']?.info.id).toBe('segunda')
+  applySideMessage({type:'side_state',projectId:1,engine:'claude',tabId:'segunda',side:null})
+  expect(useSideStore.getState().sides['1:claude']?.info.id).toBe('s1')
+})

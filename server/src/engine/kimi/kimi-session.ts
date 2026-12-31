@@ -84,6 +84,9 @@ export class KimiSession extends EventEmitter implements EngineSession {
         ? ensureKimiHomeAt(this.opts.dataRoot)
         : ensureKimiHome(this.opts.projectPath, this.opts.hermes),
     }, this.opts.terminalMarker)
+    // O mcp.json é comum à pasta. A aba acompanha o processo que lança o Hermes.
+    if (this.opts.hermes?.tabId && !this.opts.dataRoot) env.CLAUDINEI_TAB_ID = this.opts.hermes.tabId
+    else delete env.CLAUDINEI_TAB_ID
     const spawnedAt = Date.now()
     this.proc = spawn(bin, args, { cwd: this.opts.projectPath, stdio: ['ignore', 'pipe', 'pipe'], env })
     // Um processo por turno: cada um entra na folha do terminal.

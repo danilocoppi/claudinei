@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 /**
  * Acompanhamento de tarefas longas, por terminal (projeto + motor).
  *
@@ -19,7 +20,7 @@ export interface ProgressInput {
   tasks: { name: string; status: ProgressStatus; note?: string }[]
   waiting: string[]
 }
-export interface Progress extends ProgressInput { updatedAt: string }
+export interface Progress extends ProgressInput { updatedAt: string; waitingIds: string[] }
 
 const LIMITS = { title: 200, nowTitle: 200, detail: 1000, tasks: 40, name: 200, note: 500, waiting: 10, waitingItem: 500 }
 
@@ -75,28 +76,45 @@ export function validateProgress(input: unknown): Result {
 const ENGINE_RE = /^[a-z0-9-]{1,32}$/
 
 export function createProgressStore(opts: { dir: string; now?: () => Date }) {
+  // Duas publicações podem
+  // ocorrer no mesmo milissegundo, inclusive após limpar e recriar a lista.
+  let lastWrite=0
   const now = opts.now ?? (() => new Date())
-  const pathOf = (projectId: number, engine: string): string => {
+  const pathOf = (projectId: number, engine: string, tabId?:string): string => {
     if (!Number.isInteger(projectId) || projectId <= 0) throw new UserError('invalid_project', 'projeto inválido')
     if (!ENGINE_RE.test(engine)) throw new UserError('invalid_engine', `motor inválido: ${engine}`)
-    return join(opts.dir, `${projectId}-${engine}.json`)
+    if (tabId !== undefined && !/^[a-f0-9-]{36}$/.test(tabId)) throw new UserError('tab_invalid','aba inválida')
+    return join(opts.dir, `${projectId}-${engine}${tabId ? '.'+tabId : ''}.json`)
   }
   return {
     pathOf,
-    get(projectId: number, engine: string): Progress | null {
-      const file = pathOf(projectId, engine)
+    get(projectId: number, engine: string, tabId?:string): Progress | null {
+      const file = pathOf(projectId, engine,tabId)
       try {
         const data = JSON.parse(readFileSync(file, 'utf8')) as Progress
         const checked = validateProgress(data)
-        return checked.ok && typeof data.updatedAt === 'string' ? { ...checked.value, updatedAt: data.updatedAt } : null
+        return checked.ok && typeof data.updatedAt === 'string' ? {
+          ...checked.value, updatedAt: data.updatedAt,
+          waitingIds: checked.value.waiting.map((_, i) =>
+            typeof data.waitingIds?.[i] === 'string' ? data.waitingIds[i] : data.updatedAt),
+        } : null
       } catch {
         // Sem arquivo, ou corrompido: sem acompanhamento.
         return null
       }
     },
-    set(projectId: number, engine: string, input: ProgressInput): Progress {
-      const file = pathOf(projectId, engine)
-      const progress: Progress = { ...input, updatedAt: now().toISOString() }
+    set(projectId: number, engine: string, input: ProgressInput, tabId?:string): Progress {
+      const file = pathOf(projectId, engine,tabId)
+      lastWrite=Math.max(now().getTime(),lastWrite+1)
+      const previous = this.get(projectId, engine, tabId)
+      // Só a presença contínua do mesmo texto preserva a decisão aberta.
+      const ids = new Map(previous?.waiting.map((w,i) => [w, previous.waitingIds[i]]))
+      const waitingIds = input.waiting.map(text => {
+        const id = ids.get(text) ?? randomUUID()
+        ids.set(text,id)
+        return id
+      })
+      const progress: Progress = { ...input, waitingIds, updatedAt: new Date(lastWrite).toISOString() }
       mkdirSync(opts.dir, { recursive: true })
       // Atômico: quem lê nunca pega o arquivo pela metade.
       const tmp = `${file}.${process.pid}.tmp`
@@ -104,8 +122,8 @@ export function createProgressStore(opts: { dir: string; now?: () => Date }) {
       renameSync(tmp, file)
       return progress
     },
-    clear(projectId: number, engine: string): void {
-      rmSync(pathOf(projectId, engine), { force: true })
+    clear(projectId: number, engine: string, tabId?:string): void {
+      rmSync(pathOf(projectId, engine,tabId), { force: true })
     },
   }
 }

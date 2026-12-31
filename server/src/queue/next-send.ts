@@ -49,6 +49,7 @@ export function createNextSend(deps: {
   holds: (projectId: number, engine: string) => boolean
   /** Sessão viva e não ocupada: starting, idle ou needs_attention (o mesmo do hasFreeSession). */
   isFree: (localId: string) => boolean
+  holdsAutomatic?: (localId: string) => boolean
   liveLocalId: (projectId: number, engine: string) => string | null
   log?: (m: string) => void
 }) {
@@ -62,6 +63,8 @@ export function createNextSend(deps: {
       // Reconfere antes de cada oferta: dois "livre" no mesmo tique, ou um lugar
       // que ocupou a sessão e devolveu false, não podem mandar duas coisas.
       if (!deps.isFree(ctx.localId)) return
+      // O lugar 3 distingue a drenagem de um “Enviar agora” já reservado.
+      if (p.slot > 3 && ctx.engine === 'codex' && deps.holdsAutomatic?.(ctx.localId)) return
       try {
         if (p.offer(ctx)) return
       } catch (err) {

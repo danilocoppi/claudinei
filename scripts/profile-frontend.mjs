@@ -1,6 +1,6 @@
 // Production assets + captured GET responses, entirely offline. No live service
 // commands, injected store, Vite, or JS sampling profiler in the timed window.
-import { syntheticFixtures } from './profile-fixtures.mjs'
+import { syntheticFixtures, largeStreamFixtures } from './profile-fixtures.mjs'
 import { parseArgs } from 'node:util'
 import { readFile, writeFile, access } from 'node:fs/promises'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
@@ -31,7 +31,11 @@ const diagnosticCss = {
   'compacting-pause-status': '.engine-tabs .status-dot, .engine-tabs .status-dot::after { animation-play-state: paused !important }',
   'compacting-pause-indicators': '.engine-tabs .status-dot, .engine-tabs .status-dot::after, .compacting__spinner { animation-play-state: paused !important }',
 }
-if (modes.some(m => !['agents', 'background-agents', 'waiting', 'stream', 'idle', 'compacting', 'reduced-motion', 'glass-off', 'glass-on', 'compacting-glass-on', ...Object.keys(diagnosticCss)].includes(m))) throw new Error('Unknown mode')
+const large = modes.includes('large-stream')
+if (large && (modes.length !== 1 || values.fixtures || values.session || values.check)) {
+  throw new Error('Run large-stream alone with its built-in fixtures')
+}
+if (modes.some(m => !['large-stream', 'agents', 'background-agents', 'waiting', 'stream', 'idle', 'compacting', 'reduced-motion', 'glass-off', 'glass-on', 'compacting-glass-on', ...Object.keys(diagnosticCss)].includes(m))) throw new Error('Unknown mode')
 const assets = resolve(values.assets)
 if (values.check) {
   for (const name of await readdir(resolve(assets, 'assets'))) {
@@ -45,7 +49,7 @@ if (values.check) {
     }
   }
 }
-const fixtures = values.fixtures ? JSON.parse(await readFile(values.fixtures, 'utf8')) : syntheticFixtures()
+const fixtures = large ? largeStreamFixtures() : values.fixtures ? JSON.parse(await readFile(values.fixtures, 'utf8')) : syntheticFixtures()
 const sessions = fixtures['/api/sessions']
 const active = sessions.find(s => values.session ? s.localId === values.session : s.engine === 'codex' && s.status === 'working')
 if (!active) throw new Error('Fixture needs the active session (--session can select it)')
@@ -146,7 +150,8 @@ try {
         wire.send(JSON.stringify({ type: 'subagent_progress', localId: target.localId, projectId: target.projectId, agents }))
       }, 125)
     }
-    if (mode === 'stream') streamTimer = setInterval(() => {
+    if (large) await page.waitForFunction(() => document.querySelectorAll('.subagent__chip').length === 5)
+    if (large || mode === 'stream') streamTimer = setInterval(() => {
       sent++
       wire.send(JSON.stringify({ type: 'session_event', localId: active.localId, event: { kind: 'stream', text: ' texto', raw: {} } }))
     }, 20)
@@ -155,15 +160,18 @@ try {
     await cdp.send('Performance.enable')
     const metrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(m => [m.name, m.value]))
     await cdp.send('HeapProfiler.collectGarbage')
+    const stopTrace = large && await traceFrames(cdp, page)
     const beforeProcesses = await processes(), before = await metrics()
     const beforeCalls = await page.evaluate(() => ({ ...window.profileCalls }))
     await page.waitForTimeout(seconds * 1000)
     const after = await metrics(), afterProcesses = await processes()
     const afterCalls = await page.evaluate(() => ({ ...window.profileCalls }))
     clearInterval(streamTimer)
+    const rendering = stopTrace ? await stopTrace(before.Timestamp, after.Timestamp) : {}
     await page.waitForTimeout(350)
     const visual = await page.evaluate(() => ({
       subagents: document.querySelectorAll('.subagent__chip').length,
+      activityLabels: document.querySelectorAll('.subagent__age').length,
       attributes: { ...document.documentElement.dataset },
       sidebarFilter: getComputedStyle(document.querySelector('.sidebar')).backdropFilter,
       faces: [...document.querySelectorAll('.sidebar .agent-face')].map(e => {
@@ -179,7 +187,7 @@ try {
       typing: !!document.querySelector('[data-testid="typing-indicator"]'),
     }))
     const animations = visual.animations.filter(a => a.state === 'running').length
-    if (mode === 'stream') {
+    if (large || mode === 'stream') {
       const text = await page.locator('.chat-scroll .markdown').last().textContent()
       if (text !== ' texto'.repeat(sent)) throw new Error(`Lost deltas: ${text?.length} / ${sent * 6}`)
     }
@@ -188,7 +196,7 @@ try {
       throw new Error('Glass off left backdrop filters')
     }
     const row = {
-      mode, sample, heapMiB: before.JSHeapUsedSize / 1048576, nodes: before.Nodes,
+      mode, sample, ...rendering, heapMiB: before.JSHeapUsedSize / 1048576, nodes: before.Nodes,
       seconds: after.Timestamp - before.Timestamp,
       mainThreadMs: 1000 * (after.TaskDuration - before.TaskDuration),
       scriptMs: 1000 * (after.ScriptDuration - before.ScriptDuration),
@@ -201,6 +209,7 @@ try {
     results.samples.push(row)
     console.log(JSON.stringify(row))
     await writeFile(values.output, JSON.stringify(results, null, 2), { mode: 0o600 })
+    if (large && visual.subagents !== 5) throw new Error('Missing children during streaming')
     if (mode === 'agents' && visual.subagents !== 3) throw new Error('Missing subagent progress')
     if (mode === 'background-agents' && visual.subagents) throw new Error('Progress crossed sessions')
     if (errors.length) throw new Error('Frontend errors; see output')
@@ -217,4 +226,44 @@ try {
 } finally {
   clearInterval(streamTimer)
   await browser.close()
+}
+
+// Chrome's monotonic timestamps are seconds for Performance, microseconds
+// for Tracing. Count the union of Paint spans, not nested paints twice.
+async function traceFrames(cdp, page) {
+  const paints = []
+  cdp.on('Tracing.dataCollected', ({ value }) => {
+    for (const e of value) if (e.name === 'Paint' && e.ph === 'X' && e.dur) paints.push(e)
+  })
+  await cdp.send('Tracing.start', { categories: 'devtools.timeline', transferMode: 'ReportEvents' })
+  await page.evaluate(() => {
+    const times = []
+    let handle
+    function frame(t) {
+      times.push(t)
+      handle = requestAnimationFrame(frame)
+    }
+    handle = requestAnimationFrame(frame)
+    window.stopFrames = () => { cancelAnimationFrame(handle); return times }
+  })
+  return async (start, end) => {
+    const times = await page.evaluate(() => window.stopFrames())
+    const done = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve))
+    await cdp.send('Tracing.end')
+    if ((await done).dataLossOccurred) throw new Error('Incomplete Chrome trace')
+    let cursor = start * 1e6, paintUs = 0
+    for (const { ts, dur } of paints.sort((a, b) => a.ts - b.ts)) {
+      const until = Math.min(end * 1e6, ts + dur)
+      paintUs += Math.max(0, until - Math.max(cursor, ts))
+      cursor = Math.max(cursor, until)
+    }
+    if (!paintUs || times.length < 2) throw new Error('Missing paint or frame measurements')
+    const intervals = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b)
+    return {
+      paintMs: paintUs / 1000, frames: times.length,
+      fps: intervals.length * 1000 / (times.at(-1) - times[0]),
+      frameP50Ms: intervals[Math.ceil(intervals.length * .5) - 1],
+      frameP95Ms: intervals[Math.ceil(intervals.length * .95) - 1],
+    }
+  }
 }

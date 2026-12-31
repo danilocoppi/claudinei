@@ -60,7 +60,11 @@ const conecta = async (origin = `http://127.0.0.1:${(app.server.address() as { p
 describe('comando de shell pelo chat', () => {
   it('roda e devolve a saída na pasta do terminal', async () => {
     const c = await conecta()
-    c.ws.send(JSON.stringify({ type: 'shell', localId, command: 'pwd' }))
+    const tabId=(await c.espera('sessions_snapshot')).sessions[0].tabId
+    c.ws.send(JSON.stringify({ type:'shell',localId,tabId,generation:'velha',engineSessionId:'velha',operationId:'pwd',command:'pwd' }))
+    expect((await c.espera('message_accepted',1000)).operationId).toBe('pwd')
+    c.ws.send(JSON.stringify({type:'shell',localId,tabId:'alheia',command:'pwd',operationId:'recusado'}))
+    expect((await c.espera('error')).operationId).toBe('recusado')
     const m = await c.espera('shell_result')
     expect(m.localId).toBe(localId)
     expect(m.command).toBe('pwd')
@@ -149,6 +153,9 @@ describe('!comando atrás de proxy', () => {
     expect(msg.isError, 'o !comando executou atrás de proxy').toBe(true)
     expect(msg.output).toMatch(/máquina do servidor/i)
     expect(msg.output).not.toContain('NAO_DEVERIA_RODAR')
+    const refusal = new Promise<any>(resolve => ws.once('message', (d: Buffer) => resolve(JSON.parse(d.toString()))))
+    ws.send(JSON.stringify({type:'shell',localId:local2,command:'echo teste',operationId:'proxy'}))
+    expect(await refusal).toMatchObject({type:'error',operationId:'proxy',message:expect.stringMatching(/máquina do servidor/)})
     ws.close()
     await app2.close()
   })

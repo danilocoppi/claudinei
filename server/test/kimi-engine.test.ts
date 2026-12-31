@@ -30,6 +30,7 @@ describe('kimiEngine', () => {
   })
 
   it('bin() respeita CLAUDINEI_KIMI_BIN', () => {
+    delete process.env.CLAUDINEI_KIMI_BIN
     expect(kimiEngine.bin()).toBe('kimi')
     process.env.CLAUDINEI_KIMI_BIN = '/opt/kimi'
     expect(kimiEngine.bin()).toBe('/opt/kimi')

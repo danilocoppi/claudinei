@@ -1,3 +1,4 @@
+import { extraId, chatKey, useChatKey } from '../tabScope'
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { progressKey, useStore } from '../store'
@@ -98,16 +99,16 @@ export function availFor(key: string): Avail {
 }
 
 /** O terminal do chat à vista: a sessão ativa, com a visão de chat. */
-export function activeTerminal(): { projectId: number; engine: string } | null {
+export function activeTerminal(): { projectId: number; engine: string; tabId?: string } | null {
   const s = useStore.getState()
   if (s.authStatus !== 'ready' || s.view !== 'chat' || !s.activeLocalId) return null
   const session = s.sessions[s.activeLocalId]
-  return session ? { projectId: session.projectId, engine: session.engine } : null
+  return session ? { projectId: session.projectId, engine: session.engine, tabId: extraId(session) } : null
 }
 
 function activeKey(): string | null {
   const t = activeTerminal()
-  return t ? progressKey(t.projectId, t.engine) : null
+  return t ? progressKey(t.projectId, t.engine, t.tabId) : null
 }
 
 const NO_MARKS: View[] = []
@@ -184,7 +185,7 @@ export const useColumnStore = create<ColumnStore>(() => ({
 
 /** A vista à mostra no terminal (projeto + motor); `null` com a coluna fechada. Assinatura de valor simples. */
 export function useEffectiveView(projectId: number, engine: string): View | null {
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine)
   const open = useStore((s) => s.progressOpen)
   const view = useColumnStore((s) => s.view)
   const side = useSideStore((s) => !!s.sides[key])
@@ -213,18 +214,12 @@ function subscribeLayout(cb: () => void): () => void {
  * muda, não a cada troca de aba, de vista ou de lateral.
  */
 export function useChatLayoutClass(projectId: number, engine: string): string {
-  const key = progressKey(projectId, engine)
+  const key = useChatKey(projectId, engine)
   return useSyncExternalStore(subscribeLayout, () => layoutClass(key))
 }
 
 /** Os terminais com um `POST` de abertura a caminho: um segundo aperto não abre outro. */
 const opening = new Set<string>()
-
-/** O terminal (projeto + motor) ainda é o do chat à vista. */
-const stillActive = (projectId: number, engine: string): boolean => {
-  const t = activeTerminal()
-  return !!t && t.projectId === projectId && t.engine === engine
-}
 
 /**
  * O Navegador do botão do cabeçalho e do Alt+B: com ele à vista, fecha a
@@ -234,7 +229,7 @@ const stillActive = (projectId: number, engine: string): boolean => {
  * foi a outro terminal durante a espera, a coluna dele fica como está.
  */
 export async function toggleBrowserView(projectId: number, engine: string): Promise<void> {
-  const key = progressKey(projectId, engine)
+  const key = chatKey(projectId, engine)
   if (opening.has(key)) return
   if (model.effectiveView(columnState(key), availFor(key)) === 'browser') {
     useColumnStore.getState().closeColumn()
@@ -253,7 +248,7 @@ export async function toggleBrowserView(projectId: number, engine: string): Prom
     } finally {
       opening.delete(key)
     }
-    if (!stillActive(projectId, engine)) return
+    if (activeKey() !== key) return
   }
   // `select`, não `toggle`: durante a espera o agente pode ter aberto a vista, e ela fica.
   useColumnStore.getState().selectView('browser')

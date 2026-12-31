@@ -122,7 +122,14 @@ export function terminalOf(
     reply.code(400).send({ error: `unknown engine '${engine}'; use one of ${known}`, code: 'bad_args' })
     return undefined
   }
-  return { projectId: project.id, engine }
+  try {
+    const input = {...req.query as {tabId?:string},...req.body as {tabId?:string}}
+    const tabId = projects.extraTab(project.id,engine,input.tabId)
+    return {projectId:project.id,engine,...(tabId && {tabId})}
+  } catch {
+    reply.code(409).send({code:'tab_unavailable',error:'select a terminal tab'})
+    return
+  }
 }
 
 export interface BrowserRouteDeps {

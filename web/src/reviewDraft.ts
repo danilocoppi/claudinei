@@ -1,12 +1,12 @@
-// O editor aceita o pedido somente enquanto o terminal correspondente estiver montado.
-let editor: { id: string; append: (text: string) => void } | undefined
+// Só um campo montado para cada sessão. O segundo painel não desloca o primeiro.
+const editors = new Map<string, (text: string) => void>()
 export function listenReview(id: string, append: (text: string) => void) {
-  const active = { id, append }
-  editor = active
-  return () => { if (active === editor) editor = undefined }
+  editors.set(id, append)
+  return () => { if (editors.get(id) === append) editors.delete(id) }
 }
 export function reviewDraft(id: string, text: string) {
-  if (editor?.id !== id) return false
-  editor.append(text)
+  const append = editors.get(id)
+  if (!append) return false
+  append(text)
   return true
 }

@@ -65,6 +65,13 @@ afterEach(() => {
 const reportCalls = () => fetchSpy.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage/report'))
 
 describe('UsagePage', () => {
+  it('não apresenta 0% quando o reaproveitamento é desconhecido', async () => {
+    reportBody = () => report({ cachePct: null })
+    render(<UsagePage />)
+    await screen.findByTestId('usage-total-spent')
+    expect(screen.queryByText('0% da entrada veio do cache')).toBeNull()
+  })
+
   it('o orçamento local usa apenas tokens dos subagentes e persiste por período', async () => {
     reportBody = () => report({ agents: [
       { engine: 'claude', role: 'sub', spent: 700, sessions: 4, model: 'sonnet', cacheRead: 30, cacheWrite: 5 },
@@ -336,4 +343,17 @@ describe('cartão Uso', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ver detalhes' }))
     expect(useStore.getState().view).toBe('usage')
   })
+})
+
+it('separa a parcela sem aba e mostra o número da tarefa sem nova consulta de cota',async()=>{
+  reportBody=()=>report({byTab:[
+    {tabId:'abc',name:'Executor',engine:'codex',project:'Loja',totals:T(40,1,0,0),parts:[{task:10,chain:7,attempt:'abcd',kind:'task',spent:41,usd:0.01,unpriced:0}]},
+    {tabId:null,totals:T(20,0,0,0),parts:[]},
+  ]})
+  render(<UsagePage/>)
+  fireEvent.click(await screen.findByText('Consumo por aba'))
+  await screen.findByText(/Tarefa #10/)
+  expect(screen.getByText(/Sem atribuição/)).toBeTruthy()
+  expect(screen.getByText(/Tarefa #10/)).toBeTruthy()
+  expect(reportCalls()).toHaveLength(1)
 })

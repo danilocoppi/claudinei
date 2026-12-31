@@ -97,3 +97,10 @@ describe('o seletor da faixa', () => {
     expect(screen.getAllByTestId('working-row')).toHaveLength(1)
   })
 })
+
+it('distingue as duas abas sem trocar o nome do motor quando houver uma só',()=>{
+  useStore.setState({tabs:{1:['Gestor','Executor'].map((name,i)=>({name,engine:'claude',tabId:name,extra:!!i}))},
+    sessions:Object.fromEntries(['Gestor','Executor'].map(tabId=>[tabId,session(1,'working',{localId:tabId,tabId})]))})
+  render(<WorkingStrip/>)
+  for(const name of ['Gestor','Executor'])expect(screen.getByText(new RegExp(name))).toBeTruthy()
+})

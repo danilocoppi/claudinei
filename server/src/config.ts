@@ -7,6 +7,7 @@ import { moduleDirname } from './dirname.js'
 const __dirname = moduleDirname(import.meta.url)
 
 export interface Config {
+  extraTabs?: boolean
   port: number
   host: string
   remoteOrigin?: string
@@ -75,6 +76,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     hermesCommand: env.CLAUDINEI_HERMES_COMMAND ?? process.execPath,
     hermesArgs,
     selfUrl: env.CLAUDINEI_API ?? `http://127.0.0.1:${port}`,
+    extraTabs: env.CLAUDINEI_EXTRA_TABS !== '0',
     keepSessionsPerProject: env.CLAUDINEI_KEEP_SESSIONS ? Number(env.CLAUDINEI_KEEP_SESSIONS) : 5,
     uploadsDir: env.CLAUDINEI_UPLOADS ?? join(homedir(), '.claudinei', 'uploads'),
     tlsCert: env.CLAUDINEI_TLS_CERT,

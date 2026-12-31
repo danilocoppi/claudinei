@@ -1,3 +1,6 @@
+import { codexMetadata } from '../engine/codex/codex-metadata.js'
+import { checkSelection, selectionError, transientSelection } from '../engine/selection.js'
+import { resolveStored, hasExtra } from '../tabs/store.js'
 import type { Db } from '../db.js'
 import type { SessionInfo } from '../claude/manager.js'
 import type { Project } from '../projects.js'
@@ -14,10 +17,10 @@ import { SCHEDULE_RUN_TEXTS } from '../../../shared/schedule-run.js'
  */
 export interface SchedulerManager {
   list(): SessionInfo[]
-  start(project: Project, opts?: { engine?: string; model?: string; effort?: string }): SessionInfo
+  start(project: Project, opts?: { engine?: string; tabId?: string; model?: string; effort?: string }): SessionInfo
   revive(localId: string): SessionInfo
   setSessionOptions(localId: string, opts: { model?: string; effort?: string }): Promise<SessionInfo>
-  sendAndWait(localId: string, text: string, opts?: { timeoutMs?: number; wait?: boolean }): Promise<string | null>
+  sendAndWait(localId: string, text: string, opts?: { timeoutMs?: number; wait?: boolean; onModelResult?: (refused:boolean, authRetry?:boolean)=>void }): Promise<string | null>
 }
 
 export interface SchedulerDeps {
@@ -36,7 +39,7 @@ export interface SchedulerDeps {
    * Um texto em vez de `true` é o motivo gravado na execução pulada (a escrita
    * do desfazer segura pelo mesmo caminho, com motivo próprio).
    */
-  holds?: (projectId: number, engine: string) => boolean | string
+  holds?: (projectId: number, engine: string, tabId?: string) => boolean | string
 }
 
 /** Motivo gravado na execução pulada por aviso aberto no terminal. */
@@ -55,6 +58,21 @@ export function createScheduler(deps: SchedulerDeps) {
   const { db, store, manager } = deps
   const timeoutMs = deps.timeoutMs ?? 1_800_000
   let timer: ReturnType<typeof setInterval> | null = null
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let retryAt = Infinity
+
+  // Não arredonde o prazo de login para o próximo tick de 30 s. Mesmo
+  // relógio para todas as agendas. O vencimento continua no banco.
+  function wakeAt(until: number) {
+    if (!timer || until <= Date.now() || until >= retryAt) return
+    clearTimeout(retry)
+    retryAt = until
+    retry = setTimeout(() => {
+      retryAt = Infinity
+      void scheduler.tick().catch(err => console.error('[scheduler] falha ao retomar agenda', err))
+    }, Math.max(1, until - Date.now()))
+    retry.unref?.()
+  }
 
   const projectOf = (id: number): Project | null =>
     (db.prepare(`SELECT * FROM projects WHERE id=?`).get(id) as Project | undefined) ?? null
@@ -69,20 +87,27 @@ export function createScheduler(deps: SchedulerDeps) {
    */
   function resolveSession(s: Schedule): SessionInfo {
     const listed = s.engine ? null : enginesOf(db, s.projectId)
-    const mine = manager.list().filter((x) => x.projectId === s.projectId &&
+    // Agendas sem motor não podem desempatar abas pela ordem da lista.
+    if (s.engine) resolveStored(db,s.projectId,s.engine,s.tabId)
+    const allowed = (engine: string) => !!s.tabId || !hasExtra(db,s.projectId,engine)
+    const mine = manager.list().filter((x) => x.projectId === s.projectId && allowed(x.engine) &&
+      (!s.tabId || x.tabId === s.tabId || (!x.tabId && !hasExtra(db,s.projectId,x.engine))) &&
       (s.engine ? x.engine === s.engine : listed!.includes(x.engine)))
     // Terminal com aviso aberto não serve: a escolha passa ao próximo motor
     // (sem motor fixo); se nenhum servir por causa do aviso, a execução é
     // pulada com o motivo do primeiro que segurou.
     let heldReason: string | null = null
     const usable = (engine: string): boolean => {
-      const held = deps.holds?.(s.projectId, engine)
+      const held = deps.holds?.(s.projectId, engine, s.tabId ?? undefined)
       if (!held) return true
       heldReason ??= typeof held === 'string' ? held : NOTICE_HELD_TEXT
       return false
     }
     const ready = mine.find((x) => READY.has(x.status) && usable(x.engine))
-    if (ready) return ready
+    const validate = (info: SessionInfo) => checkSelection(info.engine, {
+      model: s.model || info.model, effort: s.effort || info.effort,
+    })
+    if (ready) { validate(ready); return ready }
     if (mine.some((x) => BUSY.has(x.status) || x.status === 'in_terminal')) {
       throw new OverlapError(SCHEDULE_RUN_TEXTS.sessionBusy)
     }
@@ -94,17 +119,19 @@ export function createScheduler(deps: SchedulerDeps) {
     const revivable = mine
       .filter((x) => (x.status === 'stopped' || x.status === 'dead') && usable(x.engine))
       .reduce<SessionInfo | undefined>((best, x) => (!best || x.updatedAt > best.updatedAt ? x : best), undefined)
-    if (revivable) return manager.revive(revivable.localId)
+    if (revivable) { validate(revivable); return manager.revive(revivable.localId) }
 
     const project = projectOf(s.projectId)
     if (!project) throw new Error(SCHEDULE_RUN_TEXTS.projectGone)
     // Sem motor conhecido na lista (só ids de uma versão futura), fica o padrão do manager.
     const engine = s.engine
       ? (usable(s.engine) ? s.engine : undefined)
-      : listed!.find((id) => hasEngine(id) && usable(id))
+      : listed!.find((id) => hasEngine(id) && allowed(id) && usable(id))
     // Com aviso aberto no motor fixo, ou em todos os listados, a execução é pulada.
     if (!engine && heldReason) throw new NoticeHeldError(heldReason)
-    return manager.start(project, { engine, model: s.model ?? undefined, effort: s.effort ?? undefined })
+    if (!engine && listed?.some(e => !allowed(e))) throw new Error('aba ambígua na agenda')
+    checkSelection(engine ?? 'claude', s)
+    return manager.start(project, { engine, ...(s.tabId && {tabId:s.tabId}), model: s.model ?? undefined, effort: s.effort ?? undefined })
   }
 
   /** Sinaliza sobreposição — não é falha do agendamento, é "agora não". */
@@ -113,7 +140,9 @@ export function createScheduler(deps: SchedulerDeps) {
   class NoticeHeldError extends Error {}
 
   async function applyOptions(s: Schedule, info: SessionInfo): Promise<void> {
-    if (s.model && s.model !== info.model) await manager.setSessionOptions(info.localId, { model: s.model })
+    if (s.model && s.model !== info.model) {
+      await manager.setSessionOptions(info.localId, { model: s.model, ...(s.effort && {effort:s.effort}) })
+    }
     if (!s.effort || s.effort === info.effort) return
     // Sessão nova já devolve o effort de lançamento em info. Uma revivida pode
     // conservar outro valor e precisa receber o override pedido pelo agendamento.
@@ -124,7 +153,7 @@ export function createScheduler(deps: SchedulerDeps) {
     if (caps.slashSource === 'protocol' || caps.slashCommands.includes('effort')) {
       await manager.sendAndWait(info.localId, `/effort ${s.effort}`, { timeoutMs })
     }
-    await manager.setSessionOptions(info.localId, { effort: s.effort })
+    if (!s.model || s.model === info.model) await manager.setSessionOptions(info.localId, { effort: s.effort })
   }
 
   /** Executa um agendamento agora. `late` só marca o registro, não muda o comportamento. */
@@ -136,13 +165,42 @@ export function createScheduler(deps: SchedulerDeps) {
       return
     }
 
+    const nextRun = store.get(s.id)?.nextRunAt
     const run = store.startRun(s.id, { late: opts.late })
     notify('schedule_run', { scheduleId: s.id, projectId: s.projectId, running: true })
     try {
       const info = resolveSession(s)
       await applyOptions(s, info)
       const text = `[Agendamento: ${s.name} #${run.seq}]: ${s.task}`
-      const result = await manager.sendAndWait(info.localId, text, { timeoutMs, wait: s.expectsResult })
+      // Sem espera, a CLI ainda pode recusar depois do recibo. Uma
+      // correção posterior da agenda não deve ser desfeita pela resposta antiga.
+      let refusedLogin = false
+      const onModelResult = (refused: boolean, authRetry?: boolean) => {
+        if ((!refused && !authRetry) || !db.open) return
+        const current = store.get(s.id)
+        if (!current || current.model !== s.model || current.effort !== s.effort ||
+          current.engine !== s.engine || current.tabId !== s.tabId || store.lastRun(s.id)?.id !== run.id) return
+        if (authRetry) {
+          refusedLogin = true
+          // Só volta a vencer o disparo automático que não chegou a executar.
+          // Nunca reverte uma edição, pausa ou nova execução do operador.
+          if (opts.late !== undefined && current.enabled && current.nextRunAt === nextRun &&
+              current.task === s.task && current.name === s.name) {
+            db.prepare('UPDATE schedules SET next_run_at=? WHERE id=?').run(s.nextRunAt,s.id)
+            const wait = manager.list().find(x => x.localId === info.localId)?.codexWait
+            if (wait) wakeAt(wait.until)
+          }
+          store.finishRun(run.id,{status:'skipped',error:SCHEDULE_RUN_TEXTS.codexLogin,countFailure:false})
+          notify('schedule_run', { scheduleId: s.id, projectId: s.projectId })
+          return
+        }
+        store.setEnabled(s.id, false)
+        store.finishRun(run.id,{status:'error', error:SCHEDULE_RUN_TEXTS.invalidSelection, countFailure:false})
+        notify('schedule_run', { scheduleId: s.id, projectId: s.projectId })
+      }
+      const result = await manager.sendAndWait(info.localId, text, { timeoutMs, wait: s.expectsResult,
+        ...(info.engine === 'codex' && {onModelResult}) })
+      if (refusedLogin) return
       store.finishRun(run.id, {
         status: 'ok',
         content: s.expectsResult ? result ?? '' : undefined,
@@ -150,8 +208,14 @@ export function createScheduler(deps: SchedulerDeps) {
       })
     } catch (err) {
       const message = (err as Error).message
+      if (selectionError(err) && !transientSelection(err)) {
+        store.setEnabled(s.id, false)
+        store.finishRun(run.id, { status:'error', error: SCHEDULE_RUN_TEXTS.invalidSelection, countFailure:false })
+        notify('schedule_run', { scheduleId: s.id, projectId: s.projectId })
+        return
+      }
       // Aviso aberto no terminal: pulada, e a contagem de falhas fica como está.
-      if (err instanceof NoticeHeldError) {
+      if (err instanceof NoticeHeldError || transientSelection(err)) {
         store.finishRun(run.id, { status: 'skipped', error: message, countFailure: false })
         notify('schedule_run', { scheduleId: s.id, projectId: s.projectId })
         return
@@ -178,7 +242,7 @@ export function createScheduler(deps: SchedulerDeps) {
     notify('schedule_run', { scheduleId: s.id, projectId: s.projectId })
   }
 
-  return {
+  const scheduler = {
     /**
      * Uma passada: dispara o que venceu e reagenda. Execuções perdidas enquanto o
      * servidor esteve fora caem aqui naturalmente — `due` as devolve, elas rodam UMA
@@ -186,6 +250,17 @@ export function createScheduler(deps: SchedulerDeps) {
      */
     async tick(now = new Date()): Promise<void> {
       for (const s of store.due(now)) {
+        // Outro tick pode ter consumido este vencimento durante o await da agenda anterior.
+        if (store.get(s.id)?.nextRunAt !== s.nextRunAt) continue
+        if (s.engine === 'codex' || !s.engine) {
+          const live = manager.list().filter(x => x.projectId === s.projectId &&
+            (s.tabId ? x.tabId === s.tabId || (!x.tabId && !hasExtra(db,s.projectId,x.engine)) : !x.extraTab) &&
+            (READY.has(x.status) || BUSY.has(x.status)))
+          const useCodex = s.engine === 'codex' || (!s.engine && !live.some(x => x.engine !== 'codex') &&
+            (live.length > 0 || enginesOf(db,s.projectId)[0] === 'codex'))
+          const wait = useCodex && (live.find(x => x.codexWait)?.codexWait ?? codexMetadata.automaticWait())
+          if (wait) { wakeAt(wait.until); continue }
+        }
         const late = now.getTime() - new Date(s.nextRunAt!).getTime() > LATE_AFTER_MS
         // Reagenda ANTES de executar: uma execução longa não pode fazer o próximo
         // tick disparar a mesma coisa de novo.
@@ -211,10 +286,13 @@ export function createScheduler(deps: SchedulerDeps) {
 
     stop(): void {
       if (!timer) return
+      clearTimeout(retry)
+      retryAt = Infinity
       clearInterval(timer)
       timer = null
     },
   }
+  return scheduler
 }
 
 export type Scheduler = ReturnType<typeof createScheduler>

@@ -1,3 +1,4 @@
+import {sendTracked} from '../chat/restoreSend'
 import { useContext } from 'react'
 import { useStore } from '../store'
 import { WsContext } from '../wsContext'
@@ -15,7 +16,7 @@ export function useCompactNow(session: SessionInfo): { canCompact: boolean; comp
   const compactNow = () => {
     if (!canCompact) return
     const text = '/compact'
-    ws?.send({ type: 'send_message', localId: session.localId, text })
+    sendTracked(ws,session.localId,text)
     addLocalUserText(session.localId, text)
   }
   return { canCompact, compactNow }

@@ -1,15 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { INSTALL_COMMAND } from '../src/browser/chromium.js'
 import { TEXTS } from '../src/browser/types.js'
 import { browserApp, type BrowserAppFixture } from './browser-app-fixture.js'
 
 let f: BrowserAppFixture
-const savedEnv = { ...process.env }
 
 beforeEach(async () => { f = await browserApp() })
 afterEach(async () => {
   await f.close()
-  process.env = { ...savedEnv }
 })
 
 const tabUrl = (projectId: number, engine = 'claude') => `/api/projects/${projectId}/terminals/${engine}/browser`
@@ -80,8 +78,8 @@ describe('rotas do operador do navegador', () => {
   })
 
   it('sem Chromium → POST 503 com o comando de instalação', async () => {
-    delete process.env.CLAUDINEI_CHROMIUM
-    process.env.PLAYWRIGHT_BROWSERS_PATH = '/nao/existe/claudinei-teste'
+    vi.stubEnv('CLAUDINEI_CHROMIUM', undefined)
+    vi.stubEnv('PLAYWRIGHT_BROWSERS_PATH', '/nao/existe/claudinei-teste')
     const res = await f.app.inject({ method: 'POST', url: tabUrl(f.p1.id), cookies: f.adminCookie })
     expect(res.statusCode).toBe(503)
     expect(res.json()).toEqual({ error: TEXTS.NOT_INSTALLED, code: 'browser_not_installed', hint: INSTALL_COMMAND })

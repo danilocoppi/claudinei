@@ -1,3 +1,5 @@
+import type { PendingQuestion, Question } from '../../shared/questions'
+export type { PendingQuestion, Question } from '../../shared/questions'
 import type { AgentProgress } from '../../shared/subagent-progress.js'
 import type { BackgroundTask } from '../../shared/background-tasks.js'
 import type { ModelCatalog, PermissionMode } from '../../shared/engine-options'
@@ -50,6 +52,9 @@ export interface Project {
 export type ProjectProfile = { claudeModel: string | null; claudeEffort: string | null; subagentModel: string | null }
 
 export interface SessionInfo {
+  tabId?: string
+  extraTab?: boolean
+  generation?: string
   localId: string
   projectId: number
   status: SessionStatus
@@ -77,6 +82,7 @@ export interface SessionInfo {
    * reautenticar — a UI oferece o login em vez de mostrar mais um erro de API.
    */
   authExpired?: boolean
+  codexWait?: { reason: 'refused' | 'offline'; until: number }
   /** Tamanho do contexto (tokens) do último result — alimenta o medidor do chat. Só sessão viva; ausente até o 1º turno. */
   contextTokens?: number
   /** Janela de contexto (tokens) do modelo em uso — o denominador do medidor. Ausente → fallback somente para Claude. */
@@ -108,6 +114,8 @@ export interface SessionInfo {
 
 /** Metadados + capabilities de uma engine, devolvidos por GET /api/engines. */
 export interface EngineMeta extends ModelCatalog {
+  catalogRevision?: string
+  allowUnlisted?: boolean
   contextManagement?: boolean
   id: string
   label: string
@@ -134,8 +142,6 @@ export interface ContentBlock {
 }
 
 export interface QuestionOption { label: string; description: string }
-/** Uma pergunta da AskUserQuestion, como a CLI a manda. */
-export interface Question { question: string; header: string; options: QuestionOption[]; multiSelect: boolean }
 /** Regra de permissão que o cartão pode gravar ("sempre permitir"). */
 export interface PermissionRule { toolName: string; ruleContent?: string }
 /** Decisão do operador sobre um pedido de licença. */
@@ -154,8 +160,6 @@ export interface PendingPermission {
   createdAt: number
   expiresAt: number
 }
-/** Pergunta que o agente fez e está esperando resposta. Estado do processo vivo: vem no session_status/snapshot, nunca do histórico. */
-export interface PendingQuestion { toolUseId: string; questions: Question[] }
 
 export interface ApiMessage { role: string; content: ContentBlock[] | string }
 
@@ -192,9 +196,15 @@ export type SearchField = 'text' | 'thinking' | 'tool_input' | 'tool_output'
  * Uma ocorrência: `pos` é a do evento no arquivo da engine (a mesma das chaves
  * `p<pos>`); `toolUseId` vem nas entradas e saídas de ferramenta.
  */
-export interface SearchHit { pos: number; toolUseId?: string; field: SearchField; snippet: string }
+export interface SearchOrigin {
+  generation?: string
+  engineSessionId?: string
+  unit?: 'byte' | 'index'
+  direct?: boolean
+}
+export interface SearchHit extends SearchOrigin { eventIndex?: number; blockIndex?: number; pos: number; toolUseId?: string; field: SearchField; snippet: string }
 /** Uma fatia da busca: `before` é o começo dela, passado de volta para a fatia anterior. */
-export interface SearchSlice { hits: SearchHit[]; before: number; atStart: boolean }
+export interface SearchSlice extends SearchOrigin { hits: SearchHit[]; before: number; atStart: boolean }
 
 /**
  * `parentId`: id do tool_use do Agent que produziu este item — presente só no que
@@ -210,7 +220,11 @@ export interface SearchSlice { hits: SearchHit[]; before: number; atStart: boole
  * `midTurn`: entrou com o turno já andando, segundo o histórico do motor (hoje só
  * o do Claude diz); ao vivo falta, até a releitura.
  */
-export type ChatItem = ChatItemBody & { key?: string; at?: number; midTurn?: true }
+export type ChatItem = ChatItemBody & {
+  key?: string; at?: number; midTurn?: true
+  /** Pista provisória para os papéis. Não vale para edição, data nem desfazer. */
+  duringTurn?: true
+}
 
 type ChatItemBody =
   // fromEngine: conteúdo que aparece do lado do usuário mas foi injetado pela
@@ -219,7 +233,7 @@ type ChatItemBody =
   // uma linha recolhida (como o grupo de ações), não uma bolha.
   // preTokens: tamanho do contexto ANTES da compactação, herdado da fronteira
   // (compact_boundary) que antecede o resumo — só o de antes é honesto de mostrar.
-  | { kind: 'user_text'; text: string; dictated?: true; fromSubagent?: boolean; parentId?: string; fromEngine?: boolean; instruction?: boolean; compactSummary?: boolean; preTokens?: number }
+  | { kind: 'user_text'; text: string; interruption?: 'interrupted' | 'denied'; dictated?: true; fromSubagent?: boolean; parentId?: string; fromEngine?: boolean; instruction?: boolean; compactSummary?: boolean; preTokens?: number }
   /**
    * Fronteira de compactação (system/compact_boundary), provisória: nasce com o
    * tamanho anterior do contexto e é absorvida pelo resumo que vem logo depois.
@@ -237,7 +251,10 @@ type ChatItemBody =
   /** `i18n`: aviso do servidor com chave de tradução (`branch.notice.*`); `text` é a reserva em português. */
   | { kind: 'command_output'; text: string; isError?: boolean; i18n?: { key: string; params: Record<string, string | number> }; fromSubagent?: boolean; parentId?: string }
   /** Nota do sistema injetada no transcript (ex.: task-notification de tarefa em 2º plano). */
-  | { kind: 'system_note'; text: string; fromSubagent?: boolean; parentId?: string }
+  | { kind: 'system_note'; text: string; fromSubagent?: boolean; parentId?: string
+      taskId?: string; toolUseId?: string; status?: string; event?: string
+      /** Só a presença. O corpo do resultado e o caminho não são copiados para o chat. */
+      hasResult?: true }
   /**
    * Task despachada por OUTRO terminal (hermes dispatch_task). Entra pelo mesmo
    * canal de uma mensagem digitada — o backend escreve no stdin do CLI —, então no
@@ -354,9 +371,10 @@ export interface WakeCard {
   restricted?: true
   revision?: string
   /** O terminal de destino, o que está offline. */
-  projectId: number
-  projectName: string
+  projectId?: number
+  projectName?: string
   requestedEngine?: string
+  requestedTabId?: string
   /** Motor escolhido, ou o da origem quando disponível, ou o último usado. */
   suggested: string | null
   /**
@@ -375,6 +393,7 @@ export interface WakeCard {
   error: string | null
 }
 export interface TerminalState {
+  tabId?: string
   projectId: number
   engine: string
   autostart: boolean
@@ -384,7 +403,7 @@ export interface TerminalState {
   autoResumeLimit: boolean
   usageLimit: null | UsageLimit
   /** Resultados de tarefas delegadas por este terminal ainda não entregues (só os pendentes). */
-  taskResults: { id: number; toProjectName: string; status: 'completed' | 'failed' }[]
+  taskResults: ({ id: number; restricted: true } | { id: number; restricted?: false; toProjectName: string; status: 'completed' | 'failed' })[]
   /**
    * Os pendentes estão segurados pela marca do limite de uso: o limite está
    * ativo, ou já saiu e o terminal ainda não voltou a trabalhar.
@@ -437,6 +456,7 @@ export interface Progress {
   now: { title: string; detail?: string }
   tasks: { name: string; status: ProgressStatus; note?: string }[]
   waiting: string[]
+  waitingIds?: string[]
   updatedAt: string
 }
 
@@ -454,8 +474,9 @@ export type QueuePauseReason = 'error' | 'interrupted' | 'dead' | 'manual'
  * OpenCode), que sai como mensagem do operador e pausa o goal.
  */
 export type QueueVia = 'alt-enter' | 'enter-busy'
-export interface QueueItem { id: number; text: string; dictated?: true; createdAt: string; via: QueueVia }
+export interface QueueItem { guidance?:import('../../shared/guidance').QueuedGuidance; id: number; text: string; dictated?: true; createdAt: string; via: QueueVia }
 export interface OperatorQueue {
+  tabId?: string
   projectId: number
   engine: string
   items: QueueItem[]
@@ -482,6 +503,7 @@ export interface OperatorMark {
   delegatedTaskId?: number
   delegatedProjectId?: number
   delegatedEngine?: string
+  delegatedTabId?: string
   /** Já foi pendência aberta: o Reabrir a devolve a `open` em vez de apagá-la. */
   everOpen: boolean
   createdAt: string; doneAt: string | null

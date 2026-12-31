@@ -63,7 +63,11 @@ export class CodexRpc {
           const pending = this.pending.get(msg.id)
           if (!pending) continue
           this.pending.delete(msg.id); clearTimeout(pending.timer)
-          if (msg.error) pending.reject(new CodexRpcError(msg.error.message ?? 'codex RPC error', msg.error.code))
+          if (msg.error) {
+            // Só propaga o código conhecido, nunca os dados da conta.
+            const reason = JSON.stringify(msg.error).match(/model_not_found|model_not_in_accessible_catalog/)?.[0]
+            pending.reject(new CodexRpcError(reason ?? msg.error.message ?? 'codex RPC error', msg.error.code))
+          }
           else pending.resolve(msg.result)
         }
       }

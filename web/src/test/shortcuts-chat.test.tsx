@@ -73,6 +73,24 @@ const tecla = (alvo: Element, key: string, code: string, mods: object = {}) =>
 const enviados = () => enviadas.filter((m) => m.type === 'send_message')
 
 describe('enviar, fila e guardar pelo registro', () => {
+  it('com divisão aberta, o atalho fora do campo não escolhe um lado', () => {
+    useStore.getState().setKeybindings({ 'chat.send': 'Alt+S' })
+    abrir()
+    digitar('preservar')
+    const authStatus = useStore.getState().authStatus
+    useStore.setState({ authStatus: 'ready', beside: 'working' })
+    try {
+      expect(useStore.getState().beside).toBe('working')
+      expect(tecla(document.body, 's', 'KeyS', { altKey: true })).toBe(true)
+      expect(enviados()).toEqual([])
+      expect(campo().value).toBe('preservar')
+    } finally {
+      useStore.setState({ authStatus, beside: undefined })
+    }
+    expect(tecla(document.body, 's', 'KeyS', { altKey: true })).toBe(false)
+    expect(enviados().map(m => m.text)).toEqual(['preservar'])
+  })
+
   it('enviar em Alt+S envia de fora do campo e no campo; Ctrl+Enter não envia mais de fora', () => {
     useStore.getState().setKeybindings({ 'chat.send': 'Alt+S' })
     abrir()

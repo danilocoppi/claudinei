@@ -1,3 +1,4 @@
+import { extraId } from '../tabScope'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { progressKey, useStore } from '../store'
 import { indexEntryText, rangeInEntryText } from '../marks/anchor'
@@ -82,15 +83,16 @@ function selectionRect(sel: Selection): ScreenRect {
  * entrada de chave `key`: as da posição dela e as ainda sem posição (nascidas
  * numa mensagem ao vivo). Lidas do store na hora, sem assinar nada.
  */
-function entryMarks(localId: string, key: string | undefined): OperatorMark[] {
+function entryMarks(root: HTMLElement, localId: string, key: string | undefined): OperatorMark[] {
   const s = useStore.getState()
   const session = s.sessions[localId]
   if (!key || !session?.engineSessionId) return []
-  const marks = s.marks[progressKey(session.projectId, session.engine)]
+  const marks = s.marks[progressKey(session.projectId, session.engine, extraId(session))]
   if (!marks?.length) return []
+  const live = !root.closest('.history-visit')
   const pos = keyPos(key)
   return marks.filter((m) => m.origin === 'message' && m.engineSessionId === session.engineSessionId
-    && (m.pos === null || m.pos === pos))
+    && (m.pos === pos || (live && m.pos === null)))
 }
 
 function entryByKey(root: HTMLElement, key: string): HTMLElement | null {
@@ -108,7 +110,7 @@ function entryByKey(root: HTMLElement, key: string): HTMLElement | null {
 function withMark(root: HTMLElement, selection: ChatSelection, localId: string): ChatSelection {
   if (!selection.single) return selection
   const key = selection.entryKeys[0]
-  const marks = entryMarks(localId, key)
+  const marks = entryMarks(root, localId, key)
   const entry = marks.length > 0 ? entryByKey(root, key) : null
   if (!entry) return selection
   const text = indexEntryText(entry)
@@ -132,7 +134,7 @@ function markAtPoint(root: HTMLElement, target: Node, x: number, y: number, loca
   const entry = el?.closest<HTMLElement>('.chat-entry[data-key]')
   const key = entry?.dataset.key
   if (!entry || !key || !root.contains(entry)) return null
-  const marks = entryMarks(localId, key)
+  const marks = entryMarks(root, localId, key)
   if (marks.length === 0) return null
   const text = indexEntryText(entry)
   for (const m of marks) {
@@ -201,7 +203,7 @@ export function useSelectionMenu(scrollerRef: RefObject<HTMLElement | null>, loc
   const open = useCallback((s: SelectionMenuState) => { closeBar(); setMenu(s) }, [closeBar])
   const close = useCallback(() => setMenu(null), [])
 
-  useEffect(() => { setMenu(null); closeBar() }, [localId, closeBar])
+  useEffect(() => { setMenu(null); closeBar() }, [localId, scrollerRef, closeBar])
 
   useEffect(() => {
     /** Quando a tecla de menu abriu o nosso: o menu do sistema que vem atrás dela é engolido uma vez. */
@@ -217,7 +219,9 @@ export function useSelectionMenu(scrollerRef: RefObject<HTMLElement | null>, loc
       }
       const root = scrollerRef.current
       if (!root || !(e.target instanceof Node) || !root.contains(e.target)) return
-      const read = readChatSelection(root, window.getSelection())
+      const sel = window.getSelection()
+      const read = readChatSelection(root, sel)
+      if (!read && sel && !sel.isCollapsed && root.closest('.history-visit')) return
       const selection = read
         ? withMark(root, read, terminal.current)
         : markAtPoint(root, e.target, e.clientX, e.clientY, terminal.current)

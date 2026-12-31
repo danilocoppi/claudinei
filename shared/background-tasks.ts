@@ -1,5 +1,7 @@
 export interface BackgroundTask {
   id: string
+  runId?: string
+  toolUseId?: string
   description: string
   /** Especialidade do subagente (Explore, general-purpose...), quando houver. */
   type: string

@@ -1,3 +1,8 @@
+import { registerQuestions } from './routes/questions.js'
+import { registerTerminalSearch } from './routes/terminal-search.js'
+import { checkSelection, installedEngine } from './engine/selection.js'
+import { enginesOf } from './terminal-engines.js'
+import { registerGuidance } from './routes/guidance.js'
 import { registerRemote } from './remote.js'
 import Fastify, { type FastifyInstance } from 'fastify'
 import websocket from '@fastify/websocket'
@@ -36,6 +41,7 @@ import { registerUsageReportRoutes } from './routes/usage-report.js'
 import { registerPluginRoutes } from './routes/plugins.js'
 import { registerScheduleRoutes } from './routes/schedules.js'
 import { registerPrefsRoutes } from './routes/prefs.js'
+import { registerVocabularyRoutes } from './routes/dictation-vocabulary.js'
 import { registerTriageRoutes } from './routes/triage.js'
 import { createTriageStore } from './triage/store.js'
 import { createTriageWaker, type TriageWaker } from './triage/wake.js'
@@ -57,6 +63,7 @@ import { createUsageLimitService, type UsageLimitService } from './limit/usage-l
 import { createOperatorQueueService, createOperatorQueueStore, type OperatorQueueService } from './queue/operator-queue.js'
 import { createNextSend, holdsForNotice, holdsForSchedule, type NextSend } from './queue/next-send.js'
 import { registerOperatorQueueRoutes } from './routes/operator-queue.js'
+import { isExtra, migrated, tabDirectory } from './tabs/store.js'
 import { createTaskWake, type TaskWake } from './delegate/task-wake.js'
 import { createWakeOffline, type WakeOffline } from './delegate/wake-offline.js'
 import { createCopyNotices } from './delegate/copy-notice.js'
@@ -250,9 +257,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     registerAuthRoutes(app, { auth: deps.auth, onRevokeAll: deps.onRevokeAll, onUserInvalidated: deps.onUserInvalidated, secureTransport: seguro })
     registerRemote(app, deps.auth, deps.manager, createProjectsService(deps.db), deps.config.remoteOrigin,
       deps.config.remoteTunnel, deps.webDist, deps.config.dbPath, deps.config.remoteOwner, createSettingsService(deps.db),
-      deps.speech && { speech: deps.speech, uploadsDir: deps.config.uploadsDir }, deps.onRemoteReady)
+      deps.speech && { speech: deps.speech, uploadsDir: deps.config.uploadsDir }, deps.onRemoteReady,
+      registerQuestions(app,deps.manager,deps.config.uploadsDir,deps.auth),
+      tab=>tab && isExtra(deps.db,tab)?extra(tab).queue:queue)
   }
 
+  if (!deps.auth) registerQuestions(app,deps.manager,deps.config.uploadsDir)
   app.get('/api/health', async () => ({ ok: true }))
   const triage = createTriageStore(deps.db)
   const races = registerRaces(app, {
@@ -268,7 +278,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       }
     },
   })
-  registerProjectRoutes(app, {
+  const onTabsChanged = (projectId:number) => deps.wsHub?.broadcast({type:'terminal_tabs',projectId,
+    tabs:tabDirectory(deps.db,id=>id===projectId)[projectId] ?? [],
+    engines:enginesOf(deps.db,projectId)})
+  registerProjectRoutes(app, { onTabsChanged,
     hasRace: races.busy,
     db: deps.db, manager: deps.manager, terminalManager: deps.terminalManager, scratchDir: deps.config.scratchDir,
     triage, broadcast: deps.wsHub?.broadcast,
@@ -284,19 +297,37 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // 1ª mensagem e nunca daria o "livre" sozinho. Só nesses pontos, e não em toda
   // sessão que nasce: agendamento, ramificar, troca de motor, desfazer e retomada
   // mandam a própria mensagem logo depois, e um pedido entregue antes tomaria o turno.
-  const onStarted = (projectId: number, engine: string): void => {
+  const onStarted = (projectId: number, engine: string, tabId?: string): void => {
     setImmediate(() => {
       // Erro aqui seria uma exceção sem dono (derruba o processo): só no log.
-      try { nextSendRef?.poke(projectId, engine) } catch (err) { console.error('[próximo envio] cutucar o terminal que subiu falhou', err) }
+      try { (tabId ? extra(tabId).next : nextSendRef)?.poke(projectId, engine) } catch (err) { console.error('[próximo envio] cutucar o terminal que subiu falhou', err) }
     })
   }
-  registerSessionRoutes(app, { ...deps, onStarted })
+  registerSessionRoutes(app, { ...deps, onTabsChanged, onStarted, async onRemoved(projectId,engine,tabId) {
+    deps.wsHub?.broadcast({type:'schedules_changed',projectId})
+    extras.delete(tabId)
+    orchestrator.removed?.(projectId,tabId)
+    await Promise.all([
+      deps.browserHost?.closeTab({projectId,engine,tabId}),
+      branchRef?.side.close(projectId,engine,{tabId}),
+      Promise.resolve().then(()=>progressStore.clear(projectId,engine,tabId)),
+    ])
+  } })
+  registerTerminalSearch(app,deps.db)
   registerHistorySearchRoutes(app, { db: deps.db, manager: deps.manager })
   registerEngineRoutes(app)
   // O aviso de resultado e o goal nascem com o reinício, mais abaixo; as rotas
   // do Hermes (goal_done) e o orchestrator (fim de tarefa) leem as referências.
   let taskWake: TaskWake | undefined
   let goal: GoalService | undefined
+  const extras = new Map<string,ReturnType<typeof createExtras>>()
+  function extra(tabId:string) {
+    const found=extras.get(tabId)
+    if (found) return found
+    const created=createExtras(tabId)
+    extras.set(tabId,created)
+    return created
+  }
   // O estado dos terminais (aviso do reinício, limite de uso) nasce antes do
   // Hermes e do orchestrator: com aviso aberto, nem a fila, nem as tarefas de
   // outros agentes, nem as perguntas (ask_agent), nem os agendamentos chegam ao
@@ -311,7 +342,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const undo = createUndo({
     db: deps.db, manager: deps.manager, projects: createProjectsService(deps.db),
     broadcast: (m) => deps.wsHub?.broadcast(m),
-    poke: (projectId, engine) => nextSendRef?.poke(projectId, engine),
+    poke: (projectId, engine, tabId) => (tabId ? extra(tabId).next : nextSendRef)?.poke(projectId, engine),
     sides: () => branchRef?.side.working() ?? [],
     onTurnsRewound: (ids) => pages?.onTurnsRewound(ids),
     onTurnsRelabeled: (ids, conversationId) => pages?.onTurnsRelabeled(ids, conversationId),
@@ -319,8 +350,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerReviews(app, deps.db)
   registerUndoRoutes(app, { undo, manager: deps.manager, db: deps.db })
   deps.onUndoReady?.(undo)
-  const holds = (projectId: number, engine: string): boolean =>
-    deps.manager.isShuttingDown() || holdsForNotice(terminalState.get(projectId, engine)) || undo.holds(projectId, engine)
+  const holds = (projectId: number, engine: string,tabId?:string): boolean =>
+    deps.manager.isShuttingDown() || holdsForNotice(terminalState.get(projectId, engine,tabId)) || undo.holds(projectId, engine)
   // O aviso ao terminal que a cópia escondida respondeu (ask_agent ao ocupado):
   // lugar 4 do árbitro, depois do resultado de tarefa. Segura no Esc e no limite
   // como o resultado de tarefa (a marca é a do aviso dele, que nasce mais abaixo).
@@ -331,11 +362,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // A pergunta entregue na hora (Hermes) e a guardada (orchestrator) contam para a mesma profundidade.
   const answering = createAnswering(deps.manager)
   registerHermesRoutes(app, {
-    db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, goal: () => goal, answering,
-    canTake: (projectId, engine) => !holds(projectId, engine),
+    db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, goal: (tabId) => tabId ? extra(tabId).goal : goal, answering,
+    canTake: (projectId, engine, tabId?:string) => !holds(projectId, engine,tabId),
     // A lateral nasce depois (com o ramificar): a cópia é lida pela referência.
     branch: () => branchRef,
-    copyNotices,
+    copyNotices, copyNoticesFor: id => extra(id).copies,
     // O orchestrator também nasce depois: a pergunta a um terminal offline entra na fila dele.
     enqueue: () => orchestrator.enqueue,
   })
@@ -345,17 +376,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const reopened = marks.reopenFailedDelegation(taskId)
     if (reopened) {
       const { projectId, engine } = reopened
-      deps.wsHub?.broadcast({ type: 'operator_marks', projectId, engine, marks: marks.list(projectId, engine) })
+      const tabId=isExtra(deps.db,reopened.tabId)?reopened.tabId:undefined
+      deps.wsHub?.broadcast({ type: 'operator_marks', projectId, engine,...(tabId && {tabId}), marks: marks.list(projectId, engine,tabId) })
     }
     taskWake?.onTaskEnded(taskId)
   }
   registerProgressRoutes(app, { db: deps.db, store: progressStore, marks, broadcast: deps.wsHub?.broadcast })
-  registerOperatorMarksRoutes(app, { db: deps.db, broadcast: deps.wsHub?.broadcast })
+  registerOperatorMarksRoutes(app, { db: deps.db, progress:progressStore, broadcast: deps.wsHub?.broadcast })
   const orchestrator = registerOrchestratorRoutes(app, {
     db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, answering,
-    canTake: (projectId, engine) => !holds(projectId, engine),
-    originTurn: (projectId, engine) => {
-      const localId = liveLocalId(projectId, engine)
+    canTake: (projectId, engine, tabId?:string) => !holds(projectId, engine,tabId),
+    originTurn: (projectId, engine, tabId) => {
+      const localId = tabId ? deps.manager.list().find(s=>s.tabId===tabId && ACTIVE.has(s.status))?.localId : liveLocalId(projectId, engine)
       return localId ? undo.tracker.openSegment(localId) : undefined
     },
     waiting: { store: progressStore, marks },
@@ -363,19 +395,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     onQueueChanged: (projectId) => wakeOffline?.refresh(projectId),
     hasCard: (taskId) => wakeOffline?.hasCard(taskId) ?? false,
     // O aviso nasce depois: a cadeia do terminal acordado é lida pela referência.
-    wakeChainOf: (projectId, engine) => taskWake?.wakeChainOf(projectId, engine),
+    wakeChainOf: (projectId, engine,tabId) => taskWake?.wakeChainOf(projectId, engine,isExtra(deps.db,tabId)?tabId:undefined),
   })
   deps.onOrchestratorReady?.(orchestrator)
   // A fila do operador e o árbitro do próximo envio: depois do orchestrator (o
   // lugar 5 é ele) e antes do reinício (que cutuca o árbitro quando o aviso sai).
   const ACTIVE = new Set(['starting', 'idle', 'working', 'needs_attention'])
   const liveLocalId = (projectId: number, engine: string): string | null =>
-    deps.manager.list().find((s) => s.projectId === projectId && s.engine === engine && ACTIVE.has(s.status))?.localId ?? null
+    deps.manager.list().find((s) => s.projectId === projectId && s.engine === engine && !s.extraTab && ACTIVE.has(s.status))?.localId ?? null
   // Respostas visuais (show_page): a conversa é a da sessão viva do terminal; o turno, o trecho aberto do desfazer.
   pages = createPagesService({
     db: deps.db, dir: deps.config.pagesDir, projects: createProjectsService(deps.db),
-    liveSession: (projectId, engine) => {
-      const s = deps.manager.list().find((x) => x.projectId === projectId && x.engine === engine && ACTIVE.has(x.status))
+    liveSession: (projectId, engine,tabId) => {
+      const s = deps.manager.list().find((x) => x.projectId === projectId && x.engine === engine && (tabId ? x.tabId===tabId : !x.extraTab) && ACTIVE.has(x.status))
       return s ? { localId: s.localId, engineSessionId: s.engineSessionId ?? null } : undefined
     },
     openTurn: (localId) => {
@@ -394,9 +426,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   }
   const pageSettings = createSettingsService(deps.db)
   registerPageRoutes(app, { pages, manager: deps.manager, settings: pageSettings, network: () => readNetwork(pageSettings), browserHost: deps.browserHost })
+  const checkGuidance:import('./queue/guidance.js').CheckGuidance = link=>authorizeGuidance(link)
   const queueStore = createOperatorQueueStore(deps.db)
   const queue = createOperatorQueueService({
-    store: queueStore, manager: deps.manager,
+    checkGuidance, store: queueStore, manager: deps.manager,
+    poke:(p,e)=>nextSendRef?.poke(p,e),
     broadcast: (m) => {
       deps.wsHub?.broadcast(m)
       // O cartão diz quantas mensagens do operador o terminal offline vai receber.
@@ -408,6 +442,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     resends: (localId, text) => branchRef?.resends(localId, text) ?? false,
     isShuttingDown: () => deps.manager.isShuttingDown(),
   })
+  const authorizeGuidance=registerGuidance(app,deps,tab=>isExtra(deps.db,tab)?extra(tab).queue:queue)
   const nextSend = createNextSend({
     providers: [
       { name: 'operator-queue', slot: 3, offer: (ctx) => queue.offer(ctx) },
@@ -423,15 +458,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const s = deps.manager.get(localId)
       return !!s && deps.manager.hasFreeSession(s.projectId, { localId }) && !deps.manager.compactionPending(localId)
     },
+    holdsAutomatic: id => !!deps.manager.get(id)?.codexWait,
     liveLocalId,
   })
   nextSendRef = nextSend
-  registerOperatorQueueRoutes(app, { db: deps.db, queue, store: queueStore })
+  registerOperatorQueueRoutes(app, { db: deps.db, queue, store: queueStore, extra })
   deps.onQueueReady?.(queue)
   deps.onNextSendReady?.(nextSend)
   registerFsRoutes(app)
   registerGroupRoutes(app, { db: deps.db })
   registerPrefsRoutes(app, { prefs: createPrefsService(deps.db) })
+  registerVocabularyRoutes(app, deps.db)
   registerLocalAppRoutes(app, {
     projects: createProjectsService(deps.db), settings: createSettingsService(deps.db), ...deps.localApps,
   })
@@ -454,7 +491,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // depois da reabertura não segura: o turno bom do agendamento o tira.
     // A escrita de um desfazer também segura (R19): pulada sem contar falha, em
     // vez de bater no `undo_writing` do rastreador e contar como erro.
-    holds: (projectId, engine) => holdsForSchedule(terminalState.get(projectId, engine))
+    holds: (projectId, engine, tabId) => holdsForSchedule(terminalState.get(projectId, engine, tabId))
       || (undo.holds(projectId, engine) ? UNDO_HELD_TEXT : false),
   })
   registerScheduleRoutes(app, { db: deps.db, store: schedulesStore, scheduler, broadcast: deps.wsHub?.broadcast })
@@ -474,7 +511,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     wakeOffline?.refresh(state.projectId)
     queueMicrotask(() => {
       // Erro aqui seria uma exceção sem dono (derruba o processo): só no log.
-      try { nextSend.poke(state.projectId, state.engine) } catch (err) { console.error('[próximo envio] cutucar falhou', err) }
+      try {
+        const tabId = (state as {tabId?:string}).tabId
+        const arbiter = tabId ? extra(tabId).next : nextSend
+        arbiter.poke(state.projectId,state.engine)
+      } catch (err) { console.error('[próximo envio] cutucar falhou', err) }
     })
   }
   const restart = createRestartService({
@@ -487,9 +528,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // Os resultados de tarefa pendentes e os cartões do terminal offline vão no
     // estado publicado e na lista (o goal já vem do próprio estado gravado).
     withList: (read) => wakeOffline ? wakeOffline.withCards(read) : read(),
-    decorate: (projectId, engine) => ({
-      ...taskWake?.decorate(projectId, engine),
-      wakeRequests: wakeOffline?.cardsFor(projectId, engine) ?? [],
+    decorate: (projectId, engine,tabId) => ({
+      ...taskWake?.decorate(projectId, engine,tabId),
+      wakeRequests: wakeOffline?.cardsFor(projectId, engine,tabId) ?? [],
     }),
     decoratedTerminals: () => [...(taskWake?.terminals() ?? []), ...(wakeOffline?.terminals() ?? [])],
   })
@@ -500,7 +541,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     onLimitNotice: (projectId) => triageWaker.wake(projectId, 'usage_limit'),
   })
   // Fechar o app desliga o relógio: nenhuma retomada dispara num app fechado.
-  app.addHook('onClose', async () => { limit.dispose() })
+  app.addHook('onClose', async () => { limit.dispose(); restart.dispose() })
   // O goal (lugar 6) e o aviso de resultado (lugar 4): depois do reinício (que
   // revive e publica por eles). O aviso nasce AQUI, antes do startAfterListen:
   // ele tira as marcas do limite do banco na construção, e a subida do limite
@@ -513,16 +554,55 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     queueInterrupted: (projectId, engine) => queue.wasOwnInterrupt(projectId, engine),
   })
   const wake = createTaskWake({
-    db: deps.db, manager: deps.manager, store: terminalState, restart, nextSend: () => nextSend, holds,
+    db: deps.db, manager: deps.manager, store: terminalState, restart, nextSend: id => id ? extra(id).next : nextSend, holds,
     // O goal que esperava as tarefas delegadas volta a ativo quando o aviso sai.
-    onDelivered: (projectId, engine) => goalService.onTaskResultDelivered(projectId, engine),
+    onDelivered: (projectId, engine,id) => (id?extra(id).goal:goalService).onTaskResultDelivered(projectId, engine),
   })
+  // Fila, pausa, objetivo e árbitro seguem a aba, inclusive depois de reabrir.
+  function createExtras(tabId:string) {
+    const manager = deps.manager
+    const store = createOperatorQueueStore(deps.db,tabId)
+    const liveLocalId = (p:number,e:string) => manager.list().find(s =>
+      s.projectId===p && s.engine===e && s.tabId===tabId && ACTIVE.has(s.status))?.localId ?? null
+    const holds = (p:number,e:string) => manager.isShuttingDown() ||
+      holdsForNotice(terminalState.get(p,e,tabId)) || undo.holds(p,e)
+    const queue:OperatorQueueService = createOperatorQueueService({store,manager,liveLocalId,holds,checkGuidance,
+      poke:(p,e)=>next.poke(p,e),
+      broadcast:m=>deps.wsHub?.broadcast(m), acceptsMidTurn:e=>!!getEngine(e).capabilities().midTurnInput,
+      isShuttingDown:()=>manager.isShuttingDown()})
+    const next = createNextSend({providers:[{name:'operator-queue',slot:3,offer:ctx=>queue.offer(ctx)}],
+      holds,liveLocalId,holdsAutomatic:id=>!!manager.get(id)?.codexWait,isFree:localId=>{
+        const s=manager.get(localId)
+        return !!s && s.tabId===tabId && manager.hasFreeSession(s.projectId,{localId}) && !manager.compactionPending(localId)
+      }})
+    const goal = createGoalService({db:deps.db,manager,tabId,hasPendingResults:(p,e)=>wake.hasPending(p,e,tabId),store:createTerminalStateStore(deps.db,tabId),
+      restart:{publish:(p,e)=>restart.publish(p,e,tabId)},nextSend:()=>next,
+      queueInterrupted:(p,e)=>queue.wasOwnInterrupt(p,e)})
+    next.register({...wake.provider,offer:ctx=>wake.provider.offer({...ctx,tabId})})
+    next.register({name:'agent-tasks',slot:5,offer:ctx=>orchestrator.drain(ctx.projectId,ctx.localId)})
+    next.register(goal.provider)
+    const copies = createCopyNotices({
+      manager: deps.manager, nextSend: () => next,
+      holds: (p,e) => wake.decorate(p,e,tabId).taskResultsHeld,
+    })
+    next.register(copies.provider)
+    return {queue,store,next,goal,copies,
+      ended:(p:number,e:string)=>{wake.onSessionEnded(p,e,tabId);branchRef?.side.onSessionEnded(p,e,tabId)},
+      command:goal.command, available:next.onSessionAvailable, died:queue.onSessionDied,
+      operator:(p:number,e:string,queued:boolean)=>goal.onOperatorMessage(p,e,{queued}),
+      result(p:number,e:string,info:import('./claude/manager.js').TurnResultInfo) {
+        wake.onTurnResult(p,e,info,tabId)
+        queue.onTurnResult(p,e,info)
+        goal.onTurnResult(p,e,info)
+      }}
+  }
+  deps.manager.setTabEffects?.(extra)
   goal = goalService
   taskWake = wake
   const offlineCards = createWakeOffline({
-    db: deps.db, manager: deps.manager, store: terminalState, restart, nextSend: () => nextSend,
+    db: deps.db, manager: deps.manager, store: terminalState, restart, nextSend: id => id ? extra(id).next : nextSend,
     onTaskEnded,
-    resultsOnStart: (projectId, engine) => wake.resultsOnStart(projectId, engine),
+    resultsOnStart: (projectId, engine, tabId) => wake.resultsOnStart(projectId, engine, tabId),
     broadcast: (m) => deps.wsHub?.broadcast(m),
     triageWaker,
   })
@@ -531,7 +611,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Mesmo lugar, registrado depois: com os dois pendentes, cada um sai numa folga.
   nextSend.register(copyNotices.provider)
   nextSend.register(goalService.provider)
-  registerTerminalStateRoutes(app, { db: deps.db, restart, limit, taskWake: wake, goal: goalService, wakeOffline: offlineCards })
+  registerTerminalStateRoutes(app, { db: deps.db, restart, limit, taskWake: wake, extraGoal:id=>extra(id).goal, goal: goalService, wakeOffline: offlineCards })
+  // Uma queda pode separar o tombstone da aba da notificação de suas tarefas.
+  // Só revisitar pendências, depois de registrar os consumidores dos avisos.
+  if (migrated(deps.db)) {
+    const removed = deps.db.prepare(`SELECT DISTINCT t.to_project_id, t.requested_tab_id
+      FROM tasks t JOIN terminal_tabs a ON a.tab_id=t.requested_tab_id
+      WHERE t.status='queued' AND a.state='removed'`).all() as {to_project_id:number; requested_tab_id:string}[]
+    for (const row of removed) orchestrator.removed?.(row.to_project_id, row.requested_tab_id)
+  }
   deps.onRestartReady?.(restart)
   deps.onLimitReady?.(limit)
   deps.onTaskWakeReady?.(wake)
@@ -540,7 +628,21 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Ramificar a conversa: depois do goal (a troca de motor pausa o goal do destino).
   const branch = createBranchService({
     db: deps.db, manager: deps.manager, broadcast: (m) => deps.wsHub?.broadcast(m),
-    store: terminalState, restart, side: deps.branchTest,
+    store: terminalState, restart,
+    side: {
+      ...deps.branchTest,
+      makeSession(engine, opts) {
+        const factory = deps.branchTest?.makeSession
+        const epoch = checkSelection(engine, opts, {installed:factory ? undefined : installedEngine})
+        const session = factory ? factory(engine, opts) : getEngine(engine).createSession(opts)
+        const send = session.send.bind(session)
+        session.send = (text, options) => {
+          checkSelection(engine, opts, { epoch })
+          send(text, options)
+        }
+        return session
+      },
+    },
     // Só a volta da conversa: o desfazer que só escreve arquivos não mexe nela.
     rewinding: (projectId, engine) => undo.rewind.holds(projectId, engine),
     // A lateral escreve na pasta do terminal: respeita as travas do desfazer e
@@ -568,16 +670,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Fora do `if (deps.usage)`: o relatório lê só o banco, que todo app tem.
   registerUsageReportRoutes(app, { db: deps.db, usageIndexer: deps.usageIndexer })
   registerPluginRoutes(app, { db: deps.db, claudeBin: deps.config.claudeBin, claudeConfigDir: deps.config.claudeConfigDir })
-  if (deps.terminalManager) registerTerminalRoutes(app, { manager: deps.manager, terminalManager: deps.terminalManager })
-  if (deps.wsHub) deps.wsHub.register(app, {
+  if (deps.terminalManager) registerTerminalRoutes(app, { db:deps.db, manager: deps.manager, terminalManager: deps.terminalManager })
+  if (deps.wsHub) deps.wsHub.register(app, { extraTabs:deps.config.extraTabs,
     manager: deps.manager, db: deps.db,
     // Só o texto das pendências do agente. Nunca incluir trechos ou histórico do chat.
-    decisionState(projectId, engine) {
+    decisionState(projectId, engine, tabId) {
       if (!/^[a-z0-9-]{1,32}$/.test(engine)) return
-      const waiting = progressStore.get(projectId, engine)?.waiting
+      const snapshot=progressStore.get(projectId, engine, tabId)
+      const waiting = snapshot?.waiting
       if (!waiting?.length) return
-      const done = marks.doneWaiting(projectId, engine).filter(text => waiting.includes(text))
-      return { waiting, done }
+      const done = marks.doneWaiting(projectId, engine, tabId).filter(text => waiting.includes(text))
+      return { waiting, done, revision:snapshot?.updatedAt, itemIds:snapshot?.waitingIds }
     },
   })
   // Os servidores locais de cada terminal (16): só /proc, valem com ou sem o navegador.

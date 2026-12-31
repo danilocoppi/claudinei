@@ -1,3 +1,4 @@
+import { resolveStored, isExtra } from './tabs/store.js'
 import { existsSync, statSync } from 'node:fs'
 import type { Db } from './db.js'
 import { UserError } from './user-error.js'
@@ -50,6 +51,12 @@ export function createProjectsService(db: Db) {
   })
 
   return {
+    // O par sem sufixo continua válido para a padrão. Uma aba fornecida
+    // pelo cliente só entra em chaves após conferir projeto, motor e estado.
+    extraTab(projectId:number,engine:string,id?:string) {
+      const tab = resolveStored(db,projectId,engine,id)
+      return tab && isExtra(db,tab.tabId) ? tab.tabId : undefined
+    },
     list(): Project[] {
       return db.prepare(`SELECT * FROM projects ORDER BY sort_order ASC, id ASC`).all().map(rowToProject)
     },

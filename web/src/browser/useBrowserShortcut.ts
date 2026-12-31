@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { useStore } from '../store'
 import { modalOpen } from '../keyboard'
 import { inShortcutScope, matchShortcut } from '../shortcuts/active'
 import { activeTerminal, toggleBrowserView } from './columnStore'
@@ -18,6 +19,7 @@ export function useBrowserShortcut(): void {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || !matchShortcut(e, 'view.browser')) return
       if (!inShortcutScope('view.browser', e.target, null) || modalOpen(e.target)) return
+      if(useStore.getState().beside && (!(e.target instanceof Element)||!e.target.closest('.chat-layout')))return
       const target = activeTerminal()
       if (!target) return
       e.preventDefault()

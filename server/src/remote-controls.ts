@@ -1,19 +1,23 @@
 import { z } from 'zod'
-import { effortsForModel, modelDisplayName } from '../../shared/engine-options.js'
+import { suggestedEffort, effortsForModel, modelDisplayName } from '../../shared/engine-options.js'
 import { remoteCaps, type RemoteControls } from '../../shared/remote.js'
 import type { SessionManager } from './claude/manager.js'
 import type { SettingsService } from './settings.js'
 import { getEngine, type EngineSession } from './engine/index.js'
 
+export const exceedsAnswerLimit=(answers:Record<string,string>)=>
+  Object.values(answers).reduce((sum,text)=>sum+text.length,0)>8000
+
 const target = { id: z.string().min(1) }
+const delivery={operationId:z.string().uuid().optional(),conversationRevision:z.string().min(1).max(128).optional()}
 export const controlRequests = [
-  z.object({ ...target, action: z.literal('compact') }),
+  z.object({ ...target, ...delivery, action: z.literal('compact') }),
   z.object({ ...target, action: z.literal('interrupt'), turn: z.number().int() }),
-  z.object({ ...target, action: z.literal('question'), toolUseId: z.string().min(1),
-    answers: z.record(z.string(), z.string().trim().min(1).max(8000)).optional() }),
+  z.object({ ...target, action: z.literal('question'), draftId: z.string().length(64).optional(), toolUseId: z.string().min(1),
+    answers: z.record(z.string(), z.string().trim().min(1)).optional() }),
   z.object({ ...target, action: z.literal('permission'), requestId: z.string().min(1), decision: z.enum(['once', 'deny']) }),
-  z.object({ ...target, action: z.literal('model'), model: z.string().max(250) }),
-  z.object({ ...target, action: z.literal('effort'), effort: z.string().max(40) }),
+  z.object({ ...target, action: z.literal('model'), model: z.string().max(250), effort: z.string().max(40).optional() }),
+  z.object({ ...target, ...delivery, action: z.literal('effort'), effort: z.string().max(40) }),
   z.object({ ...target, action: z.literal('cap'), cap: z.literal(remoteCaps) }),
 ] as const
 
@@ -40,12 +44,13 @@ export function phoneControls(manager: SessionManager, id: string, session: Engi
       full: !!ctx?.full, compacting, result: ctx?.result,
     } : undefined,
     model: info.model || '', effort: info.effort || 'auto',
-    models: catalog.models.map(model => ({ id: model, name: modelDisplayName(catalog, model) })),
+    models: catalog.models.map(model => ({ id: model, name: modelDisplayName(catalog, model), suggestedEffort:suggestedEffort(catalog, model, info.effort || 'auto') })),
     efforts: effortsForModel(catalog, info.model),
   }
   if (question?.toolUseId && question.questions.length) {
-    controls.question = { toolUseId: question.toolUseId, questions: question.questions.map(q => ({
-      question: q.question, multiSelect: q.multiSelect, header: q.header,
+    controls.question = { transport:question.transport, toolUseId: question.toolUseId, expiresAt:question.expiresAt,
+      capabilities: question.capabilities ?? {freeText:info.engine==='claude'}, questions: question.questions.map(q => ({
+      capabilities: q.capabilities, question: q.question, multiSelect: q.multiSelect, header: q.header,
       options: q.options.map(o => ({ label: o.label, description: o.description })),
     })) }
   } else if (decisions && permission && permission.expiresAt > Date.now()) {
@@ -66,7 +71,9 @@ export async function runPhoneControl(manager: SessionManager, body: z.infer<typ
       await manager.interrupt(id)
       break
     case 'question':
-      if (body.toolUseId !== controls.question?.toolUseId) return false
+      if (!controls.question || body.toolUseId !== controls.question.toolUseId ||
+          (controls.question.expiresAt != null && controls.question.expiresAt <= Date.now())) return false
+      if (body.answers && exceedsAnswerLimit(body.answers)) return false
       if (body.answers) manager.answerQuestion(id, body.answers)
       else manager.dismissQuestion(id)
       break
@@ -84,7 +91,8 @@ export async function runPhoneControl(manager: SessionManager, body: z.infer<typ
       break
     case 'model':
       if (!controls.ready || !controls.models.some(m => m.id === body.model)) return false
-      await manager.setSessionOptions(id, { model: body.model })
+      if (body.effort !== controls.models.find(m=>m.id===body.model)?.suggestedEffort) return false
+      await manager.setSessionOptions(id, { model: body.model, ...(body.effort && {effort:body.effort}) })
       break
     case 'effort':
       if (!controls.ready || !controls.efforts.includes(body.effort)) return false

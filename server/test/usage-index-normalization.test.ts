@@ -1,0 +1,355 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createProjectsService } from '../src/projects.js'
+import { recordThread } from '../src/project-threads.js'
+import { claimTab, createExtraTab, tabsFor } from '../src/tabs/store.js'
+import { executionLinks } from '../src/routes/execution-links.js'
+import { createUndoStore } from '../src/undo/store.js'
+import { recordSideThread, removeSideThread } from '../src/branch/side-threads.js'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { openDb, type Db } from '../src/db.js'
+import { createCodexParser, readClaudeLine } from '../src/usage-index/readers.js'
+import { createUsageIndexStore, ensureUsageSchema } from '../src/usage-index/store.js'
+import { createUsageIndexer } from '../src/usage-index/indexer.js'
+import { buildUsageReport } from '../src/usage-index/report.js'
+import { createReportReader } from '../src/usage-index/report-reader.js'
+
+const stamp = '2026-12-28T08:22:15Z'
+const last = { input_tokens: 1000, cached_input_tokens: 700, output_tokens: 200, reasoning_output_tokens: 50 }
+const event = (counts: object = last, total?: number, timestamp = stamp) => JSON.stringify({
+  type: 'event_msg', timestamp, payload: { type: 'token_count', info: {
+    last_token_usage: counts, total_token_usage: total === undefined ? undefined : { total_tokens: total },
+  } },
+}) + '\n'
+const meta = (source: unknown, id = 's') => JSON.stringify({ type: 'session_meta', payload: { id, source } }) + '\n'
+const claude = (id: string, usage: object = {}, data: object = {}) => JSON.stringify({
+  type: 'assistant', timestamp: stamp, cwd: '/tmp/synthetic', message: { id, model: 'claude-opus-5-5', usage: {
+    input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 50, cache_creation_input_tokens: 20, ...usage,
+  } }, ...data,
+}) + '\n'
+
+describe('semântica dos contadores', () => {
+  it('Codex desconta leitura e escrita e preserva o raciocínio só como detalhe', () => {
+    const row = createCodexParser().feed(event({ ...last, cache_write_input_tokens: 200 }, 1200))!
+    expect(row).toMatchObject({ input: 100, cacheRead: 700, cacheWrite: 200, output: 200, reasoning: 50 })
+  })
+
+  it('Claude separa apenas as validades demonstradas e extrai a parte pensada da saída', () => {
+    const hit = readClaudeLine(claude('c', { output_tokens_details: { thinking_tokens: 6 },
+      cache_creation: { ephemeral_5m_input_tokens: 3, ephemeral_1h_input_tokens: 10 } }))!
+    expect(hit).toMatchObject({ write5m: 3, write1h: 10, writeUnknown: 7, row: { output: 10, reasoning: 6, cacheWrite: 20 } })
+    expect(readClaudeLine(claude('d', { cache_creation: { ephemeral_1h_input_tokens: 25 } })))
+      .toMatchObject({ write5m: 0, write1h: 0, writeUnknown: 20 })
+  })
+
+  it.each([-2, NaN, null, 4.6, '70', Number.MAX_SAFE_INTEGER + 1])('não inventa contadores inválidos (%s)', bad => {
+    const row = createCodexParser().feed(event({ ...last, cached_input_tokens: bad, reasoning_output_tokens: 300 }))!
+    expect(row).toMatchObject({ input: 0, cacheRead: 0, output: 200, reasoning: 0 })
+    expect(readClaudeLine(claude('a', { input_tokens: bad }))!.row.input).toBe(0)
+  })
+
+  it('não repete o mesmo evento sem acumulado após restaurar e distingue pedidos em instantes diferentes', () => {
+    const p = createCodexParser()
+    expect(p.feed(event())).not.toBeNull()
+    const q = createCodexParser(p.state())
+    expect(q.feed(event())).toBeNull()
+    expect(q.feed(event(last, undefined, '2026-12-28T08:22:16Z'))).not.toBeNull()
+  })
+
+  it('após queda do acumulado só usa o último pedido e retoma a deduplicação', () => {
+    const p = createCodexParser()
+    expect(p.feed(event(last, 8000))).not.toBeNull()
+    expect(p.feed(event(last, 8000, '2026-12-28T09:00:00Z'))).toBeNull()
+    expect(p.feed(event(last, 2000))?.input).toBe(300)
+    expect(createCodexParser(p.state()).feed(event(last, 2000))).toBeNull()
+    expect(p.feed(event(last, 3200))?.input).toBe(300)
+  })
+})
+
+describe('consumo no índice e relatório', () => {
+  let dir: string, db: Db, cc: string, cx: string, file: string
+  const now = new Date('2026-12-28T10:00:00Z')
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'c3a-'))
+    cc = join(dir, 'claude')
+    cx = join(dir, 'codex')
+    mkdirSync(join(cc, 'p'), { recursive: true })
+    mkdirSync(cx)
+    file = join(cx, 's.jsonl')
+    db = openDb(join(dir, 'usage.sqlite'))
+  })
+  afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const index = (sliceBytes = 80) => createUsageIndexer({
+    store: createUsageIndexStore(db), claudeProjectsDir: cc, codexSessionsDir: cx, sliceBytes, log: () => {},
+  }).runPass()
+  const report = () => buildUsageReport(db, { period: '24h', projects: [], tzOffsetMin: 0, now })
+
+  it('reconcilia duas abas Codex, Claude, tentativa, lateral e saldo sem prova sem usar a pasta',async()=>{
+    const p=createProjectsService(db).create({name:'Loja',path:dir,engines:['codex','claude']})
+    const [main,other]=['codex','claude'].map(engine=>tabsFor(db,p.id).find(t=>t.engine===engine)!)
+    const extra=createExtraTab(db,p.id,'codex','codex',true)
+    recordThread(db,p.id,'codex','first',main.tabId)
+    recordThread(db,p.id,'codex','second',extra.tabId)
+    recordThread(db,p.id,'claude','third',other.tabId)
+    const store=createUsageIndexStore(db)
+    recordSideThread(db,{projectId:p.id,tabId:extra.tabId,id:'side',engine:'codex',threadId:'aside'})
+    removeSideThread(db,'side')
+    const undo=createUndoStore(db)
+    const live=claimTab(db,extra.tabId,'live','second','active')
+    db.prepare("INSERT INTO sessions(local_id,project_id,engine,tab_id,status,claude_session_id) VALUES ('live',?,'codex',?,'working','second')").run(p.id,extra.tabId)
+    const links=executionLinks(db)
+    db.prepare("INSERT INTO tasks(id,to_project_id,description,status,to_engine,to_tab_id,root_task_id) VALUES(12,?,'x','in_progress','codex',?,7)").run(p.id,extra.tabId)
+    const link=links.start({id:12,toTabId:extra.tabId,toProjectId:p.id,toEngine:'codex'} as never,
+      {...live,engineSessionId:'second',engine:'codex',projectId:p.id,localId:'live'} as never)!
+    const turn=undo.openTurn({localId:'live',projectId:p.id,engine:'codex',origin:'task',bornSessionId:'second'})
+    undo.setAnchor(turn,'run-1')
+    db.prepare("UPDATE task_execution_links SET attempt='another'").run()
+    db.prepare("UPDATE terminal_tabs SET local_id='new' WHERE tab_id=?").run(extra.tabId)
+    undo.setAnchor(turn,'depois')
+    expect(db.prepare("SELECT 1 FROM usage_anchors WHERE anchor='depois'").get()).toBeUndefined()
+    db.prepare("UPDATE terminal_tabs SET local_id='live' WHERE tab_id=?").run(extra.tabId)
+    const roll=(name:string,anchor:string)=>meta('cli',name)+JSON.stringify({type:'turn_context',payload:{turn_id:anchor,model:'gpt-5',cwd:dir}})+'\n'+event(last,1200)
+    writeFileSync(file,roll('first','run-1')+roll('second','run-1')+roll('unknown','run-1')+roll('aside','run-2'))
+    writeFileSync(join(cc,'p','c.jsonl'),claude('msg',{}, {sessionId:'third',cwd:dir}))
+    await index()
+    await index()
+    const first=report()
+    expect(first.byTab).toHaveLength(4)
+    expect(first.byTab.find(r=>r.tabId===main.tabId)?.totals.spent).toBe(500)
+    const ex=first.byTab.find(r=>r.tabId===extra.tabId)!
+    expect(ex.totals.spent).toBe(1000)
+    expect(ex.parts).toContainEqual(expect.objectContaining({task:12,chain:7,attempt:link.attempt,spent:500}))
+    expect(ex.parts).toContainEqual(expect.objectContaining({kind:'side',spent:500}))
+    expect(first.byTab.find(r=>r.tabId===other.tabId)?.totals.spent).toBe(130)
+    expect(first.byTab.find(r=>!r.tabId)?.totals.spent).toBe(500)
+    expect(first.byTab.reduce((s,r)=>s+r.totals.spent,0)).toBe(first.totals.spent)
+    expect(first.byTab.reduce((s,r)=>s+r.usd,0)).toBeCloseTo(first.cost.total,10)
+    db.prepare("UPDATE terminal_tabs SET state='removed',local_id=NULL,engine_session_id=NULL,generation=NULL,name='Outra',sort_order=9 WHERE tab_id=?").run(extra.tabId)
+    expect(report().byTab.find(r=>r.tabId===extra.tabId)).toMatchObject({name:'Outra',removed:true,totals:ex.totals})
+    recordThread(db,p.id,'codex','second',main.tabId)
+    expect(report().byTab.find(r=>!r.tabId)?.totals.spent).toBe(1000)
+    store.resetFile(file)
+    expect(report().byTab.map(t=>t.tabId)).toEqual([other.tabId])
+  })
+
+  it('preserva o ID nativo da mensagem Claude e não herda a tentativa sem âncora',async()=>{
+    const p=createProjectsService(db).create({name:'Loja',path:dir,engines:['claude']})
+    const tab=tabsFor(db,p.id)[0]
+    recordThread(db,p.id,'claude','chat',tab.tabId)
+    const live=claimTab(db,tab.tabId,'cc','chat','active')
+    db.prepare("INSERT INTO sessions(local_id,project_id,engine,tab_id,status,claude_session_id) VALUES ('cc',?,'claude',?,'working','chat')").run(p.id,tab.tabId)
+    db.prepare("INSERT INTO tasks(id,to_project_id,description,status,to_engine,to_tab_id) VALUES(23,?,'x','in_progress','claude',?)").run(p.id,tab.tabId)
+    const links=executionLinks(db)
+    const active=links.start({id:23,toTabId:tab.tabId,toProjectId:p.id,toEngine:'claude'} as never,
+      {...live,engineSessionId:'chat',engine:'claude',projectId:p.id,localId:'cc'} as never)!
+    const undo=createUndoStore(db)
+    const turn=undo.openTurn({localId:'cc',projectId:p.id,engine:'claude',origin:'task',bornSessionId:'chat'})
+    undo.usageMessage(turn,'first')
+    writeFileSync(join(cc,'p','x.jsonl'),['first','second'].map(id=>claude(id,{}, {sessionId:'chat'})).join(''))
+    await index()
+    const r=report()
+    expect(r.byTab[0].parts).toEqual(expect.arrayContaining([
+      expect.objectContaining({kind:'task',spent:130,task:23,attempt:active.attempt}),
+      expect.objectContaining({kind:'conversation',spent:130})
+    ]))
+    expect(r.byTab[0].usd).toBeCloseTo(r.cost.total,10)
+    expect(r.byTab[0].totals).toEqual(r.totals)
+    expect(JSON.stringify(r.byTab)).not.toContain('first')
+    const another=()=>undo.openTurn({localId:'cc',projectId:p.id,engine:'claude',origin:'task',bornSessionId:'chat'})
+    db.exec("UPDATE task_execution_links SET attempt='outra'")
+    undo.usageMessage(another(),'first')
+    expect(report().byTab[0].parts.some(p=>p.kind==='task')).toBe(false)
+    db.exec("UPDATE tasks SET status='completed'")
+    const late=another()
+    undo.usageMessage(late,'second')
+    expect(db.prepare('SELECT 1 FROM usage_attempts WHERE turn=?').get(late)).toBeUndefined()
+  })
+
+  it('não duplica a mesma mensagem entre arquivos, invalida o nome no cache e não publica parcela negativa ou em reconstrução',async()=>{
+    const p=createProjectsService(db).create({name:'Loja',path:dir,engines:['claude']})
+    const tab=tabsFor(db,p.id)[0]
+    recordThread(db,p.id,'claude','chat',tab.tabId)
+    for(const file of ['x','y'])writeFileSync(join(cc,'p',file+'.jsonl'),claude('msg',{}, {sessionId:'chat'}))
+    await index()
+    const reader=createReportReader(db)
+    try{
+      const read=()=>reader.read('24h',0,now)
+      expect((await read()).byTab).toMatchObject([{tabId:tab.tabId,totals:{spent:130}}])
+      db.prepare("UPDATE terminal_tabs SET name='Nome novo' WHERE tab_id=?").run(tab.tabId)
+      expect((await read()).byTab[0].name).toBe('Nome novo')
+    }finally{reader.close()}
+    db.exec('CREATE VIEW usage_v2_pending AS SELECT id FROM usage_v2_files')
+    expect(report().byTab).toMatchObject([{tabId:null,totals:{spent:130}}])
+    db.exec('DROP VIEW usage_v2_pending; UPDATE usage_portions SET input=input+1')
+    expect(report().byTab).toMatchObject([{tabId:null,totals:{spent:130}}])
+  })
+
+  it('Race não herda aba da pasta, nem de uma conversa reutilizada. Legado e operação auxiliar fecham a conta',async()=>{
+    const p=createProjectsService(db).create({name:'Loja',path:dir,engines:['codex']})
+    const tab=tabsFor(db,p.id)[0]
+    recordThread(db,p.id,'codex','race',tab.tabId)
+    recordThread(db,p.id,'codex','aux',tab.tabId)
+    db.exec('CREATE TABLE races(data TEXT)')
+    db.prepare('INSERT INTO races VALUES(?)').run(JSON.stringify({lanes:[{engine:'codex',sessionId:'race'}]}))
+    const aux=JSON.parse(event(last,1000))
+    aux.payload.origin='auxiliary'
+    writeFileSync(file,meta('cli','race')+event(last,1000)+meta('cli','aux')+JSON.stringify(aux)+'\n')
+    await index()
+    db.prepare("UPDATE usage_v2_hourly SET input=input+25 WHERE kind='auxiliary'").run()
+    const r=report()
+    const unknown=r.byTab.find(t=>!t.tabId)!
+    expect(unknown.parts).toEqual(expect.arrayContaining([
+      expect.objectContaining({kind:'race',spent:500}),expect.objectContaining({kind:'unknown',spent:25})
+    ]))
+    expect(r.byTab.find(t=>t.tabId===tab.tabId)?.parts[0]).toMatchObject({kind:'auxiliary',spent:500})
+    expect(r.byTab.reduce((n,t)=>n+t.totals.spent,0)).toBe(r.totals.spent)
+  })
+
+  it('caso de aceite, cópias, duas reindexações e leitura por processo separado', async () => {
+    const data = meta('cli') + event(last, 1200) + event(last, 1200)
+    writeFileSync(file, data)
+    writeFileSync(join(cx, 'copy.jsonl'), data)
+    for (let pass = 0; pass < 3; pass++) {
+      // Força a releitura do arquivo que recebeu as chaves na primeira passada.
+      if (pass) utimesSync(join(cx, 'copy.jsonl'), 1000, 1000 - pass)
+      await index()
+      expect(report().totals).toEqual({ input: 300, cacheRead: 700, cacheWrite: 0, output: 200, reasoning: 50, spent: 500 })
+      expect(report().cachePct).toBe(70)
+      expect(report().cacheReuse).toBe(0.7)
+      expect(report().series.reduce((n, r) => n + r.spent, 0)).toBe(500)
+    }
+    const reader = createReportReader(db)
+    try {
+      const remote = await reader.read('30d', 0, now)
+      expect(remote.normalized).toEqual(report().normalized)
+      expect(remote.cacheReuse).toBe(0.7)
+    } finally { reader.close() }
+  })
+
+  it('sem sessão no arquivo deduplica uma cópia não adjacente do evento, só nesse arquivo', async () => {
+    const second = event(last, undefined, '2026-12-28T09:00:00Z')
+    writeFileSync(file, event() + second)
+    await index()
+    appendFileSync(file, event())
+    writeFileSync(join(cx, 'other.jsonl'), event())
+    await index()
+    expect(report().totals.output).toBe(600)
+  })
+
+  it('conserva leituras de uma hora incompleta mas não deriva alerta nem percentual', async () => {
+    const before = { ...last, input_tokens: 10000, cached_input_tokens: 9000 }
+    const after = { ...before, cached_input_tokens: 500 }
+    const context = JSON.stringify({ type: 'turn_context', payload: { model: 'm', cwd: '/tmp/p' } }) + '\n'
+    writeFileSync(file, context + event(before, 10200) + event(after, 20400, '2026-12-28T09:01:00Z'))
+    await index()
+    expect(report().cacheDrops).toMatchObject([{ before: 90, after: 5 }])
+    appendFileSync(file, event({ ...after, cache_write_input_tokens: -1 }, 30600, '2026-12-28T09:10:00Z'))
+    await index()
+    expect(report().cacheDrops).toEqual([])
+    expect(report().totals.cacheRead).toBe(10000)
+    expect(report().cacheReuse).toBeNull()
+  })
+
+  it('preserva validade, raciocínio e origem no agregado e não adiciona detalhes ao total', async () => {
+    const usage = { output_tokens_details: { thinking_tokens: 6 },
+      cache_creation: { ephemeral_5m_input_tokens: 4, ephemeral_1h_input_tokens: 16 } }
+    writeFileSync(join(cc, 'p', 's.jsonl'), claude('a', usage, { origin: 'task' }).repeat(2))
+    await index()
+    const r = report()
+    expect(r.totals).toMatchObject({ spent: 130, reasoning: 6 })
+    expect(r.normalized).toMatchObject([{
+      engine: 'claude', origin: 'task', tokens: { input: 100, cacheWrite: 20, cacheRead: 50, output: 10 },
+      details: { write5m: 4, write1h: 16, writeUnknown: 0, reasoning: 6 },
+      quality: { writeLifetime: 'known', counting: 'known', reasoning: 'known' },
+    }])
+    expect(r.cost.main).toBe(0)
+    expect(r.cost.unassigned).toBe(r.cost.total)
+  })
+
+  it('não infere a função do nome do arquivo, preserva a origem comprovada e soma antes de dividir', async () => {
+    const childDir = join(cc, 'p', 's', 'subagents')
+    mkdirSync(childDir, { recursive: true })
+    writeFileSync(join(childDir, 'child.jsonl'), claude('a') + claude('b', {}, { isSidechain: false }) +
+      claude('c', {}, { isSidechain: true }) + claude('d', {}, { origin: 'auxiliary' }))
+    writeFileSync(file, meta({ subagent: { thread_spawn: { parent_thread_id: 'p' } } }) + event(last, 1200))
+    writeFileSync(join(cx, 'aux.jsonl'), meta({ subagent: 'compact' }, 'other') + event(last, 1200))
+    await index()
+    const r = report()
+    expect(r.cacheReuse).toBe((4 * 50 + 2 * 700) / (4 * 170 + 2000))
+    expect(r.normalized.map(x => x.engine + '/' + x.origin).sort()).toEqual([
+      'claude/auxiliary', 'claude/main', 'claude/sub', 'claude/unknown', 'codex/auxiliary', 'codex/sub',
+    ])
+    expect(r.normalized.find(x => x.engine === 'claude')?.details.writeUnknown).toBe(20)
+    expect(r.unpriced.tokens).toBe(2 * 1200)
+    expect(r.cost.byType.write).toBeCloseTo(80 * 5 / 1e6, 12)
+    expect(r.agents.reduce((n, a) => n + a.spent, 0)).toBe(r.totals.spent)
+  })
+
+  it('categoria desconhecida invalida o percentual do período e o alerta, sem apagar outra saída', async () => {
+    writeFileSync(file, event({ ...last, cached_input_tokens: 1300 }) + event({ ...last, cache_write_input_tokens: 301 }, 2400))
+    writeFileSync(join(cc, 'p', 'a.jsonl'), claude('valid') + claude('bad', { cache_read_input_tokens: '50' }))
+    await index()
+    const r = report()
+    expect(r.cachePct).toBeNull()
+    expect(r.cacheReuse).toBeNull()
+    expect(r.totals.output).toBe(420)
+    expect(r.totals.cacheRead).toBe(50)
+    expect(r.normalized.find(x => x.engine === 'codex')?.quality.cacheRead).toBe('unknown')
+  })
+
+  it('retoma linha cortada pelo offset e deduplica depois de fechar o banco e girar o arquivo', async () => {
+    const next = event(last, undefined, '2026-12-28T09:00:00Z')
+    writeFileSync(file, event() + event() + next.slice(0, 50))
+    await index()
+    expect(report().totals.output).toBe(200)
+    db.close()
+    db = openDb(join(dir, 'usage.sqlite'))
+    appendFileSync(file, next.slice(50))
+    await index()
+    expect(report().totals.output).toBe(400)
+    renameSync(file, join(cx, 'z-old.jsonl'))
+    writeFileSync(file, event({ ...last, output_tokens: 400 }, 1400))
+    await index()
+    await index()
+    expect(report().totals.output).toBe(800)
+    expect(report().normalized[0].quality.counting).toBe('estimated')
+  })
+
+  it('percebe reescrita de mesmo tamanho e corte com crescimento maior que o offset antigo', async () => {
+    writeFileSync(file, event(last, 1200))
+    await index()
+    writeFileSync(file, event({ ...last, output_tokens: 300 }, 1300))
+    await index()
+    expect(report().totals.output).toBe(300)
+    writeFileSync(file, event({ ...last, output_tokens: 400 }, 1400) + event(last, 2600))
+    await index()
+    expect(report().totals.output).toBe(600)
+  })
+
+  it('migra um banco legado sem histórico em disco uma vez, sem zerar nem duplicar', async () => {
+    db.exec(`
+      CREATE TABLE usage_index_files(id INTEGER PRIMARY KEY, path, engine, plugin_v);
+      INSERT INTO usage_index_files VALUES(1,'/gone1','codex',2),(2,'/gone2','claude',2),(3,'/gone3','claude',2);
+      CREATE TABLE usage_index_hourly(file, hour, engine, model, cwd, input, output, cache_read, cache_write, reasoning);
+      CREATE TABLE usage_index_claude(file, hour, cwd, model, kind, cold, input, output, cache_read, write_5m, write_1h);
+      INSERT INTO usage_index_hourly VALUES(1,'2026-12-28T08','codex','m','',300,200,700,100,50);
+      INSERT INTO usage_index_hourly VALUES(2,'2026-12-28T08','claude','m','',20,5,20,30,0);
+      INSERT INTO usage_index_claude VALUES(2,'2026-12-28T08','','m','main',0,20,5,20,24,6);
+      INSERT INTO usage_index_hourly VALUES(3,'2026-12-28T08','claude','m','',2,1,0,5,0);
+    `)
+    for (let pass = 0; pass < 2; pass++) {
+      ensureUsageSchema(db)
+      if (!pass) {
+        expect(report().normalized.some(x => x.origin === 'main' && x.details.write5m === 24)).toBe(true)
+        expect(db.prepare('SELECT COUNT(*) FROM usage_v2_hourly').pluck().get()).toBe(0)
+      }
+      await index()
+      expect(db.prepare('SELECT write_5m FROM usage_index_claude').pluck().get()).toBe(24)
+      const r = report()
+      expect(r.totals).toMatchObject({ input: 222, output: 206, cacheWrite: 135, cacheRead: 720 })
+      expect(r.normalized.find(x => x.engine === 'claude')?.details).toMatchObject({ writeUnknown: 29, write1h: 6, write5m: 0 })
+      expect(r.agents.every(a => a.role === 'unknown')).toBe(true)
+    }
+  })
+})

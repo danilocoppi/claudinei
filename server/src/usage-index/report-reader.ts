@@ -1,3 +1,4 @@
+import { readTariffs } from './prices.js'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,10 +9,12 @@ import { usageRevision } from './store.js'
 type Options = Parameters<typeof buildUsageReport>[1]
 type Job = { resolve: (report: UsageReport) => void; reject: (err: Error) => void }
 
-// Um único leitor por servidor, só ao abrir 30/90 dias. Dorme entre
+// Um único leitor por servidor, inclusive para a atribuição por tentativa. Dorme entre
 // visitas. Uma falha não deve bloquear a consulta das demais rotas.
 export function createReportReader(db: Db) {
   const projects = db.prepare('SELECT id, name, path FROM projects ORDER BY sort_order, id')
+  const tabs=db.prepare("SELECT 1 FROM sqlite_master WHERE name='terminal_tabs'").get()
+    ? db.prepare("SELECT tab_id,name,state='removed' AS removed FROM terminal_tabs ORDER BY tab_id") : null
   const cache = new Map<string, Promise<UsageReport>>()
   const jobs = new Map<number, Job>()
   let next = 0
@@ -51,7 +54,8 @@ export function createReportReader(db: Db) {
     return proc
   }
   function request(options: Options): Promise<UsageReport> {
-    if (db.memory || options.period === '7d' || options.period === '24h') {
+    if (db.memory || ((options.period === '7d' || options.period === '24h') &&
+      (process.env.CLAUDINEI_TAB_COST==='0' || !db.prepare('SELECT 1 FROM usage_portions LIMIT 1').get()))) {
       return Promise.resolve(buildUsageReport(db, options))
     }
     if (jobs.size >= 8) throw new Error('usage report queue full')
@@ -69,14 +73,18 @@ export function createReportReader(db: Db) {
   }
   return {
     close,
+    preview(options: Omit<Options, 'projects'>) {
+      return request({ ...options, projects: projects.all() as Options['projects'] })
+    },
     read(period: UsagePeriod, tzOffsetMin: number, now = new Date()) {
+      const tariffs = readTariffs(db)
       const refs = projects.all() as Options['projects']
       const hour = (ms: number) => Math.floor(ms / 3_600_000)
       const key = JSON.stringify([period, tzOffsetMin, hour(+now), hour(+now - tzOffsetMin * 60_000),
-        usageRevision(db), db.pragma('data_version', { simple: true }), refs])
+        tariffs.revision, usageRevision(db), db.pragma('data_version', { simple: true }), refs,tabs?.all()])
       const hit = cache.get(key)
       if (hit) return hit
-      const response = request({ period, tzOffsetMin, now, projects: refs })
+      const response = request({ tariffs, period, tzOffsetMin, now, projects: refs })
       if (cache.size >= 4) cache.delete(cache.keys().next().value!)
       cache.set(key, response)
       void response.catch(() => { if (cache.get(key) === response) cache.delete(key) })

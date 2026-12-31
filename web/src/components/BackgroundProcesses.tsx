@@ -1,9 +1,12 @@
 import { useTranslation } from 'react-i18next'
+import { ExecutionToggle, useObservationParent } from './ExecutionDetail'
+import { observedWork } from '../subagents'
 import { useState } from 'react'
 import { isBackgroundAgent, type BackgroundTask } from '../../../shared/background-tasks'
 
 /** Processos que continuam ligados quando o agente termina sua resposta. */
-export function BackgroundProcesses({ tasks = [], onStopTask }: {
+export function BackgroundProcesses({ tasks = [], onStopTask, localId }: {
+  localId?:string
   tasks?: BackgroundTask[]
   onStopTask: (taskId: string) => Promise<unknown>
 }) {
@@ -17,15 +20,22 @@ export function BackgroundProcesses({ tasks = [], onStopTask }: {
     catch (err) { setError(err instanceof Error ? err.message : String(err)) }
     finally { setPending(null) }
   }
-  const processes = tasks.filter((task) => !task.ambient && !isBackgroundAgent(task))
+  const parent=useObservationParent(localId)
+  const processes=observedWork(parent,{via:'snapshot',sequence:1},
+    {background:tasks.filter(t=>!isBackgroundAgent(t))}).flatMap(row=>{
+      if(row.provider!=='process') return []
+      const id=row.ids.process
+      const task=tasks.find(t=>t.id===id)
+      return task?[{task,row}]:[]
+    })
   if (!processes.length) return null
   return (
     <details className="background-processes" data-testid="background-processes">
       <summary>{t('chat.backgroundProcesses', { count: processes.length })}</summary>
       <ul>
-        {processes.map((task) => (
-          <li key={task.id}>
-            <span>{task.description || task.id}</span>
+        {processes.map(({task,row}) => (
+          <li key={row.key}>
+            <ExecutionToggle row={row} label={row.name||t('execution.process')}/>
             {task.taskType === 'local_bash' && <code>Shell</code>}
             <button type="button" className="ghost" disabled={pending !== null} onClick={() => { void stop(task.id) }}
               aria-label={t('chat.stopSubagent', { name: task.description || task.id })}>

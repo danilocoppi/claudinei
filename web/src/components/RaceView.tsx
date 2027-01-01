@@ -855,7 +855,7 @@ export default function RaceView({ projectId }: { projectId?: number }) {
       <div className="race-content">
         <header className="race-row">
           <div>
-            <h1>
+            <h1 className="page-title">
               <span aria-hidden="true">🏁</span> {t('race.title')}
             </h1>
             <small>{t('race.intro')}</small>

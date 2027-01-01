@@ -281,7 +281,7 @@ function ReportPage() {
   return (
     <div className="usage-page" ref={page}>
       <div className="usage-page__head">
-        <h2 className="usage-page__title">{t('usagePage.title')}</h2>
+        <h2 className="usage-page__title page-title">{t('usagePage.title')}</h2>
         <div className="usage-page__periods" role="group" aria-label={t('usagePage.period')}>
           {PERIODS.map((p) => (
             <button key={p} type="button" className={`usage-page__period ${p === period ? 'on' : ''}`}

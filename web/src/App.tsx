@@ -285,6 +285,7 @@ export default function App({initialAuth}: { initialAuth?: Promise<Awaited<Retur
           open={navOpen}
           onToggle={() => setNavOpen((o) => !o)}
           title={topbarTitle}
+          level={view === 'race' ? 1 : 2}
           onBack={view === 'chat' || view === 'terminal' ? () => fromPanel ? openPanel() : setNavOpen(true) : undefined}
         />
         <Sidebar />

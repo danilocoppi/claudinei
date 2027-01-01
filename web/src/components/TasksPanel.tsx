@@ -112,7 +112,7 @@ function TaskList() {
 
   return (
     <div className="project-home task-home">
-      <h2 style={{ marginTop: 0 }}>{t('tasks.title')}</h2>
+      <h2 className="page-title" style={{ marginTop: 0 }}>{t('tasks.title')}</h2>
       <SilentTasks tasks={tasks}/>
       {!loading&&!error&&initialTask&&filter==='#'+initialTask&&!filtered.length&&<p role="status">{t('execution.missing')}</p>}
       {!loading && <UnavailableGuidance visible={new Set(tasks.map(x=>x.id))}/>}

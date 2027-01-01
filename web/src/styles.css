@@ -2720,6 +2720,7 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
    Desktop permanece intocado — tudo aqui vive atrás da media query. */
 .mobile-topbar { display: none; }
 .mobile-backdrop { display: none; }
+.page-title__rest { display: none; }
 
 @media (max-width: 768px) {
   /* Nome e aba, o pedido, e as duas ações na mesma linha: o título do cartão é dela também. */
@@ -2760,8 +2761,11 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
   .mobile-topbar__actions .progress-btn { position: relative; }
   .mobile-topbar .mobile-topbar__actions :is(.hdr-btn, .chat-header__more) { justify-content: center; width: 38px; height: 40px; padding: 0; border-color: transparent; }
   .mobile-topbar .mobile-topbar__actions .chat-header__more { display: inline-flex; align-items: center; width: 32px; }
+  /* A barra já traz o título da tela: o da página some, também para o leitor de tela. No Zen não há barra. */
+  .app:not(.zen) .page-title { display: none; }
+  .app:not(.zen) .page-title__rest { display: inline; }
   .mobile-topbar__title {
-    flex: 1; min-width: 0; font-weight: 600; font-size: 14.5px;
+    margin: 0; flex: 1; min-width: 0; font-weight: 600; font-size: 14.5px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
 
@@ -3199,7 +3203,7 @@ fieldset.queue-panel__actions { padding: 0; border: 0; margin: 0; min-width: 0; 
   padding: 12px 20px; border-bottom: 1px solid var(--border);
 }
 .sched-view__icon { font-size: 20px; font-family: var(--emoji), inherit; flex: none; }
-.sched-view__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-view__title { margin: 0; font-size: inherit; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-view__count {
   flex: none; font-size: 11px; font-weight: 600; color: var(--text-dim);
   background: color-mix(in srgb, var(--ink) calc(25% * var(--ink-k)), transparent); border: 1px solid var(--border);

@@ -30,7 +30,7 @@ export function FlowMenu({label,children,stay=false}:{label:string;children:Reac
   </div>
 }
 
-function relative(at:number,now:number,lang:string){
+export function relative(at:number,now:number,lang:string){
   const d=new Date(at),today=new Date(now)
   const rel=new Intl.RelativeTimeFormat(lang,{numeric:'auto',style:'short'})
   const elapsed=(at-now)/60000
@@ -41,31 +41,38 @@ function relative(at:number,now:number,lang:string){
   if(Math.abs(days)===1)return rel.format(days,'day')+' '+d.toLocaleTimeString(lang,{hour:'2-digit',minute:'2-digit'})
   return d.toLocaleString(lang,{dateStyle:'short',timeStyle:'short'})
 }
-const symbols:Record<string,string>={running:'▶',approval:'?',failed:'!',paused:'Ⅱ',off:'○',completed:'✓',uncertain:'!',cancelled:'×'}
+// O U+FE0E pede o sinal como texto: sem ele, alguns sistemas desenham um emoji colorido.
+const symbols:Record<string,string>={running:'▶\uFE0E',approval:'?',failed:'!',paused:'Ⅱ',off:'○',completed:'✓',uncertain:'!',cancelled:'×'}
+const tones:Record<string,string>={running:'info',waiting:'info',queued:'info',ready:'info',approval:'warn',uncertain:'warn',failed:'err',completed:'ok'}
+/** Do que pede alguém ao que está parado de propósito: a ordem dos filtros. */
+const order=['approval','uncertain','failed','running','paused','completed','cancelled','never','off'] as const
+
+/** O estado, sempre com sinal e palavra: a cor só acompanha. */
+export function FlowState({state,active=0}:{state:string;active?:number}){
+  const {t}=useTranslation()
+  return <span className="sx-badge flow-status" data-state={state} data-tone={tones[state]}>
+    <span aria-hidden="true">{symbols[state]??'·'}</span>{t(('flows.'+state) as 'flows.ready')}{active>1&&' · '+active}</span>
+}
 export function FlowNumbers({stats,on,next,now}:{now:number;stats?:FlowStat;on:boolean;next:number|null}){
   const {t,i18n}=useTranslation()
   const date=(ms:number)=><time dateTime={new Date(ms).toISOString()} title={new Date(ms).toLocaleString(i18n.language)}>{relative(ms,now,i18n.language)}</time>
-  const state=status(on,stats)
-  return <div className="flow-numbers">
-    <span className="flow-status" data-state={state}><span aria-hidden="true">{symbols[state]??'·'}</span> {t(('flows.'+state) as 'flows.ready')}{!!stats?.active&&' · '+stats.active}</span>
-    {next&&<small>{t('flows.next')} {date(next)}</small>}
-    {stats?.last&&<small>{t('flows.last')} {date(stats.last)}</small>}
-    {stats&&<small>{t('flows.failureRate')} {stats.finished?(stats.failed/stats.finished).toLocaleString(i18n.language,{style:'percent',maximumFractionDigits:1}):'—'} · {stats.tokens.toLocaleString(i18n.language)} tokens</small>}
-  </div>
+  return <>
+    <div className="flow-numbers">
+      <FlowState state={status(on,stats)} active={stats?.active}/>
+      {stats?.last&&<small>{t('flows.last')} {date(stats.last)}</small>}
+      {next&&<small>{t('flows.next')} {date(next)}</small>}
+    </div>
+    {stats&&<small>{t('flows.failureRate')} {stats.finished?(stats.failed/stats.finished).toLocaleString(i18n.language,{style:'percent',maximumFractionDigits:1}):'—'} · {t('usagePage.spent')} {stats.tokens.toLocaleString(i18n.language)} tokens</small>}
+  </>
 }
 
-export function BoardTools({data,project,text,find,state,filter,keep,children}:{children:ReactNode;data:FlowPage;project:number;text:string;find:(v:string)=>void
+export function BoardTools({data,project,text,find,state,filter,keep,children,states}:{children:ReactNode;states:string[];data:FlowPage;project:number;text:string;find:(v:string)=>void
   state:string;filter:(v:string)=>void;keep:(days:number)=>void}){
   const {t}=useTranslation()
   const quick=useWorkflowInbox(s=>s.quick)
   const [days,change]=useState(data.keepDays??90)
   return <div className="flow-tools">
     <ReviewedInput type="search" reviewKey={project} pasteField="flowName" aria-label={t('flows.search')} placeholder={t('flows.search')} value={text} onChange={e=>find(e.target.value)}/>
-    <select aria-label={t('flows.filter')} value={state} onChange={e=>filter(e.target.value)}>
-      <option value="">{t('flows.any')}</option>
-      {['running','approval','uncertain','paused','failed','completed','cancelled','never','off'].map(s=>
-        <option key={s} value={s}>{t(('flows.'+s) as 'flows.ready')}</option>)}
-    </select>
     <FlowMenu stay label={t('flows.settings')}>
     {children}
     {supportsReplies()&&<div><b>{t('flows.systemMessages')}</b>
@@ -84,5 +91,11 @@ export function BoardTools({data,project,text,find,state,filter,keep,children}:{
       <button disabled={!Number.isInteger(days)||days<1||days>3650||days===data.keepDays} onClick={()=>keep(days)}>{t('flows.save')}</button>
     </div>}
     </FlowMenu>
+    {/* Só os estados que existem agora, com a conta de cada um: dá para ver o que há sem abrir nada. */}
+    {(states.length>1||!!state)&&<div className="flow-filter" role="group" aria-label={t('flows.filter')}>
+      <button type="button" className="ghost" aria-pressed={!state} onClick={()=>filter('')}>{t('flows.any')} <small>{states.length}</small></button>
+      {order.filter(s=>s===state||states.includes(s)).map(s=><button type="button" key={s} className="ghost" data-tone={tones[s]} aria-pressed={state===s}
+        onClick={()=>filter(state===s?'':s)}><span aria-hidden="true">{symbols[s]??'·'}</span>{t(('flows.'+s) as 'flows.ready')} <small>{states.filter(x=>x===s).length}</small></button>)}
+    </div>}
   </div>
 }

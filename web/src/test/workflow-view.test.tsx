@@ -120,6 +120,36 @@ it('filtra o terminal e busca a visão geral sem abrir o texto das execuções a
   expect(screen.getByText(/10%/)).toBeTruthy()
 })
 
+it('conta cada estado no filtro, filtra com um toque e mostra o que a execução espera',async()=>{
+  const f=(id:string,name:string,enabled=true)=>({id,name,enabled,revision:2,steps:[],budget:50000})
+  const s=(state:string,active=0)=>({state,active,failed:0,finished:3,count:3,tokens:1200})
+  vi.spyOn(globalThis,'fetch').mockImplementation(async()=>json({...empty,flows:[f('a','Noturna'),f('b','Publicar'),f('c','Testes'),f('d','Antiga',false)],
+    stats:{a:s('waiting',1),b:s('approval',1),c:s('failed')}}))
+  open()
+  const group=await screen.findByRole('group',{name:'Filtrar por estado'})
+  const chips=()=>[...group.querySelectorAll('button')].map(b=>b.textContent)
+  // Do que pede alguém ao que está parado de propósito, sem estados que não existem aqui.
+  expect(chips()).toEqual(['Todos os estados 4','?Aguarda sua decisão 1','!Falhou 1','▶\uFE0EEm andamento 1','○Desativada 1'])
+  const cards=()=>[...document.querySelectorAll<HTMLElement>('.flow-card')].map(c=>c.dataset.state)
+  expect(cards()).toEqual(['running','approval','failed','off'])
+  fireEvent.click(group.querySelectorAll('button')[2])
+  expect(cards()).toEqual(['failed'])
+  expect(group.querySelectorAll('button')[2].getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(group.querySelectorAll('button')[2])
+  expect(cards()).toHaveLength(4)
+  // Limite e gasto têm nome: antes eram dois números de tokens sem dizer qual era qual.
+  expect(document.querySelector('.flow-card')!.textContent).toMatch(/Gasto 1\.200 tokens.*Limite 50\.000 tokens/)
+})
+it('enquanto carrega diz que carrega; com erro, só o erro',async()=>{
+  let fail!:()=>void
+  vi.spyOn(globalThis,'fetch').mockImplementation(()=>new Promise((_,no)=>{fail=()=>no(Error('rede'))}))
+  open()
+  expect(screen.getByRole('status').textContent).toBe('Carregando…')
+  await act(async()=>fail())
+  expect(screen.getByRole('alert').textContent).toMatch(/Não foi possível confirmar/)
+  expect(screen.queryByRole('status')).toBeNull()
+})
+
 it('duplica, move e retira uma etapa pelo meio preservando a sequência',async()=>{
   const {rearrange}=await import('../components/WorkflowEdit')
   const s=['a','b','c'].map((name,i)=>({kind:'approval' as const,name,text:name,success:i<2?i+2:0,failure:0}))

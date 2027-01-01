@@ -5,6 +5,7 @@ import {BoltIcon,ClockIcon,CodeIcon,PageIcon,TerminalIcon,PlayIcon,SettleIcon} f
 export const ShowMissing=createContext(false)
 import type { Flow, FlowUnit, FlowMember, FlowRun, FlowEntry, FlowChoice, FlowAnswer } from '../../../shared/workflows'
 import { useStore } from '../store'
+import {FlowState} from './WorkflowBoard'
 import { ReviewedInput, ReviewedTextarea } from './ReviewedField'
 
 type Kind=FlowUnit['kind']
@@ -187,9 +188,9 @@ export function elapsed(ms:number,lang:string){
 }
 export function Timeline({run,busy,decide,openTask}:{run:FlowRun;busy:boolean;decide:Decide;openTask?:(task:number)=>void}){
   const {t,i18n}=useTranslation()
-  const date=(at:number)=>new Date(at).toLocaleString(i18n.language)
+  const date=(at:number)=>new Date(at).toLocaleString(i18n.language,{dateStyle:'short',timeStyle:'short'})
   return <div>
-    <b>{t('flows.timeline')}</b>
+    <b className="sx-title">{t('flows.timeline')}</b>
     <ol className="flow-timeline">{run.journal?.map(row=>{
       const step=run.plan.steps[row.step-1]
       const u=step.kind==='parallel' && row.kind!=='parallel'?
@@ -197,7 +198,7 @@ export function Timeline({run,busy,decide,openTask}:{run:FlowRun;busy:boolean;de
       const Icon=stepIcons[row.kind]??PageIcon
       const branch=step.kind==='parallel'&&row.kind!=='parallel'
       return <li data-state={row.state} className={branch?'flow-branch':''} key={row.name}>
-        <strong><Icon/> {row.name} {row.at && '· '+row.at} · {t(stepLabel(row.kind))} · {t('flows.'+row.state as 'flows.ready')}</strong>
+        <div className="flow-head"><strong><Icon/> {row.name} {row.at && '· '+row.at} · {t(stepLabel(row.kind))}</strong><FlowState state={row.state}/></div>
         <small>{t('flows.attempt',{n:row.attempt})} · {date(row.started)}{row.finished?' → '+date(row.finished):''} {row.task && '#'+row.task}</small>
         <div>{row.summary}</div>
         {row.finished!=null&&<small>{t('flows.took')} · {elapsed(row.finished-row.started,i18n.language)}</small>}

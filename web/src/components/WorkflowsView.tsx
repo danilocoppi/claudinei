@@ -17,8 +17,9 @@ import {WorkflowTemplates} from './WorkflowTemplates'
 import {privateSteps,ConfirmGrant,GrantHistory} from './WorkflowSecrets'
 import type {GrantOptions} from '../../../shared/workflows'
 import {Schedule,EditButtons,stepProblem} from './WorkflowEdit'
-import {BoardTools,FlowMenu,FlowNumbers,status} from './WorkflowBoard'
+import {BoardTools,FlowMenu,FlowNumbers,FlowState,relative,status} from './WorkflowBoard'
 import './workflows.css'
+import './screen.css'
 
 type Draft = Plan & Partial<Pick<Flow,'id'|'revision'|'enabled'>>
 const toDraft=({nextAt,...draft}:Flow):Draft=>draft
@@ -178,7 +179,8 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
       warn(t((e as {serverError?:string}).serverError==='financeLimit'?'flows.financeLimit':status===400?'flows.invalid':status===409?'flows.conflict':'flows.unavailable'))
     }finally{lock(false)}
   }
-  const date=(ms:number)=>new Date(ms).toLocaleString(i18n.language)
+  const date=(ms:number)=>new Date(ms).toLocaleString(i18n.language,{dateStyle:'short',timeStyle:'short'})
+  const when=(ms:number)=><time dateTime={new Date(ms).toISOString()} title={date(ms)}>{relative(ms,clock,i18n.language)}</time>
   function change(patch:Partial<Draft>){if(draft){edit({...draft,...patch});mark(true)}}
   function replace(i:number,step:FlowStep){change({steps:draft!.steps.map((s,j)=>j===i?step:s)})}
   const flows=data?.flows?.filter(f=>f.enabled && f.id!==draft?.id)??[]
@@ -192,9 +194,9 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
     const item=r.plan.steps[r.step-1]
     const decision=(choice:FlowChoice,answer?:FlowAnswer)=>void post({action:'decide',id:r.id,revision:r.revision,choice,...answer})
     const done=['failed','completed','cancelled'].includes(r.state)
-    return <section key={r.id}>
-      <b>{r.plan.name} · {t(`flows.${r.state}`)}</b>
-      <small>{date(r.started)} · {r.plan.code?t('flows.scriptRun'):r.step+'/'+r.plan.steps.length} · {r.spent.toLocaleString(i18n.language)} tokens</small>
+    return <section key={r.id} className="flow-run">
+      <div className="flow-head"><b className="sx-title">{r.plan.name}</b><FlowState state={r.state}/></div>
+      <small>{date(r.started)} · {r.plan.code?t('flows.scriptRun'):r.step+'/'+r.plan.steps.length+' '+t('flows.steps')} · {r.spent.toLocaleString(i18n.language)} tokens</small>
       {!!r.logs?.length&&<details><summary>{t('flows.outputLog')}</summary><pre>{r.logs.join('\n')}</pre></details>}
 
       {r.issue && <Problem value={r.issue}/>}
@@ -236,6 +238,7 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
     (item.name+' '+label).toLocaleLowerCase().includes(text.trim().toLocaleLowerCase()) &&
     (!filter||filter===status(!!item.enabled,data?.stats?.[item.id]))
   const filtered=data?.flows?.filter(f=>matches(f))??[]
+  const states=(all?data?.overview?.filter(f=>projects.some(p=>p.id===f.project)):data?.flows)?.map(f=>status(!!f.enabled,data?.stats?.[f.id]))??[]
   return createPortal(<div className="waiting-overlay flow-page">
     <div className="waiting-dialog tab-dialog flows" role="dialog" aria-modal="true" aria-label={t('flows.title')} ref={box} tabIndex={-1} onKeyDown={keys}>
       <header className="flow-top">
@@ -246,7 +249,8 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
         </select>}
         <button className="ghost flow-close" disabled={busy} onClick={exit} aria-label={t('common.cancel')}>×</button>
       </header>
-      {data && !data.enabled && <strong>{t('flows.disabled')}</strong>}
+      {data && !data.enabled && <p className="sx-state" data-tone="warn"><strong>{t('flows.disabled')}</strong></p>}
+      {!data && !editing && !error && <p className="sx-state" role="status">{t('common.loading')}</p>}
       {triggers?<WorkflowEvents newPR={newPR} key={owner+'/'+projectId} project={projectId} flow={triggers} busy={busy} lock={lock}/> : code ? <CodeEditor project={projectId} editing={code} mark={mark} lock={lock} busy={busy}
         done={()=>{mark(false);setCode(undefined)}}/> : draft ? <>
         <label>{t('flows.name')}<ReviewedInput aria-invalid={submitted&&!draft.name.trim()} pasteField="flowName" reviewKey={projectId} value={draft.name}
@@ -294,7 +298,7 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
         <small>{t('flows.note')}</small>
         {confirm.flow.steps.map((s,i)=><section key={i}><b>{i+1}</b>{summary(s)}<small>{t('flows.branches',{yes:s.success||t('flows.end'),no:s.failure||t('flows.end')})}</small></section>)}
       </> : data && <>
-        <BoardTools project={projectId} data={data} text={text} find={find} filter={filterBy} state={filter} keep={days=>void post({action:'keep',days})}>
+        <BoardTools project={projectId} data={data} states={states} text={text} find={find} filter={filterBy} state={filter} keep={days=>void post({action:'keep',days})}>
           {!all&&<GrantHistory project={projectId}/>}
           {!all&&data.enabled&&<ImportCode busy={busy} load={q=>void loadCode(q)}/>}
         </BoardTools>
@@ -305,8 +309,8 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
         </div>}
         {all?<div className="flow-overview">{data.overview?.map(item=>{
           const label=projects.find(p=>p.id===item.project)?.name
-          return label&&matches(item,label)?<section key={item.id}>
-            <small>{label}</small><strong>{item.name}</strong>
+          return label&&matches(item,label)?<section key={item.id} className="flow-tile" data-state={status(!!item.enabled,data.stats?.[item.id])}>
+            <div><small>{label}</small><strong className="sx-title">{item.name}</strong></div>
             <FlowNumbers now={clock} stats={data.stats?.[item.id]} next={item.nextAt} on={!!item.enabled}/>
             <button className="ghost" onClick={()=>changeProject(item.project,item.id)}>{t('flows.viewHistory')} ›</button>
           </section>:null
@@ -322,19 +326,21 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
         <div className="flow-catalog" tabIndex={-1} ref={catalog}>
         <button className="flow-jump ghost" onClick={()=>jump(true)}>{t('flows.viewHistory')} ›</button>
         {data.codes?.filter(c=>!c.published&&!filter&&c.label.toLocaleLowerCase().includes(text.trim().toLocaleLowerCase())).map(c=><section key={c.id}>
-          <b>{c.label} · {t(c.tabId?'flows.proposal':'flows.draftScript')}</b>
+          <b className="sx-title">{c.label} · {t(c.tabId?'flows.proposal':'flows.draftScript')}</b>
           {c.tabId && <small>{tabLabel(c.tabId)}</small>}
           <button className="ghost" disabled={!data.enabled||busy} onClick={()=>void loadCode({action:'open',id:c.id})}>{t('flows.reviewScript')}</button>
         </section>)}
         {!tabs.length && <small>{t('flows.missing')}</small>}
-        {!data.flows.length && !data.codes?.length && <p>{t('flows.intro')}</p>}
-        {!filtered.length&&!!data.flows?.length&&<small>{t('flows.emptyFilter')}</small>}
-        {filtered.map(f=><section className="flow-card" data-selected={flow===f.id} key={f.id}><strong>{f.name} · v{f.revision}</strong>
-          <small>{f.code?'TypeScript · '+t('flows.activeScript')+' '+f.code.hash.slice(0,12):t('flows.stepCount',{count:f.steps.length})} · {f.budget.toLocaleString(i18n.language)} tokens</small>
+        {!data.flows.length && !data.codes?.length && <p className="sx-state">{t('flows.intro')}</p>}
+        {!filtered.length&&!!data.flows?.length&&<div className="sx-state" role="status"><span>{t('flows.emptyFilter')}</span>
+          <button type="button" className="ghost" onClick={()=>{find('');filterBy('')}}>{t('flows.any')}</button></div>}
+        {filtered.map(f=><section className="flow-card" data-selected={flow===f.id} data-state={status(f.enabled,data.stats?.[f.id])} key={f.id}>
+          <strong className="sx-title">{f.name} · <small>v{f.revision}</small></strong>
           <FlowNumbers now={clock} stats={data.stats?.[f.id]} on={f.enabled} next={f.nextAt}/>
-          {f.code && data.codes?.some(c=>c.id===f.id&&c.published!==c.hash)&&<strong>{t('flows.draftScript')}</strong>}
+          <small>{f.code?'TypeScript · '+t('flows.activeScript')+' '+f.code.hash.slice(0,12):t('flows.stepCount',{count:f.steps.length})} · {t('finance.limit')} {f.budget.toLocaleString(i18n.language)} tokens</small>
+          {f.code && data.codes?.some(c=>c.id===f.id&&c.published!==c.hash)&&<span className="sx-badge" data-tone="warn">{t('flows.draftScript')}</span>}
           <div className="flows-buttons">
-            <button disabled={busy || !data.enabled || !f.enabled}
+            <button className="flow-start" disabled={busy || !data.enabled || !f.enabled}
               onClick={()=>ask({flow:f,op:newOperation()})}>{t('flows.start')}</button>
             <button className="ghost" onClick={()=>focusRun('',f.id)}>{t('flows.viewHistory')}</button>
             <FlowMenu label={t('flows.optionsFor',{name:f.name})}>
@@ -353,16 +359,16 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
         </div>
         <div className="flow-detail" tabIndex={-1} ref={detail}>
         <button className="flow-jump ghost" onClick={()=>jump(false)}>‹ {t('flows.title')}</button>
-        <h3>{t('flows.history')}</h3>
+        <h3 className="sx-title">{t('flows.history')}</h3>
         <select value={flow} aria-label={t('flows.history')} onChange={e=>focusRun('',e.target.value)}>
           <option value="">{t('flows.allHistory')}</option>
           {data.flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
         {!!data.recent?.length&&<div className="flow-recent" aria-label={t('flows.lastRuns')}>
           {data.recent.map(r=><button key={r.id} className="ghost" aria-current={!missingRun&&data.runs[0]?.id===r.id} onClick={()=>focusRun(r.id)}>
-            <b>{r.name}</b> · {t(('flows.'+r.state) as 'flows.ready')} <small>{date(r.started)}</small></button>)}
+            <b>{r.name}</b><FlowState state={r.state}/><small>{when(r.started)}</small></button>)}
         </div>}
-        {missingRun?<p role="status">{t('flows.runMissing')}</p>:!data.runs.length&&<p>{t('flows.never')}</p>}
+        {missingRun?<p className="sx-state" role="status">{t('flows.runMissing')}</p>:!data.runs.length&&<p className="sx-state">{t('flows.never')}</p>}
         {(offset>0 || data.more) && <div className="flows-buttons">
           <button disabled={busy || !offset} onClick={()=>page(offset-60)}>{t('flows.previousPage')}</button>
           <button disabled={busy || !data.more} onClick={()=>page(offset+60)}>{t('flows.nextPage')}</button>
@@ -370,8 +376,8 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
         {!missingRun&&data.runs.map(runView)}
         </div></div></>}
       </>}
-      {!!data?.faults && <div role="alert">{t('flows.scanFault',{count:data.faults})}</div>}
-      {error && <div role="alert">{error}</div>}
+      {!!data?.faults && <div className="sx-state" data-tone="warn" role="alert">{t('flows.scanFault',{count:data.faults})}</div>}
+      {error && <div className="sx-state" data-tone="err" role="alert">{error}</div>}
       <footer><button className="ghost" disabled={busy} onClick={exit}>{t(draft||confirm||code||triggers?'flows.back':'privateCard.close')}</button>
         {draft && <button disabled={busy || (!!Object.keys(specs).length&&!grant) || !draft.steps.length ||draft.budget<1||draft.budget>10000000}
           onClick={()=>{

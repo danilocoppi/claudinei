@@ -44,7 +44,7 @@ O uso confirmado inclui desktop, Android e iPhone. A interface oferece portuguê
 
 ## Colors
 
-Texto principal e secundário usam `--text` e `--text-dim`. Superfícies, bordas e realce usam `--surface`, `--surface-strong` e `--border`, que variam por tema. O violeta marca ação/foco e os tokens semânticos sinalizam sucesso, atenção e erro com texto, nunca só pela cor. Componentes novos não introduzem cores literais fora dos pacotes de tema. O seletor de arquivos herda esses tokens em temas claros e escuros.
+Texto principal e secundário usam `--text` e `--text-dim`. Superfícies, bordas e realce usam `--surface`, `--surface-strong` e `--border`, que variam por tema. O violeta marca ação/foco e os tokens semânticos sinalizam sucesso, atenção e erro com texto, nunca só pela cor. Texto em âmbar usa `--warn-text`, que escurece nos temas claros; `--warn` fica para bordas, fundos e marcas. Componentes novos não introduzem cores literais fora dos pacotes de tema. O seletor de arquivos herda esses tokens em temas claros e escuros.
 
 As barras de uso têm duas cores semânticas independentes do acento escolhido: `usageLow` → `--usage-low` (azul, abaixo de 0,7×) e `usageHigh` → `--usage-high` (roxo, acima de 2×). Os tokens ficam no bloco `:root` compartilhado em `styles.css`. Entre 0,7× e 1× usam `--ok`; de 1× a 1,5× interpolam `--ok` → `--warn` → `--err`, com amarelo em 1,25×. De 1,5× a 2× ficam em `--err`. Sem ritmo calculável, usam `--text-dim`. `web/src/usage/pace.ts` é o único dono dessa escala, inclusive para as amostras da legenda.
 
@@ -75,9 +75,15 @@ Contêineres e controles seguem os raios ajustáveis do tema. O padrão é 16px;
 
 - **Uso:** `UsageCard` mantém nome e multiplicador juntos no lado esquerdo de cada barra. O multiplicador usa texto secundário, números tabulares e uma casa decimal localizada; o percentual permanece à direita. Em nomes longos, apenas o nome recebe reticências.
 
-- **Favoritos da sidebar:** cada cartão de terminal oferece uma estrela com estado pressionado. A estrela marcada permanece visível; a desmarcada aparece ao passar o ponteiro, ao focar o cartão e em dispositivos de toque. O switch com estrela no cabeçalho usa o mesmo desenho do filtro de ativos, com rótulo acessível; ambos podem ser combinados. Filtros preservam setores, grupos e ordem, com contadores visíveis/total. Em largura estreita, o título decorativo sai para manter filtros e ações alcançáveis.
+- **Favoritos da sidebar:** cada cartão de terminal oferece uma estrela com estado pressionado. A estrela marcada permanece visível; a desmarcada aparece ao passar o ponteiro e ao focar o cartão. No toque, quem administra fixa pelo ⋮, sempre visível; quem não tem o ⋮ continua vendo a estrela. Os filtros **Ativos** e **Fixados** são etiquetas (`.term-chip`) sobre uma caixa nativa invisível, que guarda clique, foco e estado; ligadas, usam o destaque. Podem ser combinadas. Filtros preservam setores, grupos e ordem, com contadores visíveis/total. Em largura estreita, o título decorativo sai para manter filtros e ações alcançáveis.
 
 - **Busca da sidebar:** campo logo abaixo do cabeçalho, na largura da lista, com a lupa e o × dentro dele. O × nativo do `type=search` fica escondido para seguir o tema. Os vazios de busca usam o mesmo texto secundário dos outros vazios da lista.
+
+- **Faixas do alto da lateral:** `StripRow` é a linha única de **Esperando você** e **Trabalhando**: 12,5px, sem borda, com o nome em negrito. Só quem está travado leva traço e estado em âmbar. O botão **Precisa de mim** tem fundo opaco e fica preso ao rolar, acima do canvas dos rostos.
+
+- **Abas:** fundo cheio e peso 650 na aberta; contorno nas outras; contorno e estado âmbar em quem espera. O contador do ☰ usa `--warn-text`.
+
+- **Destino da mensagem:** `ComposeTarget` divide uma linha com **Contexto e referências**, sem altura extra. O contexto aberto ocupa a largura toda.
 
 - **Terminal temporário:** o raio é um botão-ícone do cabeçalho, com a mesma altura de ⌃ ⌄ e “+ Terminal” e com título e rótulo acessível localizados. Com ele, a linha do cabeçalho pede 251px; com a barra abaixo de 255px, o rótulo “Terminal” sai e fica o “+”.
 

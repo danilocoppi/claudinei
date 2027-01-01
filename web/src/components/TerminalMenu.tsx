@@ -1,7 +1,7 @@
 import { deferred } from '../deferred'
 import { canOpenBeside, conversationTitle, openBeside } from '../store'
 import { TreeDialog } from './Worktree'
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
@@ -20,6 +20,9 @@ import { listedOf } from '../terminalEngines'
 import { usePagesStore } from '../pages/pagesStore'
 import type { Project } from '../types'
 import { ViewportPopover } from './ViewportPopover'
+import { useDialogKeys } from './undo/useDialogKeys'
+import { arrowNav } from '../press'
+import { Icon } from './Icon'
 import { WsContext } from '../wsContext'
 import { applyTriage, type TriagePatch } from '../triageActions'
 import { snoozeUntil, triageStateOf } from '../triageSections'
@@ -43,6 +46,17 @@ const LOCAL_ACTIONS: { id: LocalApp; Icon: typeof FolderIcon; label: string }[] 
   { id: 'terminal', Icon: TerminalIcon, label: 'sidebar.openTerminal' },
 ]
 
+/** Uma linha do menu: botão de verdade, para o foco, o Enter e as setas. */
+function Item({ icon, children, sub, danger, testid, trail, ...rest }: {
+  icon?: ReactNode; trail?: string; children: ReactNode; sub?: boolean; danger?: boolean; testid?: string
+  title?: string; 'aria-expanded'?: boolean; onClick: () => void
+}) {
+  return <button type="button" data-nav="" data-testid={testid} {...rest}
+    className={`sess-pop__item${sub ? ' sess-pop__item--sub' : ''}${danger ? ' sess-pop__item--danger' : ''}`}>
+    {typeof icon === 'string' ? <span className="sess-pop__sign" aria-hidden="true">{icon}</span> : icon}<span>{children}</span>{trail && <i className="sess-pop__caret" aria-hidden="true">{trail}</i>}
+  </button>
+}
+
 /**
  * O menu de opções de um terminal — o que abre nas três bolinhas.
  *
@@ -53,6 +67,10 @@ const LOCAL_ACTIONS: { id: LocalApp; Icon: typeof FolderIcon; label: string }[] 
  * O componente cuida do ciclo inteiro — o popover, o formulário de edição e a
  * confirmação de exclusão —, e só avisa `onDone` quando tudo acabou. Se ele
  * desmontasse ao fechar o popover, o modal que o item abriu morreria junto.
+ *
+ * Os grupos seguem o que se vem fazer aqui, do mais comum ao mais raro: a conversa aberta,
+ * o lugar na lista, rodar algo, abrir nesta máquina, configurar; e, separado no fim, excluir.
+ * O foco entra no primeiro item, as setas andam, e ao fechar ele volta a quem abriu o menu.
  *
  * `localId`: o terminal da conversa, só no título do terminal aberto. Com ele e
  * com páginas visuais carregadas, o menu ganha "Páginas desta conversa (n)".
@@ -85,6 +103,9 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery, card 
     .filter(x => x.projectId === project.id && canOpenBeside(s, x.localId))
     .map(x => x.localId).join(' '))
   const [opener] = useState(() => document.activeElement as HTMLElement | null)
+  const box = useRef<HTMLDivElement>(null)
+  const onKeys = useDialogKeys(box, onDone, phase === 'menu')
+  useEffect(() => { if (phase === 'menu') box.current?.querySelector<HTMLElement>('[data-nav]')?.focus({ preventScroll: true }) }, [phase])
   const triageItem = useStore((s) => s.triage[project.id])
   const [snoozeOpen, setSnoozeOpen] = useState(false)
 
@@ -179,220 +200,171 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery, card 
   if (phase === 'pages' && localId) return <PagesListDialog localId={localId} onClose={onDone} />
   if (phase === 'plugins') return <PluginAnalysisDialog project={project} onClose={onDone} />
 
+  const place = [groups.find((g) => g.id === project.groupId)?.name, sectors.find((x) => x.id === project.sectorId)?.name].filter(Boolean).join(' · ')
   return createPortal(
     <div className="sess-pop__overlay" onClick={onDone}>
-      <ViewportPopover x={x} y={y} minWidth={190}>
-        <div className="sess-pop__item" onClick={() => setPhase('edit')}>
-          <EditIcon /><span>{t('sidebar.editTerminal')}</span>
-        </div>
-        {besideTargets && besideTargets.split(' ').map(id =>
-          <button type="button" key={id} className="ghost sess-pop__item terminal-menu-action"
-            onClick={fechaEEntao(() => openBeside(id, opener))}>
-            {t('split.open')} · {conversationTitle(useStore.getState(), id)}
-          </button>)}
-        {onDelivery && <div className="sess-pop__item" onClick={fechaEEntao(onDelivery)}>
-          <span aria-hidden="true">✓</span><span>{t('studio.latest')}</span>
-        </div>}
-        {admin !== false && <button type="button" className="ghost sess-pop__item terminal-menu-action"
-          onClick={fechaEEntao(() => useStore.getState().openRace(project.id))}>
-          <span aria-hidden="true">🏁</span><span>{t('race.new')}</span>
-        </button>}
-        {admin && <div className="sess-pop__item" onClick={() => setPhase('tree')}>
-          <span aria-hidden="true">⑂</span><span>Git worktree</span>
-        </div>}
-        {admin && <div className="sess-pop__item" onClick={() => setPhase('remote')}>
-          <TerminalIcon /><span>{t('remote.title')}</span>
-        </div>}
-        {hasClaude && (
-          <div className="sess-pop__item" data-testid="menu-plugins" onClick={() => setPhase('plugins')}>
-            <CodeIcon />
-            <span>
-              {t('plugins.menuItem')}
-              {pluginsAt !== undefined && (
-                <span className="sess-pop__hint"> · {pluginsAt ? t('plugins.lastAt', { date: shortDate(pluginsAt, i18n.language) }) : t('plugins.never')}</span>
-              )}
-            </span>
-          </div>
-        )}
-        {localId && pageCount > 0 && (
-          <div className="sess-pop__item" data-testid="menu-pages" onClick={() => setPhase('pages')}>
-            <PageIcon /><span>{t('pages.listItem', { n: pageCount })}</span>
-          </div>
-        )}
+      <ViewportPopover x={x} y={y} minWidth={230}>
+        <div ref={box} tabIndex={-1} className="term-menu" role="group" aria-label={`${t('sidebar.options')} · ${project.name}`}
+             onKeyDown={(e) => { onKeys(e); if (!e.defaultPrevented) arrowNav(e) }}>
+        <div className="sess-pop__head"><Icon value={project.icon} size={14} /><strong>{project.name}</strong></div>
 
-        {/* TRIAGEM — fixar, assentar e adiar valem só para quem clicou. O horário
-            do adiamento sai daqui já absoluto, no fuso do navegador. */}
+        {/* A CONVERSA ABERTA */}
+        {besideTargets && besideTargets.split(' ').map(id =>
+          <Item key={id} icon="◫" onClick={fechaEEntao(() => openBeside(id, opener))}>
+            {t('split.open')} · {conversationTitle(useStore.getState(), id)}
+          </Item>)}
+        {onDelivery && <Item icon="✓" onClick={fechaEEntao(onDelivery)}>{t('studio.latest')}</Item>}
+        {localId && pageCount > 0 && <Item testid="menu-pages" icon={<PageIcon />} onClick={() => setPhase('pages')}>{t('pages.listItem', { n: pageCount })}</Item>}
+        {admin && <Item icon={<TerminalIcon />} onClick={() => setPhase('remote')}>{t('remote.title')}</Item>}
+
+        {/* NA LISTA — fixar, assentar e adiar valem só para quem clicou. O horário do
+            adiamento sai daqui já absoluto, no fuso do navegador. */}
         <div className="sess-pop__sep" />
-        <div className="sess-pop__item" data-testid="menu-pin"
-             onClick={triage(() => ({ pinned: !pinned }), pinned ? 'triage.didUnpin' : 'triage.didPin')}>
-          <StarIcon filled={pinned} /><span>{t(pinned ? 'triage.unpin' : 'triage.pin')}</span>
-        </div>
-        {card && <button type="button" className="ghost sess-pop__item terminal-menu-action" onClick={fechaEEntao(card.toggle)}>
-          <span aria-hidden="true">{card.collapsed ? '⌄' : '⌃'}</span><span>{t(card.collapsed ? 'sidebar.expandCard' : 'sidebar.collapseCard')}</span>
-        </button>}
-        <div className="sess-pop__item" data-testid="menu-settle"
-             onClick={triage(() => ({ settled: !settled }), settled ? 'triage.didUnsettle' : 'triage.didSettle')}>
-          <SettleIcon /><span>{t(settled ? 'triage.unsettle' : 'triage.settle')}</span>
-        </div>
+        <div className="sess-pop__eyebrow">{t('triage.menu')}</div>
+        <Item testid="menu-pin" icon={<StarIcon filled={pinned} />}
+              onClick={triage(() => ({ pinned: !pinned }), pinned ? 'triage.didUnpin' : 'triage.didPin')}>{t(pinned ? 'triage.unpin' : 'triage.pin')}</Item>
+        <Item testid="menu-settle" icon={<SettleIcon />}
+              onClick={triage(() => ({ settled: !settled }), settled ? 'triage.didUnsettle' : 'triage.didSettle')}>{t(settled ? 'triage.unsettle' : 'triage.settle')}</Item>
         {/* Submenu que abre no próprio menu, no clique: um flyout lateral sairia
             da tela no cartão encostado na borda e não existe no toque. */}
-        <div className="sess-pop__item" data-testid="menu-snooze" aria-expanded={snoozeOpen}
-             onClick={() => setSnoozeOpen((o) => !o)}>
-          <ClockIcon /><span>{t('triage.snooze')}</span><span className="sess-pop__caret">{snoozeOpen ? '▾' : '▸'}</span>
-        </div>
+        <Item testid="menu-snooze" icon={<ClockIcon />} aria-expanded={snoozeOpen} trail={snoozeOpen ? '▾' : '▸'} onClick={() => setSnoozeOpen((o) => !o)}>{t('triage.snooze')}</Item>
         {snoozeOpen && (
           <>
             {SNOOZE_CHOICES.map((c) => (
-              <div key={c.id} className="sess-pop__item sess-pop__item--sub" data-testid={`menu-snooze-${c.id}`}
-                   onClick={triage(() => ({ snoozedUntil: snoozeUntil(c.id, new Date()).toISOString() }), 'triage.didSnooze')}>
-                <span>{t(c.label)}</span>
-              </div>
+              <Item key={c.id} sub testid={`menu-snooze-${c.id}`}
+                    onClick={triage(() => ({ snoozedUntil: snoozeUntil(c.id, new Date()).toISOString() }), 'triage.didSnooze')}>{t(c.label)}</Item>
             ))}
-            {snoozed && (
-              <div className="sess-pop__item sess-pop__item--sub" data-testid="menu-unsnooze"
-                   onClick={triage(() => ({ snoozedUntil: null }), 'triage.didUnsnooze')}>
-                <span>{t('triage.unsnooze')}</span>
-              </div>
-            )}
+            {snoozed && <Item sub testid="menu-unsnooze" onClick={triage(() => ({ snoozedUntil: null }), 'triage.didUnsnooze')}>{t('triage.unsnooze')}</Item>}
           </>
         )}
+        {card && <Item icon={card.collapsed ? '⌄' : '⌃'} onClick={fechaEEntao(card.toggle)}>{t(card.collapsed ? 'sidebar.expandCard' : 'sidebar.collapseCard')}</Item>}
+        {/* Grupo e setor em dropdown: com uma dúzia de cada, a lista de itens transformava
+            o popover numa página rolante. Fechados sob o lugar atual: quem abre o menu quase
+            nunca vem mudar isso. O setor aparece mesmo sem nenhum cadastrado: aqui é o único
+            caminho para o primeiro. */}
+        <details className="sess-pop__place">
+          <summary className="sess-pop__item" data-nav=""><FolderIcon /><span>{t('sidebar.group')} · {t('sidebar.sector')}{place && <small className="sess-pop__hint">{place}</small>}</span></summary>
+          <label className="sess-pop__field">
+            <span>{t('sidebar.group')}</span>
+            <select data-testid="menu-group" value={project.groupId ?? ''}
+                    onChange={(e) => {
+                      const groupId = e.target.value ? Number(e.target.value) : null
+                      onDone()
+                      void setProjectGroup(project.id, groupId).then(refetchAll).catch(() => {})
+                    }}>
+              <option value="">{t('sidebar.noGroup')}</option>
+              {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
+          </label>
+          <div className="sess-pop__newgroup">
+            <input
+              value={newGroupName}
+              placeholder={t('sidebar.newGroupPlaceholder')}
+              aria-label={t('sidebar.newGroupPlaceholder')}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void criarGrupoEMover() }}
+            />
+            <button title={t('sidebar.newGroup')} aria-label={t('sidebar.newGroup')} disabled={!newGroupName.trim()}
+                    onClick={() => void criarGrupoEMover()}>＋</button>
+          </div>
+          <label className="sess-pop__field">
+            <span>{t('sidebar.sector')}</span>
+            <select data-testid="menu-sector" value={project.sectorId ?? ''}
+                    onChange={(e) => {
+                      const sectorId = e.target.value ? Number(e.target.value) : null
+                      onDone()
+                      void setProjectSector(project.id, sectorId).then(refetchAll).catch(() => {})
+                    }}>
+              <option value="">{t('sidebar.noSector')}</option>
+              {sectors.map((sec) => <option key={sec.id} value={sec.id}>{sec.name}</option>)}
+            </select>
+          </label>
+          <div className="sess-pop__newgroup">
+            <input
+              data-testid="menu-new-sector"
+              value={newSectorName}
+              placeholder={t('sidebar.newSectorPlaceholder')}
+              aria-label={t('sidebar.newSectorPlaceholder')}
+              onChange={(e) => setNewSectorName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void criarSetorEMover() }}
+            />
+            <button title={t('sidebar.newSector')} aria-label={t('sidebar.newSector')} disabled={!newSectorName.trim()}
+                    onClick={() => void criarSetorEMover()}>＋</button>
+          </div>
+        </details>
 
-        <button className="ghost sess-pop__item terminal-menu-action" type="button" title={t('schedules.openTitle')}
-                onClick={fechaEEntao(() => useStore.getState().openSchedules(project.id))}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2" /><path d="M10 2h4" />
-          </svg>
-          <span>{t('schedules.open')}</span>
-        </button>
-        {admin==null && <small className="sess-pop__item">{t('flows.login')}</small>}
-        {admin && <button type="button" className="ghost sess-pop__item terminal-menu-action" onClick={()=>setPhase('workflows')}>
-          <span aria-hidden="true">↳</span><span>{t('flows.title')}</span>
-        </button>}
+        {/* AÇÕES — comandos que este terminal repete com um clique. São deste
+            terminal só (o mesmo `npm run deploy` publica coisas diferentes em
+            pastas diferentes) e rodam SEMPRE no servidor — remoto, o aviso ao
+            lado do título deixa isso dito antes do clique. Agendas, automações e Race
+            vêm logo depois: também são coisas que rodam. */}
+        <div className="sess-pop__sep" />
+        <div className="sess-pop__eyebrow sess-pop__eyebrow--row">
+          <span>
+            {t('actions.section')}
+            {!localApps.local && <span className="sess-pop__hint"> · {t('actions.remoteHint')}</span>}
+          </span>
+          <button type="button" className="sess-pop__add" data-testid="action-new" title={t('actions.new')} aria-label={t('actions.new')}
+                  onClick={() => { setEditingAction(undefined); setPhase('action') }}>＋</button>
+        </div>
+        {actions.length === 0 && <div className="sess-pop__empty">{t('actions.empty')}</div>}
+        {actions.map((a) => (
+          <div key={a.id} className="sess-pop__item sess-pop__item--act" data-testid={`action-${a.id}`}
+               onClick={() => {
+                 // O menu fecha; a caixinha vive no App e segue rodando.
+                 onDone()
+                 openActionRun({ actionId: a.id, name: a.name, autoClose: a.autoClose })
+               }}>
+            {/* O clique sobe até a linha. */}
+            <button type="button" data-nav="" className="sess-pop__act-name"><PlayIcon /><span>{a.name}</span></button>
+            {a.running && <span className="sess-pop__act-live" title={t('actions.running')} />}
+            <button type="button" className="sess-pop__act-btn" title={t('common.edit')} aria-label={`${t('common.edit')} · ${a.name}`}
+                    onClick={(e) => { e.stopPropagation(); setEditingAction(a); setPhase('action') }}>
+              <EditIcon />
+            </button>
+            <button type="button" className="sess-pop__act-btn sess-pop__act-btn--danger" title={t('common.delete')} aria-label={`${t('common.delete')} · ${a.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void deleteAction(a.id)
+                        .then(() => setActions((prev) => prev.filter((x) => x.id !== a.id)))
+                        .catch(() => {})
+                    }}>
+              <TrashIcon />
+            </button>
+          </div>
+        ))}
+        <Item icon={<ClockIcon />} title={t('schedules.openTitle')} onClick={fechaEEntao(() => useStore.getState().openSchedules(project.id))}>{t('schedules.open')}</Item>
+        {admin==null && <small className="sess-pop__empty">{t('flows.login')}</small>}
+        {admin && <Item icon="↳" onClick={() => setPhase('workflows')}>{t('flows.title')}</Item>}
+        {admin !== false && <Item icon="🏁" onClick={fechaEEntao(() => useStore.getState().openRace(project.id))}>{t('race.new')}</Item>}
 
-        {admin && <button type="button" className="ghost sess-pop__item terminal-menu-action" onClick={()=>setPhase('private')}>
-          <span aria-hidden="true">▣</span><span>{t('privateCard.history')}</span>
-        </button>}
         {/* NESTA MÁQUINA — o rótulo não é enfeite: estas ações somem quando se
             acessa de outro computador. Sem ele, o menu só encolheria, sem dizer
             por quê. */}
         <div className="sess-pop__sep" />
         <div className="sess-pop__eyebrow">{t('sidebar.onThisMachine')}</div>
         {LOCAL_ACTIONS.filter((a) => localApps[a.id]).map((a) => (
-          <div key={a.id} className="sess-pop__item"
-               onClick={fechaEEntao(() => openLocalApp(project.id, a.id).catch(() => {}))}>
-            <a.Icon /><span>{t(a.label as 'sidebar.openFolder')}</span>
-          </div>
+          <Item key={a.id} icon={<a.Icon />} onClick={fechaEEntao(() => openLocalApp(project.id, a.id).catch(() => {}))}>{t(a.label as 'sidebar.openFolder')}</Item>
         ))}
-        <div className="sess-pop__item" onClick={fechaEEntao(() => copyText(project.path))}>
-          <CopyIcon /><span>{t('sidebar.copyPath')}</span>
-        </div>
+        <Item icon={<CopyIcon />} onClick={fechaEEntao(() => copyText(project.path))}>{t('sidebar.copyPath')}</Item>
 
-        {/* AÇÕES — comandos que este terminal repete com um clique. São deste
-            terminal só (o mesmo `npm run deploy` publica coisas diferentes em
-            pastas diferentes) e rodam SEMPRE no servidor — remoto, o aviso ao
-            lado do título deixa isso dito antes do clique. */}
-        {(
-          <>
-            <div className="sess-pop__sep" />
-            <div className="sess-pop__eyebrow sess-pop__eyebrow--row">
-              <span>
-                {t('actions.section')}
-                {!localApps.local && <span className="sess-pop__hint"> · {t('actions.remoteHint')}</span>}
-              </span>
-              <button className="sess-pop__add" data-testid="action-new" title={t('actions.new')}
-                      onClick={() => { setEditingAction(undefined); setPhase('action') }}>＋</button>
-            </div>
-            {actions.length === 0 && <div className="sess-pop__empty">{t('actions.empty')}</div>}
-            {actions.map((a) => (
-              <div key={a.id} className="sess-pop__item sess-pop__item--act" data-testid={`action-${a.id}`}
-                   onClick={() => {
-                     // O menu fecha; a caixinha vive no App e segue rodando.
-                     onDone()
-                     openActionRun({ actionId: a.id, name: a.name, autoClose: a.autoClose })
-                   }}>
-                <PlayIcon />
-                <span className="sess-pop__act-name">{a.name}</span>
-                {a.running && <span className="sess-pop__act-live" title={t('actions.running')} />}
-                <button className="sess-pop__act-btn" title={t('common.edit')}
-                        onClick={(e) => { e.stopPropagation(); setEditingAction(a); setPhase('action') }}>
-                  <EditIcon />
-                </button>
-                <button className="sess-pop__act-btn sess-pop__act-btn--danger" title={t('common.delete')}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void deleteAction(a.id)
-                            .then(() => setActions((prev) => prev.filter((x) => x.id !== a.id)))
-                            .catch(() => {})
-                        }}>
-                  <TrashIcon />
-                </button>
-              </div>
-            ))}
-          </>
-        )}
+        {/* CONFIGURAÇÕES do terminal: o que se mexe de vez em quando. */}
         <div className="sess-pop__sep" />
-
-        {/* Grupo e setor em dropdown: com uma dúzia de cada, a lista de itens
-            transformava o popover numa página rolante. */}
-        <label className="sess-pop__field">
-          <span>{t('sidebar.group')}</span>
-          <select data-testid="menu-group" value={project.groupId ?? ''}
-                  onChange={(e) => {
-                    const groupId = e.target.value ? Number(e.target.value) : null
-                    onDone()
-                    void setProjectGroup(project.id, groupId).then(refetchAll).catch(() => {})
-                  }}>
-            <option value="">{t('sidebar.noGroup')}</option>
-            {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-          </select>
-        </label>
-        <div className="sess-pop__newgroup">
-          <input
-            value={newGroupName}
-            placeholder={t('sidebar.newGroupPlaceholder')}
-            onChange={(e) => setNewGroupName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') void criarGrupoEMover() }}
-          />
-          <button title={t('sidebar.newGroup')} disabled={!newGroupName.trim()}
-                  onClick={() => void criarGrupoEMover()}>＋</button>
-        </div>
-        {/* Setor mora aqui pelo mesmo motivo que grupo: é onde se responde "onde este
-            terminal fica". Antes, criar setor era um botão na barra de cima — longe do
-            terminal que ia para dentro dele, e escondido atrás de um ícone.
-            E aparece SEMPRE, mesmo sem nenhum setor cadastrado: ele é o único caminho
-            para o primeiro, e um campo que só nasce depois de existir o que ele cria
-            não teria como ser usado. */}
-        <label className="sess-pop__field">
-          <span>{t('sidebar.sector')}</span>
-          <select data-testid="menu-sector" value={project.sectorId ?? ''}
-                  onChange={(e) => {
-                    const sectorId = e.target.value ? Number(e.target.value) : null
-                    onDone()
-                    void setProjectSector(project.id, sectorId).then(refetchAll).catch(() => {})
-                  }}>
-            <option value="">{t('sidebar.noSector')}</option>
-            {sectors.map((sec) => <option key={sec.id} value={sec.id}>{sec.name}</option>)}
-          </select>
-        </label>
-        <div className="sess-pop__newgroup">
-          <input
-            data-testid="menu-new-sector"
-            value={newSectorName}
-            placeholder={t('sidebar.newSectorPlaceholder')}
-            onChange={(e) => setNewSectorName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') void criarSetorEMover() }}
-          />
-          <button title={t('sidebar.newSector')} disabled={!newSectorName.trim()}
-                  onClick={() => void criarSetorEMover()}>＋</button>
-        </div>
+        <div className="sess-pop__eyebrow">{t('remote.settings')}</div>
+        <Item icon={<EditIcon />} onClick={() => setPhase('edit')}>{t('sidebar.editTerminal')}</Item>
+        {admin && <Item icon="⑂" onClick={() => setPhase('tree')}>Git worktree</Item>}
+        {hasClaude && <Item testid="menu-plugins" icon={<CodeIcon />} onClick={() => setPhase('plugins')}>
+          {t('plugins.menuItem')}
+          {pluginsAt !== undefined && (
+            <span className="sess-pop__hint"> · {pluginsAt ? t('plugins.lastAt', { date: shortDate(pluginsAt, i18n.language) }) : t('plugins.never')}</span>
+          )}
+        </Item>}
+        {admin && <Item icon="▣" onClick={() => setPhase('private')}>{t('privateCard.history')}</Item>}
 
         {/* O irreversível por último, separado e tingido. Antes era o SEGUNDO item
             do menu, encostado em Editar — no ponto de maior tráfego do ponteiro. */}
         <div className="sess-pop__sep" />
-        <div className="sess-pop__item sess-pop__item--danger"
-             onClick={() => setPhase('delete')}>
-          <TrashIcon /><span>{t('sidebar.deleteTerminal')}</span>
+        <Item danger icon={<TrashIcon />} onClick={() => setPhase('delete')}>{t('sidebar.deleteTerminal')}</Item>
         </div>
       </ViewportPopover>
     </div>,

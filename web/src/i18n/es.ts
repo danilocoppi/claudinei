@@ -2101,6 +2101,7 @@ export const es: typeof en = {
     expiresIn: 'se deniega solo en {{n}} min', expiresSoon: 'se deniega solo en menos de 1 min',
   },
   controls: {
+    terminal: 'Este terminal', everywhere: 'Todos los terminales',
     settingHelp: 'Ayuda sobre {{label}}',
     headsUp: 'Avisos "You should know"', headsUpHint: 'Avisos de Claude sobre el campo, de algo importante que puede haber pasado desapercibido. Desactivar ahorra el agente paralelo que los busca (solo en este terminal).',
     model: 'Modelo', effort: 'Esfuerzo', permission: 'Permiso', applied: 'aplicado',
@@ -2701,6 +2702,7 @@ export const es: typeof en = {
   },
   headsUp: { region: 'Avisos de Claude', close: 'Cerrar aviso' },
   triage: {
+    menu: 'En la lista',
     pin: 'Fijar', unpin: 'Dejar de fijar', settle: 'Asentar', unsettle: 'Quitar de asentados',
     snooze: 'Posponer', snooze1h: '1 h', snoozeTomorrow: 'Hasta mañana a las 9:00', snoozeMonday: 'Hasta el lunes a las 9:00',
     unsnooze: 'Cancelar la posposición',

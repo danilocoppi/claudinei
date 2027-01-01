@@ -1756,11 +1756,38 @@ button.sess-pop__info {
 }
 button.sess-pop__info:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--surface-strong); color: var(--text); }
 @media (pointer: coarse) {
-  button.sess-pop__info { width: 36px; height: 36px; }
+  button.sess-pop__info { width: 40px; height: 40px; }
+  .sess-pop :is(.sess-pop__item, .sess-pop__act-name, .sess-pop__add, .sess-pop__act-btn) { min-height: 40px; }
+  .sess-pop :is(.sess-pop__add, .sess-pop__act-btn) { min-width: 40px; }
+  .sess-pop :is(select, input:not([type=checkbox]), .sess-pop__newgroup button) { min-height: 40px; }
 }
-.sess-pop__eyebrow { font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--text-dim); padding:8px 8px 4px; }
+.sess-pop__eyebrow { font-size:12px; font-weight:600; color:var(--text-soft); padding:8px 10px 3px; }
 .sess-pop__item { display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius: var(--radius-sm); cursor:pointer; font-size:13px; }
 .sess-pop__item:hover { background:var(--surface-strong); }
+button.sess-pop__item, .sess-pop__act-name {
+  width: 100%; background: none; border: 0; color: inherit; font: inherit; font-size: 13px; font-weight: 400; text-align: left; transition: none;
+}
+button.sess-pop__item:hover { filter: none; background: var(--surface-strong); }
+button.sess-pop__item > span:not(.sess-pop__sign, .sess-pill__dot, .sess-pop__check) { flex: 1; min-width: 0; }
+.sess-pop :is(.sess-pop__item, .sess-pop__act-name, .sess-pop__add, .sess-pop__act-btn, .sess-pop__info):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-strong); }
+.sess-pop :is(.term-menu, .sess-pop--controls):focus, .sess-pop--controls:focus { outline: none; }
+.sess-pop__sign { flex: none; width: 15px; text-align: center; }
+/* De quem é o menu: o nome fica preso no alto enquanto o resto rola. */
+.sess-pop__head {
+  position: sticky; top: -6px; z-index: 1; display: flex; align-items: baseline; gap: 6px; margin: -6px -6px 4px; padding: 9px 14px 7px;
+  background: linear-gradient(var(--surface), var(--surface)), var(--bg); border-bottom: 1px solid var(--border); font-size: 13px;
+}
+.sess-pop__head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess-pop__head > span:last-child { color: var(--text-soft); font-size: 12px; }
+/* Escolhas curtas lado a lado, em vez de uma linha para cada. */
+.sess-pop__choices { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 4px; }
+.sess-pop__choices .sess-pop__item { width: auto; padding: 5px 10px; border: 1px solid var(--border); }
+.sess-pop__choices .sess-pop__item.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.sess-pop summary.sess-pop__item { list-style: none; }
+.sess-pop summary.sess-pop__item::-webkit-details-marker { display: none; }
+.sess-pop summary.sess-pop__item::after { content: '▸'; margin-left: auto; color: var(--text-dim); }
+.sess-pop details[open] > summary.sess-pop__item::after { content: '▾'; }
+.sess-pop__place small { display: block; padding: 0; }
 /* Item indisponível no turno em andamento (model/permissão): visível, mas inerte —
    melhor que o pill inteiro desabilitado, que não dizia por quê. */
 .sess-pop__item--off { opacity:.42; cursor:not-allowed; }
@@ -1769,7 +1796,11 @@ button.sess-pop__info:is(:hover, :focus-visible, [aria-expanded=true]) { backgro
 .sess-pop__item.active { background:var(--surface-strong); }
 /* Opções do submenu (Adiar ▸): abertas no próprio menu, recuadas sob o pai. */
 .sess-pop__item--sub { padding-left:33px; }
-.sess-pop__caret { margin-left:auto; color:var(--text-dim); }
+.sess-pop__caret { margin-left:auto; color:var(--text-dim); font-style: normal; }
+.sess-pop__eyebrow .sess-pop__hint { padding: 0; font-weight: 400; }
+/* O menu do terminal é longo: linhas mais juntas no mouse; no dedo valem os 40px. */
+.term-menu .sess-pop__item { padding-block: 6px; }
+.term-menu .sess-pop__item--act { padding-block: 0; min-height: 30px; }
 /* Fio entre seções. Fino e sem margem lateral: o menu tem 6px de respiro, e um
    divisor com recuo viraria um traço flutuando. */
 .sess-pop__sep { height:1px; margin:6px 0; background:var(--border); }
@@ -4121,12 +4152,15 @@ fieldset.queue-panel__actions { padding: 0; border: 0; margin: 0; min-width: 0; 
    em cada item transformariam a lista num painel de administração — e o clique
    que se quer aqui, em 99% das vezes, é o de rodar. */
 .sess-pop__item--act { padding-right: 4px; }
-.sess-pop__act-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess-pop__act-name { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0; border-radius: var(--radius-sm); }
+.sess-pop__act-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sess-pop__act-btn {
   flex: none; padding: 4px; line-height: 0; border-radius: var(--radius-sm);
   background: transparent; color: var(--text-dim); opacity: 0;
 }
 .sess-pop__item--act:hover .sess-pop__act-btn { opacity: 1; }
+.sess-pop__item--act:focus-within .sess-pop__act-btn { opacity: 1; }
+@media (hover: none) { .sess-pop__item--act .sess-pop__act-btn { opacity: 1; } }
 .sess-pop__act-btn:hover { background: var(--surface-strong); color: var(--text); }
 .sess-pop__act-btn--danger:hover { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); }
 

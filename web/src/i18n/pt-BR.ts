@@ -2102,6 +2102,7 @@ export const ptBR: typeof en = {
     expiresIn: 'nega sozinho em {{n}} min', expiresSoon: 'nega sozinho em menos de 1 min',
   },
   controls: {
+    terminal: 'Este terminal', everywhere: 'Todos os terminais',
     settingHelp: 'Ajuda sobre {{label}}',
     headsUp: 'Avisos "You should know"', headsUpHint: 'Avisos do Claude acima do campo, sobre algo importante que pode ter passado batido. Desligar economiza o agente paralelo que procura esses avisos (vale para este terminal).',
     model: 'Modelo', effort: 'Esforço', permission: 'Permissão', applied: 'aplicado',
@@ -2702,6 +2703,7 @@ export const ptBR: typeof en = {
   },
   headsUp: { region: 'Avisos do Claude', close: 'Fechar aviso' },
   triage: {
+    menu: 'Na lista',
     pin: 'Fixar', unpin: 'Desafixar', settle: 'Assentar', unsettle: 'Tirar dos assentados',
     snooze: 'Adiar', snooze1h: '1 h', snoozeTomorrow: 'Até amanhã às 9:00', snoozeMonday: 'Até segunda às 9:00',
     unsnooze: 'Cancelar o adiamento',

@@ -561,6 +561,23 @@ describe('faixas do aviso de contexto no ⚙', () => {
   })
 })
 
+it('o que vale para todos os terminais fica dobrado, rotulado e só para quem administra', () => {
+  useStore.setState({ me: { setupRequired: false, id: 1, username: 'u', isAdmin: true } })
+  const view = render(<SessionControls session={sess()} />)
+  fireEvent.click(screen.getByTestId('session-controls-pill'))
+  const all = screen.getByText('Todos os terminais').closest('details')!
+  expect(all.open).toBe(false)
+  expect(all.querySelector('[data-testid=permission-timeout-input]')).toBeTruthy()
+  // O que é desta aba não mora ali.
+  expect(all.textContent).not.toContain('Iniciar com o Claudinei')
+  view.unmount()
+  useStore.setState({ me: { setupRequired: false, id: 2, username: 'v', isAdmin: false, projectIds: [1] } })
+  render(<SessionControls session={sess()} />)
+  fireEvent.click(screen.getByTestId('session-controls-pill'))
+  expect(screen.queryByText('Todos os terminais')).toBeNull()
+  expect(screen.getByText('Este terminal')).toBeTruthy()
+})
+
 it('mostra o modelo configurado fora do catálogo sem oferecê-lo como alternativa', () => {
   useStore.setState({ engines: [{ ...CODEX, catalogConfirmed: true, configuredIssue: { model: 'removed-cli', reason: 'not_listed' } }] })
   renderWithWs(sess({ engine: 'codex', model: null }))

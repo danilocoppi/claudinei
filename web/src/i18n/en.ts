@@ -2099,6 +2099,7 @@ export const en = {
     expiresIn: 'auto-denies in {{n}} min', expiresSoon: 'auto-denies in under 1 min',
   },
   controls: {
+    terminal: 'This terminal', everywhere: 'All terminals',
     settingHelp: 'Help for {{label}}',
     headsUp: 'Heads-ups "You should know"', headsUpHint: 'Claude heads-ups above the input, about something important you may have missed. Turning off saves the parallel agent that looks for them (this terminal only).',
     model: 'Model', effort: 'Effort', permission: 'Permission', applied: 'applied',
@@ -2699,6 +2700,7 @@ export const en = {
   },
   headsUp: { region: 'Claude heads-ups', close: 'Close heads-up' },
   triage: {
+    menu: 'In the list',
     pin: 'Pin', unpin: 'Unpin', settle: 'Settle', unsettle: 'Remove from settled',
     snooze: 'Snooze', snooze1h: '1 hour', snoozeTomorrow: 'Until tomorrow at 9:00', snoozeMonday: 'Until Monday at 9:00',
     unsnooze: 'Cancel snooze',

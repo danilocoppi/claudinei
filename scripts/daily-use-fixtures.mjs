@@ -81,8 +81,8 @@ const conversation = [
 const limits = [['claude', 'session', 'session', 62, 300, 95], ['claude', 'weekly', 'weekly_all', 41, 10_080, 4000],
   ['codex', 'session', 'session', 28, 300, 140], ['codex', 'weekly', 'weekly_all', 55, 10_080, 5200]]
   .map(([provider, group, kind, percent, windowMinutes, reset]) => ({ provider, group, kind, percent, windowMinutes, resetsAt: at(reset), updatedAt: at(-2) }))
-const engine = (id, label) => ({ id, label, icon: id === 'codex' ? 'openai' : 'claude', models: [id === 'codex' ? 'gpt-demo' : 'claude-demo'], efforts: ['auto', 'high'],
-  permissions: ['default'], slashSource: 'protocol', slashCommands: [], available: true, midTurnInput: true })
+const engine = (id, label, more = {}) => ({ id, label, icon: id === 'codex' ? 'openai' : 'claude', models: [id === 'codex' ? 'gpt-demo' : 'claude-demo'], efforts: ['auto', 'high'],
+  permissions: ['default'], slashSource: 'protocol', slashCommands: [], available: true, midTurnInput: true, ...more })
 const state = (projectId, engineId, more) => ({ projectId, engine: engineId, autostart: false, autoResume: false, interruption: null,
   autoResumeLimit: false, usageLimit: null, taskResults: [], taskResultsHeld: false, wakeRequests: [], goal: null, ...more })
 const triage = (projectId, more) => ({ projectId, pinned: false, settled: false, snoozedUntil: null, pinOrder: null, ...more })
@@ -147,12 +147,15 @@ export function responses(full = false) {
   return {
     '/api/auth/me': { id: 1, setupRequired: false, username: 'demo', isAdmin: true, projectIds: [] },
     '/api/initial-panel': panel, '/api/projects': projects, '/api/groups': groups, '/api/sectors': sectors, '/api/schedules': [],
-    '/api/sessions': sessions, '/api/engines': [engine('claude', 'Claude Code'), engine('codex', 'Codex')],
+    '/api/sessions': sessions, '/api/engines': full === 'cards' ? [engine('claude', 'Claude Code', { models: ['', 'opus', 'sonnet', 'haiku', 'claude-demo'], efforts: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'], permissions: ['default', 'acceptEdits', 'plan', 'bypassPermissions'], contextManagement: true, chat: { rest: true } }),
+      engine('codex', 'Codex', { models: ['', 'gpt-demo', 'gpt-demo-mini'], efforts: ['low', 'medium', 'high', 'max'], permissions: [], contextManagement: true })] : [engine('claude', 'Claude Code'), engine('codex', 'Codex')],
     '/api/prefs': {}, '/api/terminals/state': states, '/api/browser/tabs': { tabs: [] }, '/api/local-apps/terminals': { options: [], chosen: null },
     '/api/usage': { limits, codexCredits: { balance: 19 }, active: ['claude', 'codex'] },
     '/api/triage': [...pins.map((id, i) => triage(id, { pinned: true, pinOrder: i + 1 })), triage(12, { settled: true })],
     ...(full === 'cards' && {
-      '/api/context-alert': { steps: [150_000] },
+      '/api/context-alert': { steps: [150_000] }, '/api/auto-compact': { pct: 80, native: false }, '/api/permission-timeout': { minutes: 15 }, '/api/codex-auto-rest': { minutes: 30 },
+      '/api/local-apps': { local: true, folder: true, vscode: true, terminal: true }, '/api/projects/1/plugin-analysis': { analysis: null, backfill: { done: 0, total: 0 } },
+      '/api/projects/1/actions': [{ id: 1, projectId: 1, name: 'Publicar homologação', command: 'npm run deploy', autoClose: false, running: false }, { id: 2, projectId: 1, name: 'Testes de carga', command: 'k6 run', autoClose: false, running: true }],
       ...Object.fromEntries(['1:codex', '1:claude', '4:claude', '8:claude'].map(key => [`/api/projects/${key.replace(':', '/terminals/')}/queue`,
         url => queues[key + (url.includes(tabOf(1, 2).tabId) ? ':executor' : '')] ?? { items: [], paused: false, pauseReason: null }])),
     }),

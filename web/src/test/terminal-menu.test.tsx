@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, screen, fireEvent, within } from '@testing-library/react'
 import { Sidebar } from '../components/Sidebar'
+import { TerminalMenu } from '../components/TerminalMenu'
 import { useStore } from '../store'
 import { DEFAULT_APPEARANCE } from '../appearance'
 import type { EngineMeta } from '../types'
@@ -186,6 +187,33 @@ describe('o menu diz do que é feito', () => {
    * (▮) para o terminal e uma ETIQUETA para copiar caminho. Nenhum dizia o que a
    * ação faz, e nenhum pegava a cor do tema.
    */
+  it('quem não administra não vê o que é de administrador, e o resto continua', async () => {
+    useStore.setState({ me: { setupRequired: false, id: 2, username: 'v', isAdmin: false, projectIds: [1] } })
+    stubFetch()
+    // O ⋮ do cartão é de quem administra; o do título da conversa usa o mesmo menu.
+    render(<TerminalMenu project={useStore.getState().projects[0]} x={0} y={0} onDone={() => {}} />)
+    const pop = within(document.querySelector('.sess-pop') as HTMLElement)
+    for (const gone of ['Controle remoto', 'Git worktree', 'Automações', 'Uso de credenciais', 'Novo terminal Race']) expect(pop.queryByRole('button', { name: gone })).toBeNull()
+    for (const kept of ['Fixar', 'Assentar', 'Adiar', 'Agendas', 'Copiar caminho', 'Editar', 'Excluir']) expect(pop.getByRole('button', { name: kept })).toBeTruthy()
+  })
+
+  it('abre com o foco no primeiro item, anda com as setas e devolve o foco no Escape', async () => {
+    stubFetch()
+    const done = vi.fn()
+    const opener = document.body.appendChild(document.createElement('button'))
+    opener.focus()
+    const view = render(<TerminalMenu project={useStore.getState().projects[0]} x={0} y={0} onDone={done} />)
+    const first = document.activeElement as HTMLElement
+    expect(first).toBe(document.querySelector('.sess-pop__item'))
+    fireEvent.keyDown(first, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(document.querySelectorAll('.sess-pop__item')[1])
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(done).toHaveBeenCalledTimes(1)
+    view.unmount()
+    expect(document.activeElement).toBe(opener)
+    opener.remove()
+  })
+
   it('cada ação tem desenho, não emoji', async () => {
     stubFetch()
     const pop = await openMenu()

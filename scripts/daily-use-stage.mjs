@@ -16,7 +16,7 @@ export const browser = await chromium.launch({ headless: true, args: ['--disable
 const unknown = new Set(), errors = []
 let current
 
-export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng = 'pt-BR', touch = width < 700, go = true, full = false, prefs = {}, local = {}, extra = {} } = {}) {
+export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng = 'pt-BR', touch = width < 700, go = true, full = false, prefs = {}, local = {}, extra = {}, mic = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1,
     serviceWorkers: 'block', locale: lng, timezoneId: 'America/Sao_Paulo' })
   const page = await context.newPage()
@@ -32,6 +32,10 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
     localStorage.setItem('claudinei:sidebarWidth', '292')
     for (const [key, value] of Object.entries(local)) localStorage.setItem(key, value)
   }, [lng, data['/api/prefs'].appearance, local])
+  // Microfone só existe em origem segura; para a aba Voz aparecer inteira, um de faz de conta.
+  if (mic) await page.addInitScript(() => Object.defineProperty(navigator, 'mediaDevices', { value: Object.assign(new EventTarget(), {
+    getUserMedia: () => Promise.reject(new DOMException('ensaio', 'NotAllowedError')), getSupportedConstraints: () => ({ echoCancellation: true, noiseSuppression: true, autoGainControl: false }),
+    enumerateDevices: async () => [{ kind: 'audioinput', deviceId: 'm1', label: 'Microfone de mesa com um nome bem comprido' }] }) }))
   await page.route('**/*', async route => {
     const path = new URL(route.request().url()).pathname
     if (path.startsWith('/api/')) {

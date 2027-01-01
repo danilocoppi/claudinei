@@ -307,6 +307,18 @@ Tudo o que aparece entre a conversa e o campo mora numa área só (`ChatDock`), 
 - Os dois dizem no alto de quem são. Com duas conversas abertas, cada ⚙ muda a sua.
 - Tudo é botão: o foco entra no menu, as setas andam, e Escape, clique fora ou uma escolha o devolvem a quem abriu. Opção indisponível no turno continua no foco, com o motivo na dica.
 
+### Configurações, Uso e Automações
+
+- **Achar uma configuração**: a busca no alto de Configurações procura no nome, na explicação e em palavras parecidas, sem acento nem caixa. Cada resultado diz onde fica. Enter abre o primeiro, as setas andam na lista e Esc limpa a busca antes de fechar. Ao chegar, a aba abre, o foco entra no ajuste e um contorno marca o lugar.
+- **O que mora em outro menu também é encontrado**: motores, usuários, cofre, 1Password, páginas visuais e senha abrem por cima de Configurações. O que não foi salvo embaixo continua lá, e o foco volta ao mesmo item. Os ajustes que dependem de uma conversa só dizem onde ficam.
+- **Terminais** tem aba própria, com o programa de terminal e a pasta padrão. Nela e em **Controle remoto** as mudanças valem na hora. **Salvar** e **Cancelar** só aparecem ali se outra aba tiver algo por salvar.
+- **Uso**, do que mais se procura ao que só se confere: limite atingido, cotas da conta, total e gasto por dia, orçamento, quem gastou, e por último como foi medido. O aviso de limite leva ao orçamento. Cada orçamento diz quanto foi, quanto resta e o período por extenso; a barra fica âmbar a partir de 80% e vermelha no limite. A largura de leitura escolhida em Aparência vale aqui.
+- **Explicação só quando há o que explicar**: com tudo medido e com preço conhecido, a linha traz só o valor.
+- **Automações**: cada estado tem sinal, palavra e borda. Âmbar para quem espera você, vermelho para falha, destaque para o que anda; pausada e desativada ficam neutras. Os filtros mostram só os estados que existem, com a conta. **Limite** e **Gasto** têm nome próprio. Na linha do tempo, o passo que espera alguém fica destacado.
+- **Vazio, espera e erro** têm a mesma caixa nas três telas: dizem o que houve e, quando há o que fazer, trazem o botão.
+
+Verificação: `scripts/verify-screens.mjs` (três larguras, três idiomas, claro e escuro, contraste nos 23 temas, teclado, toque e estados) e `web/src/test/late-css.test.ts`, que barra um componente cujo estilo só chegue com outra tela.
+
 ## Conversa e busca
 
 ### Leitura e decisões

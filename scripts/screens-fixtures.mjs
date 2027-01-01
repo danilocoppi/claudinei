@@ -96,7 +96,7 @@ export const screens = ({ empty = false, broken = false } = {}) => ({
   ...Object.fromEntries([1, 3, 4, 6, 9].map(id => [`/api/projects/${id}/workflows`, url => empty ? { ...board(url), flows: [], runs: [], recent: [], stats: {}, overview: [] } : board(url)])),
   '/api/workflows/pending': { cursor: '1', items: [] },
   '/api/settings/default-folder': { path: null, effective: '/trabalho', missing: false }, '/api/local-apps/terminals': { options: [{ id: 'kitty', label: 'kitty' }, { id: 'gnome', label: 'GNOME Terminal' }], chosen: 'kitty' },
-  '/api/speech/models': { parakeet: true, turbo: true, tagarela: true }, '/api/speech/music': { available: true }, '/api/speech/vocabulary': { terms: [] },
+  '/api/speech/models': { parakeet: true, turbo: true, tagarela: true }, '/api/speech/music': { available: true }, '/api/dictation/vocabulary': { userId: 1, projectId: null, revision: 2, entries: [{ heard: 'rediz', preferred: 'Redis', mode: 'apply', scope: 'personal', enabled: true }] },
   '/api/engine-diagnostics': [{ id: 'claude', path: '/opt/demo/claude', version: '3.1.0', account: true }], '/api/pages/settings': { network: 'cdn' },
   ...(broken && { '/api/usage/report': { $status: 503 }, '/api/usage/finance': { $status: 503 }, '/api/projects/1/workflows': { $status: 503 } }),
 })

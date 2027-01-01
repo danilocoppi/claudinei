@@ -24,7 +24,7 @@
 }
 
 /* Decisões financeiras */
-.finance-actions,.finance-form-actions,.finance-form fieldset,.finance-notice { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.finance-actions,.finance-form-actions,.finance-form fieldset { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .finance-actions { margin-block:12px; }
 .finance-summary,.finance-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:12px; margin-block:12px; }
 .finance-summary section,.finance-form label { display:grid; gap:6px; min-width:0; align-content:start; }
@@ -42,7 +42,6 @@
 .finance :is(th,td) { text-align:start; min-width:7em; padding:9px; border-bottom:1px solid var(--border); }
 .finance table i { display:block; height:4px; margin-top:4px; background:var(--accent); border-radius:4px; }
 .finance tr[data-total=true] { background:var(--surface-strong); }
-.finance-notice button { min-height:40px; }
 .tariff-editor .candidate-switch { display:flex; align-items:center; gap:8px; min-height:40px; }
 .tariff-editor .finance-risk { color:var(--warn); }
 .tariff-editor section[data-warning=true] { border-left:3px solid var(--warn); }

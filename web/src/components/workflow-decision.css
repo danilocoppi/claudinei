@@ -7,6 +7,3 @@
 .flow-answer div { display: flex; gap: 8px; flex-wrap: wrap; }
 .flow-answer button { min-height: 42px; white-space: normal; max-width: 100%; }
 .flow-answer textarea { display: block; width: 100%; max-width: 100%; }
-.rc-flow summary { cursor: pointer; min-height: 42px; padding-block: 9px; }
-.rc-flow { flex: 0 0 auto; max-height: 36dvh; overflow-y: auto; }
-.rc-flow > details { border-top: 1px solid var(--border); }

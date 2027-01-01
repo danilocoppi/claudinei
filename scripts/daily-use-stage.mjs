@@ -37,7 +37,11 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
     if (path.startsWith('/api/')) {
       const body = route.request().method() === 'POST' ? route.request().postDataJSON() : undefined
       if (body) posts.push({ path, ...body })
-      if (Object.hasOwn(data, path)) return route.fulfill({ json: typeof data[path] === 'function' ? data[path](route.request().url(), body) : data[path] })
+      if (Object.hasOwn(data, path)) {
+        // `$status` ensaia a falha; uma promessa que não resolve, a espera.
+        const value = await (typeof data[path] === 'function' ? data[path](route.request().url(), body) : data[path])
+        return route.fulfill(value?.$status ? { status: value.$status, json: { error: 'indisponível' } } : { json: value })
+      }
       unknown.add(route.request().method() + ' ' + path)
       return route.fulfill({ json: [] })
     }

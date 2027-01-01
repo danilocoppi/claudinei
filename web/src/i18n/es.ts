@@ -2341,6 +2341,7 @@ export const es: typeof en = {
     total: "Total",
     project: "Proyecto",
     engine: "Motor",
+    weekOf: "Semana del {{date}}",
     week: "Semana",
     month: "Mes",
     unit: "Unidad",

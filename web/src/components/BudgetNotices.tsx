@@ -4,6 +4,7 @@ import {useTranslation} from 'react-i18next'
 import type {BudgetNotice} from '../../../shared/finance'
 import {req} from '../api'
 import {useStore} from '../store'
+import {budgetCycle} from '../budgetCycle'
 
 const path='/api/usage/finance'
 const inbox=create<{owner?:number;items:BudgetNotice[]}>(()=>({items:[]}))
@@ -43,7 +44,7 @@ export function useBudgetNotices(sync=false){
   return inbox(s=>owner!==undefined&&s.owner===owner?s.items:none)
 }
 export function BudgetRows({items}:{items:BudgetNotice[]}){
-  const {t}=useTranslation()
+  const {t,i18n}=useTranslation()
   const [busy,set]=useState(false),[failed,fail]=useState(false)
   async function decide(a:BudgetNotice,allow:boolean){
     if(busy)return
@@ -53,9 +54,11 @@ export function BudgetRows({items}:{items:BudgetNotice[]}){
     finally{window.dispatchEvent(new Event('finance:alert'));set(false)}
   }
   return <>{items.map(a=><li className="finance-notice" key={key(a)}>
-    <strong>{t('finance.alert',a)} · {a.cycle}</strong>
-    <button disabled={busy} className="ghost" onClick={()=>void decide(a,false)}>{t('finance.hold')}</button>
-    <button disabled={busy} onClick={()=>void decide(a,true)}>{t('finance.allow')}</button>
+    <div><strong>{t('finance.alert',a)}</strong><small>{budgetCycle(a.cycle,i18n.language,t)}</small></div>
+    <div className="finance-notice__actions">
+      <button disabled={busy} className="ghost" onClick={()=>void decide(a,false)}>{t('finance.hold')}</button>
+      <button disabled={busy} onClick={()=>void decide(a,true)}>{t('finance.allow')}</button>
+    </div>
     {failed&&<small role="alert">{t('finance.fail')}</small>}
   </li>)}</>
 }

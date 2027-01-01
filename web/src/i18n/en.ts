@@ -2339,6 +2339,7 @@ export const en = {
     total: "Total",
     project: "Project",
     engine: "Engine",
+    weekOf: "Week of {{date}}",
     week: "Week",
     month: "Month",
     unit: "Unit",

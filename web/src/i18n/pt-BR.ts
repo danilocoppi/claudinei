@@ -2342,6 +2342,7 @@ export const ptBR: typeof en = {
     total: "Total",
     project: "Projeto",
     engine: "Motor",
+    weekOf: "Semana de {{date}}",
     week: "Semana",
     month: "Mês",
     unit: "Unidade",

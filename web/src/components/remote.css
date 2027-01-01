@@ -177,3 +177,8 @@
 .rc-phone[data-keyboard] .rc-outbox-body li.rc-editing { margin:0; padding:0; border:0; }
 .rc-phone[data-keyboard] .rc-editing textarea { height:54px; margin-top:4px; }
 .rc-phone[data-keyboard] .rc-editing button { padding-inline:8px; }
+
+/* Automações que esperam uma decisão. */
+.rc-flow summary { cursor: pointer; min-height: 42px; padding-block: 9px; }
+.rc-flow { flex: 0 0 auto; max-height: 36dvh; overflow-y: auto; }
+.rc-flow > details { border-top: 1px solid var(--border); }

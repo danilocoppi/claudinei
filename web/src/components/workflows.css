@@ -100,7 +100,7 @@
 .flows .flow-sourcebox pre { text-align: end; user-select: none; overflow: hidden; color: var(--text-dim); }
 .flows .flow-sourcebox:has([data-paste-pending]) { height: auto; overflow: visible; }
 .flows .flow-sourcebox:has([data-paste-pending]) > :last-child { grid-column: 1 / -1; }
-.flows .flow-missing { color: var(--warn); }
+.flows .flow-missing, .flows .private-warning { color: var(--warn-text); }
 .flows .flow-secrets {
   min-width: 0;
   padding: 12px;

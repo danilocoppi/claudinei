@@ -105,6 +105,13 @@ export const SearchIcon = ({ size }: { size?: number }) => (
   </Glyph>
 )
 
+/** Busca dentro das conversas: a lupa sobre o balão, ao lado da busca por nome. */
+export const ChatSearchIcon = ({ size }: { size?: number }) => (
+  <Glyph size={size}>
+    <path d="M20 9V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v13l4-3h2" /><circle cx="15.5" cy="14.5" r="4" /><path d="m21 20-2.6-2.6" />
+  </Glyph>
+)
+
 /** O raio do terminal temporário: o atalho que pula a escolha de pasta. */
 export const BoltIcon = ({ size }: { size?: number }) => (
   <Glyph size={size}>

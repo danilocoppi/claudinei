@@ -1721,6 +1721,7 @@ export const ptBR: typeof en = {
     triageSaveError: 'Não foi possível mudar a triagem do terminal. Tente novamente.',
     pinOrderSaveError: 'Não foi possível salvar a ordem dos fixados. Tente novamente.',
     sectionWorking: 'Trabalhando', sectionPinned: 'Fixados', sectionSnoozed: 'Adiados', sectionSettled: 'Assentados',
+    sectionWaiting: 'Esperando você', showMore: 'Mostrar mais {{count}}', showLess: 'Mostrar menos', filterActive: 'Ativos',
     snoozedBackAt: 'volta às {{time}}', snoozedBackOn: 'volta {{day}} {{time}}',
     search: 'Buscar terminais', searchPlaceholder: 'Buscar terminal…', searchClear: 'Limpar busca',
     searchEmpty: 'Nenhum terminal encontrado para “{{query}}”.',

@@ -164,8 +164,8 @@ describe('Sidebar — seções da triagem', () => {
     expect(strip()!.querySelector('[data-face]')).toBeNull()
     // Ícone, nome, motor e estado.
     const eps = rows.find((r) => r.textContent!.includes('Eps'))!
-    expect(eps.textContent).toContain('Claude Code')
-    expect(eps.textContent).toContain('trabalhando')
+    expect(eps.textContent).toContain('Trabalhando')
+    expect(eps.getAttribute('aria-label')).toBe('Eps · Claude Code · trabalhando')
     // O assentado que trabalha não acorda: segue em Assentados.
     expect(useStore.getState().triage[5]?.settled).toBe(true)
 
@@ -275,7 +275,7 @@ describe('Sidebar — desempenho da triagem (AGENTS.md)', () => {
     // ainda fecha um segundo commit vazio, de ~0 ms, então a conta é "ao menos um").
     act(() => { useStore.setState({ sessions: { ...useStore.getState().sessions, s1: session(1, 'working', { compactingSince: 1 }) } }) })
     expect(commits.mock.calls.length).toBeGreaterThan(0)
-    expect(screen.getByTestId('working-row').textContent).toContain('compactando')
+    expect(screen.getByTestId('working-row').textContent).toContain('Compactando')
   })
 })
 

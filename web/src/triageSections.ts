@@ -1,7 +1,7 @@
 import { isBackgroundOnly } from '../../shared/background-tasks'
 import type { Project, SessionInfo, TriageItem } from './types'
 import type { Entry } from './sidebarEntries'
-import { displayStatusKey, isTerminalProcessing } from './engineSession'
+import { displayStatusKey, isTerminalProcessing, isWaitingForYou } from './engineSession'
 
 /**
  * Triagem da lista: em que seção da lateral cada terminal mora. Tudo aqui é puro
@@ -133,7 +133,7 @@ export function isSessionWorking(s: SessionInfo): boolean {
   return s.status === 'working' || isBackgroundOnly(s) || !!s.compactingSince || isTerminalProcessing(s)
 }
 
-/** Uma linha da faixa Trabalhando: uma sessão em atividade. */
+/** Uma linha das faixas do alto da lateral: uma sessão. */
 export interface WorkingRow {
   tabId?:string
   localId: string
@@ -143,21 +143,51 @@ export interface WorkingRow {
   statusKey: string
 }
 
+/** Uma linha da faixa Esperando você. `blocked`: o agente parou e só segue com a resposta. */
+export interface WaitingRow extends WorkingRow { blocked: boolean }
+
+const rowOf = (s: SessionInfo): WorkingRow =>
+  ({ ...(s.tabId&&{tabId:s.tabId}), localId: s.localId, projectId: s.projectId, engine: s.engine, statusKey: displayStatusKey(s) })
+const byPlace = (a: WorkingRow, b: WorkingRow) =>
+  a.projectId - b.projectId || a.engine.localeCompare(b.engine) || a.localId.localeCompare(b.localId)
+
 /**
  * As linhas da faixa numa passagem só pelas sessões (nunca um `isWorking` por
  * projeto, que seria projetos × sessões a cada evento). O assentado entra (não
  * acorda por trabalhar); o adiado vigente não entra, porque o operador pediu
- * silêncio. Ordenadas por projeto, motor e sessão: a mesma situação dá sempre a
- * mesma lista, e quem compara por valor não vê mudança onde não há.
+ * silêncio. Quem espera o operador sai daqui e vai para `waitingRows`, mesmo com
+ * o turno aberto: uma licença pendente não é trabalho em curso. Ordenadas por
+ * projeto, motor e sessão: a mesma situação dá sempre a mesma lista, e quem
+ * compara por valor não vê mudança onde não há.
  */
 export function workingRows(sessions: Record<string, SessionInfo>, triage: Record<number, TriageItem>, now: number): WorkingRow[] {
   const rows: WorkingRow[] = []
   for (const s of Object.values(sessions)) {
-    if (!isSessionWorking(s)) continue
+    if (!isSessionWorking(s) || isWaitingForYou(s)) continue
     if (triageStateOf(triage[s.projectId], now) === 'snoozed') continue
-    rows.push({ ...(s.tabId&&{tabId:s.tabId}), localId: s.localId, projectId: s.projectId, engine: s.engine, statusKey: displayStatusKey(s) })
+    rows.push(rowOf(s))
   }
-  return rows.sort((a, b) => a.projectId - b.projectId || a.engine.localeCompare(b.engine) || a.localId.localeCompare(b.localId))
+  return rows.sort(byPlace)
+}
+
+/**
+ * Quem espera o operador, pela mesma regra que acende o cartão (`isWaitingForYou`).
+ * Primeiro quem está travado: licenças, pela que vence antes, e perguntas. Depois
+ * quem só terminou o turno, e esses saem se o terminal foi assentado ou adiado.
+ * Um pedido que trava o agente aparece sempre, como em Precisa de mim.
+ */
+export function waitingRows(sessions: Record<string, SessionInfo>, triage: Record<number, TriageItem>, now: number): WaitingRow[] {
+  const rows: Array<{ row: WaitingRow; due: number }> = []
+  for (const s of Object.values(sessions)) {
+    if (!isWaitingForYou(s)) continue
+    const licences = s.status === 'in_terminal' ? [] : s.pendingPermissions ?? []
+    const blocked = licences.length > 0 || (!!s.pendingQuestion && s.status !== 'in_terminal')
+    const state = triageStateOf(triage[s.projectId], now)
+    if (!blocked && (state === 'snoozed' || state === 'settled')) continue
+    const due = !blocked ? Infinity : licences.length ? Math.min(...licences.map(p => p.expiresAt)) : Number.MAX_VALUE
+    rows.push({ row: { ...rowOf(s), blocked }, due })
+  }
+  return rows.sort((a, b) => (a.due === b.due ? byPlace(a.row, b.row) : a.due - b.due)).map(r => r.row)
 }
 
 /** Quando (epoch ms) vence o próximo adiamento ainda futuro; `null` = nenhum. */

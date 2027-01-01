@@ -3,16 +3,20 @@ import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Project } from '../types'
 import { useStore } from '../store'
-import { workingRows, type WorkingRow } from '../triageSections'
+import { siblingName } from '../../../shared/terminal-tabs'
+import { waitingRows, workingRows, type WaitingRow, type WorkingRow } from '../triageSections'
+import { EngineIcon } from './EngineIcon'
 import { Icon } from './Icon'
 
 /**
- * A faixa Trabalhando: uma linha curta por sessão em atividade (`working`,
- * compactando ou o terminal interativo processando), inclusive dos assentados;
- * os adiados ficam de fora.
+ * As duas faixas do alto da lateral, com uma linha curta por sessão.
  *
- * Ela só LISTA: os cartões continuam no lugar deles, e nada aqui tem rosto ou
- * animação (AGENTS.md: a lateral roda sem GPU). Por isso também lê do store o
+ * Esperando você: quem só segue com uma resposta sua e quem terminou o turno.
+ * Trabalhando: as sessões em atividade (`working`, compactando ou o terminal
+ * interativo processando), inclusive dos assentados; os adiados ficam de fora.
+ *
+ * Elas só LISTAM: os cartões continuam no lugar deles, e nada aqui tem rosto ou
+ * animação (AGENTS.md: a lateral roda sem GPU). Por isso também leem do store o
  * mínimo — uma string com as linhas, comparada por valor. O status de um terminal
  * fora da faixa muda essa string em nada, e a faixa não renderiza.
  */
@@ -23,7 +27,7 @@ const loadCollapsed = (): boolean => {
   try { return localStorage.getItem(COLLAPSED_KEY) === '1' } catch { return false }
 }
 
-type Row = WorkingRow & { project: Project }
+type Row<T extends WorkingRow = WorkingRow> = T & { project: Project }
 
 type StoreState = ReturnType<typeof useStore.getState>
 
@@ -37,44 +41,93 @@ type StoreState = ReturnType<typeof useStore.getState>
  * O `Date.now()` só decide se um adiamento ainda vale. Quando um vence, o relógio
  * da lateral limpa o `snoozedUntil` no store — a `triage` muda, e a conta é refeita.
  */
-let last: { sessions: StoreState['sessions']; triage: StoreState['triage']; key: string } | null = null
-const selectRowsKey = (s: StoreState) => {
-  if (last && last.sessions === s.sessions && last.triage === s.triage) return last.key
-  last = { sessions: s.sessions, triage: s.triage, key: JSON.stringify(workingRows(s.sessions, s.triage, Date.now())) }
-  return last.key
+function rowsKey(rows: typeof workingRows) {
+  let last: { sessions: StoreState['sessions']; triage: StoreState['triage']; key: string } | null = null
+  return (s: StoreState) => {
+    if (last && last.sessions === s.sessions && last.triage === s.triage) return last.key
+    last = { sessions: s.sessions, triage: s.triage, key: JSON.stringify(rows(s.sessions, s.triage, Date.now())) }
+    return last.key
+  }
 }
+const workingKey = rowsKey(workingRows)
+const waitingKey = rowsKey(waitingRows)
 
-function useWorkingRows(): Row[] {
-  const key = useStore(selectRowsKey)
+function useRows<T extends WorkingRow>(selectKey: (s: StoreState) => string): Row<T>[] {
+  const key = useStore(selectKey)
   const projects = useStore((s) => s.projects)
   return useMemo(() => {
     const byId = new Map(projects.map((p) => [p.id, p]))
-    return (JSON.parse(key) as WorkingRow[])
-      .flatMap((r) => {
-        const project = byId.get(r.projectId)
-        return project ? [{ ...r, project }] : []
-      })
-      .sort((a, b) => a.project.name.localeCompare(b.project.name) || a.engine.localeCompare(b.engine))
+    return (JSON.parse(key) as T[]).flatMap((r) => {
+      const project = byId.get(r.projectId)
+      return project ? [{ ...r, project }] : []
+    })
   }, [key, projects])
 }
+function useWorkingRows(): Row[] {
+  const rows = useRows<WorkingRow>(workingKey)
+  return useMemo(() => [...rows].sort((a, b) => a.project.name.localeCompare(b.project.name) || a.engine.localeCompare(b.engine)), [rows])
+}
 
-/** Rótulo do motor e do estado de uma linha, e o `title` que junta tudo. */
+/** Motor, aba e estado de uma linha, e o texto inteiro para a dica e o leitor de tela. */
 function useRowText() {
   const { t } = useTranslation()
   const tabs=useStore(s=>s.tabs)
   const engines = useStore((s) => s.engines)
   return (r: Row) => {
-    const engine = withSibling(engines.find(e=>e.id===r.engine)?.label??r.engine,tabs[r.projectId],r.engine,r.tabId)
+    const meta = engines.find(e=>e.id===r.engine)
+    const engine = withSibling(meta?.label??r.engine,tabs[r.projectId],r.engine,r.tabId)
     const state = t(`status.${r.statusKey}` as 'status.working')
-    return { engine, state, title: `${r.project.name} · ${engine} · ${state}` }
+    return { icon: meta?.icon, tab: siblingName(tabs[r.projectId],r.engine,r.tabId),
+      short: t(`tabStatus.${r.statusKey}` as 'tabStatus.working'), title: `${r.project.name} · ${engine} · ${state}` }
   }
 }
+
+/**
+ * Uma linha: o nome do terminal tem a preferência de espaço. O motor vira o
+ * símbolo dele, e a aba só aparece quando há mais de uma do mesmo motor.
+ */
+function StripRow({ row, blocked }: { row: Row; blocked?: boolean }) {
+  const openSession = useStore((s) => s.openSession)
+  const { icon, tab, short, title } = useRowText()(row)
+  return (
+    <button type="button" className={`working-strip__row${blocked ? ' working-strip__row--blocked' : ''}`}
+            data-testid={blocked === undefined ? 'working-row' : 'waiting-row'}
+            title={title} aria-label={title} onClick={() => openSession(row.localId)}>
+      <Icon className="working-strip__icon" value={row.project.icon} size={13} />
+      <span className="working-strip__name">{row.project.name}</span>
+      {tab ? <span className="working-strip__tab">{tab}</span> : icon && <EngineIcon className="working-strip__engine" icon={icon} />}
+      <span className="working-strip__state">{short}</span>
+    </button>
+  )
+}
+
+// Quantas linhas cabem antes de a lista empurrar os cartões para fora da tela.
+const WAITING_SHOWN = 5
+
+/** Fica logo abaixo de **Precisa de mim**. Sem esse botão, traz o próprio título. */
+export const WaitingStrip = memo(function WaitingStrip({ titled }: { titled: boolean }) {
+  const { t } = useTranslation()
+  const rows = useRows<WaitingRow>(waitingKey)
+  const [all, showAll] = useState(false)
+  if (rows.length === 0) return null
+  const shown = all ? rows : rows.slice(0, WAITING_SHOWN)
+  return (
+    <section className="working-strip waiting-strip" data-testid="waiting-strip" aria-label={t('sidebar.sectionWaiting')}>
+      {titled && <div className="waiting-strip__title"><span className="eyebrow">{t('sidebar.sectionWaiting')}</span>
+        <span className="triage-section__count">{rows.length}</span></div>}
+      <div className="working-strip__rows">{shown.map((r) => <StripRow key={r.localId} row={r} blocked={r.blocked} />)}</div>
+      {rows.length > WAITING_SHOWN && (
+        <button type="button" className="waiting-strip__more" aria-expanded={all} onClick={() => showAll(!all)}>
+          {all ? t('sidebar.showLess') : t('sidebar.showMore', { count: rows.length - WAITING_SHOWN })}
+        </button>
+      )}
+    </section>
+  )
+})
 
 export const WorkingStrip = memo(function WorkingStrip() {
   const { t } = useTranslation()
   const rows = useWorkingRows()
-  const rowText = useRowText()
-  const openSession = useStore((s) => s.openSession)
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   // Vazia, a faixa some. O lugar dela na lista é o do próprio componente, então
   // sumir aqui não desloca as seções nem os cartões que vêm depois.
@@ -96,18 +149,7 @@ export const WorkingStrip = memo(function WorkingStrip() {
       </button>
       {!collapsed && (
         <div className="working-strip__rows">
-          {rows.map((r) => {
-            const { engine, state, title } = rowText(r)
-            return (
-              <button key={r.localId} type="button" className="working-strip__row" data-testid="working-row"
-                      title={title} onClick={() => openSession(r.localId)}>
-                <Icon className="working-strip__icon" value={r.project.icon} size={13} />
-                <span className="working-strip__name">{r.project.name}</span>
-                <span className="working-strip__engine">{engine}</span>
-                <span className="working-strip__state">{state}</span>
-              </button>
-            )
-          })}
+          {rows.map((r) => <StripRow key={r.localId} row={r} />)}
         </div>
       )}
     </section>

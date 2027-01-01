@@ -1721,6 +1721,7 @@ export const es: typeof en = {
     triageSaveError: 'No se pudo cambiar la clasificación de la terminal. Inténtalo de nuevo.',
     pinOrderSaveError: 'No se pudo guardar el orden de las terminales fijadas. Inténtalo de nuevo.',
     sectionWorking: 'Trabajando', sectionPinned: 'Fijados', sectionSnoozed: 'Pospuestos', sectionSettled: 'Asentados',
+    sectionWaiting: 'Esperándote', showMore: 'Mostrar {{count}} más', showLess: 'Mostrar menos', filterActive: 'Activos',
     snoozedBackAt: 'vuelve a las {{time}}', snoozedBackOn: 'vuelve el {{day}} {{time}}',
     search: 'Buscar terminales', searchPlaceholder: 'Buscar terminal…', searchClear: 'Limpiar búsqueda',
     searchEmpty: 'Ningún terminal coincide con “{{query}}”.',

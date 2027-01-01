@@ -58,7 +58,9 @@ const LOCAL_ACTIONS: { id: LocalApp; Icon: typeof FolderIcon; label: string }[] 
  * com páginas visuais carregadas, o menu ganha "Páginas desta conversa (n)".
  * No cartão da lateral não vem: a lista de páginas só existe da conversa aberta.
  */
-export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
+export function TerminalMenu({ project, localId, x, y, onDone, onDelivery, card }: {
+  /** Só no cartão da lateral: no toque, recolher sai da linha do nome e vem para cá. */
+  card?: { collapsed: boolean; toggle(): void }
   project: Project
   localId?: string
   x: number
@@ -225,6 +227,9 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
              onClick={triage(() => ({ pinned: !pinned }), pinned ? 'triage.didUnpin' : 'triage.didPin')}>
           <StarIcon filled={pinned} /><span>{t(pinned ? 'triage.unpin' : 'triage.pin')}</span>
         </div>
+        {card && <button type="button" className="ghost sess-pop__item terminal-menu-action" onClick={fechaEEntao(card.toggle)}>
+          <span aria-hidden="true">{card.collapsed ? '⌄' : '⌃'}</span><span>{t(card.collapsed ? 'sidebar.expandCard' : 'sidebar.collapseCard')}</span>
+        </button>}
         <div className="sess-pop__item" data-testid="menu-settle"
              onClick={triage(() => ({ settled: !settled }), settled ? 'triage.didUnsettle' : 'triage.didSettle')}>
           <SettleIcon /><span>{t(settled ? 'triage.unsettle' : 'triage.settle')}</span>

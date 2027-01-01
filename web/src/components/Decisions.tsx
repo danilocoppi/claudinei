@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '../store'
+import { WaitingStrip } from './WorkingStrip'
 import { isLive } from '../engineSession'
 import { useColumnStore } from '../browser/columnStore'
 // Uma sessão concluída também pode estar em needs_attention. Só pedidos explícitos
@@ -29,18 +30,20 @@ function useDecisions() {
     [sessions,projects,decisions,engines,me,waking,tabs,privatePending])
 }
 
-export function DecisionShortcut() {
+/** `list`: as linhas de quem espera vêm logo abaixo, com título próprio se o botão não aparece. */
+export function DecisionShortcut({ list = false }: { list?: boolean }) {
   const { t } = useTranslation()
   const count = useDecisions().length+useWorkflowNotices().length+useBudgetNotices(true).length+useSiteRequests().length+useLogins().length
   const open = useStore(s => s.openDashboard)
   const dashboard = useStore(s => s.view === 'dashboard')
-  if (!count || dashboard) return null
+  const shown = count > 0 && !dashboard
   const label = t('dashboard.decisions', { count })
-  return (
-    <button type="button" className="decision-shortcut" onClick={open} aria-label={label} title={label}>
+  return <>
+    {shown && <button type="button" className="decision-shortcut" onClick={open} aria-label={label} title={label}>
       <span>{t('dashboard.needsMe')}</span><strong>{count}</strong>
-    </button>
-  )
+    </button>}
+    {list && <WaitingStrip titled={!shown} />}
+  </>
 }
 
 function goToDecision(row: Decision) {

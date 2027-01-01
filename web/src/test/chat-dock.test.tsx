@@ -4,6 +4,9 @@ import { ChatDock } from '../components/ChatDock'
 import { UsageLimitNotice } from '../components/UsageLimitNotice'
 import { QueuePanel } from '../components/QueuePanel'
 import { ChatView } from '../components/ChatView'
+import { PermissionCard } from '../components/PermissionCard'
+import { ReauthBanner } from '../components/ReauthBanner'
+import { WsContext } from '../wsContext'
 import { useStore } from '../store'
 import type { SessionInfo } from '../types'
 
@@ -90,6 +93,157 @@ describe('área dos cartões', () => {
     view.rerender(<Room cards={[card('b')]} />)
     await settle()
     expect(document.activeElement!.className).toBe('chat-compose__area')
+  })
+})
+
+/**
+ * Uma área de 300 px com duas licenças de 240 px, uma embaixo da outra, e a rolagem de
+ * verdade: o que o navegador mede e o que ele acerta num ponto saem da mesma conta.
+ */
+describe('decidir só com o pedido à vista', () => {
+  const at = Date.now(), SETTLE = 400
+  let scroll = 0, over: Element | null = null
+  const list = () => document.querySelector<HTMLElement>('.chat-dock__list')!
+  const cards = () => [...document.querySelectorAll<HTMLElement>('.chat-dock__list > *')]
+  const spot = (e: HTMLElement): [number, number] => {
+    if (e === list()) return [100, 400]
+    const card = cards().find(c => c.contains(e)), top = card ? 108 + cards().indexOf(card) * 248 - scroll : -1
+    if (!card) return [0, 0]
+    if (e === card) return [top, top + 240]
+    const ready = card.hasAttribute('data-ready')
+    if (e.closest('.qpanel__head')) { const y = Math.max(top, ready ? 100 : top); return [y, y + 50] }
+    if (e.closest('.qpanel__foot')) { const y = ready ? Math.min(top + 190, 350) : top + 190; return [y, y + 50] }
+    return [top + 60, top + 100]
+  }
+  // Lado a lado, como os botões do rodapé.
+  const left = (e: Element) => [...e.parentElement!.children].indexOf(e) * 100
+  const ask = (requestId: string) => <PermissionCard key={requestId} localId="s" pending={{ requestId, toolUseId: requestId, toolName: 'Bash', input: { command: 'rm ' + requestId }, rules: [], createdAt: at, expiresAt: at + 600_000 }} />
+  const send = vi.fn()
+  const show = (ids: string[], more: React.ReactNode = null) => <WsContext.Provider value={{ send }}><Room cards={[...ids.map(ask), more]} /></WsContext.Provider>
+  const once = (n = 0) => screen.getAllByRole('button', { name: 'Permitir uma vez' })[n]
+  const decided = () => send.mock.calls.map(([m]) => m.requestId + ' ' + m.decision)
+  const move = (y: number) => { scroll = y; fireEvent.scroll(list()) }
+  const wait = () => act(async () => { await new Promise(r => setTimeout(r, SETTLE + 20)) })
+
+  beforeEach(() => {
+    scroll = 0; over = null; send.mockClear()
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => 50)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const [top, bottom] = spot(this)
+      return { top, bottom, height: bottom - top, left: left(this), right: left(this) + 100, width: 100, x: left(this), y: top, toJSON: () => ({}) }
+    })
+    Element.prototype.scrollIntoView = function (this: HTMLElement) { const i = cards().indexOf(this.closest<HTMLElement>('.chat-dock__list > *')!); if (i >= 0) scroll = i * 248 }
+    document.elementFromPoint = (x, y) => {
+      if (over) return over
+      if (y < 100 || y > 400) return document.body
+      return [...document.querySelectorAll<HTMLElement>('.chat-dock__list :is(button, .dock-title, input, textarea)')].find(e => { const [a, b] = spot(e); return y >= a && y <= b && x >= left(e) && x < left(e) + 100 }) ?? list()
+    }
+  })
+  afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView; delete (document as Partial<Document>).elementFromPoint })
+
+  it('fora da vista, o gesto só traz o pedido; outro, depois, decide uma vez', async () => {
+    render(show(['a', 'b']))
+    const button = once()
+    button.focus()
+    move(248)
+    // O Enter, o Espaço e o leitor de tela chegam como um clique sem ponteiro.
+    fireEvent.click(button)
+    expect(decided()).toEqual([])
+    expect(scroll).toBe(0)
+    expect(document.activeElement).toBe(button)
+    expect(document.querySelector('.chat-dock [aria-live]')!.textContent).toMatch(/Nada foi feito/)
+    fireEvent.click(button)
+    expect(decided()).toEqual([])
+    await wait()
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(decided()).toEqual(['a once'])
+    expect(document.querySelector('.chat-dock [aria-live]')!.textContent).toBe('')
+  })
+
+  it('à vista, o primeiro gesto decide, de teclado ou de ponteiro', () => {
+    const view = render(show(['a', 'b']))
+    fireEvent.click(once())
+    view.unmount()
+    render(show(['c', 'd']))
+    fireEvent.click(once(), { detail: 1 })
+    expect(decided()).toEqual(['a once', 'c once'])
+  })
+
+  it('coberto por outro painel, também não está à vista', () => {
+    render(show(['a']))
+    over = document.body
+    fireEvent.click(once())
+    expect(decided()).toEqual([])
+  })
+
+  it('quando um cartão sai, o teclado espera como o ponteiro', async () => {
+    const view = render(show(['a', 'b']))
+    move(248)
+    const b = once(1)
+    b.focus()
+    view.rerender(show(['b']))
+    scroll = 0
+    await settle()
+    fireEvent.click(b)
+    expect(decided()).toEqual([])
+    await wait()
+    fireEvent.click(b)
+    expect(decided()).toEqual(['b once'])
+  })
+
+  it('a tecla presa não vira outro gesto', () => {
+    render(show(['a']))
+    expect(fireEvent.keyDown(once(), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(once(), { key: 'Enter', repeat: true })).toBe(false)
+  })
+
+  it('nem num campo que envia; no motivo da negativa, ela quebra a linha', () => {
+    const enter = vi.fn()
+    render(show(['a'], <div key="f" data-dock="f"><b className="dock-title">f</b><input aria-label="código" onKeyDown={enter} /></div>))
+    move(248)
+    fireEvent.keyDown(screen.getByLabelText('código'), { key: 'Enter', repeat: true })
+    expect(enter).not.toHaveBeenCalled()
+    fireEvent.keyDown(screen.getByLabelText('código'), { key: 'Enter' })
+    expect(enter).toHaveBeenCalledTimes(1)
+    move(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Negar' }))
+    move(248)
+    expect(fireEvent.keyDown(screen.getByPlaceholderText('Motivo (opcional)'), { key: 'Enter', repeat: true })).toBe(true)
+  })
+
+  it('Enter num campo que envia: sem o campo à vista, só volta a ele, com o texto', async () => {
+    const enter = vi.fn(), field = <div key="f" data-dock="f"><b className="dock-title">f</b><textarea aria-label="resposta" defaultValue="meu texto" onKeyDown={e => { if (e.key === 'Enter') enter() }} /></div>
+    render(show(['a', 'b'], field))
+    const box = screen.getByLabelText<HTMLTextAreaElement>('resposta')
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect([enter.mock.calls.length, scroll, box.value]).toEqual([0, 496, 'meu texto'])
+    await wait()
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(enter).toHaveBeenCalledTimes(1)
+  })
+
+  it('compor um acento ou quebrar a linha não passa por isso', () => {
+    const keys = vi.fn()
+    render(show(['a', 'b'], <div key="f" data-dock="f"><b className="dock-title">f</b><textarea aria-label="resposta" onKeyDown={keys} /></div>))
+    fireEvent.keyDown(screen.getByLabelText('resposta'), { key: 'Enter', shiftKey: true })
+    fireEvent.keyDown(screen.getByLabelText('resposta'), { key: 'Enter', isComposing: true })
+    expect(keys).toHaveBeenCalledTimes(2)
+  })
+
+  it('os avisos seguem a mesma regra, e marcar uma opção nunca é barrado', () => {
+    render(show(['a', 'b'], [<ReauthBanner key="r" localId="s" expired />, <div key="o" data-dock="o"><input type="checkbox" aria-label="guardar" /></div>]))
+    vi.mocked(fetch).mockClear()
+    fireEvent.click(screen.getByLabelText('guardar'))
+    expect(screen.getByLabelText<HTMLInputElement>('guardar').checked).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Reautenticar' }))
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('fora da área, em Precisa de mim, o cartão responde como antes', () => {
+    render(<WsContext.Provider value={{ send }}>{ask('n')}</WsContext.Provider>)
+    fireEvent.click(once())
+    expect(decided()).toEqual(['n once'])
   })
 })
 

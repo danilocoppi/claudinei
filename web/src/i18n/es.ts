@@ -1877,6 +1877,7 @@ export const es: typeof en = {
     sendHintEnter: 'Enter en el campo (a la cola, con el agente trabajando)',
     sendHintAnywhere: '{{combo}} desde cualquier punto de la pantalla, directo al turno',
     sendHintQueue: '{{combo}} lo pone en la cola',
+    dockUnseen: 'Todavía no se hizo nada: la solicitud no estaba a la vista. Revísala y vuelve a activarla.',
     select: 'Selecciona una sesión.', openInTerminal: 'Terminal Raw', backToTerminal: 'Volver a la terminal',
     sharedPath: 'carpeta compartida',
     sharedPathTitle: 'Otro terminal apunta a esta misma carpeta. Las conversaciones son separadas; los archivos, no.',

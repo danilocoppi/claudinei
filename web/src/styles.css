@@ -5245,6 +5245,13 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
   .chat-main[data-docked] > .chat-scroll-wrap { min-height: 60px; }
   .chat-main[data-docked] > .chat-foot { padding-block: 6px; }
 }
+/* Deitado, a altura inteira é pouca: a conversa a cede toda ao pedido, e a linha que leva a
+   cada cartão sai, porque rolar já faz o mesmo. As abas ficam. */
+@media (max-height: 430px) and (orientation: landscape) {
+  .chat-main[data-docked] > .chat-scroll-wrap { min-height: 0; }
+  .chat-main[data-docked] > .chat-foot { padding-block: 4px; }
+  .chat-dock__index { display: none; }
+}
 
 /* Uma caixa só para todos: mesma margem, raio, respiro e letra. O tom diz o tipo:
    destaque para o que o agente pediu, âmbar para o que parou, neutro para o que informa. */
@@ -5260,11 +5267,21 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 .chat-dock .qpanel__body { overflow: visible; flex: none; padding: 10px 12px; }
 .chat-dock :is(.heads-up__body, .wake-card__requests) { max-height: none; overflow: visible; }
 /* Fora da vista o bastante para não se saber o que é decidido: as ações esperam (ChatDock). */
-.chat-dock [data-dock]:not([data-ready]) > .qpanel__foot { position: static; pointer-events: none; opacity: .45; }
-/* O login no site segue a mesma regra: sem teto nem rolagem, com as ações presas embaixo. */
+.chat-dock [data-dock]:not([data-ready]) :is(.qpanel__foot, .browser-login footer, .wake-card__actions) { position: static; pointer-events: none; opacity: .45; }
+.chat-dock [data-tight] :is(.qpanel__foot, .browser-login footer, .wake-card__actions) { position: static; }
+/* Sem rodapé preso, o foco encosta o botão na borda de baixo. */
+.chat-dock [data-tight] :is(button, input, textarea, select, a, summary) { scroll-margin-block: -4px -60px; }
+.chat-dock__told { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* O login no site e o terminal offline seguem a mesma regra: sem teto nem rolagem, com o
+   título e as ações presos. O float tira o legend da borda, onde ele não se prende. */
 .chat-dock .browser-login { max-height: none; min-height: 0; overflow: clip; border-radius: var(--radius-md); }
 .chat-dock .browser-login-fields { overflow: visible; }
+.chat-dock .browser-login > legend { float: left; position: sticky; top: -8px; z-index: 1; max-width: none; margin: -10px -10px 8px; padding: 8px 10px; background: var(--surface-solid); border-bottom: 1px solid var(--border); }
 .chat-dock .browser-login footer { position: sticky; bottom: -8px; margin: 0 -10px -10px; padding: 8px 10px; background: var(--surface-solid); border-top: 1px solid var(--border); }
+.chat-dock .wake-card { overflow: clip; }
+.chat-dock .wake-card :is(.wake-card__title, .wake-card__actions) { position: sticky; background: color-mix(in srgb, var(--warn) 10%, var(--surface-solid)); }
+.chat-dock .wake-card__title { top: -8px; z-index: 1; margin: -9px -12px 0; padding: 9px 12px 4px; }
+.chat-dock .wake-card__actions { bottom: -8px; margin: 0 -12px -9px; padding: 6px 12px 9px; }
 
 /* Ações: uma cheia por pedido. Nos avisos a principal é só tingida, para não disputar com
    a decisão que o agente espera; as outras ficam no contorno. */

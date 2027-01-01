@@ -290,10 +290,12 @@ Tudo o que aparece entre a conversa e o campo mora numa área só (`ChatDock`), 
 - **Nada fica escondido sem aviso**: se os cartões não cabem juntos, uma linha no alto lista todos, com o prazo de cada licença, a hora do limite e o tamanho da fila. O toque leva ao cartão e dá o foco a ele.
 - **De quem é**: pergunta e licença dizem a aba e o motor. O prazo da licença fica âmbar nos dois últimos minutos.
 - **Uma ação principal por cartão**, à direita. Nos avisos ela é só tingida; cheia, só a decisão que o agente espera. No limite de uso a principal é **Continuar quando reabrir**.
-- **Só se decide o que está à vista**: as ações de uma pergunta ou licença respondem quando o título e parte do conteúdo dela estão na tela; antes disso ficam apagadas.
-- **Aprovação é sempre um clique próprio**: por 400 ms depois que um cartão entra ou sai, a área ignora cliques, e o foco passa ao cartão que ficou no lugar, nunca a um botão. Sem cartão, vai ao campo (no toque, não: abriria o teclado). Quem já tinha saído do cartão não é puxado de volta.
+- **Só se decide o que está à vista**: pergunta, licença, login no site e terminal offline respondem quando o título e parte do conteúdo estão na tela; antes disso as ações ficam apagadas. A área confere de novo no instante do gesto, seja clique, toque, Enter, Espaço, leitor de tela ou Enter no campo da resposta. Com o pedido fora da vista, ou sob outro painel, o gesto só o traz, sem mexer no foco nem no que foi escrito, e avisa o leitor de tela; decidir pede outro. Segurar a tecla não conta como outro. Nos demais cartões, credencial incluída, basta o botão estar à vista. Marcar uma opção e rolar nunca são barrados.
+- **Aprovação é sempre um gesto próprio**: por 400 ms depois que um cartão entra ou sai, ou que um gesto traz o pedido, a área ignora cliques e teclas que decidem. Quando um cartão sai, o foco passa ao que ficou no lugar, nunca a um botão. Sem cartão, vai ao campo (no toque, não: abriria o teclado). Quem já tinha saído do cartão não é puxado de volta.
+- **Fora desta área nada disso vale**: em **Precisa de mim** os mesmos cartões respondem ao primeiro gesto.
 - **Ver antes de aprovar**: ferramenta sem formato conhecido mostra o comando ou a descrição, e o input curto já vem aberto.
 - **Teclado do celular aberto** (até 520 px de altura, em pé): a faixa de abas sai da tela enquanto houver cartões; a barra do alto segue com o nome do terminal, e a linha do campo, com a aba.
+- **Pouca altura**: onde título, ações e conteúdo não cabem juntos, as ações se soltam e vêm depois do conteúdo; o título continua preso. Com o celular deitado (até 430 px de altura), a conversa cede a altura toda e a linha que lista os cartões sai; as abas ficam.
 - **Fila no celular**: uma linha por mensagem; o **⋯** abre as ações de uma por vez.
 
 ### Menus do terminal e da sessão

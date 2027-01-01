@@ -1875,6 +1875,7 @@ export const en = {
     sendHintEnter: 'Enter in the field (queued while the agent is working)',
     sendHintAnywhere: '{{combo}} from anywhere on the screen, straight into the turn',
     sendHintQueue: '{{combo}} queues it',
+    dockUnseen: 'Nothing was done yet: the request was not in view. Check it and press again.',
     select: 'Select a session.', openInTerminal: 'Terminal Raw', backToTerminal: 'Back to the terminal',
     sharedPath: 'shared folder',
     sharedPathTitle: 'Another terminal points at this same folder. The conversations are separate; the files are not.',

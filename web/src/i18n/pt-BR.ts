@@ -1877,6 +1877,7 @@ export const ptBR: typeof en = {
     sendHintEnter: 'Enter no campo (na fila, com o agente trabalhando)',
     sendHintAnywhere: '{{combo}} de qualquer ponto da tela, direto no turno',
     sendHintQueue: '{{combo}} põe na fila',
+    dockUnseen: 'Nada foi feito ainda: o pedido não estava à vista. Confira e acione de novo.',
     select: 'Selecione uma sessão.', openInTerminal: 'Terminal Raw', backToTerminal: 'Voltar ao terminal',
     sharedPath: 'pasta compartilhada',
     sharedPathTitle: 'Outro terminal aponta para esta mesma pasta. As conversas são separadas; os arquivos, não.',

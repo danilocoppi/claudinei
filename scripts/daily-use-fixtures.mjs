@@ -135,6 +135,17 @@ const cardStates = [
     goal: { criterion: 'Testes verdes', status: 'paused', pause: 'limit', turns: 6, max: 20, evidence: null } }),
 ]
 
+// Os pedidos que não vêm na sessão, todos no Login único: entrar num site, entregar uma
+// credencial e acordar um terminal offline. Só os ensaios que pedem recebem estes.
+export const outside = {
+  login: { id: 'l1', projectId: 8, engine: 'claude', origin: 'https://homologacao.exemplo', display: 'homologacao.exemplo', fields: ['username', 'password'], submit: true, source: 'agent', vault: 'off', choices: [] },
+  credential: { id: 'c1', localId: 'login', tabId: tabOf(8, 1).tabId, generation: 'g-login', expires: NOW + 600_000, vault: false, state: 'pending', operation: 'command', purpose: 'Renovar o certificado de teste',
+    argv: ['./renovar.sh', '--ambiente', 'teste'], cwd: '/trabalho/projeto-8', timeout: 60, fields: [{ name: 'TOKEN_TESTE', label: 'Token de teste', delivery: 'env' }] },
+  wake: { type: 'terminal_state', state: state(8, 'claude', { wakeRequests: [{ projectId: 7, projectName: 'Observabilidade', revision: 'v1', suggested: 'claude', otherRequests: 0, error: null,
+    engines: [{ id: 'claude', lastUsedAt: at(-600), blocked: null, operatorMessages: 0, taskResults: 0, goal: false }], requests: [{ id: 41, kind: 'task', excerpt: 'Confira se o painel de erros do login mostra a versão nova.' }] }] }) },
+}
+export const licence = permission
+
 export const day = scene => scene === 'cards'
   ? { projects, groups, tabs, decisions: [], pins: [1, 6], sessions: sessions.map(s => ({ ...s, ...upd[s.localId] })) }
   : scene

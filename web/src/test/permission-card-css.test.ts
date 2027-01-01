@@ -33,6 +33,8 @@ describe('cartão de licença numa tela baixa', () => {
     expect(regra('.chat-dock .chat-dock__list > :is(.qpanel, .pcard)')).toMatch(/max-height:\s*none;\s*overflow:\s*clip/)
     expect(regra('.chat-dock .qpanel__head')).toMatch(/position:\s*sticky;\s*top/)
     expect(regra('.chat-dock .qpanel__foot')).toMatch(/position:\s*sticky;\s*bottom/)
+    expect(regra('.chat-dock .browser-login > legend')).toMatch(/position:\s*sticky;\s*top/)
+    expect(regra('.chat-dock .browser-login footer')).toMatch(/position:\s*sticky;\s*bottom/)
     expect(regra('.chat-dock .qpanel__body')).toMatch(/overflow:\s*visible/)
   })
 

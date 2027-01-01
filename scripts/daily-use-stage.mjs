@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util'
 import { chromium } from 'playwright-core'
 import { NOW, responses, wire } from './daily-use-fixtures.mjs'
 
-export const { values } = parseArgs({ options: { assets: { type: 'string' }, out: { type: 'string' }, capture: { type: 'boolean' } } })
+export const { values } = parseArgs({ options: { assets: { type: 'string' }, out: { type: 'string' }, capture: { type: 'boolean' }, only: { type: 'string' } } })
 if (!values.assets || !values.out) throw Error('Informe --assets e --out.')
 const assets = resolve(values.assets), out = resolve(values.out)
 await mkdir(out, { recursive: true })
@@ -16,7 +16,7 @@ export const browser = await chromium.launch({ headless: true, args: ['--disable
 const unknown = new Set(), errors = []
 let current
 
-export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng = 'pt-BR', touch = width < 700, go = true, full = false, prefs = {}, local = {} } = {}) {
+export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng = 'pt-BR', touch = width < 700, go = true, full = false, prefs = {}, local = {}, extra = {} } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1,
     serviceWorkers: 'block', locale: lng, timezoneId: 'America/Sao_Paulo' })
   const page = await context.newPage()
@@ -24,7 +24,7 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
   page.on('pageerror', e => errors.push(e.message))
   current = page
   await page.clock.setFixedTime(NOW)
-  const data = responses(full)
+  const data = { ...responses(full), ...extra }, posts = []
   data['/api/prefs'] = { appearance: { theme, ...prefs } }
   await page.addInitScript(([lng, appearance, local]) => {
     localStorage.setItem('claudinei.locale', lng)
@@ -35,7 +35,9 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
   await page.route('**/*', async route => {
     const path = new URL(route.request().url()).pathname
     if (path.startsWith('/api/')) {
-      if (Object.hasOwn(data, path)) return route.fulfill({ json: typeof data[path] === 'function' ? data[path](route.request().url()) : data[path] })
+      const body = route.request().method() === 'POST' ? route.request().postDataJSON() : undefined
+      if (body) posts.push({ path, ...body })
+      if (Object.hasOwn(data, path)) return route.fulfill({ json: typeof data[path] === 'function' ? data[path](route.request().url(), body) : data[path] })
       unknown.add(route.request().method() + ' ' + path)
       return route.fulfill({ json: [] })
     }
@@ -58,7 +60,7 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
     await page.locator('.chat-scroll .markdown').first().waitFor()
   }
   await page.waitForTimeout(500)
-  return { page, context, sent, socket }
+  return { page, context, sent, posts, socket }
 }
 
 const shots = []
@@ -68,8 +70,15 @@ export const checks = [], broken = []
 // Todas as falhas de uma vez: comparar duas versões não pode parar na primeira.
 export function ok(name, value, wanted = true) { try { assert.deepEqual(value, wanted) ; checks.push(name) } catch { broken.push(`${name}: ${JSON.stringify(value)} (esperado ${JSON.stringify(wanted)})`) } }
 
-// Uma parte que para no meio conta como falha e não impede as outras.
-export const part = (name, run) => run().catch(e => { broken.push(`${name}: parou em ${String(e.message).split('\n')[0]} ${(e.stack?.match(/verify-[\w-]+\.mjs:\d+/g) ?? []).at(-1) ?? ''}`) })
+// Uma parte que para no meio conta como falha e não impede as outras. Poucas por vez: com
+// dezenas de páginas abertas, o que falha é o tempo de abrir. `--only=texto` roda só as que o têm no nome.
+let free = 14
+const queue = []
+async function turn(run) {
+  if (!free) await new Promise(go => queue.push(go)); else free--
+  try { return await run() } finally { const next = queue.shift(); if (next) next(); else free++ }
+}
+export const part = (name, run) => values.only && !name.includes(values.only) ? undefined : turn(run).catch(e => { broken.push(`${name}: parou em ${String(e.message).split('\n')[0]} ${(e.stack?.match(/verify-[\w-]+\.mjs:\d+/g) ?? []).at(-1) ?? ''}`) })
 
 // Roda as partes (independentes: cada uma abre os seus contextos), relata tudo e fecha o navegador.
 export async function run(parts) {

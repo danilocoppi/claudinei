@@ -120,7 +120,9 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   // Quantas abas estão fora da faixa antes e depois, e se alguma espera você: "1,2,1".
   // Vazio, todas cabem e o aviso não existe.
   const [hiddenTabs, setHiddenTabs] = useState('')
-  const activeShown = useRef(true)
+  // O operador rolou a faixa para olhar as outras: a aberta só volta à vista ao trocar de aba.
+  const wandering = useRef(false)
+  const wander = () => { wandering.current = true }
   const measure = () => {
     const row = strip.current
     if (!row) return
@@ -130,7 +132,6 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
     for (const e of row.querySelectorAll<HTMLElement>('.engine-tab')) {
       const cut = e.offsetLeft < left - 8 ? before : e.offsetLeft + e.offsetWidth > right + 8 ? after : null
       cut?.push(e)
-      if (e === selected.current) activeShown.current = !cut
     }
     // O próprio aviso ocupa lugar: sem ele, as abas caberiam?
     setHiddenTabs(row.scrollWidth <= row.clientWidth + (shown ? EDGE : 0) + 1 ? ''
@@ -257,22 +258,25 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   }
   // O aviso pode sair e voltar entre duas medições do ResizeObserver.
   // Cada mudança da largura útil precisa revelar também o ⋮ da aba.
+  const reveal = () => {
+    const row = strip.current
+    const tab = selected.current
+    if (!row || !tab) return
+    const left = tab.offsetLeft
+    const right = left + tab.offsetWidth
+    if (left < row.scrollLeft || tab.offsetWidth >= row.clientWidth) row.scrollLeft = left
+    else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth + 1
+    measure()
+  }
   useLayoutEffect(() => {
     const row = strip.current
     const tab = selected.current
     if (!row || !tab) return
-    const reveal = () => {
-      const left = tab.offsetLeft
-      const right = left + tab.offsetWidth
-      if (left < row.scrollLeft || tab.offsetWidth >= row.clientWidth) row.scrollLeft = left
-      else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth + 1
-      measure()
-    }
     reveal()
-    // Uma vizinha que muda de largura empurra a aberta: ela volta à vista, a menos que o
-    // operador tenha rolado a faixa para olhar as outras.
+    // Uma vizinha que muda de largura empurra a aberta, e ela volta à vista.
+    wandering.current = false
     const resize = new ResizeObserver(entries => {
-      if (activeShown.current || entries.some(e => e.target === row || e.target === tab)) reveal()
+      if (!wandering.current || entries.some(e => e.target === row || e.target === tab)) reveal()
       else measure()
     })
     resize.observe(row)
@@ -332,7 +336,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
       {managed && <button className="engine-tabs__add" title={listLabel} aria-label={listLabel} onClick={()=>show({kind:'list'})}>☰{
         waiting>0 && <span className="engine-tabs__waiting" aria-hidden="true">{waiting}</span>}</button>}
       <div className="engine-strip">
-      <div className="engine-tabs" ref={strip} role="tablist" aria-label={t('session.engine')} onScroll={measure} onKeyDown={e=>arrowNav(e,['ArrowLeft','ArrowRight'])}>
+      <div className="engine-tabs" ref={strip} role="tablist" aria-label={t('session.engine')} onScroll={measure} onWheel={wander} onTouchMove={wander} onKeyDown={e=>{wander();arrowNav(e,['ArrowLeft','ArrowRight'])}}>
         {rows.map((e,index) => {
           const {tab,session:tabSession}=e
           const live = isLive(tabSession)
@@ -358,7 +362,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
             <div key={tab?.tabId ?? e.id} ref={active ? selected : undefined} className={`engine-tab${active ? ' active' : ''}${tabSession && isWaitingForYou(tabSession) ? ' engine-tab--waiting' : ''}`}>
               <button type="button" className="engine-tab__main" role="tab" data-nav="" aria-selected={active}
                       title={missing ? undefined : hint} disabled={!live && (!managed || missing)}
-                      onClick={() => { if (live && tabSession) switchTo(tabSession); else void handleStartEngine(e.id,tab?.tabId) }}>
+                      onClick={() => { if (active) reveal(); if (live && tabSession) switchTo(tabSession); else void handleStartEngine(e.id,tab?.tabId) }}>
                 <span className="engine-tab__name">
                   <EngineIcon className="engine-tab__icon" icon={e.icon} />
                   {admin && tabSession?.generation && privatePending[tabSession.localId]===tabSession.generation &&
@@ -411,7 +415,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
         // Anda para a frente; no fim, volta ao começo. Fora do Tab: pelo teclado, as setas já andam por todas.
         return <button type="button" tabIndex={-1} title={title} aria-label={title}
           className={`engine-tabs__edge${calls ? ' engine-tabs__edge--waiting' : ''}`}
-          onClick={() => { const row = strip.current!; row.scrollLeft = after ? row.scrollLeft + row.clientWidth * .8 : 0 }}>
+          onClick={() => { wander(); const row = strip.current!; row.scrollLeft = after ? row.scrollLeft + row.clientWidth * .8 : 0 }}>
           {before > 0 && '‹'}{before + after}{after > 0 && '›'}</button>
       })()}
       </div>

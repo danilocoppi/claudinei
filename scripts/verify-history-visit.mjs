@@ -188,7 +188,11 @@ async function verify(browser, mobile) {
     })
     const reachable = async (selector) => {
       const el = page.locator(selector)
-      await el.scrollIntoViewIfNeeded()
+      // Um pedido só responde com o título e parte do conteúdo à vista: o cartão vem ao alto,
+      // como faz o índice, e as ações dele ficam presas embaixo.
+      if (await el.evaluate(node => { const card = node.closest('[data-dock]'); card?.scrollIntoView({ block: 'start' }); return !!card }))
+        await page.waitForFunction(s => document.querySelector(s).closest('[data-dock]').hasAttribute('data-ready'), selector)
+      else await el.scrollIntoViewIfNeeded()
       assert.ok(await el.evaluate(node => {
         const r = node.getBoundingClientRect()
         return r.width > 0 && r.height > 0 && node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))

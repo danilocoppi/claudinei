@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { screen, render, fireEvent } from '@testing-library/react'
 import { useStore } from '../store'
 import { AppearancePanel } from '../components/AppearancePanel'
-import { RemoteDialog } from '../components/RemoteControl'
+import { RemoteDialog } from '../components/RemoteDialog'
 
 afterEach(() => { vi.restoreAllMocks() })
 

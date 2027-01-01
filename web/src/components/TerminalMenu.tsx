@@ -29,7 +29,7 @@ import { snoozeUntil, triageStateOf } from '../triageSections'
 
 const PrivateHistory = deferred(() => import('./PrivateCards').then(m => m.PrivateHistory))
 const WorkflowsView = deferred(() => import('./WorkflowsView').then(m => m.WorkflowsView))
-const RemoteDialog = deferred(() => import('./RemoteControl').then(m => m.RemoteDialog))
+const RemoteDialog = deferred(() => import('./RemoteDialog').then(m => m.RemoteDialog))
 const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
 
 /** As opções de adiar, na ordem do submenu. */

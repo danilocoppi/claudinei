@@ -2634,12 +2634,17 @@ async function browserCase(){
     console.log('CPU Chrome',label,+percent.toFixed(2),'quadros',frames-from)
     if(label==='transmitindo')assert(frames>from)
   }
+  // Estreitar a janela deixa a conversa na frente um instante depois: olhar antes disso enganava o ensaio.
+  const showScreen=async w=>{
+    await sleep(300)
+    if(!await w.locator('.browser-screen').isVisible())await w.keyboard.press('Alt+b')
+  }
   const show=async (width)=>{
     const w=await context.newPage()
     w.on('websocket',ws=>ws.on('framereceived',({payload})=>{if(Buffer.isBuffer(payload))frames++}))
     await open(w)
     await w.setViewportSize({width,height:840})
-    if(!await w.locator('.browser-screen').isVisible())await w.keyboard.press('Alt+b')
+    await showScreen(w)
     await w.locator('.browser-screen').waitFor()
     const warning=w.locator('.browser-warning button')
     if(await warning.isVisible())await warning.click()
@@ -2963,7 +2968,20 @@ async function browserCase(){
       assert.equal(new Set(files).size,2)
       assert(files.every(file=>file.startsWith(home+'/')&&existsSync(file)))
       writeFileSync(join(out,'element.txt'),text)
-    }else await w.getByRole('button',{name:'Cancelar',exact:true}).click()
+    }else{
+      // Com trabalho feito, sair pergunta; descartar devolve a página ao vivo.
+      await w.locator('.right-column__back').click()
+      const ask=w.getByRole('alertdialog',{name:'Descartar a anotação?'})
+      await ask.waitFor()
+      await sleep(450)
+      await ask.getByRole('button',{name:'Continuar editando'}).click()
+      assert.equal(await w.getByLabel('Comentário 1').inputValue(),'Revisar o botão')
+      await w.getByRole('button',{name:'Cancelar',exact:true}).click()
+      await ask.waitFor()
+      await sleep(450)
+      await ask.getByRole('button',{name:'Descartar e sair'}).click()
+      await w.locator('.browser-annot').waitFor({state:'detached'})
+    }
   }
   assert.match((await op('resize',{mode:'phone'})).status,/390×844/)
   await until(async()=> (await viewport(w2))[0]===390,'medida de celular')
@@ -3139,7 +3157,7 @@ async function browserCase(){
       await open(w)
       await w.setViewportSize({width,height:844})
       await w.waitForFunction(lang=>document.documentElement.lang===lang,lang)
-      if(!await w.locator('.browser-screen').isVisible())await w.keyboard.press('Alt+b')
+      await showScreen(w)
       await canvas(w).waitFor()
       const warning=w.locator('.browser-warning button')
       if(await warning.isVisible())await warning.click()

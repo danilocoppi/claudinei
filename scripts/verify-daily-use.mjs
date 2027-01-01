@@ -5,6 +5,7 @@
 //
 // --capture só fotografa (serve para a versão de antes). Sem ele, também confere
 // cortes, alvos de toque, teclado, nomes acessíveis e movimento dos indicadores.
+import { column as browserTab } from './column-fixtures.mjs'
 import { licence, outside } from './daily-use-fixtures.mjs'
 import { GESTURES, answers, drawer, named, ok, open, part, posted, replies, run, settled, settling, shot, values } from './daily-use-stage.mjs'
 
@@ -468,18 +469,20 @@ async function longer(width, height) {
   await write.context.close()
 }
 // A coluna do navegador tem os mesmos pedidos de site e de login, com rolagem dentro do cartão.
-async function column(width, height) {
+async function column(width, height, live) {
   const site = { ...outside.site, projectId: 8, origin: 'https://homologacao.loja-com-nome-comprido.exemplo' }
-  const view = await open({ width, height, full: 'cards', go: false, extra: { '/api/browser-access': (url, body) => body ? { ok: true } : [site], '/api/browser-login': (url, body) => body?.action === 'list' ? [outside.login] : { ok: true } } }), { page } = view
+  const view = await open({ width, height, full: 'cards', go: false, sockets: live ? browserTab().sockets : {}, extra: { '/api/browser-access': (url, body) => body ? { ok: true } : [site], '/api/browser-login': (url, body) => body?.action === 'list' ? [outside.login] : { ok: true } } }), { page } = view
   await drawer(page)
   await page.locator('.term-card').filter({ hasText: 'Login único' }).first().click()
   await page.getByRole('button', { name: /navegador/i }).first().click()
   const button = named('Só desta vez')(page.locator('.browser-col .site-request'))
+  if (live) await page.locator('.browser-screen__canvas').waitFor({ state: 'attached' })
+  await page.waitForTimeout(live ? 300 : 0)
   await button.focus()
   const top = () => button.evaluate(e => { const r = e.getBoundingClientRect(); return [e.contains(document.elementFromPoint(r.left + 20, (r.top + r.bottom) / 2)), document.activeElement === e] })
   await page.locator('.browser-col .site-request').evaluate(e => { e.scrollTop = 0 })
   await page.waitForTimeout(150)
-  const name = `coluna do navegador ${width}x${height}`, decided = posted('/api/browser-access', p => p.id + ' ' + p.choice)
+  const name = `coluna do navegador ${width}x${height}${live ? ' com a página aberta' : ''}`, decided = posted('/api/browser-access', p => p.id + ' ' + p.choice)
   ok(name + ': o botão sai de vista com o foco nele', await top(), [false, true])
   await page.keyboard.press('Enter')
   ok(name + ': o primeiro Enter não decide', decided(view), [])
@@ -584,6 +587,6 @@ async function motion() {
 
 const sight = () => [...Object.keys(PANEL).flatMap(kind => Object.keys(GESTURES).flatMap(gesture => [[390, 600], [1280, 600], ...gesture === 'Enter' ? [[320, 460], [740, 360]] : []]
   .map(([w, h]) => part(`à vista: ${kind}, ${gesture}, ${w}x${h}`, () => offstage(kind, gesture, w, h))))), ...Object.keys(PANEL).flatMap(kind => [[390, 844], [1280, 860]].map(([w, h]) => part(`à vista: uso normal, ${kind} ${w}`, () => plain(kind, w, h)))),
-  part('à vista: outras formas', elsewhere), part('à vista: avançar', advance), part('à vista: coluna', () => column(320, 460)), ...[[320, 460], [390, 340], [1280, 600]].map(([w, h]) => part(`à vista: longo ${w}x${h}`, () => longer(w, h)))]
+  part('à vista: outras formas', elsewhere), part('à vista: avançar', advance), part('à vista: coluna', () => column(320, 460)), part('à vista: coluna viva', () => column(320, 460, true)), ...[[320, 460], [390, 340], [1280, 600]].map(([w, h]) => part(`à vista: longo ${w}x${h}`, () => longer(w, h)))]
 const views = () => values.only ? [] : [look(), panels(false), panels(true)]
 await run(() => values.capture ? views() : [...views(), ...(values.only ? [] : [...['pt-BR', 'en', 'es'].map(screens), lists(false), lists(true)]), part('computador', desktop), part('movimento', motion), part('abas', strip), part('régua', rail), part('painel', journey), part('uso', usage), part('não lidas', unread), ...sight()])

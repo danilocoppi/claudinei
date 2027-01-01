@@ -1,7 +1,8 @@
 // Conferências que valem para qualquer tela: contraste, largura, alvo de toque, foco e o que está à vista.
 export const THEMES = ['dark-fun', 'light-fun', 'slate-pro', 'paper-zen', 'nord', 'solarized-dark', 'phosphor', 'sepia', 'high-contrast', 'console', 'mare', 'midnight-ocean', 'circuito', 'surto', 'relevo', 'mochi', 'pitanga', 'grafite', 'amber-vt', 'matcha', 'arcade', 'caderno', 'veludo']
 // Texto abaixo de 4,5:1 (3:1 no grande), já com as camadas translúcidas de trás. Botão cheio e
-// amostra de tema ficam de fora: o fundo deles é um degradê, ou é o assunto.
+// amostra de tema ficam de fora: o fundo deles é um degradê, ou é o assunto. No endereço do navegador,
+// o que se lê é a camada por cima, e o campo transparente só tem o valor.
 export const faint = scope => {
   const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
   const rgba = c => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255] }
@@ -9,7 +10,7 @@ export const faint = scope => {
   const light = c => { const [r, g, b] = c.map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b }
   const base = rgba(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#000'), bad = new Set()
   for (const e of document.querySelectorAll(scope + ', ' + scope + ' *')) {
-    if (![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || !e.checkVisibility({ opacityProperty: true }) || e.closest('.ap-swatch, .told, option, :disabled, [aria-hidden=true], .agent-face, canvas')) continue
+    if (![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || !e.checkVisibility({ opacityProperty: true }) || e.closest('.ap-swatch, .told, option, :disabled, [aria-hidden=true]:not(.browser-addr__shown), .browser-head__addr:not(:focus), .agent-face, canvas')) continue
     const layers = []; let image = false, alpha = 1
     for (let n = e; n; n = n.parentElement) { const s = getComputedStyle(n); alpha *= +s.opacity; if (/gradient/.test(s.backgroundImage) && n !== document.body && n !== document.documentElement) { image = true; break } const c = rgba(s.backgroundColor); if (c[3] > 0) layers.push(c); if (c[3] === 1) break }
     if (image) continue

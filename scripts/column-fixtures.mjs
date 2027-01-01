@@ -19,9 +19,9 @@ const URLS = { page: 'https://homologacao.exemplo/checkout/pagamento?pedido=4821
 export const screen = (more = {}) => ({ type: 'state', url: URLS.page, title: 'Checkout', loading: false, crashed: false, baton: { kind: 'free' }, viewport: { width: 480, height: 620 }, dialog: null, notices: [],
   lastAction: { text: 'Abriu a página do checkout', at: NOW - 60_000 }, sandbox: true, screen: 'column', pages: [{ id: 1, active: true, origin: 'https://homologacao.exemplo', title: 'Checkout' }], ...more })
 
-// Um quadro de verdade: a página inventada, desenhada uma vez.
+// Um quadro de verdade: a página inventada, desenhada uma vez. `still` é o congelado da anotação.
 let picture
-async function frame() {
+async function frame(kind = 'frame') {
   picture ??= (async () => {
     const page = await browser.newPage(), data = await page.evaluate(() => {
       const c = Object.assign(document.createElement('canvas'), { width: 480, height: 620 }), x = c.getContext('2d')
@@ -32,23 +32,35 @@ async function frame() {
       return c.toDataURL('image/jpeg', .85).split(',')[1]
     })
     await page.close()
-    const head = Buffer.from(JSON.stringify({ kind: 'frame', seq: 1, width: 480, height: 620 })), size = Buffer.alloc(4)
-    size.writeUInt32BE(head.length)
-    return Buffer.concat([size, head, Buffer.from(data, 'base64')])
+    return Buffer.from(data, 'base64')
   })()
-  return picture
+  const head = Buffer.from(JSON.stringify({ kind, seq: 1, width: 480, height: 620 })), size = Buffer.alloc(4), image = await picture
+  size.writeUInt32BE(head.length)
+  return Buffer.concat([size, head, image])
 }
 
-/** O que o palco precisa para a coluna: as leituras e a tela do navegador. `sent` junta o que a web mandou à tela. */
+const BUTTON = { name: 'Pagar R$ 184,36', role: 'button', rect: { x: 24, y: 470, w: 432, h: 56 } }
+
+/**
+ * O que o palco precisa para a coluna: as leituras e a tela do navegador. `sent` junta o que a web
+ * mandou à tela; `say` manda outro estado, e `hang` fecha o socket com o código.
+ */
 export function column({ side: hasSide = true, tab = true, state = {} } = {}) {
-  const sent = []
-  return { sent, extra: {
+  const sent = [], live = {}
+  return { sent, live, extra: {
     '/api/projects/1/progress': { progress, path: '' }, '/api/browser/tabs': { tabs: tab ? [{ projectId: 1, engine: 'codex' }] : [] },
     '/api/projects/1/side': { side: hasSide ? side : null, events: hasSide ? talk : [] }, '/api/projects/1/side/message': {},
     '/api/projects/1/terminals/codex/servers': { servers: [] }, '/api/projects/1/terminals/codex/browser': { ok: true },
   }, sockets: { '**/ws/browser/**': async ws => {
-    ws.onMessage(m => sent.push(JSON.parse(m)))
-    ws.send(JSON.stringify(screen(state)))
+    live.say = more => ws.send(JSON.stringify(screen({ ...state, ...more })))
+    live.hang = code => ws.close({ code })
+    ws.onMessage(async m => {
+      const msg = JSON.parse(m)
+      sent.push(msg)
+      if (msg.type === 'freeze' && msg.on) ws.send(await frame('still'))
+      if (msg.type === 'pick') ws.send(JSON.stringify({ type: 'picked', id: msg.id, element: BUTTON }))
+    })
+    live.say()
     ws.send(await frame())
   } } }
 }

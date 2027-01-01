@@ -65,7 +65,11 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
   await page.goto('http://uso.invalid/')
   await page.locator('.sidebar :is(.term-card, .rail-row)').first().waitFor({ state: 'attached' })
   if (go) {
-    if (touch) await page.locator('.mobile-topbar button').first().click()
+    if (touch) {
+      await page.locator('.mobile-topbar button').first().click()
+      // Com a gaveta ainda deslizando, o clique no cartão caía na estrela dele.
+      await page.locator('.app.nav-open .sidebar').evaluate(e => Promise.all(e.getAnimations().map(a => a.finished)))
+    }
     await page.locator('.term-card, .rail-row').and(page.locator(':has([title="API de pagamentos"]), [title^="API de pagamentos"]')).first().click()
     await page.locator('.engine-tab__main').filter({ hasText: 'Gestor' }).click()
     await page.locator('.chat-scroll .markdown').first().waitFor()

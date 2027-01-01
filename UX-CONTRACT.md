@@ -268,18 +268,39 @@ Verificação: `web/src/test/delegate-cards.test.tsx` (cartões e aviso de resul
 
 ## Uso diário com vários terminais
 
-Refinamento de 2027-01-01, em dois pacotes, conferido por `scripts/verify-daily-use.mjs` e `web/src/test/daily-use.test.tsx`.
+Refinamento de 2027-01-01, em três pacotes, conferido por `scripts/verify-daily-use.mjs`, `scripts/verify-composer-cards.mjs`, `scripts/verify-menus.mjs` e `web/src/test/daily-use.test.tsx`.
 
 - **Âmbar só para quem espera você**: faixa, cartão, aba e estado escrito. Mensagem nova usa a cor de destaque, sem brilho. Com o grupo ou o setor aberto, o contador fica só no cartão. O terminal aberto tem nome em negrito e anel de destaque, também quando espera você.
-- **Abas**: a aberta é a única com fundo cheio. A que espera você fica âmbar. O ☰ mostra quantas das outras esperam, inclusive as que a faixa não exibe. O **+** abre direto a criação; a lista completa, com os motores por adicionar, continua no ☰. O **+** fica à vista em qualquer largura. Quando há abas fora da faixa, a ponta dela mostra quantas e de que lado (“2›”, “‹1”), em âmbar se alguma espera você; o toque anda a faixa, e a aba aberta nunca fica coberta. Com várias abas, os botões da direita perdem o rótulo (ícone, dica e nome acessível ficam) até 1240 px de cabeçalho.
+- **Abas**: a aberta é a única com fundo cheio. A que espera você fica âmbar. O ☰ mostra quantas das outras esperam, inclusive as que a faixa não exibe. O **+** abre direto a criação; a lista completa, com os motores por adicionar, continua no ☰. O **+** fica à vista em qualquer largura. Quando há abas fora da faixa, um aviso ao lado dela diz quantas e para que lado (“2›”, “‹2›”), em âmbar se alguma espera você. Ele tem lugar próprio e não cobre aba nenhuma; o toque anda a faixa e, no fim, volta ao começo. A aba aberta fica sempre inteira à vista, também quando as vizinhas mudam de largura, a menos que o operador role a faixa; em até 360 px ela ocupa a faixa toda. Com várias abas, os botões da direita perdem o rótulo (ícone, dica e nome acessível ficam) até 1240 px de cabeçalho.
 - **Destino da mensagem**: a linha acima do campo diz quem recebe (o nome da aba ou o motor) e, quando não é envio imediato, como chega: **entra na fila**, **entra no turno atual** ou **roda na pasta do projeto** (`!comando`). Segue o critério do Enter em `dispatchText`; mudar um exige mudar o outro. Com duas conversas abertas vale a identificação completa, como antes.
 - **Mensagem do operador**: hora, encaminhar e editar ficam juntos sob o balão.
 - **Filtros da lista**: **Ativos** e **Fixados** são etiquetas com nome. Em até 306 px de conteúdo, Fixados fica só com a estrela. **Buscar em conversas** é o botão ao lado da busca por nome e reaparece por extenso quando a busca não acha nada.
 - **Primeira tela no celular**: ao abrir a gaveta sem rolar, pelo menos dois cartões de terminal inteiros em 320 × 640 e o começo da árvore em 390 × 844, com poucas ou com vinte pendências, nos três idiomas. Resumo novo no alto da lateral precisa caber nessa conta.
-- **Teclado**: nomes de terminais, grupos e setores, a marca, Mural e Tarefas recebem foco. Enter e Espaço ativam. Na lista, ↑ e ↓ andam pelos nomes à vista; nas abas, ← e → movem o foco sem trocar de conversa. Na lateral recolhida, Fixados, **Trabalhando** e a árvore também recebem foco, dizem nome e estado e respondem a ↑, ↓, Enter e Espaço.
+- **Teclado**: nomes de terminais, grupos e setores, a marca, Mural e Tarefas recebem foco. Enter e Espaço ativam. Na lista, ↑ e ↓ andam pelos nomes à vista; nas abas, ← e → movem o foco sem trocar de conversa. Na lateral recolhida, Fixados, **Trabalhando** e a árvore também recebem foco, dizem nome e estado e respondem a ↑, ↓, Enter e Espaço. Com o foco do teclado, um rótulo ao lado da linha mostra o terminal, a aba e o estado, sem deslocar a lista.
 - **Toque**: o ⋮ do cartão, do grupo e do setor fica sempre à vista, com 40 px. Para quem administra, a estrela por marcar e a seta de recolher saem da linha do nome: **Fixar** e **Recolher/Expandir** estão nesse menu. Até 768 px, as ações da conversa ficam na barra do alto, ao lado do nome do terminal; com duas conversas abertas, continuam no cabeçalho.
 - **Pronta e trabalhando** (pedido do usuário em 2027-01-01): a bolinha de **pronta** é um anel cinza, sem brilho nem pulso, em todos os temas. A cor de destaque fica só para **trabalhando**.
 - Os rostinhos mantêm desenho, ritmo e pausa, e as bolinhas também, fora a cor de **pronta**.
+
+### Cartões sobre o campo
+
+Tudo o que aparece entre a conversa e o campo mora numa área só (`ChatDock`), também em cada lado da tela dividida.
+
+- **Ordem**: primeiro o que o agente pediu e só anda com a resposta (pergunta, licença, terminal offline, cartão privado, login no site); depois o que parou a sessão (credencial, trabalho interrompido, limite, tarefa entregue, objetivo); depois o que só informa; e, junto do campo, a fila.
+- **Quem cede altura é a área**: o campo e o Enviar continuam à vista, e a conversa guarda um mínimo (de 84 a 200 px, conforme a tela). Só a área rola; nenhum cartão tem rolagem própria. Em cada pedido, o título e as decisões ficam presos às bordas dela enquanto o corpo passa.
+- **Nada fica escondido sem aviso**: se os cartões não cabem juntos, uma linha no alto lista todos, com o prazo de cada licença, a hora do limite e o tamanho da fila. O toque leva ao cartão e dá o foco a ele.
+- **De quem é**: pergunta e licença dizem a aba e o motor. O prazo da licença fica âmbar nos dois últimos minutos.
+- **Uma ação principal por cartão**, à direita. Nos avisos ela é só tingida; cheia, só a decisão que o agente espera. No limite de uso a principal é **Continuar quando reabrir**.
+- **Aprovação é sempre um clique próprio**: por 400 ms depois que um cartão entra ou sai, a área ignora cliques, e o foco passa ao cartão que ficou no lugar, nunca a um botão. Sem cartão, vai ao campo (no toque, não: abriria o teclado). Quem já tinha saído do cartão não é puxado de volta.
+- **Ver antes de aprovar**: ferramenta sem formato conhecido mostra o comando ou a descrição, e o input curto já vem aberto.
+- **Teclado do celular aberto** (até 520 px de altura, em pé): a faixa de abas sai da tela enquanto houver cartões; a barra do alto segue com o nome do terminal, e a linha do campo, com a aba.
+- **Fila no celular**: uma linha por mensagem; o **⋯** abre as ações de uma por vez.
+
+### Menus do terminal e da sessão
+
+- **⋮ do terminal**, do mais comum ao mais raro: a conversa aberta, **Na lista** (fixar, assentar, adiar, grupo e setor), **Ações** (com agendas, automações e Race), **Nesta máquina**, **Configurações** e, separado no fim, **Excluir**. Grupo e setor ficam dobrados sob o lugar atual.
+- **⚙ da sessão**: modelo, esforço, permissão e contexto desta conversa; **Este terminal** (avisos, iniciar e retomar sozinho); **Todos os terminais**, dobrado e só para quem administra. Erro ou compactação em curso aparece fora da dobra.
+- Os dois dizem no alto de quem são. Com duas conversas abertas, cada ⚙ muda a sua.
+- Tudo é botão: o foco entra no menu, as setas andam, e Escape, clique fora ou uma escolha o devolvem a quem abriu. Opção indisponível no turno continua no foco, com o motivo na dica.
 
 ## Conversa e busca
 

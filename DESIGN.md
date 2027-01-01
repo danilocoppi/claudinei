@@ -81,9 +81,17 @@ Contêineres e controles seguem os raios ajustáveis do tema. O padrão é 16px;
 
 - **Resumos da lateral:** `StripRow` é a linha única de **Precisa de mim**, **Sua vez** e **Trabalhando**: 12,5px, sem borda, com o nome em negrito. Só quem parou esperando resposta leva traço e estado em âmbar. **Precisa de mim** é uma caixa opaca com dois botões (abrir o painel, recolher) e fica presa ao rolar, acima do canvas dos rostos. **Sua vez** e **Trabalhando** dividem uma linha de títulos, um aberto por vez; os títulos das seções seguem o mesmo tamanho, sem caixa-alta. `StripHead` e `StripRows` assinam o store separados: a conta de um não redesenha o outro.
 
-- **Abas:** fundo cheio e peso 650 na aberta; contorno nas outras; contorno e estado âmbar em quem espera. O contador do ☰ usa `--warn-text`. `.engine-tabs__edge` é o aviso opaco de 30px nas pontas da faixa; `EDGE` em `EngineTabs` repete essa largura para não cobrir a aba aberta.
+- **Abas:** fundo cheio e peso 650 na aberta; contorno nas outras; contorno e estado âmbar em quem espera. O contador do ☰ usa `--warn-text`. `.engine-tabs__edge` é o aviso de 30px ao lado da faixa; `EDGE` em `EngineTabs` repete essa largura e o vão, para saber se as abas caberiam sem ele.
 
 - **Painel:** **Precisa de mim** e **Projetos** têm títulos do mesmo tamanho. `.project-card` é baixo, com a cor do projeto na borda esquerda em todo tema, sem desfoque, sombra própria nem elevação: são dezenas na tela. No celular, **Responder aqui** e **Abrir conversa** dividem a última linha do pedido.
+
+- **Cartões sobre o campo:** `ChatDock` dá a todos a mesma caixa: raio médio, 9 × 12px de respiro, letra de 13px e margem da área. Destaque para o que o agente pediu, âmbar para o que parou, neutro para o que informa. As larguras respondem à área (`@container dock`), e não à janela, para valer também na tela dividida. Cartão novo entra com `data-dock`, `data-word`, `data-note` e `.dock-title`, e não define margem, teto nem rolagem. O canto arredondado usa `overflow: clip`: `hidden` criaria outra rolagem e soltaria o título e as decisões.
+
+- **Menus:** `.sess-pop__head` diz de quem é o menu e fica preso no alto; `.sess-pop__eyebrow` é o rótulo do grupo, em 12px, sem caixa-alta; `.sess-pop__choices` põe escolhas curtas lado a lado. No toque, linhas de 40px.
+
+- **Não lidas:** texto do tema sobre um véu do destaque, com contorno. O destaque cheio não garante 4,5:1, porque a pessoa escolhe a cor.
+
+- **Camada do painel:** `.project-home` usa `will-change: transform` para não dividir a pintura com a lateral animada. Diálogo aberto dali precisa ir ao fim do documento (`createPortal`).
 
 - **Texto miúdo sobre cartão:** usa `--text-soft`, entre `--text-dim` e `--text`, que passa de 4,5:1 nos temas em que `--text-dim` não chega. O cartão de uso não tem texto abaixo de 11px, e no toque seus controles respondem numa área de 40px sem crescer no desenho.
 

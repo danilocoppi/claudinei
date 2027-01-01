@@ -3131,7 +3131,7 @@ export const ptBR: typeof en = {
       title: 'Conversa lateral',
       copyUntil: 'cópia até {{time}}',
       seedMode: 'cópia pelas mensagens recentes',
-      close: 'Fechar a conversa lateral',
+      close: 'Fechar a conversa lateral', end: 'Encerrar',
       closeWorkingTitle: 'Fechar a conversa lateral?',
       closeWorkingMsg: 'Ela ainda está trabalhando; a resposta em curso se perde.',
       closeConfirm: 'Fechar',

@@ -3129,7 +3129,7 @@ export const es: typeof en = {
       title: 'Conversación lateral',
       copyUntil: 'copia hasta {{time}}',
       seedMode: 'copia de los mensajes recientes',
-      close: 'Cerrar la conversación lateral',
+      close: 'Cerrar la conversación lateral', end: 'Terminar',
       closeWorkingTitle: '¿Cerrar la conversación lateral?',
       closeWorkingMsg: 'Todavía está trabajando; la respuesta en curso se pierde.',
       closeConfirm: 'Cerrar',

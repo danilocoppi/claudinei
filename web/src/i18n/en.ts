@@ -3127,7 +3127,7 @@ export const en = {
       title: 'Side conversation',
       copyUntil: 'copy up to {{time}}',
       seedMode: 'copy from recent messages',
-      close: 'Close the side conversation',
+      close: 'Close the side conversation', end: 'End',
       closeWorkingTitle: 'Close the side conversation?',
       closeWorkingMsg: 'It is still working; the answer in progress will be lost.',
       closeConfirm: 'Close',

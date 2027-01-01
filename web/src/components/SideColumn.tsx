@@ -1,8 +1,6 @@
-import { useTemporaryText } from '../temporaryText'
 import { useChatKey } from '../tabScope'
 import { ReviewedTextarea } from './ReviewedField'
 import { useTranscript } from '../speech/useTranscript'
-import { useDictation } from '../speech/dictation'
 import { MicButton } from './MicButton'
 import { withDictation, splitDictation } from '../../../shared/speech'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -14,6 +12,7 @@ import type { SessionInfo } from '../types'
 import { closeSide, interruptSide, openSide, sendSide } from '../branch/api'
 import { dropSide, requestAppend, setSideInfo, useSideStore, type SideView } from '../branch/sideStore'
 import { bringBack, lastAnswer } from '../branch/bringBack'
+import { sideRest, useSideDraft } from '../branch/sideDrafts'
 import { isSendKey } from '../shortcuts/active'
 import { MessageBlock } from './MessageBlock'
 import { EngineIcon } from './EngineIcon'
@@ -51,29 +50,29 @@ type Props = {
 export function SideColumn(props: Props) {
   const key = useChatKey(props.projectId, props.engine)
   const side = useSideStore((s) => s.sides[key])
-  return side ? <SideColumnView {...props} side={side} /> : null
+  // Um campo por terminal: sem a `key`, o texto digitado num passava para a lateral do outro.
+  return side ? <SideColumnView key={key} {...props} terminal={key} side={side} /> : null
 }
 
-function SideColumnView({ projectId, engine, localId, side }: Props & { side: SideView }) {
+function SideColumnView({ projectId, engine, localId, terminal, side }: Props & { terminal: string; side: SideView }) {
   const { t } = useTranslation()
   const { info, items } = side
   const meta = useStore((s) => s.engines.find((e) => e.id === engine))
   const ask = useSideStore((s) => (s.replaceAsk?.projectId === projectId && s.replaceAsk.engine === engine ? s.replaceAsk : null))
-  const { draft, setText, setDraft, dictated } = useDictation(() => ({ text: '' }))
+  const kept = sideRest(terminal, info.id)
+  const { draft, sending, setSending, setText, setDraft, dictated } = useSideDraft(terminal)
   const { text } = draft
-  useTemporaryText('side', !!text)
   const field = useRef<HTMLTextAreaElement>(null)
   const [dictating, setDictating] = useState(false)
-  const attachments = useRef(new Map<string, string>())
+  const attachments = useRef(kept.files)
   const [uploading, setUploading] = useState(0)
-  const [sending, setSending] = useState(false)
   /** Trazer de volta em curso (o upload da resposta longa): o botão fica desligado até terminar. */
   const [bringing, setBringing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
-  const atBottom = useRef(true)
+  const atBottom = useRef(kept.top === undefined)
 
   const working = info.status === 'working'
   // Motor sem entrada no meio do turno (Kimi, OpenCode): a lateral não tem fila, o campo espera.
@@ -87,6 +86,7 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
     const el = bodyRef.current
     if (el && atBottom.current) el.scrollTop = el.scrollHeight
   }, [items])
+  useLayoutEffect(() => { if (kept.top !== undefined) bodyRef.current!.scrollTop = kept.top }, [])
 
   const close = () => {
     setConfirmClose(false)
@@ -108,7 +108,8 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
     setError(null)
     try {
       await sendSide(projectId, engine, withDictation(out, dictated))
-      setText('')
+      // O que foi digitado durante o envio fica no campo.
+      setDraft((cur) => (cur.text === text ? { text: '' } : cur))
       attachments.current.clear()
     } catch (err) {
       setError((err as Error).message)
@@ -168,7 +169,7 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
             <span>{meta?.label ?? engine}</span>
           </span>
           <button className="ghost side-col__close" aria-label={t('branch.side.close')} title={t('branch.side.close')}
-                  onClick={() => (working ? setConfirmClose(true) : close())}>×</button>
+                  onClick={() => (working ? setConfirmClose(true) : close())}>{t('branch.side.end')}</button>
         </div>
         <div className="side-col__meta">
           {info.mode === 'seed'
@@ -181,6 +182,7 @@ function SideColumnView({ projectId, engine, localId, side }: Props & { side: Si
            onScroll={(e) => {
              const el = e.currentTarget
              atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK
+             kept.top = atBottom.current ? undefined : el.scrollTop
            }}>
         {items.length === 0
           ? <p className="side-col__empty">{t('branch.side.empty')}</p>

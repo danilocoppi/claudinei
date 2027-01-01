@@ -17,6 +17,9 @@ function mark(key: object | string, field: Field, dirty: boolean, owner?: number
   for (const listener of listeners) listener()
 }
 
+/** Um texto que continua em memória com o campo fora da tela: quem o guarda também o desmarca. */
+export const markText = (origin: string, field: Field, dirty: boolean) => mark(origin, field, dirty)
+
 // O dicionário mantém a edição em memória mesmo ao sair do painel.
 export function markDictionary(origin: string, userId: number, dirty: boolean) {
   mark(origin, 'dictionary', dirty, userId)

@@ -20,7 +20,7 @@ import type { RemoteState } from '../../../shared/remote'
 import { post, request, time } from '../remoteApi'
 import './remote.css'
 import { deferred } from '../deferred'
-import { context, sight } from '../sight'
+import { context, hold, sight } from '../sight'
 
 const FlowAnswerCard=deferred(()=>import('./WorkflowDecision').then(m=>m.FlowAnswerCard))
 const RemotePopup = deferred(() => import('./RemotePopup').then(m => m.RemotePopup))
@@ -54,6 +54,17 @@ function connect() {
   return pairing
 }
 
+/** Sair apaga o que está no aparelho e pede outro QR: nunca num toque só, ao lado de trocar de terminal. */
+function Leave({ media, close, leave }: { media: boolean; close: () => void; leave: () => void }) {
+  const { t } = useTranslation()
+  const box = useRef<HTMLDialogElement>(null)
+  useEffect(() => { const e = box.current!; e.showModal(); hold(e); return () => e.close() }, [])
+  return <dialog className="rc-popup rc-controls" ref={box} aria-label={t('remote.leave')} onCancel={close} onClick={e => { if (e.target === e.currentTarget) close() }}>
+    <div><p>{t('remote.leaveHint')} {media && t('phoneMedia.leave')}</p>
+      <footer><button onClick={close}>{t('common.cancel')}</button><button className="rc-danger" onClick={leave}>{t('remote.leave')}</button></footer></div>
+  </dialog>
+}
+
 let phoneInstance = 0
 export function RemotePhone() {
   const [instance] = useState(() => ++phoneInstance)
@@ -67,6 +78,10 @@ export function RemotePhone() {
   const [switching, switchTo] = useState(false)
   const [ended, end] = useState(false)
   const [offline, disconnect] = useState(false)
+  // Voltou agora: dizer isso vale mais que só tirar o aviso vermelho.
+  const [back, returned] = useState(false)
+  const [leaving, askLeave] = useState(false)
+  const [saved, showSaved] = useState(0)
   const [draft, edit] = useState<Record<string, Draft & {revision?:string;decision?:string;review?:boolean}>>({})
   const box=useRef<DeviceQueue>()
   useTemporaryText('phone', !ended && Object.values(draft).some(d => !!d.text))
@@ -273,10 +288,12 @@ export function RemotePhone() {
     const vv = window.visualViewport
     function fit() {
       if (!vv || !main.current) return
-      main.current.toggleAttribute('data-short-viewport',vv.height<520)
-      main.current.style.setProperty('--phone-height', vv.height + 'px')
-      main.current.style.setProperty('--phone-top', vv.offsetTop + 'px')
-      main.current.toggleAttribute('data-keyboard',vv.height<=440)
+      // Com zoom de pinça a área também encolhe, mas por escolha de quem olha: a tela não se refaz.
+      const zoom=vv.scale>1.01, height=zoom?Math.round(vv.height*vv.scale):vv.height
+      main.current.toggleAttribute('data-short-viewport',height<520)
+      main.current.style.setProperty('--phone-height', height + 'px')
+      main.current.style.setProperty('--phone-top', (zoom?0:vv.offsetTop) + 'px')
+      main.current.toggleAttribute('data-keyboard',height<=440)
       bottom()
     }
     fit()
@@ -293,6 +310,15 @@ export function RemotePhone() {
     observer.observe(scroll.current)
     return () => observer.disconnect()
   }, [state?.selected])
+  const wasOffline=useRef(false)
+  useEffect(()=>{
+    if(offline){wasOffline.current=true;returned(false);return}
+    if(!wasOffline.current)return
+    wasOffline.current=false
+    returned(true)
+    const timer=setTimeout(()=>returned(false),6000)
+    return ()=>clearTimeout(timer)
+  },[offline])
   const id = state?.selected || ''
   const current = state?.targets.find(s => s.localId === id)
   const decisions=phoneDecisions(state?.targets??[])
@@ -330,6 +356,11 @@ export function RemotePhone() {
   const queue=box.current
   const waiting=queue?.rows.some(r=>r.target===id && (holdsPlace(r)||['waiting','sending','uncertain'].includes(r.state)))
   const [feedback,notify]=useState<{id:string;state:PhoneOutcome}>()
+  useEffect(()=>{
+    if(feedback?.state!=='confirmed')return
+    const timer=setTimeout(()=>notify(undefined),5000)
+    return ()=>clearTimeout(timer)
+  },[feedback])
   async function sendMessage(body:object){
     const key=token.current
     if(!submitMessage.pending(id) && queue){
@@ -380,32 +411,51 @@ export function RemotePhone() {
       else fail(true)
     } finally { inFlight.current=''; wait(false) }
   }
+  const choose=(next:string)=>{
+    switchTo(true)
+    requestPlan.current=confirmed.current=undefined
+    visiting.current=undefined
+    openNext(undefined)
+    announce(undefined)
+    wanted.current = next
+    if(offline && state){
+      set({...state,selected:next,lines:[],controls:undefined,automations:undefined})
+      switchTo(false)
+      open(undefined)
+    }
+    fail(false)
+    refresh.current()
+  }
+  const others=offline?[]:state?.targets.filter(s=>s.blocked&&s.localId!==id)??[]
+  async function store(){
+    if(queued.current||!queue||!current)return
+    queued.current=true
+    try{
+      await queue.add({...current,conversationRevision:value.revision??current.conversationRevision},text,!!value.spoken?.length,value.decision,
+        value.review||value.decision!==current.decisionRevision)
+      edit(prev=>prev[id]===value?{...prev,[id]:{text:''}}:prev)
+    }finally{queued.current=false}
+  }
+  // Sem poder enviar agora, o botão de enviar passa a guardar na fila: liberar continua um gesto à parte.
+  const later=!!queue && !!current?.conversationRevision && !current.blocked && !busy && !switching && !submitMessage.pending(id) && (offline||compacting||!!waiting)
+  const named=(s:{engine:string;status:string})=>s.engine+' · '+t('status.' + s.status, { defaultValue: s.status })
   return <main ref={main} className="rc rc-phone">
-    <header><div><strong>Claudinei</strong>
-      {state && <small className={offline ? '' : 'rc-online'}>{t('remote.connected', { time: time(state.expires) })}</small>}</div>
-      {state && hasMedia && <span className="rc-media-exit" id="rc-media-exit">{t('phoneMedia.leave')}</span>}
-      {state && <button aria-describedby={hasMedia?'rc-media-exit':undefined} disabled={busy} onClick={() => submit(true)}>{t('remote.leave')}</button>}</header>
+    <header>{state&&current&&!ended ? <label className="rc-switch" data-waits={current.blocked||undefined}>
+        <strong>{current.name}</strong><small>{named(current)}</small>
+        <select value={id} disabled={busy} aria-label={t('sidebar.terminals')} onChange={e => choose(e.target.value)}>
+          {state.targets.map(s => <option key={s.localId} value={s.localId}>{s.name} · {named(s)}</option>)}
+        </select>
+      </label> : <strong>Claudinei</strong>}
+      {state && <button disabled={busy} onClick={() => askLeave(true)}>{t('remote.leave')}</button>}</header>
+    {state && !offline && <div className="rc-net">
+      <small role="status" data-back={back || undefined}>{back ? t('remote.online') : t('remote.connected', { time: time(state.expires) })}</small>
+      {others[0] && <button type="button" disabled={busy} onClick={()=>choose(others[0].localId)}>
+        <span>{others[0].name} · {t('status.' + others[0].status, { defaultValue: others[0].status })}</span>{others.length>1 && ' +'+(others.length-1)} ›</button>}
+    </div>}
     <QuestionNotice owner={state?.targets[0]?.questionOwner} />
-    {offline && <p role="alert">{t('remote.offline')} {queue&&t('outbox.offline')}</p>}
+    {offline && <p role="alert">{t('remote.offline')} {queue&&<span>{t('outbox.offline')}</span>}</p>}
+    {leaving && state && <Leave media={hasMedia} close={()=>askLeave(false)} leave={()=>void submit(true)}/>}
     {ended ? <p>{t('remote.ended')}</p> : !state || !current ? <p>{t('common.loading')}</p> : <>
-      <select value={id} disabled={busy} aria-label={t('sidebar.terminals')} onChange={e => {
-        switchTo(true)
-        requestPlan.current=confirmed.current=undefined
-        visiting.current=undefined
-        openNext(undefined)
-        announce(undefined)
-        wanted.current = e.target.value
-        if(offline){
-          const selected=wanted.current
-          set({...state,selected,lines:[],controls:undefined,automations:undefined})
-          switchTo(false)
-          open(undefined)
-        }
-        fail(false)
-        refresh.current()
-      }}>
-        {state.targets.map(s => <option key={s.localId} value={s.localId}>{s.name} · {s.engine} · {t('status.' + s.status, { defaultValue: s.status })}</option>)}
-      </select>
       <div className="rc-chat" ref={scroll} onScroll={e => {
         const el = e.currentTarget
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
@@ -428,18 +478,20 @@ export function RemotePhone() {
           }}/>
         </details>)}
       </details>}
-      {state.controls && <RemoteActions decide={decision?decide:undefined} activate={!!decision && decision.id===auto && !switching}
-        onActivated={()=>openNext(undefined)} key={'actions:' + id} id={id} controls={state.controls} disabled={disabled} perform={perform}
-        channel={createQuestionChannel({token:token.current,refresh:()=>void refresh.current(),
-          voice:state.speech?(body,signal)=>post({...body,id},token.current,signal):undefined})} />}
       {current.blocked && !state.controls?.question && !state.controls?.permission && <p>{t('remote.blocked')}</p>}
       {error && <p role="alert">{t('remote.failed')}</p>}
       {waiting&&!offline&&!submitMessage.pending(id)&&<p role="status">{t('outbox.behind')}</p>}
       {compacting&&<p role="status">{t('outbox.compacting')}</p>}
+      {busy&&inFlight.current===id&&<p role="status">{t('outbox.sending')}…</p>}
       {feedback?.id===id && <p role="status">{t(`phoneDelivery.${feedback.state}`)}
         {feedback.state==='review' && <button disabled={busy} onClick={()=>{submitMessage.release(id);notify(undefined)}}>
           {t('phoneDelivery.release')}</button>}</p>}
       <RemoteComposer key={'composer:' + id} origin={instance + ':' + id} draft={value}
+        tools={state.controls && <RemoteActions decide={decision?decide:undefined} activate={!!decision && decision.id===auto && !switching}
+        onActivated={()=>openNext(undefined)} key={'actions:' + id} id={id} controls={state.controls} disabled={disabled} perform={perform}
+        channel={createQuestionChannel({token:token.current,refresh:()=>void refresh.current(),
+          voice:state.speech?(body,signal)=>post({...body,id},token.current,signal):undefined})} />}
+        later={later?()=>run(async()=>{await store();showSaved(n=>n+1)}):undefined}
         change={d => edit(prev=>({...prev,[id]:{...d,revision:prev[id]?.text?prev[id].revision:current.conversationRevision,
           decision:prev[id]?.text?prev[id].decision:current.decisionRevision,
           review:current.blocked||!!current.questionDraftId||!!current.permissionRef||!!(prev[id]?.text&&prev[id].review)}}))}
@@ -469,15 +521,7 @@ export function RemotePhone() {
           }}
           hasText={!!text}
           post={body=>post(body,token.current)}
-          save={async()=>{
-            if(queued.current)return
-            queued.current=true
-            try{
-              await queue.add({...current,conversationRevision:value.revision??current.conversationRevision},text,!!value.spoken?.length,value.decision,
-                value.review||value.decision!==current.decisionRevision)
-              edit(prev=>prev[id]===value?{...prev,[id]:{text:''}}:prev)
-            }finally{queued.current=false}
-          }}/> : undefined}
+          saved={saved} save={store}/> : undefined}
         disabled={disabled || current.blocked || compacting || !!waiting && !submitMessage.pending(id)} send={() => void submit(false)}
         speech={!!state.speech} request={(body, signal) => post({ ...body, id }, token.current, signal)}/>
       {link && <RemotePopup link={link} close={() => open(undefined)}

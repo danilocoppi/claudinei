@@ -43,6 +43,7 @@ function memoryDB(){
   }}
 }
 beforeEach(()=>{
+  Object.assign(HTMLDialogElement.prototype,{showModal(this:HTMLDialogElement){this.open=true},close(this:HTMLDialogElement){this.open=false}})
   data.clear()
   syncPhoneClock()
   vi.stubGlobal('indexedDB',memoryDB())
@@ -51,6 +52,8 @@ beforeEach(()=>{
   Object.defineProperty(Blob.prototype,'arrayBuffer',{configurable:true,value:async function(){return new ArrayBuffer(this.size)}})
 })
 afterEach(()=>{
+  cleanup()
+  for(const k of ['showModal','close'])Reflect.deleteProperty(HTMLDialogElement.prototype,k)
   cleanup()
   Reflect.deleteProperty(Blob.prototype,'arrayBuffer')
   syncPhoneClock()
@@ -163,8 +166,11 @@ it.each(['403','401','conversa'])('O3 saída do terminal mantém arquivos de out
     expect(link.closest('li')!.querySelector('.rc-primary')).toBeNull()
     expect(screen.queryAllByText('Enviar arquivo')).toHaveLength(scenario==='conversa'?0:1)
     expect(data.size).toBe(3)
-    screen.getByText(/Sair apaga/)
+    // Sair pede confirmação e diz o que se perde.
     fireEvent.click(screen.getByText('Sair'))
+    expect(screen.getByRole('dialog',{name:'Sair'}).textContent).toMatch(/Sair apaga/)
+    await waitFor(()=>expect(document.querySelector('[data-settling]')).toBeNull())
+    fireEvent.click(within(screen.getByRole('dialog',{name:'Sair'})).getByText('Sair'))
   }
   await waitFor(()=>expect([...data.keys()]).toEqual(['other']))
 })

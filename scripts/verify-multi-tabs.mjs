@@ -1652,7 +1652,7 @@ async function integratedPhone(){
   mobile.setDefaultTimeout(8000)
   mobile.on('page',watch)
   const p=w2=await mobile.newPage()
-  const picker=p.locator('main > select'),input=p.locator('form textarea')
+  const picker=p.locator('main header select'),input=p.locator('form textarea')
   const box=p.locator('.rc-outbox:not(.rc-media)'), media=p.locator('.rc-media')
   const offline=p.locator('main > [role=alert]').first()
   let denied=false,lost=false

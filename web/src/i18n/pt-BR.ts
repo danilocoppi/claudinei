@@ -1380,6 +1380,7 @@ export const ptBR: typeof en = {
     noTests: "Sem comando de teste reconhecido neste turno.",
   },
   outbox: {
+    short: "Fila",
     title: "Fila neste aparelho",
     attention: "Revisar",
     keep: "Manter neste aparelho até {{time}}",
@@ -1445,6 +1446,7 @@ export const ptBR: typeof en = {
     release: 'Liberar novo envio',
   },
   remote: {
+    online: "Conexão de volta.", leaveHint: "O acesso deste celular termina e os rascunhos e a fila dele se apagam. Para voltar, leia outro QR Code no computador.",
     withNote: 'Com a marca de ditado',
     queuedMessage: 'Mensagem aceita na fila do terminal.',
     options: "Controles",

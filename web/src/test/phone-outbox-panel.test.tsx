@@ -28,7 +28,7 @@ async function setup(send:(m:any)=>Promise<Response>=async()=>Response.json({}),
   render(<RemotePhone/>)
   const field=await screen.findByRole('textbox') as HTMLTextAreaElement
   const box=reload.mock.contexts[0] as DeviceQueue
-  fireEvent.click(screen.getByText(/Fila neste aparelho/,{selector:'summary'}))
+  fireEvent.click(screen.getByText(/^Fila/,{selector:'summary'}))
   return {field,box,state,request,sleep:()=>{asleep=true}}
 }
 const refresh=async()=>{await act(async()=>{window.dispatchEvent(new Event('online'))})}

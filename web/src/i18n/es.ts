@@ -1380,6 +1380,7 @@ export const es: typeof en = {
     noTests: "Sin pruebas reconocidas en este turno.",
   },
   outbox: {
+    short: "Cola",
     title: "Cola en este dispositivo",
     attention: "Revisar",
     keep: "Mantener en este dispositivo hasta las {{time}}",
@@ -1445,6 +1446,7 @@ export const es: typeof en = {
     release: 'Permitir otro envío',
   },
   remote: {
+    online: "Conexión recuperada.", leaveHint: "Este móvil pierde el acceso y se borran sus borradores y su cola. Para volver, escanea otro código QR en el ordenador.",
     withNote: 'Con la marca de dictado',
     queuedMessage: 'Mensaje aceptado en la cola del terminal.',
     options: "Controles",

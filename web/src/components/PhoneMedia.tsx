@@ -240,7 +240,9 @@ export function PhoneMedia({channel:{to,post,current,allowed,onStored},disabled,
     </li>
   }
   return <details className="rc-outbox rc-media">
-    <summary ref={header}>{t('phoneMedia.title')} · {size(snapshot.used)}
+    <summary ref={header} data-empty={!snapshot.used||undefined}>
+      <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round"><path d="m20 11-8.500 8.500a5 5 0 0 1-7-7L13 4a3.400 3.400 0 0 1 4.800 4.800l-8.500 8.500a1.700 1.700 0 0 1-2.400-2.400L14.500 7.300"/></svg>
+      {t('phoneMedia.title')}{snapshot.used>0&&<> · {size(snapshot.used)}</>}
       {!!snapshot.orphaned.length&&<strong> · {t('phoneMedia.kept',{count:snapshot.orphaned.length})}</strong>}
     </summary>
     <div className="rc-outbox-body">

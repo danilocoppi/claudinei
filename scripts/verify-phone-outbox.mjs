@@ -17,11 +17,14 @@ const fixture = `
   import React from 'react'
   import {createRoot} from 'react-dom/client'
   import {RemotePhone} from './components/RemoteControl'
-  import i18n from './i18n'
+  import {initLocale} from './i18n'
   import './styles.css'
-  const [lang,theme]=location.search.slice(1).split(',')
+  // O aplicativo limpa o endereço ao parear; a recarga continua no mesmo idioma.
+  const chosen=location.search.slice(1)||sessionStorage.getItem('fixture')
+  sessionStorage.setItem('fixture',chosen)
+  const [lang,theme]=chosen.split(',')
   document.documentElement.dataset.theme=theme
-  i18n.changeLanguage(lang).then(()=>createRoot(document.querySelector('#root')).render(<RemotePhone/>))
+  initLocale(lang).then(()=>createRoot(document.querySelector('#root')).render(<RemotePhone/>))
 `
 
 async function verify(browser){
@@ -216,7 +219,7 @@ async function media(browser,engine){
     await page.reload()
     await open()
     await count(2)
-    const picker=page.locator('main > select')
+    const picker=page.locator('main header select')
     await picker.selectOption('b')
     await count(0)
     await picker.selectOption('a')

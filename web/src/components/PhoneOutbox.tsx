@@ -12,9 +12,11 @@ type Result=typeof results[number]
 type Props={
   box:DeviceQueue; target:RemoteTarget; offline:boolean; pending:boolean; disabled:boolean
   restore:(item:Entry)=>boolean;hasText:boolean
+  /** Muda quando o botão do campo guarda um texto: a lista abre para liberar o envio. */
+  saved?:number
   save:()=>Promise<void>; post:PhonePost; error?:OutboxError; run:(action:()=>Promise<void>)=>void
 }
-export function PhoneOutbox({box,target,offline,pending,disabled,save,post,error,run,restore,hasText}:Props){
+export function PhoneOutbox({box,target,offline,pending,disabled,save,saved,post,error,run,restore,hasText}:Props){
   const {t,i18n}=useTranslation()
   const [edit,setEdit]=useState<{id:string;text:string}>()
   const [opened,open]=useState(false)
@@ -28,6 +30,18 @@ export function PhoneOutbox({box,target,offline,pending,disabled,save,post,error
   useEffect(()=>{
     if(error)open(true)
   },[error])
+  // Guardado pelo botão do campo: a lista abre com a mensagem nova, e o gesto que a libera, à vista.
+  // Só na hora: ao trocar de terminal, a fila do outro não se abre sozinha.
+  const known=useRef(saved),[revealed,reveal]=useState(false)
+  useEffect(()=>{
+    if(saved===known.current)return
+    known.current=saved
+    open(true);reveal(true)
+  },[saved])
+  const fresh=revealed?items.filter(r=>r.state==='draft').at(-1)?.id:undefined
+  useEffect(()=>{
+    if(opened&&fresh)last.current?.querySelector(`[data-entry="${fresh}"] .rc-primary`)?.scrollIntoView?.({block:'nearest'})
+  },[opened,fresh])
   useEffect(()=>{
     if(!edit)return
     const id=edit.id
@@ -65,7 +79,9 @@ export function PhoneOutbox({box,target,offline,pending,disabled,save,post,error
   return <>
     <span role="status" className="rc-outbox-status">{t('outbox.title')} · {items.map(r=>t(`outbox.${r.state}`)).join(', ')}</span>
     <details className="rc-outbox" ref={last} open={opened} onToggle={e=>open(e.currentTarget.open)}>
-    <summary>{t('outbox.title')} · {count}
+    <summary title={t('outbox.title')} data-empty={!count&&!others&&!check||undefined}>
+      <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinejoin="round"><path d="M4 13 6 5h12l2 8v6H4zm0 0h5l1.500 2.500h3L15 13h5"/></svg>
+      {t('outbox.short')}{count>0&&<> · {count}</>}
       {others>0&&<> · {t('outbox.others',{count:others})}</>}
       {check && <strong> · {t('outbox.attention')}</strong>}</summary>
     <div className="rc-outbox-body">
@@ -82,7 +98,7 @@ export function PhoneOutbox({box,target,offline,pending,disabled,save,post,error
         {items.map(r=>{
           const waiting=r.state==='waiting'&&held.has(r.target)
           if(holdsPlace(r))held.add(r.target)
-          return <li key={r.id} className={editor?.id===r.id?'rc-editing':undefined}>
+          return <li key={r.id} data-entry={r.id} className={editor?.id===r.id?'rc-editing':undefined}>
           <b>{t(`outbox.${r.state==='editing'&&edit?.id!==r.id?'elsewhere':r.state==='waiting'&&!offline?'ready':r.state==='review'&&r.outcome?'attention':r.state}`)}</b>
           {r.receivedAt?<small>{t('outbox.at',{time:time(r.receivedAt)})} · {r.preview}</small>:
             r.state!=='cancelled'&&<small>{t('outbox.until',{time:time(r.until)})}</small>}

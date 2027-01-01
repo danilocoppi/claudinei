@@ -1378,6 +1378,7 @@ export const en = {
     noTests: "No recognized test command in this turn.",
   },
   outbox: {
+    short: "Queue",
     title: "Queue on this device",
     attention: "Review",
     keep: "Keep on this device until {{time}}",
@@ -1443,6 +1444,7 @@ export const en = {
     release: 'Allow another send',
   },
   remote: {
+    online: "Back online.", leaveHint: "This phone loses access, and its drafts and queue are deleted. To come back, scan a new QR code on the computer.",
     withNote: 'Including the dictation note',
     queuedMessage: 'Message accepted in the terminal queue.',
     options: "Controls",

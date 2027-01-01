@@ -182,6 +182,13 @@ async function motion() {
   const faces = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running').map(a => a.effect.getKeyframes().every(f => /^steps\(1(?:, end)?\)$/.test(f.easing)) ? 'amostrada' : a.animationName))
   const now = await faces()
   ok('há indicadores em movimento', now.length > 0)
+  // Pronta e trabalhando aparecem lado a lado no mesmo cartão: só uma pode chamar atenção.
+  ok('pronta é neutra e parada, trabalhando continua na cor de destaque', await page.evaluate(() => {
+    const probe = document.createElement('i'), color = v => { probe.style.color = v; document.body.append(probe); return getComputedStyle(probe).color }
+    const dots = document.querySelector('.term-card__name[title="Loja web"]').closest('.term-card')
+    const ready = dots.querySelector('.status-starting'), busy = dots.querySelector('.status-working'), r = getComputedStyle(ready), b = getComputedStyle(busy)
+    return { ready: [r.borderTopColor === color('var(--text-dim)'), r.opacity, r.boxShadow, ready.getAnimations().length], busy: b.backgroundColor === color('var(--accent)') }
+  }), { ready: [true, '1', 'none', 0], busy: true })
   ok('sem filtro de fundo na lateral', await page.locator('.sidebar').evaluate(e => getComputedStyle(e).backdropFilter), 'none')
   ok('as faixas não animam nada', await page.evaluate(() => [...document.querySelectorAll('.working-strip *, .compose-top *, .decision-shortcut')].filter(e => e.getAnimations().length).length), 0)
   await context.close()

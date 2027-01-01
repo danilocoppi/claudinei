@@ -50,7 +50,7 @@ export const sessions = [
   session('revisao', 1, 3, 'idle', { contextTokens: 42_000, contextWindow: 200_000 }),
   session('conciliacao', 2, 1, 'dead', { detail: 'O processo do agente encerrou (código 1).' }),
   session('loja', 3, 1, 'working', { contextTokens: 90_000, contextWindow: 200_000 }),
-  session('loja-codex', 3, 2, 'idle', { contextTokens: 20_000, contextWindow: 400_000 }),
+  session('loja-codex', 3, 2, 'starting'),
   session('movel', 4, 1, 'working', { pendingQuestion: question('q1', 'O carrinho offline deve expirar depois de quanto tempo?', ['1 dia', '7 dias', 'Nunca']) }),
   session('design', 5, 1, 'idle'),
   session('infra', 6, 1, 'needs_attention'),

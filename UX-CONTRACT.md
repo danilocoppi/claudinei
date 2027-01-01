@@ -277,7 +277,8 @@ Refinamento de 2027-01-01, conferido por `scripts/verify-daily-use.mjs` e `web/s
 - **Filtros da lista**: **Ativos** e **Fixados** são etiquetas com nome. Em até 306 px de conteúdo, Fixados fica só com a estrela. **Buscar em conversas** é o botão ao lado da busca por nome e reaparece por extenso quando a busca não acha nada.
 - **Teclado**: nomes de terminais, grupos e setores, a marca, Mural e Tarefas recebem foco. Enter e Espaço ativam. Na lista, ↑ e ↓ andam pelos nomes à vista; nas abas, ← e → movem o foco sem trocar de conversa.
 - **Toque**: o ⋮ do cartão, do grupo e do setor fica sempre à vista, com 40 px. Para quem administra, a estrela por marcar e a seta de recolher saem da linha do nome: **Fixar** e **Recolher/Expandir** estão nesse menu. Até 768 px, as ações da conversa ficam na barra do alto, ao lado do nome do terminal; com duas conversas abertas, continuam no cabeçalho.
-- Nada aqui anima nem muda o desenho, o ritmo ou a pausa dos rostinhos e das bolinhas.
+- **Pronta e trabalhando** (pedido do usuário em 2027-01-01): a bolinha de **pronta** é um anel cinza, sem brilho nem pulso, em todos os temas. A cor de destaque fica só para **trabalhando**.
+- Os rostinhos mantêm desenho, ritmo e pausa, e as bolinhas também, fora a cor de **pronta**.
 
 ## Conversa e busca
 

@@ -681,7 +681,9 @@ button.ghost.zen-exit:hover { color: var(--text); filter: none; }
 .status-needs_attention { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
 .status-dead { background: var(--err); box-shadow: 0 0 10px var(--err); }
 .status-stopped { background: var(--status-off); }
-.status-starting { background: var(--accent); opacity: .5; }
+/* Pronta, ainda sem conversa: anel cinza, sem brilho nem pulso. Com o destaque do tema
+   apagado, ela se confundia com quem trabalha, e as duas aparecem lado a lado. */
+.status-starting { background: color-mix(in srgb, var(--text-dim) 30%, transparent); border: 1.5px solid var(--text-dim); }
 .status-background, .status-in_terminal { background: var(--engine-teal); }
 /* Heurística do TUI: terminal processando pulsa (o "esperando você" reusa o âmbar do needs_attention). */
 .status-dot--pulse { animation: pulse 1.2s infinite; box-shadow: 0 0 10px var(--engine-teal); }

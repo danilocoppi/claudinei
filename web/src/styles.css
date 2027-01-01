@@ -5255,6 +5255,11 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 .chat-dock .qpanel__head { position: sticky; top: -8px; z-index: 1; background: color-mix(in srgb, var(--accent) 16%, var(--surface-solid)); gap: 2px 10px; padding: 8px 12px; }
 .chat-dock .qpanel__foot { position: sticky; bottom: -8px; z-index: 1; background: color-mix(in srgb, var(--accent) 5%, var(--surface-solid)); padding: 8px 12px; }
 .chat-dock .qpanel__body { overflow: visible; flex: none; padding: 10px 12px; }
+.chat-dock :is(.heads-up__body, .wake-card__requests) { max-height: none; overflow: visible; }
+/* O login no site segue a mesma regra: sem teto nem rolagem, com as ações presas embaixo. */
+.chat-dock .browser-login { max-height: none; min-height: 0; overflow: clip; border-radius: var(--radius-md); }
+.chat-dock .browser-login-fields { overflow: visible; }
+.chat-dock .browser-login footer { position: sticky; bottom: -8px; margin: 0 -10px -10px; padding: 8px 10px; background: var(--surface-solid); border-top: 1px solid var(--border); }
 
 /* Ações: uma cheia por pedido. Nos avisos a principal é só tingida, para não disputar com
    a decisão que o agente espera; as outras ficam no contorno. */

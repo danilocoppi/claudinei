@@ -286,7 +286,7 @@ Refinamento de 2027-01-01, em três pacotes, conferido por `scripts/verify-daily
 Tudo o que aparece entre a conversa e o campo mora numa área só (`ChatDock`), também em cada lado da tela dividida.
 
 - **Ordem**: primeiro o que o agente pediu e só anda com a resposta (pergunta, licença, terminal offline, cartão privado, login no site); depois o que parou a sessão (credencial, trabalho interrompido, limite, tarefa entregue, objetivo); depois o que só informa; e, junto do campo, a fila.
-- **Quem cede altura é a área**: o campo e o Enviar continuam à vista, e a conversa guarda um mínimo (de 84 a 200 px, conforme a tela). Só a área rola; nenhum cartão tem rolagem própria. Em cada pedido, o título e as decisões ficam presos às bordas dela enquanto o corpo passa.
+- **Quem cede altura é a área**: o campo e o Enviar continuam à vista, e a conversa guarda um mínimo (de 84 a 200 px, conforme a tela). Só a área rola, e nenhum cartão tem rolagem própria. A exceção é a lista da fila, que para em 180 px para uma fila longa não tomar a conversa. Em cada pedido, o título e as decisões ficam presos às bordas dela enquanto o corpo passa.
 - **Nada fica escondido sem aviso**: se os cartões não cabem juntos, uma linha no alto lista todos, com o prazo de cada licença, a hora do limite e o tamanho da fila. O toque leva ao cartão e dá o foco a ele.
 - **De quem é**: pergunta e licença dizem a aba e o motor. O prazo da licença fica âmbar nos dois últimos minutos.
 - **Uma ação principal por cartão**, à direita. Nos avisos ela é só tingida; cheia, só a decisão que o agente espera. No limite de uso a principal é **Continuar quando reabrir**.

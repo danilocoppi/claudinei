@@ -125,7 +125,7 @@ try{
       assert.equal(await active(),name)
       assert.equal(await field.inputValue(),'outro texto')
       // Criar fica à vista em qualquer largura, e a faixa diz quantas abas ficaram de fora.
-      assert.match(await p.locator('.engine-tabs__edge--left').innerText(),/^‹[1-5]$/)
+      assert.match(await p.locator('.engine-tabs__edge').innerText(),/^‹[1-5]$/)
       for (const el of [menu,button('Criar aba'),button('Opções · '+name)]) {
         const box=await el.boundingBox()
         assert(box.x>=0 && box.x+box.width<=width)

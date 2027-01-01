@@ -2679,6 +2679,8 @@ async function browserCase(){
       for(const height of width===390?[600,844]:[844]){
         await w1.setViewportSize({width,height})
         if(width===390)await w1.waitForFunction(()=>document.querySelector(".sidebar").getBoundingClientRect().right<=1)
+        // A área dos cartões ignora cliques por 400 ms depois que um cartão entra ou sai.
+        if(place==='chat')await w1.locator('.chat-dock__list:not([data-settling])').waitFor()
         const lang=await w1.evaluate(()=>document.documentElement.lang)
         await w1.screenshot({path:join(out,place+'-'+lang+'-'+width+'x'+height+'.png')})
         assert(await card.locator('footer button').evaluateAll(buttons=>buttons.length>=2&&buttons.every(b=>{

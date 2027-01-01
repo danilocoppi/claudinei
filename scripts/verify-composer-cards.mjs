@@ -14,6 +14,8 @@ async function at(id, options = {}) {
   await view.page.locator('.term-card').filter({ hasText: project }).first().click()
   if (tab) await view.page.locator('.engine-tab__main').filter({ hasText: tab }).click()
   await view.page.locator('.chat-compose__area').waitFor()
+  // No celular, a gaveta ainda desliza sobre o campo por alguns quadros.
+  if ((options.width ?? 1280) < 700) await view.page.waitForFunction(() => document.querySelector('.sidebar').getBoundingClientRect().right <= 0)
   await view.page.waitForTimeout(600)
   return view
 }

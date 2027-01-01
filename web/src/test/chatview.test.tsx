@@ -111,7 +111,7 @@ it('durante working o campo NÃO fica desabilitado (adendo/enfileirar) e o Envia
   const send = vi.fn()
   const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => Promise.resolve(vazio(url)))
   render(<WsContext.Provider value={{ send }}><ChatView /></WsContext.Provider>)
-  const ta = screen.getByPlaceholderText(/processando|Mensagem para o Claude/) as HTMLTextAreaElement
+  const ta = screen.getByPlaceholderText(/Enter põe na fila|Mensagem para o Claude/) as HTMLTextAreaElement
   expect(ta.disabled).toBe(false)
   fireEvent.change(ta, { target: { value: 'adendo no meio' } })
   // Trabalhando, o Enter puro põe na fila; a combinação de enviar entra no turno atual.
@@ -124,7 +124,7 @@ it('sessão parada (stopped) mantém o campo desabilitado', () => {
   useStore.setState({ sessions: { a: sess('a', { status: 'stopped' }) }, activeLocalId: 'a', view: 'chat' })
   const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => Promise.resolve(vazio(url)))
   render(<WsContext.Provider value={{ send: vi.fn() }}><ChatView /></WsContext.Provider>)
-  const ta = screen.queryByPlaceholderText(/Mensagem para o Claude|processando/) as HTMLTextAreaElement | null
+  const ta = screen.queryByPlaceholderText(/Mensagem para o Claude|Enter põe na fila/) as HTMLTextAreaElement | null
   if (ta) expect(ta.disabled).toBe(true)
   spy.mockRestore()
 })
@@ -268,7 +268,7 @@ describe('abas de engine no header (engine-tabs)', () => {
   it('mostra uma aba por engine registrada; a aba da engine da sessão aberta fica ativa', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => Promise.resolve(vazio(url)))
     render(<ChatView />)
-    await vi.waitFor(() => expect(screen.getByText('Claude Code')).toBeTruthy())
+    await vi.waitFor(() => expect(screen.getByRole('tab', { name: /Claude Code/ })).toBeTruthy())
     const tabs = document.querySelectorAll('.engine-tab')
     expect(tabs.length).toBe(2)
     const claudeTab = Array.from(tabs).find((el) => el.textContent?.includes('Claude Code'))!
@@ -285,7 +285,7 @@ describe('abas de engine no header (engine-tabs)', () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => Promise.resolve(vazio(url)))
     useStore.setState({ sessions: { a: sess('a', { engine: 'codex' }), b: sess('b') } })
     render(<ChatView />)
-    await vi.waitFor(() => expect(screen.getByText('Codex')).toBeTruthy())
+    await vi.waitFor(() => expect(screen.getByRole('tab', { name: /Codex/ })).toBeTruthy())
     const tabs = document.querySelectorAll('.engine-tab')
     const claudeTab = Array.from(tabs).find((el) => el.textContent?.includes('Claude Code'))!
     const codexTab = Array.from(tabs).find((el) => el.textContent?.includes('Codex'))!
@@ -453,7 +453,7 @@ it('sem pergunta pendente não há painel, e o placeholder de working continua o
   useStore.setState({ sessions: { a: sess('a', { status: 'working' }) }, activeLocalId: 'a', view: 'chat' })
   render(<WsContext.Provider value={{ send: vi.fn() }}><ChatView /></WsContext.Provider>)
   expect(screen.queryByTestId('question-panel')).toBeNull()
-  expect(screen.getByPlaceholderText(/processando/i)).toBeTruthy()
+  expect(screen.getByPlaceholderText(/Enter põe na fila/i)).toBeTruthy()
   spy.mockRestore()
 })
 

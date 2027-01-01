@@ -56,7 +56,7 @@ describe('editar mensagem', () => {
     // Copiar o texto não exige parar o turno (R24): só as duas voltas interrompem.
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'interrupt' }))
     // O campo do terminal recebeu o texto e consumiu o pedido.
-    expect((screen.getByPlaceholderText(/processando/) as HTMLTextAreaElement).value).toBe('instrução errada')
+    expect((screen.getByPlaceholderText(/Enter põe na fila/) as HTMLTextAreaElement).value).toBe('instrução errada')
     expect(useStore.getState().editRequest).toBeUndefined()
   })
 

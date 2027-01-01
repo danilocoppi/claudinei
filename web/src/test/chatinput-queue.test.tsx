@@ -160,7 +160,7 @@ describe('a fila no campo', () => {
     useStore.setState({ keybindings: { ...keybindings, resolved: { ...keybindings.resolved, 'chat.send': null } } })
     try {
       abrir('c1')
-      expect(campo().placeholder).toBe('processando… Enter põe na fila')
+      expect(campo().placeholder).toBe('Enter põe na fila')
     } finally { useStore.setState({ keybindings }) }
   })
 

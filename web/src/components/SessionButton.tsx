@@ -31,7 +31,7 @@ export const ControlsTrigger = forwardRef<HTMLButtonElement, TriggerProps>(funct
       toggle({ bottom: window.innerHeight - r.top + 8, right: window.innerWidth - r.right })
     }}>
     {session.resting && <span aria-label={t('studio.resting')} title={t('studio.resting')}>☾</span>}
-    <span className="sess-pill__gear" style={{ color: MODE_COLOR[(session.permissionMode ?? 'bypassPermissions') as PermissionMode] }}>⚙</span>
+    <span className="sess-pill__gear" style={{ ['--mode' as string]: MODE_COLOR[(session.permissionMode ?? 'bypassPermissions') as PermissionMode] }}>⚙</span>
     {flash && <span className="sess-pill__flash">✓</span>}
   </button>
 })

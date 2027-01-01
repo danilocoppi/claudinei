@@ -15,6 +15,9 @@ import { conversationTitle, queueSeqOf, useStore, useEngineFor, useSessionSlashC
 import { addToQueue, checkUploads, interruptAndSend, uploadFile } from '../api'
 import type { QueueVia } from '../types'
 import { SessionButton } from './SessionButton'
+import { ComposeTarget, type Arrival } from './ComposeTarget'
+import { useTelaEstreita } from '../useTelaEstreita'
+import { ownTabName } from '../tabDirectory'
 import { GOAL_COMMAND, filterCommands, isSlashCommand } from '../slash'
 import { parseBranchCommand, runBranchCommand } from '../branch/commands'
 import { useSideStore } from '../branch/sideStore'
@@ -38,28 +41,6 @@ import { ColdCacheBanner } from './ColdCacheBanner'
 import { toQuote } from '../chat/selection'
 import { expandRefs, useRefChips, type RefChip } from '../chat/refChips'
 import { RefChips } from './RefChips'
-
-/**
- * Tela estreita (o mesmo limiar do @media do CSS).
- *
- * Existe por UM motivo: escolher o placeholder. O texto de desktop termina em
- * "(arraste ou cole arquivos)" — dica que no celular nem se aplica — e ele
- * quebra em duas linhas num campo estreito. Como o campo usa
- * `field-sizing: content`, quem manda na altura do campo VAZIO é o placeholder:
- * o resultado era uma caixa de duas linhas antes de digitar qualquer coisa.
- */
-function useTelaEstreita(): boolean {
-  const mq = () => (typeof window !== 'undefined' ? window.matchMedia?.('(max-width: 768px)') : undefined)
-  const [estreita, setEstreita] = useState(() => !!mq()?.matches)
-  useEffect(() => {
-    const m = mq()
-    if (!m?.addEventListener) return
-    const onChange = () => setEstreita(m.matches)
-    m.addEventListener('change', onChange)
-    return () => m.removeEventListener('change', onChange)
-  }, [])
-  return estreita
-}
 
 /** Token inline que marca a posição do anexo no texto até o envio. */
 const token = (name: string) => `[📎 ${name}]`
@@ -114,6 +95,8 @@ export function ChatInput({
   const addLocalUserText = useStore((s) => s.addLocalUserText)
   const session = useStore((s) => s.sessions[localId])
   const split = useStore(s=>!!s.beside)
+  // Quem recebe é a aba com o nome que a pessoa deu, não "o Codex".
+  const tabLabel = useStore(s => { const x = s.sessions[localId]; return ownTabName(s.tabs[x?.projectId ?? 0], x) })
   const destination = useStore(s=>s.beside ? conversationTitle(s,localId) : '')
   // Começa no que ficou escrito da última vez neste terminal. O componente é
   // remontado a cada troca (key={localId} no ChatView), então é aqui que o
@@ -829,6 +812,11 @@ export function ChatInput({
     return () => { obs.disconnect(); footHeights.delete(el); updateFootHeight() }
   }, [hidden])
 
+  // O mesmo critério do dispatchText, para o campo dizer antes aonde o Enter leva.
+  const arrival: Arrival = text.startsWith('!') ? 'shell'
+    : enterQueues || (session?.status === 'working' && !session.pendingQuestion && !session.pendingPermissions?.length && !GOAL_COMMAND.test(text)) ? 'queue'
+    : session?.status === 'working' ? 'turn' : 'send'
+
   return (
     <div ref={footRef} className="chat-foot">
       <Evidence text={text} projectId={session?.projectId} change={next=>{histIdxRef.current=null;setText(next);areaRef.current?.focus()}}/>
@@ -863,10 +851,12 @@ export function ChatInput({
       <RefChips localId={localId} />
       {voice.controls}
       {dictated && !text.startsWith('!') && !isSlashCommand(text) && <small className="dictation-label">🎤 {t('mic.dictated')}</small>}
-      {!parallel && session && !disabled && <ContextTools key={localId} localId={localId} projectId={session.projectId} text={text} append={v=>setText(prev=>{
+      {!parallel && session && !disabled && <div className="compose-top">
+        {!destination && <ComposeTarget session={session} arrival={arrival} />}
+        <ContextTools key={localId} localId={localId} projectId={session.projectId} text={text} append={v=>setText(prev=>{
         const next=acrescentar(prev,v)
         return next.startsWith('!')||isSlashCommand(next)?'> '+next:next
-      })}/>}
+      })}/></div>}
       {session?.status === 'working' && !disabled && !!text.trim() && !text.startsWith('!') && !isSlashCommand(text) &&
         <div className="studio-row send-modes">
           <button className="ghost" type="button" disabled={!!uploading || micBusy} onClick={() => submit('queue')}>
@@ -922,7 +912,8 @@ export function ChatInput({
               ? (atalhoEnviar === null ? t('queue.placeholderPaused') : t('chat.placeholderWorkingPaused', { combo: atalhoEnviar }))
             // Trabalhando: o Enter põe na fila e a combinação de enviar entra no turno.
             : session?.status === 'working'
-              ? (atalhoEnviar === null ? t('chat.placeholderWorkingNoKey') : t('chat.placeholderWorking', { combo: atalhoEnviar }))
+              ? telaEstreita ? t('chat.placeholderWorkingShort') : (atalhoEnviar === null ? t('chat.placeholderWorkingNoKey') : t('chat.placeholderWorking', { combo: atalhoEnviar }))
+            : tabLabel ? t('chat.placeholderTab', { name: tabLabel })
             : t(telaEstreita ? 'chat.placeholderShort' : 'chat.placeholder', { engine: engine?.label ?? 'Claude Code' })
           }
           value={voice.value}

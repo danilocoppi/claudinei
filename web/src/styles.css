@@ -946,6 +946,9 @@ textarea.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
   padding: 7px 10px; margin: 0 4px 8px; font-size: 13px; color: var(--text);
   background: color-mix(in srgb, var(--warn) 9%, var(--surface-solid));
   border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--border));
+  /* Com dezenas de terminais a lista rola, e o chamado fica. Acima do canvas dos
+     rostos (1), com fundo opaco: nada é recalculado por causa dele. */
+  position: sticky; top: 0; z-index: 3;
 }
 .decision-shortcut strong { color: var(--warn-text); }
 .rail-mode .decision-shortcut { justify-content: center; }
@@ -959,9 +962,6 @@ textarea.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .decisions h2 { margin: 0 0 12px; font-size: 18px; }
 .decisions > ul {
   margin: 0; padding: 0; list-style: none; background: var(--surface);
-  /* Com dezenas de terminais a lista rola, e o chamado fica. Acima do canvas dos
-     rostos (1), com fundo opaco: nada é recalculado por causa dele. */
-  position: sticky; top: 0; z-index: 3;
   border: 1px solid var(--border); border-radius: var(--radius-lg);
 }
 .decisions > ul > li + li { border-top: 1px solid var(--border); }
@@ -999,6 +999,7 @@ textarea.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
   white-space: nowrap; flex: none;
   font-size: 12px; padding: 4px 9px; line-height: 1.4; border-radius: var(--radius-sm);
 }
+.term-header__icon.ghost { border-color: transparent; }
 .term-header__icon { padding: 4px 6px; font-family: var(--emoji), inherit; }
 .term-header__filters { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
 /* Filtros com nome. A caixa cobre a etiqueta inteira, invisível, e segue dona do
@@ -1024,7 +1025,6 @@ textarea.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .undo-toast {
   position: fixed; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 60;
   display: flex; align-items: center; gap: 12px; max-width: min(360px, calc(100vw - 24px));
-.term-header__icon.ghost { border-color: transparent; }
   padding: 8px 8px 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg);
   background: linear-gradient(var(--surface), var(--surface)), var(--bg);
   box-shadow: 0 10px 28px var(--shadow); font-size: 13px;
@@ -1075,6 +1075,10 @@ textarea.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
   border-color: color-mix(in srgb, var(--warn) 55%, transparent);
 }
 .term-card.waiting:hover { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+/* O aberto continua reconhecível mesmo esperando você: anel do destaque por dentro
+   do véu, e nome em negrito. */
+.term-card.active .term-card__name { font-weight: 650; }
+.term-card.active.waiting { box-shadow: inset 0 0 0 1px var(--accent); border-color: var(--accent); }
 .term-card.waiting::before { box-shadow: 0 0 9px color-mix(in srgb, var(--warn) 75%, transparent); }
 
 /* ===== SONAR — o chamado de quem espera por você =====================
@@ -1088,10 +1092,6 @@ textarea.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
    Não intercepta clique: é sinal, não alvo. */
 .sonar { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
 .sonar i { position: absolute; inset: 0; border-radius: inherit; animation: sonar 2s ease-out infinite; }
-/* O aberto continua reconhecível mesmo esperando você: anel do destaque por dentro
-   do véu, e nome em negrito. */
-.term-card.active .term-card__name { font-weight: 650; }
-.term-card.active.waiting { box-shadow: inset 0 0 0 1px var(--accent); border-color: var(--accent); }
 .sonar i:nth-child(2) { animation-delay: 1s; }
 @keyframes sonar {
   0% { box-shadow: 0 0 0 0 var(--warn); opacity: .5; }
@@ -1105,6 +1105,10 @@ textarea.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
    colapsado), o nome guarda um pedaço legível em vez de sumir. Sem ela, nada muda: o nome é o
    único que cresce e encolhe. min-width: 0 — nunca empurra o cartão para fora. */
 .term-card__name { flex: 1 1 2.5em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.term-card.waiting .term-card__status-text { color: var(--warn-text); font-weight: 600; }
+:is(.term-card__name, .term-group__name, .term-sector__name, .sidebar__logo, .sidebar__footer-row):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-xs);
+}
 .term-card__status { display: flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: 11.5px; margin-top: 2px; }
 .term-card__status-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* texto do status empurra o ▶ p/ a direita */
 /* Bolinhas das engines vivas: juntas entre si (gap menor que o do flex do pai). */
@@ -1118,10 +1122,6 @@ textarea.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
 /* Medidor de contexto no header do chat: barrinha + % — o title traz os tokens. */
 /* Medidor de contexto — vive DENTRO da .engine-tab, porque o dado é por sessão.
    Duas leituras da mesma grandeza: o numeral (exato) e o trilho no fio inferior
-.term-card.waiting .term-card__status-text { color: var(--warn-text); font-weight: 600; }
-:is(.term-card__name, .term-group__name, .term-sector__name, .sidebar__logo, .sidebar__footer-row):focus-visible {
-  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-xs);
-}
    da aba (ambiente). O trilho não usa fundo próprio: a borda de baixo da aba já
    é o trilho, e um segundo seria decoração. */
 .ctx-meter { display: inline-flex; align-items: center; flex: none; cursor: default; }
@@ -1133,6 +1133,7 @@ textarea.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
      divisória. */
   margin-left: 4px;
   color: color-mix(in srgb, var(--ok) 45%, var(--text-dim));
+  color: light-dark(color-mix(in srgb, var(--ok) 50%, var(--text)), color-mix(in srgb, var(--ok) 45%, var(--text-dim)));
   /* Sem tabular-nums a aba treme a cada turno: 1 é mais estreito que 8. */
   font-variant-numeric: tabular-nums;
 }
@@ -1146,7 +1147,6 @@ textarea.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .ctx-meter__rail > span {
   display: block; height: 100%;
   /* Verde saturado o tempo todo vira ruído numa barra que se olha o dia inteiro:
-  color: light-dark(color-mix(in srgb, var(--ok) 50%, var(--text)), color-mix(in srgb, var(--ok) 45%, var(--text-dim)));
      no estado tranquilo o trilho é discreto e só ganha cor quando passa a
      importar. */
   background: color-mix(in srgb, var(--ok) 60%, transparent);
@@ -1364,7 +1364,9 @@ button.usage-page__row--link:hover { filter: none; background: var(--surface-str
 
 /* Controles da sessão (pill + popover, hot-swap de modelo/permissão) */
 .sess-pill { gap:4px; }
-.sess-pill__gear { font-size:16px; }
+.sess-pill__gear { font-size:16px; color: var(--mode); }
+/* As cores de modo foram feitas para fundo escuro. No claro, escurecem com o texto do tema. */
+.sess-pill__gear { color: light-dark(color-mix(in srgb, var(--mode) 42%, var(--text)), var(--mode)); }
 .sess-pill__dot { width:8px; height:8px; border-radius:50%; }
 .sess-pill__flash { color:var(--ok); font-weight:600; font-size:13px; }
 .sess-pop__overlay { position:fixed; inset:0; z-index:60; }
@@ -1416,9 +1418,9 @@ button.usage-page__row--link:hover { filter: none; background: var(--surface-str
   color: var(--text);
   border-radius: var(--radius-lg) var(--radius-lg) 2px var(--radius-lg);
   padding: calc(10px * var(--density)) calc(14px * var(--density));
+  line-height: 1.5;
 }
 .msg-bubble--engine {
-  line-height: 1.5;
   background: color-mix(in srgb, var(--engine-teal) 12%, transparent);
   border-color: color-mix(in srgb, var(--engine-teal) 35%, transparent);
 }
@@ -1887,6 +1889,18 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
    para cá porque só daqui o @media do celular consegue reorganizar a linha. */
 .chat-foot { padding: 16px; border-top: 1px solid var(--glass-border); }
 .chat-compose { position: relative; display: flex; gap: 8px; align-items: flex-end; }
+/* A linha acima do campo: para quem vai, como chega e, na outra ponta, o contexto.
+   Aberto, o contexto ganha a largura toda numa linha própria. */
+.compose-top { display: flex; align-items: center; justify-content: space-between; column-gap: 12px; margin-bottom: 6px; }
+.compose-top > .context-tools { flex: 0 0 auto; min-width: 0; }
+.compose-top:has(> [open]) { flex-wrap: wrap; }
+.compose-top > .context-tools[open] { flex: 1 0 100%; }
+.compose-to { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; max-width: 100%; font-size: 12.5px; line-height: 20px; color: var(--text-dim); }
+.compose-to strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 650; }
+.compose-to__label, .compose-to__note { flex: none; white-space: nowrap; }
+.compose-to__note::before { content: '· '; }
+.compose-to__note--turn { color: var(--warn-text); }
+.compose-to__note:first-child::before { content: none; }
 
 .paste-review {
   margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--border);
@@ -2567,6 +2581,11 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
     background: transparent; border: 1px solid var(--border); color: var(--text);
   }
   .mobile-topbar__menu:hover { filter: none; background: var(--surface-strong); }
+  .mobile-topbar__actions { display: flex; align-items: center; gap: 4px; flex: none; }
+  .mobile-topbar__actions .btn-label { display: none; }
+  .mobile-topbar__actions .progress-btn { position: relative; }
+  .mobile-topbar .mobile-topbar__actions :is(.hdr-btn, .chat-header__more) { justify-content: center; width: 38px; height: 40px; padding: 0; border-color: transparent; }
+  .mobile-topbar .mobile-topbar__actions .chat-header__more { display: inline-flex; align-items: center; width: 32px; }
   .mobile-topbar__title {
     flex: 1; min-width: 0; font-weight: 600; font-size: 14.5px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -2581,11 +2600,6 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
     box-shadow: 8px 0 40px var(--scrim);
   }
   .app.nav-open .sidebar { transform: translateX(0); }
-  .mobile-topbar__actions { display: flex; align-items: center; gap: 4px; flex: none; }
-  .mobile-topbar__actions .btn-label { display: none; }
-  .mobile-topbar__actions .progress-btn { position: relative; }
-  .mobile-topbar .mobile-topbar__actions :is(.hdr-btn, .chat-header__more) { justify-content: center; width: 38px; height: 40px; padding: 0; border-color: transparent; }
-  .mobile-topbar .mobile-topbar__actions .chat-header__more { display: inline-flex; align-items: center; width: 32px; }
   .sidebar-resizer { display: none; }     /* largura fixa na gaveta */
 
   .mobile-backdrop { display: block; position: fixed; inset: 0; z-index: 39; background: var(--scrim); }
@@ -2645,6 +2659,8 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 }
 
 @media (max-width: 360px) {
+  .compose-to__label { display: none; }
+  .compose-top { column-gap: 8px; }
   .chat-header { padding-inline: 6px !important; gap: 4px !important; }
   .engine-tab__main { max-width: 116px; padding-inline: 4px; font-size: 11.5px; }
   .engine-tab__info { font-size: 10.5px; gap: 3px; }
@@ -3569,8 +3585,20 @@ fieldset.queue-panel__actions { padding: 0; border: 0; margin: 0; min-width: 0; 
    raio do terminal temporário 27, "+ Terminal" 75 e quatro vãos de 4. Abaixo
    disso o rótulo sai e sobra o sinal — a ação continua ali, com o title. Medido
    em 250px, a largura padrão da barra. */
+@container sidebar (max-width: 306px) {
+  .term-chip__text { display: none; }
+  .term-chip--pinned { min-width: 27px; justify-content: center; padding-inline: 6px; }
+  /* Reduzido a uma letra, o nome do usuário não informava nada e quebrava a marca
+     em duas linhas. Ele continua na dica do botão. */
+  .user-menu__name { display: none; }
+}
 @container sidebar (max-width: 255px) {
   .term-header__label { display: none; }
+}
+/* Na largura padrão (222px de conteúdo) a marca cabe numa linha só com os botões mais juntos. */
+@container sidebar (max-width: 240px) {
+  .sidebar__top { margin-inline: 0; }
+  .sidebar__top-actions { gap: 1px; }
 }
 /* O topo cede espaço em ordem. Com o nome do usuário já encolhido, a linha pede
    220px de conteúdo: logo 71 (quebrado em duas linhas), «/⚙ 53, 👤 37, bandeira
@@ -3610,21 +3638,9 @@ fieldset.queue-panel__actions { padding: 0; border: 0; margin: 0; min-width: 0; 
   background: linear-gradient(var(--surface), var(--surface)), var(--bg);
 }
 .icon-picker__tabs { display: flex; gap: 6px; flex: none; }
-@container sidebar (max-width: 306px) {
-  .term-chip__text { display: none; }
-  .term-chip--pinned { min-width: 27px; justify-content: center; padding-inline: 6px; }
-  /* Reduzido a uma letra, o nome do usuário não informava nada e quebrava a marca
-     em duas linhas. Ele continua na dica do botão. */
-  .user-menu__name { display: none; }
-}
 .icon-picker__search { flex: none; font-size: 13px; }
 /* Grade fixa em vez de auto-fill: com centenas de células, um layout que remede a
    cada rolagem engasga. */
-/* Na largura padrão (222px de conteúdo) a marca cabe numa linha só com os botões mais juntos. */
-@container sidebar (max-width: 240px) {
-  .sidebar__top { margin-inline: 0; }
-  .sidebar__top-actions { gap: 1px; }
-}
 .icon-picker__grid {
   display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 4px;
   align-content: start;
@@ -4346,6 +4362,10 @@ html[data-page-hidden="true"] *::after { animation-play-state: paused !important
 @container chat-header (max-width: 840px) {
   .chat-header .btn-label { display: none; }
 }
+/* Com várias abas, elas valem mais que o rótulo de um botão que já tem ícone e dica. */
+@container chat-header (max-width: 1240px) {
+  .engine-bar--tabs ~ .hdr-btn .btn-label { display: none; }
+}
 @container chat-header (max-width: 460px) {
   .chat-header .chat-header__project { display: none; }
 }
@@ -4374,10 +4394,6 @@ html[data-page-hidden="true"] *::after { animation-play-state: paused !important
 }
 .progress__card h3 {
   margin: 0 0 8px; font-size: 11px; font-weight: 700; letter-spacing: .06em;
-/* Com várias abas, elas valem mais que o rótulo de um botão que já tem ícone e dica. */
-@container chat-header (max-width: 1240px) {
-  .engine-bar--tabs ~ .hdr-btn .btn-label { display: none; }
-}
   text-transform: uppercase; color: var(--text-dim);
 }
 .progress__task-title { font-weight: 650; font-size: 15px; line-height: 1.35; }
@@ -5141,6 +5157,8 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
   .chat-header:has(.engine-bar--tabs), .terminal-view__bar:has(.engine-bar--tabs) { flex-wrap: wrap; }
   .chat-header .engine-bar--tabs, .terminal-view__bar .engine-bar--tabs { order: 10; flex: 1 0 100%; max-width: 100%; }
   .engine-bar--tabs .engine-tab__more, .engine-bar--tabs .engine-tabs__add { min-width: 34px; min-height: 40px; }
+  /* Criar aba continua na lista (☰). Aqui o lugar do + mostra mais uma aba. */
+  .engine-bar--tabs .engine-tabs + .engine-tabs__add, .engine-bar--tabs .tab-warning + .engine-tabs__add { display: none; }
   .tab-dialog .tab-choice { grid-template-columns: minmax(0,1fr); }
 }
 
@@ -5169,8 +5187,6 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
   .main--split > .chat-layout, .main--split > .parallel-chat, .main--split.split-swapped > .chat-layout,
   .main--split.split-swapped > .parallel-chat { grid-column: 1 / 4; }
   .split-handle { display: none; }
-  /* Criar aba continua na lista (☰). Aqui o lugar do + mostra mais uma aba. */
-  .engine-bar--tabs .engine-tabs + .engine-tabs__add, .engine-bar--tabs .tab-warning + .engine-tabs__add { display: none; }
   .main--split.split-secondary > .chat-layout, .main--split:not(.split-secondary) > .parallel-chat { visibility: hidden; pointer-events: none; }
 }
 

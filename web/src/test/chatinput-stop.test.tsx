@@ -14,7 +14,7 @@ afterEach(() => cleanup())
 
 const renderInput = (send = vi.fn()) => {
   render(<WsContext.Provider value={{ send }}><ChatInput localId="s1" disabled={false} /></WsContext.Provider>)
-  return { send, textarea: screen.getByPlaceholderText(/processando|Mensagem para o Claude/) as HTMLTextAreaElement }
+  return { send, textarea: screen.getByPlaceholderText(/Enter põe na fila|Mensagem para o Claude/) as HTMLTextAreaElement }
 }
 
 describe('botão Parar', () => {

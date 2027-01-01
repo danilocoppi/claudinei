@@ -29,6 +29,7 @@ const exceptions = {
   'components/RemoteControl input query': 'Filtro local dos terminais',
   'components/RemoteControl input origin': 'Endereço de configuração remota',
   'components/SessionControls input stepsText': 'Limiares numéricos de contexto',
+  'components/SettingsSearch input value': 'Busca local de configurações',
   'components/Sidebar input query': 'Filtro local dos projetos',
   'components/Sidebar input groupRename': 'Nome do grupo de projetos',
   'components/TabDialog input name': 'Nome de exibição da aba, não enviado como instrução ao agente',

@@ -32,6 +32,13 @@ export function UserMenu() {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
+  // Configurações também leva a estas telas: abrem por cima dela e devolvem o foco ao fechar.
+  useEffect(() => {
+    const show = (e: Event) => setModal((e as CustomEvent<typeof modal>).detail)
+    window.addEventListener('claudinei:account', show)
+    return () => window.removeEventListener('claudinei:account', show)
+  }, [])
+
   const ready=useStore(s=>s.authStatus==='ready')
   const [unlocked,indicator]=useState<boolean>()
   useEffect(()=>{

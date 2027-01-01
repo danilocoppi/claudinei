@@ -24,9 +24,8 @@ export function DefaultFolderField() {
   if (!value) return null
   return (
     <>
-      <div className="ap-sep" />
       <div className="ap-field">
-        <span>{t('appearance.terminalsSection')}</span>
+        <h4 className="sx-title">{t('settings.newTerminals')}</h4>
         <div className="ap-field ap-field--sub">
           <span>{t('appearance.defaultFolder')}</span>
           <div className="ap-folder">

@@ -1,5 +1,6 @@
 import {EngineIcon} from './EngineIcon'
 import './engine-settings.css'
+import './screen.css'
 import {sameAccess} from '../sameAccess'
 import {useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
@@ -58,15 +59,15 @@ export function EngineSettings({close}:{close():void}){
   }
   return createPortal(<div className="pages-dialog-overlay">
     <div className="pages-dialog pages-settings" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('motors.title')} onKeyDown={keys}>
-      <div className="pages-dialog__head"><h3>{t('motors.title')}</h3>
+      <div className="pages-dialog__head"><h3 className="pages-dialog__title">{t('motors.title')}</h3>
         <button className="ghost" onClick={check} disabled={busy}>{busy?'…':t('studio.refresh')}</button>
         <button className="ghost" onClick={close} aria-label={t('motors.close')}>×</button>
       </div>
-      <div role="status">{status}</div>
-      <div className="pages-settings__body" style={{overflowY:'auto',overflowWrap:'anywhere'}}>
+      <div role="status" className="motor-status">{status}</div>
+      <div className="pages-settings__body motors" style={{overflowY:'auto',overflowWrap:'anywhere'}}>
       {[t('motors.used'),t('motors.installed'),t('motors.other')].map((heading,i)=>{
         const list=engines.filter(e=>group(e)===i)
-        return list.length>0&&<section key={heading}><h4>{heading} · {list.length}</h4>
+        return list.length>0&&<section key={heading}><h4 className="sx-title">{heading} · {list.length}</h4>
         {list.map(e=>{
           const d=rows.find(r=>r.id===e.id)
           const acp=Object.values(sessions).find(s=>s.engine===e.id&&s.acpOptions)?.acpOptions
@@ -99,7 +100,7 @@ export function EngineSettings({close}:{close():void}){
             {e.id==='gemini'&&<p>{t('motors.gemini')}</p>}
             {e.acp&&<p>{t('chat.acpIntro')}</p>}
             {url&&<p><a href={'https://'+url} target="_blank" rel="noreferrer">{t('motors.guide')}</a></p>}
-            {[install,login].map((cmd,j)=>cmd&&<p key={j}>
+            {[install,login].map((cmd,j)=>cmd&&<p key={j} className="motor-command">
               {j?t('motors.login'):t('motors.install')} · <code>{cmd}</code> <button className="ghost" onClick={()=>copy(cmd)}>{t('motors.copy')}</button>
             </p>)}
             <div className="motor-actions"><button className="ghost" onClick={()=>toggle(e.id)}>{t(hidden.includes(e.id)?'motors.show':'motors.hide')}</button>

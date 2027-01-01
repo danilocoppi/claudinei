@@ -1585,6 +1585,11 @@ export const en = {
     hint: 'Search in English or Portuguese: server, payment, deploy, store…',
     tab: { emoji: 'Emoji', icons: 'Icons' },
   },
+  settings: {
+    search: 'Search settings', none: 'Nothing found. Try another word.', account: 'In the account menu', text: 'Color, text and spacing', effects: 'Conversation and effects', instant: 'Changes here apply right away.', newTerminals: 'New terminals',
+    // Como alguém procuraria, além do nome e da explicação na tela.
+    words: { theme: 'color background light dark look', companions: 'face avatar mascot', accent: 'highlight button', font: 'letter typography size', density: 'spacing rows', radius: 'border rounded', glass: 'slow performance', keys: 'keyboard key combination', voice: 'dictation speech microphone audio', remote: 'phone mobile vps qr', engines: 'claude codex version install', users: 'account access permission', local: 'vault password token secret', vault: 'vault password', pages: 'html internet' },
+  },
   appearance: {
     filterThemes: 'Filter themes', themes_all: 'All',
     themes_light: 'Light', themes_dark: 'Dark',

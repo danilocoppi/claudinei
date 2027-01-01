@@ -1587,6 +1587,11 @@ export const ptBR: typeof en = {
     hint: 'Busca em português ou inglês: servidor, financeiro, deploy, loja…',
     tab: { emoji: 'Emoji', icons: 'Ícones' },
   },
+  settings: {
+    search: 'Buscar configuração', none: 'Nada encontrado. Tente outra palavra.', account: 'No menu da conta', text: 'Cor, texto e espaço', effects: 'Conversa e efeitos', instant: 'Aqui as mudanças valem na hora.', newTerminals: 'Terminais novos',
+    // Como alguém procuraria, além do nome e da explicação na tela.
+    words: { theme: 'cor fundo claro escuro visual', companions: 'rosto avatar mascote', accent: 'realce botão', font: 'letra tipografia', density: 'espaçamento linhas', radius: 'borda arredondada', glass: 'blur lento desempenho', keys: 'teclado tecla combinação', voice: 'ditado fala microfone áudio', remote: 'celular telefone vps qr', engines: 'claude codex versão instalar', users: 'conta acesso permissão', local: 'cofre senha token segredo', vault: 'cofre senha', pages: 'html internet' },
+  },
   appearance: {
     filterThemes: 'Filtrar temas', themes_all: 'Todos',
     themes_light: 'Claros', themes_dark: 'Escuros',

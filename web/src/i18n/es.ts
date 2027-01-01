@@ -1587,6 +1587,11 @@ export const es: typeof en = {
     hint: 'Busca en español o inglés: servidor, financiero, deploy, tienda…',
     tab: { emoji: 'Emoji', icons: 'Iconos' },
   },
+  settings: {
+    search: 'Buscar configuración', none: 'Sin resultados. Prueba otra palabra.', account: 'En el menú de la cuenta', text: 'Color, texto y espacio', effects: 'Conversación y efectos', instant: 'Aquí los cambios valen al instante.', newTerminals: 'Terminales nuevos',
+    // Como alguém procuraria, além do nome e da explicação na tela.
+    words: { theme: 'color fondo claro oscuro', companions: 'cara avatar mascota', accent: 'resalte botón', font: 'letra tipografía', density: 'espaciado filas', radius: 'borde redondeado', glass: 'lento rendimiento', keys: 'teclado tecla combinación', voice: 'dictado voz micrófono audio', remote: 'móvil teléfono vps qr', engines: 'claude codex versión instalar', users: 'cuenta acceso permiso', local: 'bóveda contraseña token secreto', vault: 'bóveda contraseña', pages: 'html internet' },
+  },
   appearance: {
     filterThemes: 'Filtrar temas', themes_all: 'Todos',
     themes_light: 'Claros', themes_dark: 'Oscuros',

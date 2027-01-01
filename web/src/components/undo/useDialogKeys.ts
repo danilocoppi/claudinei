@@ -58,7 +58,7 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
  * No meio, o navegador segue sozinho. Sem isso o Shift+Tab saía para o campo do
  * chat, atrás do diálogo.
  */
-function trapTab(e: ReactKeyboardEvent, box: HTMLElement | null): void {
+export function trapTab(e: ReactKeyboardEvent, box: HTMLElement | null): void {
   if (!box) return
   const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest('[hidden], [inert]'))
   if (items.length === 0) { e.preventDefault(); return }

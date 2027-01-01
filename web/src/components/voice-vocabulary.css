@@ -16,7 +16,7 @@
 }
 .voice-dictionary button[aria-pressed=true] {
   background: color-mix(in srgb, var(--accent) 12%, var(--surface-solid));
-  color: var(--accent); border-color: var(--accent); font-weight: 600;
+  color: var(--text); border-color: var(--accent); font-weight: 600;
 }
 .voice-dictionary :is(button, input, textarea, select, [tabindex]):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
@@ -46,7 +46,9 @@
 }
 .vd-rule { flex: 1 1 210px; min-width: 0; }
 .vd-rule p { margin-top: 2px; }
-.vd-rule strong { color: var(--accent); }
+.vd-rule strong { color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
+/* A ação cheia da janela é Salvar; a daqui é só tingida. */
+.voice-dictionary button:not(.ghost, [aria-pressed]) { background: color-mix(in srgb, var(--accent) 20%, var(--surface-solid)); color: var(--text); border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); }
 .voice-dictionary li .vd-line { margin: 0; gap: 4px; }
 .voice-dictionary li button { padding-inline: 8px; }
 .vd-edit, .vd-preview, .vd-conflict, .vd-error {

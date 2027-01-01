@@ -186,7 +186,7 @@ export function ShortcutsTab({ draft, onChange, admin, mac }: {
         const message = messageOf(e.id)
         const comboText = isRecording ? t('shortcuts.recording') : current === null ? t('shortcuts.none') : show(current)
         return (
-          <div key={e.id} className="sc-row" data-testid={`sc-row-${e.id}`}>
+          <div key={e.id} className="sc-row" data-set={'key-' + e.id} data-testid={`sc-row-${e.id}`}>
             <div className="sc-row__main">
               <span className="sc-label">{labelOf(e.id)}</span>
               <div className="sc-row__actions">

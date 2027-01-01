@@ -92,7 +92,27 @@ const states = [
   state(10, 'codex', { interruption: { at: at(-50), reason: 'off' } }),
 ]
 
-export function responses() {
+// O mesmo dia, cheio: quarenta terminais, seis fixados, vinte pendências (licenças,
+// perguntas e pendências do agente), cinco turnos terminados e oito trabalhando.
+const more = ['Portal do cliente', 'Assinaturas', 'Notificações', 'Catálogo', 'Estoque', 'Entregas', 'Frete', 'Cupons', 'Atendimento', 'Painel interno',
+  'Faturamento', 'Antifraude', 'Webhooks', 'Importador', 'Exportador', 'Busca', 'Recomendações', 'Avaliações', 'Cache de borda', 'Filas', 'Backups', 'Alertas',
+  'Certificados', 'Testes de carga', 'Glossário', 'Guia da marca', 'Blog', 'Landing de verão']
+  .map((name, i) => ({ id: 13 + i, name, icon: ['📦', '🧾', '🔔', '🗃️', '🚚', '🎟️', '🛟'][i % 7], color: ['#34d07a', '#f0a531', '#60a5fa', '#f0559b'][i % 4],
+    groupId: i < 8 ? 3 : i < 14 ? 2 : null, sectorId: i >= 14 && i < 24 ? 2 : null, engines: [i % 3 ? 'claude' : 'codex'], path: '/trabalho/projeto-' + (13 + i), sortOrder: 13 + i }))
+const moreTabs = Object.fromEntries(more.map(p => [p.id, [tab(p.id, p.engines[0], p.engines[0], 1)]]))
+const first = p => ({ engine: p.engines[0], tabId: moreTabs[p.id][0].tabId })
+const moreSessions = more.map((p, i) => ({ ...session('t' + p.id, 1, 1, i < 12 || (i >= 23 && i < 27) ? 'working' : i < 18 ? 'idle' : i < 22 ? 'needs_attention' : 'stopped'), ...first(p), projectId: p.id,
+  ...(i < 6 && { pendingPermissions: [{ ...permission('m' + i, 'shell', ['npm run deploy -- --preview', 'docker compose up -d', 'rm -rf dist', 'git push origin revisao', 'npx playwright test', 'psql -f migracao.sql'][i], {}), expiresAt: NOW + (i + 2) * 150_000 }] }),
+  ...(i >= 6 && i < 12 && { pendingQuestion: question('mq' + i, ['Qual fuso vale para o fechamento?', 'O frete grátis vale para o interior?', 'Cupom acumula com desconto à vista?', 'Quem recebe o aviso fora do horário?', 'Qual coluna identifica a filial?', 'O relatório sai por dia ou por semana?'][i - 6], ['Primeira opção', 'Segunda opção']) }) }))
+const asked = more.slice(12, 18).map((p, i) => ({ projectId: p.id, engine: p.engines[0], done: [],
+  waiting: [['Aprovar o texto do aviso', 'Conferir a conta de testes', 'Escolher o nome do plano', 'Liberar o acesso à homologação', 'Revisar a política de retenção', 'Confirmar a data da virada'][i]] }))
+
+export const day = full => full
+  ? { projects: [...projects, ...more], groups: [...groups, { id: 3, name: 'Operação', icon: '🚚', color: '#60a5fa', sortOrder: 3, sectorId: 1 }], sessions: [...sessions, ...moreSessions], tabs: { ...tabs, ...moreTabs }, decisions: asked, pins: [1, 6, 13, 19, 32, 35] }
+  : { projects, groups, sessions, tabs, decisions: [], pins: [1, 6] }
+
+export function responses(full = false) {
+  const { projects, groups, sessions, tabs, pins } = day(full)
   const panel = { projects, groups, sectors, schedules: [], 'slash-commands': ['/compact', '/model'], 'context-alert': { steps: [] } }
   return {
     '/api/auth/me': { id: 1, setupRequired: false, username: 'demo', isAdmin: true, projectIds: [] },
@@ -100,15 +120,15 @@ export function responses() {
     '/api/sessions': sessions, '/api/engines': [engine('claude', 'Claude Code'), engine('codex', 'Codex')],
     '/api/prefs': {}, '/api/terminals/state': states, '/api/browser/tabs': { tabs: [] }, '/api/local-apps/terminals': { options: [], chosen: null },
     '/api/usage': { limits, codexCredits: { balance: 19 }, active: ['claude', 'codex'] },
-    '/api/triage': [triage(1, { pinned: true, pinOrder: 1 }), triage(6, { pinned: true, pinOrder: 2 }), triage(12, { settled: true })],
+    '/api/triage': [...pins.map((id, i) => triage(id, { pinned: true, pinOrder: i + 1 })), triage(12, { settled: true })],
     ...Object.fromEntries(Object.entries(tabs).map(([id, rows]) => [`/api/projects/${id}/tabs`, rows])),
     ...Object.fromEntries(sessions.map(s => [`/api/sessions/${s.localId}/history`, { events: s.localId === 'gestor' ? conversation : [], before: 0, atStart: true }])),
   }
 }
 
 // O que o servidor mandaria pelo WebSocket ao abrir a página.
-export const wire = [
-  { type: 'sessions_snapshot', sessions, tabs, extraTabs: true, decisions: [] },
+export const wire = (full = false) => [
+  (({ sessions, tabs, decisions }) => ({ type: 'sessions_snapshot', sessions, tabs, extraTabs: true, decisions }))(day(full)),
   ...states.map(state => ({ type: 'terminal_state', state })),
   ...['O token novo já está nos botões.', 'Atualizei os campos de formulário.', 'Faltam só os avisos.'].map(text =>
     ({ type: 'session_event', localId: 'design', generation: 'g-design', event: say(-10, text) })),

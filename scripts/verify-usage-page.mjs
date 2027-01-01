@@ -19,11 +19,11 @@ const fixture = `
   import { createRoot } from 'react-dom/client'
   import { UsagePage } from './components/UsagePage'
   import { useStore } from './store'
-  import i18n from './i18n'
+  import { initLocale } from './i18n'
   import './styles.css'
   useStore.setState({ me:{id:1,isAdmin:true} })
   document.body.style.overflow='auto'
-  i18n.changeLanguage(location.hash.slice(1)).then(() => {
+  initLocale(location.hash.slice(1)).then(() => {
     createRoot(document.getElementById('root')).render(<UsagePage/>)
   })
 `
@@ -72,10 +72,10 @@ async function verify(browser) {
       await page.setViewportSize({width,height:900})
       await check(width)
       await page.screenshot({path:join(images,locale+'-'+width+'.png'), fullPage:true})
-      await page.locator('.tariff-editor summary').click()
-      await page.locator('.tariff-editor select').first().waitFor()
+      await page.locator('.tariff-editor > summary').last().click()
+      await page.locator('.tariff-editor').last().locator('select').first().waitFor()
       await check(width)
-      await page.locator('.tariff-editor summary').click()
+      await page.locator('.tariff-editor > summary').last().click()
       await page.evaluate(()=>window.scrollTo(0,0))
     }
     for (const i of [0,2,3,1]) {

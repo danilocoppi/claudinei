@@ -1531,6 +1531,7 @@ export const ptBR: typeof en = {
     message: "Mensagem para o agente",
   },
   common: {
+    retry: 'Tentar de novo',
     cancel: 'Cancelar', save: 'Salvar', create: 'Criar', send: 'Enviar', ok: 'OK',
     delete: 'Excluir', edit: 'Editar', preview: 'Prévia', confirm: 'Confirmar',
     copy: 'Copiar', copied: 'Copiado!', close: 'Fechar',
@@ -2342,6 +2343,7 @@ export const ptBR: typeof en = {
     total: "Total",
     project: "Projeto",
     engine: "Motor",
+    see: "Ver orçamento", peak: "Maior: {{value}} em {{when}}", left: "Restam {{amount}}", budgets: "Orçamentos", plans: "Previsão e assinaturas",
     weekOf: "Semana de {{date}}",
     week: "Semana",
     month: "Mês",

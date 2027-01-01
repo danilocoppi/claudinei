@@ -1531,6 +1531,7 @@ export const es: typeof en = {
     message: "Mensaje para el agente",
   },
   common: {
+    retry: 'Reintentar',
     cancel: 'Cancelar', save: 'Guardar', create: 'Crear', send: 'Enviar', ok: 'OK',
     delete: 'Eliminar', edit: 'Editar', preview: 'Vista previa', confirm: 'Confirmar',
     copy: 'Copiar', copied: '¡Copiado!', close: 'Cerrar',
@@ -2341,6 +2342,7 @@ export const es: typeof en = {
     total: "Total",
     project: "Proyecto",
     engine: "Motor",
+    see: "Ver presupuesto", peak: "Mayor: {{value}} el {{when}}", left: "Quedan {{amount}}", budgets: "Presupuestos", plans: "Previsión y suscripciones",
     weekOf: "Semana del {{date}}",
     week: "Semana",
     month: "Mes",

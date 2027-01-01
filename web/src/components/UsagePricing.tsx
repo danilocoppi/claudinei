@@ -85,7 +85,7 @@ export function PricingDetails({ data }: { data: UsagePricing }) {
   const limits = new Map(rates.map(r=>[r.id,r.maxInput]))
   const starts = [...new Set(rates.filter(r => r.provider === 'openai').map(r => tariffDate(r.effectiveFrom,i18n.language)))]
   return <section className="usage-page__block" data-testid="usage-pricing">
-    <h3 className="eyebrow">{t('billing.breakdown')}</h3>
+    <h3>{t('billing.breakdown')}</h3>
     {Array.from(engines, ([engine, c]) => <div key={engine}>
       <div className="usage-page__row-head"><b>{name(engine)}</b>
         <strong>{c.coverage ? money(c.knownUsd+c.estimatedUsd) : t('usagePage.noPrice')}</strong></div>
@@ -93,7 +93,7 @@ export function PricingDetails({ data }: { data: UsagePricing }) {
     </div>)}
     {engines.has('codex') && <p className="usage-page__dim">{t('billing.effective')} {starts.join(' · ')}</p>}
     {lines.map(line => <span key={line} className="usage-page__dim">{line}</span>)}
-    <h3 className="eyebrow">{t('billing.cache')}</h3>
+    <h3>{t('billing.cache')}</h3>
     <div className="usage-page__row-head">{t('billing.read')}<strong>{money(data.grossReadUsd)}</strong></div>
     <div className="usage-page__row-head">{t('billing.write')}<strong>{money(data.writeUsd)}</strong></div>
     {data.netUsd != null && !data.partial && !data.estimatedTokens

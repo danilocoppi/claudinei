@@ -1376,32 +1376,37 @@ button.usage-card__details:hover { filter: none; text-decoration-thickness: 2px;
 
 /* Página de uso. Sem GPU (AGENTS.md): blocos sem backdrop-filter, barras em div
    com largura em %, nada de transition nem animation. */
+/* A largura de leitura escolhida em Aparência vale aqui também: com "Cheia", nada muda. */
 .usage-page { padding: 24px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.usage-page > * { width: 100%; max-width: var(--chat-max); margin-inline: auto; }
 .usage-page__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .usage-page__title { margin: 0; }
 .usage-page__periods { display: flex; gap: 4px; }
 button.usage-page__period {
   padding: 5px 11px; font-size: 13px; font-weight: 500; transition: none;
-  background: transparent; border: 1px solid var(--border); color: var(--text-dim);
+  background: transparent; border: 1px solid var(--border); color: var(--text-soft);
 }
 button.usage-page__period:hover { filter: none; background: var(--surface-strong); }
 button.usage-page__period.on { background: var(--surface-strong); border-color: var(--accent); color: var(--text); }
 .usage-page__notice { margin: 0; padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface); font-size: 13px; color: var(--text-dim); }
-.usage-page__error { margin: 0; color: var(--err); font-size: 13px; }
-.usage-page__dim { margin: 0; color: var(--text-dim); font-size: 12px; }
+.usage-page__dim { margin: 0; color: var(--text-soft); font-size: 12px; line-height: 1.5; }
+.usage-page__label { color: var(--text-soft); font-size: 12px; }
 .usage-page__block {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
-  padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0;
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 13.5px;
 }
-.usage-page__block h3 { margin: 0; }
+.usage-page__block h3 { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; color: var(--text); }
 .agent-usage { overflow-wrap: anywhere; font-size: 13px; }
 .agent-usage label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .agent-usage input { max-width: 14ch; padding: 4px 8px; }
-.agent-usage summary { cursor: pointer; color: var(--accent); }
-.usage-page__totals { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 12px 24px; }
+/* O total à esquerda, as partes numa grade ao lado e, embaixo, de onde ele veio. */
+.usage-page__totals { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); gap: 14px 28px; align-items: start; }
+.usage-page__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 12px 20px; }
+.usage-page__stats .usage-page__stat > :nth-child(2) { font-size: 17px; font-weight: 600; }
+.usage-page__facts { grid-column: 1 / -1; display: grid; gap: 4px; padding-top: 10px; border-top: 1px solid var(--border); }
 .usage-page__stat { display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
 .usage-page__big { font-size: 26px; font-weight: 600; line-height: 1.1; }
-.usage-page__cache { flex: 1 0 100%; margin: 0; font-size: 13px; }
+.usage-page__cache { margin: 0; font-size: 13px; line-height: 1.5; }
 .usage-page__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .usage-page__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .usage-page__row {
@@ -1415,21 +1420,33 @@ button.usage-page__row--link {
 button.usage-page__row--link:hover { filter: none; background: var(--surface-strong); }
 .usage-page__row-head { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
 .usage-page__row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.usage-page__row-num { flex: none; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.usage-page__row-sub { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.usage-page__row-num { flex: none; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-page__row-sub { font-size: 12px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
 .usage-page__bar { display: flex; height: 6px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--ink) calc(30% * var(--ink-k)), transparent); }
 .usage-page__seg { display: block; height: 100%; }
 /* Legenda das partes do custo (conversa, subagentes, regravação): estática, quebra linha no celular. */
-.usage-page__legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0 8px; font-size: 12px; color: var(--text-dim); }
+.usage-page__legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--text-soft); }
 .usage-page__legend-item { display: inline-flex; align-items: center; gap: 5px; }
 .usage-page__swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
-.usage-page__series { display: flex; align-items: flex-end; gap: 2px; height: 120px; border-bottom: 1px solid var(--border); }
-.usage-page__col { display: block; flex: 1 1 0; min-width: 0; background: var(--accent); border-radius: 2px 2px 0 0; }
+/* A barra mede a altura da casa dela; com poucas, cada uma traz o valor escrito em cima. */
+.usage-page__series { display: flex; gap: 2px; height: 120px; border-bottom: 1px solid var(--border); }
+.usage-page__series[data-values] { height: 148px; gap: 8px; }
+.usage-page__slot { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.usage-page__series[data-values] .usage-page__slot { height: 100%; padding-top: 20px; }
+.usage-page__slot > small { flex: none; height: 16px; margin-top: -20px; font-size: 11px; color: var(--text-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-page__col { display: block; flex: none; width: 100%; max-width: 72px; background: color-mix(in srgb, var(--accent) 78%, var(--surface-solid)); border-radius: var(--radius-xs) var(--radius-xs) 0 0; }
 .usage-page__detail { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .usage-page__detail :is(td,th) { text-align: right; padding: 6px 8px; }
 .usage-page__detail th:first-child { text-align: left; white-space: nowrap; }
 .usage-page__detail tbody tr:nth-child(odd) { background: color-mix(in srgb, currentColor 5%, transparent); }
-.usage-page__axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-dim); }
+.usage-page__chart { container-type: inline-size; }
+@container (min-width: 561px) { .usage-page__axis[data-values] .usage-page__peak { display: none; } }
+@container (max-width: 560px) {
+  .usage-page__series[data-values] { height: 120px; gap: 4px; }
+  .usage-page__series[data-values] .usage-page__slot { padding-top: 0; }
+  .usage-page__slot > small { display: none; }
+}
+.usage-page__axis { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; font-size: 12px; color: var(--text-soft); }
 
 /* Seletor de idioma */
 .lang-switcher {

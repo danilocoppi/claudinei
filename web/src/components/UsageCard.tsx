@@ -150,7 +150,7 @@ export function UsageCard({ page = false }: { page?: boolean } = {}) {
   }, [])
 
   if (page) return <section className="usage-page__block" data-testid="usage-account">
-    <h3 className="eyebrow">{t('billing.subscription')}</h3>
+    <h3>{t('billing.subscription')}</h3>
     {stale && <small>{t('usage.stale')}</small>}
     <div className="usage-page__grid">
       {limits.map((l,i) => <PlanWindow key={i} limit={l} page />)}

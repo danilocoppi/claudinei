@@ -58,7 +58,8 @@ export async function verifyFinance({Database,home,project,context,api,out,chat}
     await page.locator('.finance-table').waitFor()
     const panel=page.locator('.finance')
     assert.equal(await panel.locator('form').count(),0)
-    const menu=panel.locator('.finance-menu summary').first()
+    // Os orçamentos vêm antes: o primeiro menu de assinatura fica na segunda grade.
+    const menu=panel.locator('.finance-summary:not(.finance-budgets) .finance-menu summary').first()
     await menu.focus()
     await page.keyboard.press('Enter')
     await page.keyboard.press('Escape')

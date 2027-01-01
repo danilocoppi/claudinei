@@ -7,6 +7,8 @@ import {ReviewedInput} from './ReviewedField'
 import {dollars,currencyAmount} from './UsagePricing'
 import {MoreIcon} from './MenuIcons'
 import {TariffEditor} from './TariffEditor'
+import {budgetCycle} from '../budgetCycle'
+import './screen.css'
 
 const url='/api/usage/finance'
 const zone=Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -19,11 +21,11 @@ function download(data:FinanceSummary,format:'json'|'csv'){
   a.click()
   setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
-export function Finance({period,refresh}:{period:UsagePeriod;refresh:()=>void}){
+export function Finance({period,refresh,reached=0}:{period:UsagePeriod;refresh:()=>void;reached?:number}){
   const {t}=useTranslation()
   const [open,set]=useState(false)
   return <details className="usage-page__block finance" onToggle={e=>{if(e.target===e.currentTarget)set(e.currentTarget.open)}}>
-    <summary>{t('finance.title')}</summary>
+    <summary><span>{t('finance.title')}{reached>0&&<> <span className="sx-badge" data-tone="err"><span aria-hidden="true">!</span>{t('finance.reached')} · {reached}</span></>}</span></summary>
     {open&&<Panel period={period} refresh={refresh}/>}
   </details>
 }
@@ -113,6 +115,7 @@ function Panel({period,refresh}:{period:UsagePeriod;refresh:()=>void}){
     <div className="finance-actions">
       {data&&(['plan','budget'] as const).map(k=><button key={k} className="ghost" disabled={busy||!!kind}
         onClick={()=>start(k)}>+ {t(`finance.${k}`)}</button>)}
+      <span className="finance-actions__gap"/>
       <button className="ghost" onClick={()=>reload(n=>n+1)}>{t('finance.open')}</button>
       {data&&(['csv','json'] as const).map(f=><button key={f} className="ghost" onClick={()=>download(data,f)}>{f.toUpperCase()}</button>)}
       <small>{zone}</small>
@@ -147,6 +150,27 @@ function Panel({period,refresh}:{period:UsagePeriod;refresh:()=>void}){
           <button type="button" className="ghost" disabled={busy} onClick={()=>start()}>{t('common.cancel')}</button>
         </div>
       </form>}
+      {/* Orçamentos primeiro: é o que pode parar o trabalho. Depois a previsão e as assinaturas. */}
+      {!!data.budgets.length&&<><h3>{t('finance.budgets')}</h3>
+      <div className="finance-summary finance-budgets">
+        {data.budgets.map(b=>{
+          const ratio=b.value==null?null:b.value/b.limit, over=ratio!=null&&ratio>=1
+          return <section key={b.id} data-over={over}>
+            <div className="finance-heading"><b>{b.name} · {t(`finance.${b.period}`)}</b>{actions(b)}</div>
+            <small>{b.engine?name(b.engine):b.project?projects.find(p=>p.id===b.project)?.name??'—':t('finance.total')} · {budgetCycle(b.cycle,lang,t)}{b.zone!==zone&&' · '+b.zone}</small>
+            {ratio!=null&&<strong className="finance-ratio">
+              {ratio.toLocaleString(lang,{style:'percent'})}
+              {over&&<span className="sx-badge" data-tone="err"><span aria-hidden="true">!</span>{t('finance.reached')}</span>}
+            </strong>}
+            {ratio!=null&&<progress value={Math.min(b.value!,b.limit)} max={b.limit} aria-label={b.name} data-level={over?'err':ratio>=.8?'warn':'ok'}/>}
+            <span>{amount(b.value,b.unit)} / {amount(b.limit,b.unit)}</span>
+            {ratio!=null&&!over&&<small>{t('finance.left',{amount:amount(b.limit-b.value!,b.unit)})}</small>}
+            {b.partial&&<span className="sx-badge">{t('billing.incomplete')}</span>}
+            {b.held&&<span className="sx-badge" data-tone="warn"><span aria-hidden="true">Ⅱ</span>{t('finance.held')}</span>}
+          </section>
+        })}
+      </div></>}
+      <h3>{t('finance.plans')}</h3>
       <div className="finance-summary">
         <section><div className="finance-heading"><b>{t('finance.monthly')}</b></div>
           {data.forecast?<><strong>{money(data.forecast.low)} – {money(data.forecast.high)}</strong><small>{t('finance.method')}</small></>:<span>{data.shortfall?t('finance.need_'+data.shortfall.reason as 'finance.need_days',{count:data.shortfall.count}):t('finance.need')}</span>}
@@ -161,23 +185,8 @@ function Panel({period,refresh}:{period:UsagePeriod;refresh:()=>void}){
           <span>{t('finance.ratio',{api:money(p.api),fee:price(p.fee,p.currency)})}</span>
           <small>{t('billing.coverage')} {pct(p.coverage)}{p.partial&&<> · {t('billing.incomplete')}</>} · {price(p.amount,p.currency)}/{t('finance.month').toLocaleLowerCase(lang)} · {t('finance.renew')} {p.renew}</small>
           {!!p.excluded?.length&&<small>{t('finance.excluded',{engines:p.excluded.map(name).join(', ')})}</small>}
-          <small>{new Date(p.from).toLocaleDateString(lang,{timeZone:'UTC'})} – {p.until?new Date(p.until).toLocaleDateString(lang,{timeZone:'UTC'}):'…'} · {p.zone}</small>
+          <small>{new Date(p.from).toLocaleDateString(lang,{timeZone:'UTC'})} – {p.until?new Date(p.until).toLocaleDateString(lang,{timeZone:'UTC'}):'…'}{p.zone!==zone&&' · '+p.zone}</small>
         </section>)}
-        {data.budgets.map(b=>{
-          const over=b.value!=null&&b.value>=b.limit
-          return <section key={b.id} data-over={over}>
-            <div className="finance-heading"><b>{b.name} · {t(`finance.${b.period}`)}</b>{actions(b)}</div>
-            <small>{b.engine?name(b.engine):b.project?projects.find(p=>p.id===b.project)?.name??'—':t('finance.total')} · {b.cycle} · {b.zone}</small>
-            {b.value!=null&&<strong className="finance-ratio">
-              {over&&<><span aria-hidden>⚠</span> {t('finance.reached')} · </>}
-              {(b.value/b.limit).toLocaleString(lang,{style:'percent'})}
-            </strong>}
-            <span>{amount(b.value,b.unit)} / {amount(b.limit,b.unit)}</span>
-            {b.value!=null&&!over&&<progress value={b.value} max={b.limit} aria-label={b.name}/>}
-            {b.partial&&<small>{t('billing.incomplete')}</small>}
-            {b.held&&<span>{t('finance.held')}</span>}
-          </section>
-        })}
       </div>
       {!!data.alerts.length&&<details><summary>{t('flows.systemMessages')} · {data.alerts.length}</summary>
         {data.alerts.map(a=><p key={a.id+a.cycle+a.level+'/'+a.scope}>{new Date(a.at).toLocaleString(lang)} · {t('finance.alert',a)} · {amount(a.value,a.unit)}</p>)}</details>}

@@ -1529,6 +1529,7 @@ export const en = {
     message: "Message the agent",
   },
   common: {
+    retry: 'Try again',
     cancel: 'Cancel', save: 'Save', create: 'Create', send: 'Send', ok: 'OK',
     delete: 'Delete', edit: 'Edit', preview: 'Preview', confirm: 'Confirm',
     copy: 'Copy', copied: 'Copied!', close: 'Close',
@@ -2339,6 +2340,7 @@ export const en = {
     total: "Total",
     project: "Project",
     engine: "Engine",
+    see: "See budget", peak: "Highest: {{value}} on {{when}}", left: "{{amount}} left", budgets: "Budgets", plans: "Forecast and subscriptions",
     weekOf: "Week of {{date}}",
     week: "Week",
     month: "Month",

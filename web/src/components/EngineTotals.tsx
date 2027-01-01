@@ -46,13 +46,13 @@ export function EngineTotals({data,label}:{data:EngineBreakdown;label:(engine:st
     try{result(await auditUsage())}catch{result(null)}finally{checking(false)}
   }
   return <section className="usage-page__block engine-totals" aria-label={t('engineTotals.title')}>
-    <h3 className="eyebrow">{t('engineTotals.title')}</h3>
-    <strong>{t('engineTotals.count',{measured:data.measured,used:data.used})}</strong>
+    <h3>{t('engineTotals.title')}</h3>
+    <p className="usage-page__dim">{t('engineTotals.count',{measured:data.measured,used:data.used})}</p>
     <table aria-label={t('engineTotals.title')}>
       <thead><tr><th scope="col">{t('finance.engine')}</th><th scope="col">Tokens</th><th scope="col">API · USD</th></tr></thead>
       <tbody>{data.rows.map(r=><tr key={r.engine}>
-        <th scope="row">{r.groups.length||r.days.length?<button type="button" className="ghost" aria-expanded={r===engine}
-          onClick={()=>show(r===engine?undefined:r.engine)}>{r===engine?'▾':'▸'} {label(r.engine)}</button>:label(r.engine)}</th>
+        <th scope="row">{r.groups.length||r.days.length?<button type="button" className="ghost engine-open" aria-expanded={r===engine}
+          onClick={()=>show(r===engine?undefined:r.engine)}>{label(r.engine)}</button>:label(r.engine)}</th>
         <td>{r.tokens==null?t('engineTotals.none'):num.format(r.tokens)}</td>
         <td>{r.api==null?'—':dollars(r.api,i18n.language)}</td>
       </tr>)}</tbody>

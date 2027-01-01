@@ -103,7 +103,15 @@ Contêineres e controles seguem os raios ajustáveis do tema. O padrão é 16px;
 
 - **Base de Configurações, Uso e Automações:** `screen.css` traz o título de seção (`.sx-title`, 15px, peso 650, sem caixa-alta), o texto de apoio (`.sx-note`), a etiqueta de estado (`.sx-badge`) e a caixa de estado (`.sx-state`), com `data-tone` ok, warn, err ou info. O tom fica na marca, no contorno e no véu; o texto usa a cor do tema. Cada tela importa o arquivo: nada pode depender de outra ter sido aberta antes. Uma ação cheia por região; a principal de um cartão é só tingida. O que abre e fecha usa a mesma seta.
 
-- **Configurações:** `.ap-panel` é opaco, com a altura igual em toda aba, e o fundo atrás dele escurece sem desfoque: sem GPU, desfocar a tela animada custava um núcleo inteiro com a janela parada. Abas na vertical, com os destinos do menu da conta logo abaixo; até 720px elas viram uma linha que rola. Um ajuste novo leva `data-set` e entra no índice de `SettingsSearch.tsx`, com os mesmos textos da tela.
+- **Janelas (`.modal-overlay`):** fundo cheio do tema (`--surface-solid`) e véu escuro, sem desfoque nenhum: sem GPU, desfocar a tela animada ocupa um núcleo enquanto a janela está aberta. Quem liga **Efeito de vidro** em Aparência continua com o painel translúcido, mas a tela de trás não é desfocada. A janela nunca passa da altura da tela: rola por dentro.
+
+- **Faixa que rola de lado (`Strip.tsx`):** abas de Configurações, partes de Aparência e filtros de Automações. Com itens fora, um botão de 40px ao lado diz quantos e para que lado, como nas abas da conversa. Uma faixa nova usa o mesmo componente.
+
+- **Título no celular:** o nome da tela fica só na barra do alto, que é título de verdade. O da página leva `.page-title` e sai até 768px; no Zen, sem barra, ele volta.
+
+- **Teclado do celular:** `useVisibleArea` põe na camada quanto o teclado cobre (`--covered-top`, `--covered-bottom`), e a janela mede a própria altura com `@container`. Até 519px ela solta as barras que não são busca nem ação.
+
+- **Configurações:** `.ap-panel` é opaco, com a altura igual em toda aba, e o fundo atrás dele escurece sem desfoque: sem GPU, desfocar a tela animada custava um núcleo inteiro com a janela parada. Abas na vertical, com os destinos do menu da conta logo abaixo; até 720px elas viram uma `Strip` e a janela ocupa a tela toda, com a rolagem em `.ap-main`. Só a busca e as ações são fixas; o rodapé fica numa linha em qualquer idioma, com o texto de restaurar quebrando dentro do próprio botão. Um ajuste novo leva `data-set` e entra no índice de `SettingsSearch.tsx`, com os mesmos textos da tela.
 
 - **Pasta padrão:** na aba **Terminais** de Configurações, segue o desenho de “Nesta máquina”: título de seção, subrótulo, o caminho em fonte de código com reticências e os botões “Escolher…” e “Usar a pasta pessoal” inteiros ao lado; o aviso de pasta sumida usa `ap-error`. No modal de novo terminal, “Criar pasta nova dentro desta” usa o checkbox nativo com `accent-color`, e a prévia do caminho final vem em fonte de código e texto secundário, quebrando em qualquer ponto.
 

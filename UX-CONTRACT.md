@@ -315,9 +315,13 @@ Tudo o que aparece entre a conversa e o campo mora numa área só (`ChatDock`), 
 - **Uso**, do que mais se procura ao que só se confere: limite atingido, cotas da conta, total e gasto por dia, orçamento, quem gastou, e por último como foi medido. O aviso de limite leva ao orçamento. Cada orçamento diz quanto foi, quanto resta e o período por extenso; a barra fica âmbar a partir de 80% e vermelha no limite. A largura de leitura escolhida em Aparência vale aqui.
 - **Explicação só quando há o que explicar**: com tudo medido e com preço conhecido, a linha traz só o valor.
 - **Automações**: cada estado tem sinal, palavra e borda. Âmbar para quem espera você, vermelho para falha, destaque para o que anda; pausada e desativada ficam neutras. Os filtros mostram só os estados que existem, com a conta. **Limite** e **Gasto** têm nome próprio. Na linha do tempo, o passo que espera alguém fica destacado.
+- **Um título só no celular**: em Uso, Mural, Tarefas, Race e Agendas o nome da tela fica na barra do alto, e vale como título também para o leitor de tela. Em Agendas, a página diz de qual terminal.
+- **Teclado do celular aberto**: em Configurações ficam fixas a busca e as ações, e o resto rola; a busca mostra os resultados logo abaixo dela. Em Automações fica fixa uma linha, com o terminal e o ×, e quem digita vê o primeiro resultado sem rolar. O campo em uso nunca fica atrás do teclado, e o ponto da leitura é o mesmo quando ele fecha.
+- **Nada fora da faixa sem aviso**: abas de Configurações e filtros de Automações dizem quantos itens estão fora e levam até eles. O item marcado está sempre à vista.
+- **Janelas em tela baixa**: todas rolam por dentro; confirmar e cancelar continuam ao alcance.
 - **Vazio, espera e erro** têm a mesma caixa nas três telas: dizem o que houve e, quando há o que fazer, trazem o botão.
 
-Verificação: `scripts/verify-screens.mjs` (três larguras, três idiomas, claro e escuro, contraste nos 23 temas, teclado, toque e estados) e `web/src/test/late-css.test.ts`, que barra um componente cujo estilo só chegue com outra tela.
+Verificação: `scripts/verify-screens.mjs` (três larguras, três idiomas, claro e escuro, contraste nos 23 temas, teclado, toque, estados, teclado do celular aberto, título único e janelas), `web/src/test/window-blur.test.ts`, que barra uma camada de tela inteira com desfoque, e `web/src/test/late-css.test.ts`, que barra um componente cujo estilo só chegue com outra tela.
 
 ## Conversa e busca
 

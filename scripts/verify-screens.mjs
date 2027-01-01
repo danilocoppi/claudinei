@@ -248,9 +248,170 @@ async function palettes(screen) {
   await context.close()
 }
 
+// ---- Celular: um título só, teclado aberto e janelas ----
+// Cada tela cujo nome a barra do celular já traz.
+const row = mark => page => page.locator('.sidebar__footer-row').filter({ hasText: mark }).first().evaluate(e => e.click())
+const PLACES = { Uso: page => page.locator('.usage-card__details').first().evaluate(e => e.click()), Mural: row('📌'), Tarefas: row('🗂'), Race: row('🏁'),
+  Agendas: async page => { await page.locator('.term-card__gear').first().evaluate(e => e.click()); await page.locator('.sess-pop button').filter({ hasText: /^.?\s*(Agendas|Schedules|Agendas|Programaciones)/ }).first().evaluate(e => e.click()) } }
+// O nome da tela à vista e na árvore de acessibilidade (o que está em display:none não entra em nenhum dos dois).
+const titled = name => { const plain = e => e.innerText.replace(/^\P{L}+/u, '').trim(), shown = [...document.querySelectorAll('.app :is(h1, h2, strong, .mobile-topbar__title)')].filter(e => e.checkVisibility() && !e.closest('.sidebar') && plain(e).startsWith(name)); return [shown.length, shown.every(e => /^H[12]$/.test(e.tagName))] }
+async function titles(w, h, theme, lng) {
+  const phone = w < 769
+  for (const [place, go] of Object.entries(PLACES)) {
+    const { page, context } = await stage(w, h, theme, lng), name = `${place} ${tag(w, theme, lng)}`
+    if (phone) await drawer(page)
+    await go(page); await page.waitForTimeout(450)
+    const title = phone ? await page.locator('.mobile-topbar__title').textContent() : await page.locator('.main .page-title').first().evaluate(e => e.innerText.replace(/^\P{L}+/u, '').trim())
+    await shot(page, `titulo-${place}-${w}-${theme}-${lng}`)
+    ok(name + ': o título aparece uma vez, e é título para o leitor de tela', await page.evaluate(titled, title), [1, true])
+    if (phone && place === 'Uso') {
+      await page.keyboard.press('Alt+z'); await page.waitForTimeout(200)
+      ok(name + ': no Zen, sem barra, o da página volta', await page.evaluate(titled, title), [1, true])
+    }
+    await context.close()
+  }
+}
+
+const inView = e => { const r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!at && (e.contains(at) || at.contains(e)) && r.top >= 0 && r.bottom <= innerHeight }
+// Quantos itens da faixa estão fora dela, contados na tela, e o que o aviso diz.
+const strips = scope => [...document.querySelectorAll(scope + ' .strip')].filter(e => e.checkVisibility()).map(e => { const row = e.firstElementChild, r = row.getBoundingClientRect(), out = [...row.children].filter(c => { const q = c.getBoundingClientRect(); return q.left < r.left - 8 || q.right > r.right + 8 }).length; return [out, Number(e.querySelector('.strip__edge')?.textContent.replace(/\D/g, '') ?? 0)] })
+async function typing(w, h, low, theme, lng) {
+  const name = `Teclado ${tag(w, theme, lng)} ${low}`, { page, context } = await stage(w, h, theme, lng)
+  const shrink = async height => { await page.setViewportSize({ width: w, height }); await page.waitForTimeout(200) }
+  await settings(page, true)
+  for (const tab of ['appearance', 'shortcuts', 'voice', 'terminals', 'remote']) {
+    await page.getByTestId('ap-tab-' + tab).click(); await page.waitForTimeout(120)
+    ok(`${name} ${tab}: a aba aberta à vista, e o aviso conta as de fora`, [await page.getByTestId('ap-tab-' + tab).evaluate(inView), (await page.evaluate(strips, '.ap-panel')).every(([out, said]) => out === said)], [true, true])
+    ok(`${name} ${tab}: rodapé numa linha só`, await page.locator('.ap-panel__foot').evaluate(e => [new Set([...e.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().top + b.offsetHeight / 2))).size, e.offsetHeight <= 64]), [1, true])
+  }
+  // Da primeira à última aba só pelo aviso, sem adivinhar que a faixa rola.
+  await page.getByTestId('ap-tab-appearance').evaluate(e => e.click()); await page.waitForTimeout(100)
+  for (let i = 0; i < 4 && !await page.getByTestId('ap-tab-remote').evaluate(inView); i++) { await page.locator('.ap-nav .strip__edge').click(); await page.waitForTimeout(120) }
+  ok(name + ': o aviso leva até a última aba', await page.getByTestId('ap-tab-remote').evaluate(inView))
+  // O ponto da leitura, antes, durante e depois do teclado.
+  await page.getByTestId('ap-tab-voice').evaluate(e => e.click()); await page.waitForTimeout(120)
+  const scroller = page.locator('.ap-main'), at = () => scroller.evaluate(e => e.scrollTop)
+  await scroller.evaluate(e => { e.scrollTop = 120 }); const before = await at()
+  await shrink(low); const during = await at(); await shrink(h)
+  ok(name + ': o lugar da leitura não muda quando o teclado abre e fecha', [before > 0, during === before, await at() === before], [true, true, true])
+  // Uma janela aberta de dentro de Configurações cobre a tela toda, não só a área que rola.
+  await page.getByTestId('ap-tab-terminals').evaluate(e => e.click()); await page.locator('.ap-folder button').first().click(); await page.waitForTimeout(250)
+  await shot(page, `pasta-${w}-${theme}-${lng}`)
+  ok(name + ': o seletor de pasta cobre a tela, com as ações ao alcance', await page.locator('.ap-overlay .modal-overlay').evaluate((e, f) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round).join() === [0, 0, innerWidth, innerHeight].join() && [...e.querySelectorAll('button')].slice(-2).every(Function('return ' + f)()) }, inView.toString()))
+  await page.locator('.ap-overlay .modal-overlay button').evaluateAll(a => a.at(-2).click()); await page.waitForTimeout(100)
+  // Teclado aberto.
+  await page.getByTestId('ap-tab-appearance').evaluate(e => e.click()); await page.getByTestId('ap-search').focus(); await shrink(low)
+  await shot(page, `teclado-config-${w}-${theme}-${lng}`)
+  const room = await page.evaluate(() => { const r = document.querySelector('.ap-main').getBoundingClientRect(); return (Math.min(r.bottom, innerHeight) - r.top) / innerHeight })
+  ok(name + `: sobra espaço para o conteúdo (${Math.round(room * 100)}% da área livre)`, room >= .6)
+  ok(name + ': busca e ações à vista', await page.locator('.ap-search, .ap-panel__foot button').evaluateAll((a, f) => a.every(e => Function('return ' + f)()(e)), inView.toString()))
+  await frame(name, page, '.ap-panel', true)
+  await page.keyboard.type('a'); await page.waitForTimeout(120)
+  await shot(page, `teclado-busca-${w}-${theme}-${lng}`)
+  ok(name + ': a busca mostra pelo menos quatro resultados sem rolar', await page.locator('.ap-found li').evaluateAll(a => a.filter(e => { const r = e.getBoundingClientRect(), m = document.querySelector('.ap-main').getBoundingClientRect(); return r.top >= m.top - 1 && r.bottom <= m.bottom + 1 }).length) >= 4)
+  await page.keyboard.press('ArrowDown')
+  for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowDown')
+  ok(name + ': as setas andam nos resultados, sempre à vista', await page.evaluate(f => [!!document.activeElement.closest('.ap-found'), Function('return ' + f)()(document.activeElement)], inView.toString()), [true, true])
+  // Todo campo das outras abas: o foco nunca para atrás de uma barra.
+  for (const tab of ['voice', 'remote']) {
+    await page.getByTestId('ap-search').fill(''); await page.getByTestId('ap-tab-' + tab).evaluate(e => e.click()); await page.waitForTimeout(150)
+    await page.getByTestId('ap-tab-' + tab).focus()
+    const hidden = []
+    for (let i = 0; i < 14; i++) { await page.keyboard.press('Tab'); const e = await page.evaluate(f => { const e = document.activeElement; return [!e.closest('.ap-panel') || e.matches('input[type=checkbox], input[type=file]') || Function('return ' + f)()(e), (e.textContent || e.placeholder || e.name || e.type).trim().slice(0, 20)] }, inView.toString()); if (!e[0]) hidden.push(e[1]) }
+    ok(`${name} ${tab}: o Tab nunca para num campo coberto`, hidden, [])
+  }
+  await page.keyboard.press('Escape'); await page.waitForTimeout(100)
+  ok(name + ': Esc fecha', await page.locator('.ap-panel').count(), 0)
+  await context.close()
+}
+async function flowTyping(w, h, low, theme, lng) {
+  const name = `Automações, teclado ${tag(w, theme, lng)} ${low}`, { page, context } = await stage(w, h, theme, lng)
+  await flows(page, true)
+  ok(name + ': o aviso conta os filtros de fora', (await page.evaluate(strips, '.flows')).every(([out, said]) => out === said && out > 0))
+  for (let i = 0; i < 6 && !await page.locator('.flow-filter button').last().evaluate(inView); i++) { await page.locator('.flow-tools .strip__edge').click(); await page.waitForTimeout(120) }
+  ok(name + ': o aviso leva até o último filtro', await page.locator('.flow-filter button').last().evaluate(inView))
+  ok(name + ': um jeito só de fechar, com 40 px', await page.locator('.flow-close, .flow-exit button').evaluateAll(a => a.filter(e => e.checkVisibility()).map(e => e.offsetHeight >= 40 && e.offsetWidth >= 40)), [true])
+  await page.locator('.flow-tools > input').focus(); await page.setViewportSize({ width: w, height: low }); await page.waitForTimeout(200)
+  await page.keyboard.type('re'); await page.waitForTimeout(200)
+  await shot(page, `teclado-auto-${w}-${theme}-${lng}`)
+  ok(name + ': o primeiro resultado e o estado dele aparecem enquanto se digita', await page.locator('.flow-card').first().evaluate((e, f) => Function('return ' + f)()(e.querySelector('.sx-title')) && Function('return ' + f)()(e.querySelector('.flow-status')), inView.toString()))
+  await frame(name, page, '.flows', true)
+  ok(name + ': terminal e fechar continuam à vista com a lista rolada', await page.evaluate(f => { document.querySelector('.flows').scrollTop = 1e5; return [...document.querySelectorAll('.flow-top select, .flow-close')].map(Function('return ' + f)()) }, inView.toString()), [true, true])
+  await page.locator('.flow-tools > input').evaluate(e => e.scrollIntoView()); await page.locator('.flow-tools > input').fill(''); await page.locator('.flow-actions button').first().evaluate(e => e.click()); await page.waitForTimeout(250)
+  await shot(page, `teclado-auto-nova-${w}-${theme}-${lng}`)
+  const hidden = []
+  for (let i = 0; i < 12; i++) { await page.keyboard.press('Tab'); const e = await page.evaluate(f => { const e = document.activeElement; return [!e.closest('.flows') || e.matches('input[type=checkbox]') || e.offsetHeight > innerHeight / 2 || Function('return ' + f)()(e), (e.textContent || e.placeholder || e.type).trim().slice(0, 20)] }, inView.toString()); if (!e[0]) hidden.push(e[1]) }
+  ok(name + ': ao criar, o Tab nunca para num campo coberto', hidden, [])
+  ok(name + ': ao criar, voltar e salvar à vista', await page.locator('.flows > footer button').evaluateAll((a, f) => a.map(Function('return ' + f)()), inView.toString()), [true, true])
+  await context.close()
+}
+// No iPhone o teclado passa por cima: a página tem a mesma altura e só o visualViewport muda.
+async function iphone(theme, lng) {
+  const name = `iPhone ${tag(390, theme, lng)}`, { page, context } = await stage(390, 664, theme, lng)
+  await page.evaluate(() => { const view = Object.assign(new EventTarget(), { height: innerHeight, width: innerWidth, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 }); Object.defineProperty(window, 'visualViewport', { value: view, configurable: true }); window.keyboard = next => { Object.assign(view, next); view.dispatchEvent(new Event('resize')); view.dispatchEvent(new Event('scroll')) } })
+  const box = scope => page.locator(scope).evaluate(e => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)] })
+  await settings(page, true)
+  await page.getByTestId('ap-tab-remote').click(); await page.waitForTimeout(150)
+  const last = page.locator('.ap-panel__body:not([hidden]) input').last()
+  await last.evaluate(e => { e.scrollIntoView({ block: 'end' }); e.focus({ preventScroll: true }) })
+  await page.evaluate(() => keyboard({ height: 330, offsetTop: 24 })); await page.waitForTimeout(200)
+  await shot(page, `iphone-config-${theme}-${lng}`)
+  ok(name + ': Configurações cabe na área livre', await box('.ap-panel'), [24, 354])
+  ok(name + ': o campo em uso continua à vista', await last.evaluate(e => { const r = e.getBoundingClientRect(), m = document.querySelector('.ap-main').getBoundingClientRect(); return document.activeElement === e && r.top >= m.top - 1 && r.bottom <= m.bottom + 1 }))
+  await page.evaluate(() => keyboard({ height: 332, offsetTop: 100, scale: 2 })); await page.waitForTimeout(100)
+  ok(name + ': zoom de pinça não encolhe a janela', await box('.ap-panel'), [0, 664])
+  await page.evaluate(() => keyboard({ height: 664, offsetTop: 0, scale: 1 })); await page.waitForTimeout(100)
+  ok(name + ': ao fechar o teclado, volta à tela toda', await box('.ap-panel'), [0, 664])
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.waitForTimeout(150)
+  await page.locator('.app.nav-open').waitFor({ timeout: 500 }).catch(() => drawer(page)); await flows(page, false)
+  await page.evaluate(() => keyboard({ height: 330, offsetTop: 24 })); await page.waitForTimeout(150)
+  await shot(page, `iphone-auto-${theme}-${lng}`)
+  ok(name + ': Automações cabe na área livre', await box('.flows'), [24, 354])
+  await context.close()
+}
+
+// As janelas do app: nada desfoca a tela, o texto é legível e toda ação fica ao alcance, também em tela baixa.
+const account = screen => page => page.evaluate(x => dispatchEvent(new CustomEvent('claudinei:account', { detail: x })), screen)
+const option = name => async page => { await page.locator('.term-card__gear').first().evaluate(e => e.click()); await page.locator('.sess-pop button').filter({ hasText: name }).first().evaluate(e => e.click()) }
+const WINDOWS = { senha: account('password'), usuários: account('users'), interação: page => page.locator('.sidebar__info-btn').first().evaluate(e => e.click()),
+  'como ler o uso': page => page.locator('.usage-card button').filter({ hasText: 'ⓘ' }).first().evaluate(e => e.click()), 'novo terminal': page => page.locator('.term-header__add').evaluate(e => e.click()),
+  editar: option(/Editar|Edit/), excluir: option(/Excluir|Delete|Eliminar/), agendamento: async page => { await PLACES.Agendas(page); await page.locator('.sched-view__actions button').first().click() } }
+const blurs = () => [...document.querySelectorAll('.modal-overlay')].flatMap(e => [e, e.firstElementChild]).map(e => getComputedStyle(e).backdropFilter)
+async function windows(w, h, theme, lng) {
+  for (const [what, go] of Object.entries(WINDOWS)) {
+    const name = `Janela ${what} ${tag(w, theme, lng)} ${h}`, { page, context } = await open({ width: w, height: h, theme, lng, go: false, extra: screens() })
+    if (w < 769) await drawer(page)
+    await go(page); await page.locator('.modal-overlay').last().waitFor(); await page.waitForTimeout(250)
+    await shot(page, `janela-${what.replaceAll(' ', '-')}-${w}x${h}-${theme}-${lng}`)
+    ok(name + ': nada desfoca a tela', await page.evaluate(blurs), ['none', 'none'])
+    ok(name + ': texto legível', await page.evaluate(faint, '.modal-overlay > *'), [])
+    ok(name + ': toda ação ao alcance', await page.locator('.modal-overlay').last().evaluate(o => [...o.querySelectorAll('button, input, select, textarea')].filter(b => { if (!b.checkVisibility()) return false; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return r.bottom > innerHeight + 1 || r.top < -1 || r.left < -1 || r.right > innerWidth + 1 }).map(b => (b.textContent || b.placeholder || b.type).trim().slice(0, 20))), [])
+    await context.close()
+  }
+}
+// A escolha de quem liga ou desliga o vidro continua valendo, e os 23 temas ficam legíveis.
+async function glass() {
+  for (const [choice, wanted] of [['on', ['none', 'blur(14px)']], ['off', ['none', 'none']]]) {
+    const { page, context } = await open({ width: 1280, height: 860, go: false, extra: screens(), prefs: { glass: choice } })
+    await WINDOWS.senha(page); await page.locator('.modal-overlay').waitFor(); await page.waitForTimeout(150)
+    ok(`Vidro ${choice === 'on' ? 'ligado' : 'desligado'} em Aparência: a janela obedece`, await page.evaluate(blurs), wanted)
+    await context.close()
+  }
+  const { page, context } = await stage(1280, 860, 'dark-fun', 'pt-BR')
+  await WINDOWS['novo terminal'](page); await page.locator('.modal-overlay').waitFor()
+  await page.addStyleTag({ content: '* { transition: none !important }' })
+  for (const theme of THEMES) { await page.evaluate(t => { document.documentElement.dataset.theme = t }, theme); await page.waitForTimeout(30); ok(`Janela no tema ${theme}: texto legível`, await page.evaluate(faint, '.modal-overlay > *'), []) }
+  await context.close()
+}
+
 const CASES = [[1280, 860, 'dark-fun', 'pt-BR'], [1280, 860, 'light-fun', 'en'], [390, 844, 'light-fun', 'pt-BR'], [390, 844, 'dark-fun', 'es'], [320, 640, 'dark-fun', 'en'], [320, 640, 'light-fun', 'es']]
 const SCREENS = { Configurações: config, Uso: spend, Automações: auto }
 const jobs = [...[1280, 390, 320].flatMap(w => ['dark-fun', 'light-fun'].map(t => part(`aviso ${w} ${t}`, () => late(w, t)))), ...['en', 'es'].map(l => part(`aviso 320 ${l}`, () => late(320, 'dark-fun', l)))]
 if (!values.capture) jobs.push(part('achar', findable), part('uso estados', spendStates), part('uso largura', measure), part('auto estados', autoStates), ...Object.keys(SCREENS).map(s => part('temas ' + s, () => palettes(s))))
+// Celular com o teclado aberto: a altura que sobra num aparelho pequeno e num comum.
+const KEYS = [[320, 640, 360, 'light-fun', 'es'], [320, 640, 360, 'dark-fun', 'en'], [390, 844, 420, 'dark-fun', 'pt-BR'], [390, 844, 420, 'light-fun', 'es']]
+jobs.push(...KEYS.flatMap(c => [part(`teclado ${c.join(' ')}`, () => typing(...c)), part(`auto teclado ${c.join(' ')}`, () => flowTyping(...c))]), ...[['dark-fun', 'pt-BR'], ['light-fun', 'es']].map(c => part('iphone ' + c.join(' '), () => iphone(...c))))
+jobs.push(...[[1280, 860, 'dark-fun', 'pt-BR'], [390, 844, 'dark-fun', 'pt-BR'], [320, 640, 'light-fun', 'es'], [320, 640, 'dark-fun', 'en']].map(c => part('titulo ' + c.join(' '), () => titles(...c))))
+jobs.push(part('janela vidro e temas', glass), ...[[1280, 860, 'dark-fun', 'pt-BR'], [1280, 860, 'light-fun', 'en'], [390, 844, 'light-fun', 'pt-BR'], [320, 360, 'dark-fun', 'es']].map(c => part('janela ' + c.join(' '), () => windows(...c))))
 jobs.push(...Object.entries(SCREENS).flatMap(([s, go]) => CASES.map(c => part(`${s} ${c.join(' ')}`, () => go(...c)))))
 await run(() => jobs)

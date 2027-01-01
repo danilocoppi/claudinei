@@ -196,6 +196,19 @@ describe('painel: ir à conversa e voltar', () => {
   const Tela = () => useStore(s => s.view) === 'dashboard' ? <Dashboard /> : null
   beforeEach(() => { resetPlace(); useStore.setState({ authStatus: 'ready', view: 'dashboard', sessions: byId(asking(1, 'Qual cor?'), asking(2, 'Qual prazo?'), asking(3, 'Qual preço?')) }) })
 
+  it('volta com o foco na linha, a rolagem e o pedido que estava aberto', () => {
+    render(<Tela />)
+    const box = () => document.querySelector<HTMLElement>('.project-home')!
+    fireEvent.click(within(row('Qual prazo?').closest('li')!).getByRole('button', { name: 'Responder aqui' }))
+    box().scrollTop = 240
+    fireEvent.click(row('Qual prazo?'))
+    expect(useStore.getState().activeLocalId).toBe('s2')
+    act(() => openPanel())
+    expect(box().scrollTop).toBe(240)
+    expect(document.activeElement).toBe(row('Qual prazo?'))
+    expect(screen.getByTestId('question-panel')).toBeTruthy()
+  })
+
   it('se o pedido já foi resolvido, o foco cai no que ocupou o lugar dele; sem nenhum, no título', () => {
     render(<Tela />)
     fireEvent.click(row('Qual prazo?'))
@@ -241,6 +254,17 @@ describe('painel: ir à conversa e voltar', () => {
     expect(parts[0].textContent).toContain('Executor · Codex')
     expect(parts[0].textContent).toContain(new Date(NOW + 1e5).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))
     expect(parts[1].textContent).toContain('Escolher o nome')
+  })
+
+  it('cada projeto mostra as abas vivas na ordem delas, e o clique abre a aba', () => {
+    useStore.setState({ tabs, sessions: byId(sess('rev', 1, 'idle', { engine: 'claude', tabId: 'r' }), sess('executor', 1, 'working', { tabId: 'x', extraTab: true }), sess('gestor', 1, 'idle', { tabId: 'g' }), sess('b', 2, 'needs_attention')) })
+    render(<Dashboard />)
+    const card = screen.getByRole('button', { name: 'Alpha' }).closest<HTMLElement>('.project-card')!
+    const chips = [...card.querySelectorAll<HTMLElement>('.project-card__tab')]
+    expect(chips.map(c => c.textContent)).toEqual(['GestorLivre', 'ExecutorTrabalhando', 'Livre'])
+    expect(document.querySelectorAll('.project-card__tab--waiting')).toHaveLength(1)
+    fireEvent.click(chips[1])
+    expect(useStore.getState().activeLocalId).toBe('executor')
   })
 })
 

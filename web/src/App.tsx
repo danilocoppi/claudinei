@@ -22,6 +22,7 @@ import { Sidebar } from './components/Sidebar'
 import { SidebarResizer } from './components/SidebarResizer'
 import { observeAway } from './away'
 import { Dashboard } from './components/Dashboard'
+import { openPanel, usePlace } from './decisionFlow'
 import { ChatView } from './components/ChatView'
 const BoardPanel = lazy(() => import('./components/BoardPanel').then(m => ({default:m.BoardPanel})))
 import { ExecutorReturn, useExecutorVisit } from './components/ExecutorLink'
@@ -241,6 +242,8 @@ export default function App({initialAuth}: { initialAuth?: Promise<Awaited<Retur
   const fromTasks=useStore(s=>!!s.executorPanel?.fromTasks)
   const visiting=useExecutorVisit(s=>!!s.visit)||fromTasks
   const activeLocalId = useStore((s) => s.activeLocalId)
+  // Conversa aberta pelo painel: voltar é voltar a ele, no mesmo ponto.
+  const fromPanel = usePlace((p) => !!p.from && p.from === activeLocalId)
   // Entrar ou sair do Zen também fecha: a gaveta não reaparece aberta ao sair.
   useEffect(() => { setNavOpen(false) }, [view, activeLocalId, zen, raceProjectId, schedulesProjectId])
   useEffect(() => {
@@ -282,7 +285,7 @@ export default function App({initialAuth}: { initialAuth?: Promise<Awaited<Retur
           open={navOpen}
           onToggle={() => setNavOpen((o) => !o)}
           title={topbarTitle}
-          onBack={view === 'chat' || view === 'terminal' ? () => setNavOpen(true) : undefined}
+          onBack={view === 'chat' || view === 'terminal' ? () => fromPanel ? openPanel() : setNavOpen(true) : undefined}
         />
         <Sidebar />
         <SidebarResizer />

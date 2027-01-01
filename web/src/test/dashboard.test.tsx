@@ -18,7 +18,7 @@ describe('Dashboard', () => {
     render(<Dashboard />)
     expect(screen.getByText('AiShiba')).toBeTruthy()
     expect(screen.getByText('🐕')).toBeTruthy()
-    expect(screen.getByText('trabalhando')).toBeTruthy()
+    expect(screen.getByText('Trabalhando')).toBeTruthy()
     expect(screen.getByText('3')).toBeTruthy()
   })
 

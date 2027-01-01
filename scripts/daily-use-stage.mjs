@@ -63,6 +63,16 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
   return { page, context, sent, posts, socket }
 }
 
+// As formas de acionar um botão sem ponteiro: as teclas e o leitor de tela (um clique sem ponteiro).
+export const GESTURES = { Enter: b => b.page().keyboard.press('Enter'), Espaço: b => b.page().keyboard.press('Space'), 'leitor de tela': b => b.evaluate(e => e.click()) }
+export const named = name => card => card.getByRole('button', { name, exact: true })
+export const answers = type => view => view.sent.filter(m => m.type === type).map(m => [m.requestId ?? m.toolUseId, m.decision].filter(Boolean).join(' '))
+export const posted = (path, keep) => view => view.posts.filter(p => p.path === path && p.action !== 'list').map(keep)
+export const replies = view => view.posts.filter(p => p.path === '/api/questions' && ['answer', 'dismiss'].includes(p.action)).map(p => p.action)
+// A janela em que os pedidos mudam de lugar e nada decide.
+export const settling = page => page.evaluate(() => !!document.querySelector('[data-settling]'))
+export const settled = page => page.waitForFunction(() => !document.querySelector('[data-settling]'), null, { polling: 50 })
+
 const shots = []
 export async function shot(page, name) { await page.screenshot({ path: join(out, name + '.png') }); shots.push(name) }
 export const drawer = page => page.locator('.mobile-topbar button').first().click().then(() => page.waitForTimeout(350))

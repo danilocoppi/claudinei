@@ -143,6 +143,10 @@ export const outside = {
     argv: ['./renovar.sh', '--ambiente', 'teste'], cwd: '/trabalho/projeto-8', timeout: 60, fields: [{ name: 'TOKEN_TESTE', label: 'Token de teste', delivery: 'env' }] },
   wake: { type: 'terminal_state', state: state(8, 'claude', { wakeRequests: [{ projectId: 7, projectName: 'Observabilidade', revision: 'v1', suggested: 'claude', otherRequests: 0, error: null,
     engines: [{ id: 'claude', lastUsedAt: at(-600), blocked: null, operatorMessages: 0, taskResults: 0, goal: false }], requests: [{ id: 41, kind: 'task', excerpt: 'Confira se o painel de erros do login mostra a versão nova.' }] }] }) },
+  // Só em Precisa de mim: usar um site, aprovar um passo de automação e liberar um limite de gasto.
+  site: { id: 's1', projectId: 3, origin: 'https://loja.exemplo', callers: [{ engine: 'claude' }] },
+  flow: { project: 6, key: '6/e1/publicar', label: 'Publicar a versão', decision: { run: 'e1', name: 'publicar', label: 'Publicar a versão', title: 'Publicar a versão 4.2 na homologação?', revision: 1, kind: 'approval' } },
+  budget: { id: 'b1', name: 'Limite do mês', cycle: '2027-01', unit: 'tokens', level: 100, value: 1_000_000, at: NOW - 60_000, decision: true },
 }
 export const licence = permission
 

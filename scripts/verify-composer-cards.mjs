@@ -3,7 +3,7 @@
 //
 //   node scripts/verify-composer-cards.mjs --assets=PASTA --out=PASTA [--capture]
 import { NOW, licence, outside } from './daily-use-fixtures.mjs'
-import { ok, open, part, run, shot, values } from './daily-use-stage.mjs'
+import { GESTURES, answers, named, ok, open, part, posted, replies, run, settled, settling, shot, values } from './daily-use-stage.mjs'
 
 const WHERE = { executor: ['API de pagamentos', 'Executor'], gestor: ['API de pagamentos', 'Gestor'], revisao: ['API de pagamentos', 'Revisão'], movel: ['App móvel'], login: ['Login único'] }
 const SIZES = [[320, 640], [390, 844], [390, 600], [1280, 860]]
@@ -211,10 +211,6 @@ async function keyboard() {
 // SEM O PEDIDO À VISTA, NENHUM GESTO DECIDE. O foco fica no botão enquanto a área rola, e o
 // Enter, o Espaço e o acionar do leitor de tela (um clique sem ponteiro) chegam até ele. O
 // primeiro gesto só traz o pedido; decidir pede outro, depois de ele estar à vista.
-const named = name => card => card.getByRole('button', { name, exact: true })
-const answers = type => view => view.sent.filter(m => m.type === type).map(m => [m.requestId ?? m.toolUseId, m.decision].filter(Boolean).join(' '))
-const posted = (path, keep) => view => view.posts.filter(p => p.path === path && p.action !== 'list').map(keep)
-const replies = view => view.posts.filter(p => p.path === '/api/questions' && ['answer', 'dismiss'].includes(p.action)).map(p => p.action)
 const REQUESTS = {
   licença: { tab: 'revisao', card: '.pcard', button: named('Permitir uma vez'), decided: answers('answer_permission'), once: ['r1 once'] },
   'licença, negar': { tab: 'revisao', card: '.pcard', button: named('Confirmar'), decided: answers('answer_permission'), once: ['r1 deny'], ready: async card => { await named('Negar')(card).focus(); await card.page().waitForTimeout(100); await named('Negar')(card).click(); await card.locator('textarea').fill('agora não') }, kept: [card => card.locator('textarea'), 'agora não'] },
@@ -226,7 +222,6 @@ const REQUESTS = {
   credencial: { tab: 'login', card: '.notice-info[data-dock]', button: card => card.getByRole('button').first(), decided: async view => Array(await view.page.getByRole('dialog').count()).fill('aberta'), once: ['aberta'] },
   'terminal offline': { tab: 'login', card: '.wake-card', button: named('Acordar e enviar'), decided: posted('/api/projects/8/terminals/claude/wake-request', p => p.action + ' ' + p.ids), once: ['wake 41'] },
 }
-const GESTURES = { Enter: b => b.page().keyboard.press('Enter'), Espaço: b => b.page().keyboard.press('Space'), 'leitor de tela': b => b.evaluate(e => e.click()) }
 async function asked(tab, options) {
   let view, logins = [outside.login]
   const gone = () => { view.socket.push({ ...outside.wake, state: { ...outside.wake.state, wakeRequests: [] } }); return { ok: true } }
@@ -240,9 +235,8 @@ async function asked(tab, options) {
 }
 // O botão, o título e um pedaço do pedido: o que o olho alcança agora.
 // Na janela da troca a área não recebe ponteiro, e a medida precisa enxergá-la assim mesmo.
-const facing = b => { const card = b.closest('[data-dock]'), list = b.closest('.chat-dock__list'); list.style.pointerEvents = 'auto'; const hit = e => { const r = e.getBoundingClientRect(); return r.height > 0 && e.contains(document.elementFromPoint(r.left + Math.min(r.width / 2, 40), r.top + r.height / 2)) }
-  const all = hit(b) && hit(card.querySelector('.dock-title') ?? b); list.style.pointerEvents = ''; return all }
-const settled = page => page.waitForFunction(() => document.querySelector('.chat-dock__list').dataset.settling === undefined, null, { polling: 50 })
+const facing = b => { const card = b.closest('[data-dock]'), style = document.createElement('style'); style.textContent = '.chat-dock * { pointer-events: auto !important }'; document.head.append(style); const hit = e => { const r = e.getBoundingClientRect(); return r.height > 0 && e.contains(document.elementFromPoint(r.left + Math.min(r.width / 2, 40), r.top + r.height / 2)) }
+  const all = hit(b) && hit(card.querySelector('.dock-title') ?? b); style.remove(); return all }
 // Rola a área, e só ela, até o pedido sair de vista. O foco não muda.
 async function away(page, button, scroll) {
   for (const end of [1e6, 0]) {
@@ -264,7 +258,7 @@ async function blind(kind, gesture, width, height) {
   if (r.kept) ok(name + ': o que foi escrito continua lá', await r.kept[0](card).inputValue(), r.kept[1])
   await press()
   // Com a máquina cheia, o segundo pode cair depois da janela: aí ele já é um novo gesto.
-  const close = await page.evaluate(() => document.querySelector('.chat-dock__list').dataset.settling !== undefined)
+  const close = await settling(page)
   if (close) ok(name + ': o segundo, colado no primeiro, também não', await r.decided(view), [])
   await settled(page)
   if (close) await press()
@@ -433,13 +427,14 @@ async function panels() {
   await context.close()
 }
 
-// "Precisa de mim" usa os mesmos cartões fora da área: lá nada muda, um gesto decide.
+// "Precisa de mim" usa os mesmos cartões fora da área: à vista, um gesto decide (o resto em verify-daily-use).
 async function needs() {
   const { page, context, ...view } = await asked('executor', { width: 1280, height: 860 })
   await page.locator('.needs__open').click()
   await page.locator('.decision-head').filter({ hasText: 'Permissão' }).first().getByRole('button', { name: 'Responder aqui' }).click()
   const button = named('Permitir uma vez')(page.locator('.decisions .pcard'))
   await button.focus()
+  await settled(page)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(100)
   ok('Precisa de mim: o primeiro Enter decide, uma vez', answers('answer_permission')(view).length, 1)

@@ -61,7 +61,7 @@ describe('área dos cartões', () => {
     view.rerender(<Room cards={[card('b')]} />)
     await settle()
     expect(document.activeElement!.className).toBe('c-b')
-    expect(document.querySelector<HTMLElement>('.chat-dock__list')!.dataset.settling).toBe('')
+    expect(document.querySelector<HTMLElement>('.chat-dock__list')!.dataset.settling).toBeDefined()
     view.rerender(<Room cards={[]} />)
     await settle()
     expect(document.activeElement!.className).toBe('chat-compose__area')

@@ -5222,7 +5222,10 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
   overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 52px 64px;
 }
 .chat-dock__list:empty { display: none; }
-.chat-dock__list[data-settling] { pointer-events: none; }
+/* Nada decide enquanto os pedidos mudam de lugar (sight.ts), no chat, em Precisa de mim e no celular. */
+.chat-dock__list[data-settling], [data-settling] :is(.decision-detail, .browser-file-card, .finance-notice),
+[data-settling] :is(.rc-controls, .flow-answer) button, .rc-controls[data-settling] button { pointer-events: none; }
+.told { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .chat-dock__index {
   flex: none; display: flex; gap: 4px; padding: 5px 20px; overflow-x: auto; scrollbar-width: none;
   border-block: 1px solid var(--border); background: var(--surface);
@@ -5271,7 +5274,6 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 .chat-dock [data-tight] :is(.qpanel__foot, .browser-login footer, .wake-card__actions) { position: static; }
 /* Sem rodapé preso, o foco encosta o botão na borda de baixo. */
 .chat-dock [data-tight] :is(button, input, textarea, select, a, summary) { scroll-margin-block: -4px -60px; }
-.chat-dock__told { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* O login no site e o terminal offline seguem a mesma regra: sem teto nem rolagem, com o
    título e as ações presos. O float tira o legend da borda, onde ele não se prende. */
 .chat-dock .browser-login { max-height: none; min-height: 0; overflow: clip; border-radius: var(--radius-md); }

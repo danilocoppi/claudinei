@@ -1058,6 +1058,7 @@ export const en = {
     fixModel: 'Choose another model to resume this conversation.',
     firstExtra: 'After you create the first extra tab, reverting to an older version of Claudinei may mix up conversations.',
     confirmCreate: 'Confirm creation',
+    waiting: '{{count}} waiting for you',
     list: 'All tabs',
     create: 'Create tab',
     remove: 'Remove tab',

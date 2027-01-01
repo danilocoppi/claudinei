@@ -1060,6 +1060,7 @@ export const es: typeof en = {
     fixModel: 'Elige otro modelo para reanudar esta conversación.',
     firstExtra: 'Después de crear la primera pestaña adicional, volver a una versión anterior de Claudinei puede mezclar conversaciones.',
     confirmCreate: 'Confirmar creación',
+    waiting: '{{count}} esperándote',
     list: 'Todas las pestañas',
     create: 'Crear pestaña',
     remove: 'Eliminar pestaña',

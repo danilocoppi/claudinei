@@ -6,7 +6,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { canOpenBeside, openBeside, progressKey, useStore } from '../store'
-import { isLive, sessionForEngine, startOrReviveEngine, displayStatusKey, dotClassOf } from '../engineSession'
+import { isLive, isWaitingForYou, sessionForEngine, startOrReviveEngine, displayStatusKey, dotClassOf } from '../engineSession'
+import { arrowNav } from '../press'
 import { hiddenEngines, listedOf, tabEngines } from '../terminalEngines'
 import { TabDialog, type TabDialogAction } from './TabDialog'
 import { multi, tabName, tabsUrl, refreshChoices, type TabLabel } from '../tabDirectory'
@@ -215,6 +216,8 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
       session:sessionForEngine(projectId,e.id,sessions,tab?.tabId),
     }))
   }).sort((a,b)=>managed ? (directory?.indexOf(a.tab!)??0)-(directory?.indexOf(b.tab!)??0) : 0)
+  const waiting = rows.filter(r => r.session && r.session.localId !== activeLocalId && isWaitingForYou(r.session)).length
+  const listLabel = waiting ? t('tabs.list')+' · '+t('tabs.waiting',{count:waiting}) : t('tabs.list')
   const order = rows.map(e => (e.tab?.tabId ?? e.id)+e.label).join(',')
   const activity=rows.map(e=>isLive(e.session)?e.session?.localId:'').join(',')
   useEffect(()=>{
@@ -296,8 +299,9 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
         transfer.button?.focus({preventScroll:true})
         setTransfer(undefined)
       }}/>}
-      {managed && <button className="engine-tabs__add" title={t('tabs.list')} aria-label={t('tabs.list')} onClick={()=>show({kind:'list'})}>☰</button>}
-      <div className="engine-tabs" ref={strip} role="tablist" aria-label={t('session.engine')}>
+      {managed && <button className="engine-tabs__add" title={listLabel} aria-label={listLabel} onClick={()=>show({kind:'list'})}>☰{
+        waiting>0 && <span className="engine-tabs__waiting" aria-hidden="true">{waiting}</span>}</button>}
+      <div className="engine-tabs" ref={strip} role="tablist" aria-label={t('session.engine')} onKeyDown={e=>arrowNav(e,['ArrowLeft','ArrowRight'])}>
         {rows.map((e,index) => {
           const {tab,session:tabSession}=e
           const live = isLive(tabSession)
@@ -320,8 +324,8 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
             }
           }
           return (
-            <div key={tab?.tabId ?? e.id} ref={active ? selected : undefined} className={`engine-tab${active ? ' active' : ''}`}>
-              <button type="button" className="engine-tab__main" role="tab" aria-selected={active}
+            <div key={tab?.tabId ?? e.id} ref={active ? selected : undefined} className={`engine-tab${active ? ' active' : ''}${tabSession && isWaitingForYou(tabSession) ? ' engine-tab--waiting' : ''}`}>
+              <button type="button" className="engine-tab__main" role="tab" data-nav="" aria-selected={active}
                       title={missing ? undefined : hint} disabled={!live && (!managed || missing)}
                       onClick={() => { if (live && tabSession) switchTo(tabSession); else void handleStartEngine(e.id,tab?.tabId) }}>
                 <span className="engine-tab__name">
@@ -399,7 +403,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
           aria-label={t(create?'tabs.create':'chat.addEngine')}
           aria-haspopup="menu"
           aria-expanded={addOpen}
-          onClick={() => { if(create) show({kind:'list'}); else {setAddError(''); setAddOpen(true)} }}
+          onClick={() => { if(create) show({kind:'create'}); else {setAddError(''); setAddOpen(true)} }}
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"
                strokeLinecap="round" aria-hidden="true">

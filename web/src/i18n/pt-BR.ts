@@ -1060,6 +1060,7 @@ export const ptBR: typeof en = {
     fixModel: 'Escolha outro modelo para retomar esta conversa.',
     firstExtra: 'Depois de criar a primeira aba extra, voltar a uma versão antiga do Claudinei pode misturar conversas.',
     confirmCreate: 'Confirmar criação',
+    waiting: '{{count}} esperando você',
     list: 'Todas as abas',
     create: 'Criar aba',
     remove: 'Remover aba',

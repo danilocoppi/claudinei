@@ -3,6 +3,7 @@ import {useEffect,useState,useRef} from 'react'
 import {useTranslation} from 'react-i18next'
 import {req} from '../api'
 import {tabQuery} from '../tabScope'
+import {newOperation} from '../questionChannel'
 
 type Row={id:number;url:string;method:string;status:number;ms:number;bytes?:number;frame:string}
 type Entry={type:string;text:string;url:string;at:number}
@@ -37,7 +38,8 @@ export function NetworkPanel({projectId,engine}:{projectId:number;engine:string}
   const [data,set]=useState<{rows:Row[];console:Entry[]}>()
   const [info,show]=useState<Detail>()
   const [failed,fail]=useState(false)
-  const [viewer]=useState(()=>crypto.randomUUID())
+  // `crypto.randomUUID` só existe em HTTPS: pelo endereço da rede local, abrir o navegador derrubava a tela.
+  const [viewer]=useState(newOperation)
   const opener=useRef<HTMLButtonElement>(null)
   const field=useRef<HTMLInputElement>(null)
   const restore=useRef(false)

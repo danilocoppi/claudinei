@@ -18,6 +18,10 @@ import type { Avail, ColumnState, View } from './columnModel'
  * efetiva do terminal ativo: uma Lateral ou um Navegador guardados que não
  * existem nele contam como Acompanhamento. A marca das abas (`marked` do
  * modelo) é de cada terminal: as ações leem e gravam a do terminal ativo.
+ *
+ * Onde a coluna cobre a conversa (celular ou área estreita), ela só aparece para
+ * o terminal em que alguém a pediu (`front`). Recarregar, trocar de terminal ou
+ * estreitar a janela mostra a conversa; alargando, a coluna volta ao lado dela.
  */
 
 const COLUMN_KEY = 'claudinei:column'
@@ -33,6 +37,11 @@ export type Widths = Partial<Record<View, number>>
 
 interface ColumnStore extends Persisted {
   widths: Widths
+  /** A largura do `.chat-layout` e se a tela é de celular, medidas pela `RightColumn`. Não persistem. */
+  area: number
+  phone: boolean
+  /** O terminal (`progressKey`) em que a coluna foi pedida por cima da conversa. */
+  front: string | null
   toggleView(v: View): void
   selectView(v: View): void
   closeColumn(): void
@@ -114,11 +123,29 @@ function activeKey(): string | null {
 const NO_MARKS: View[] = []
 const NOTHING: Avail = { side: false, browser: false }
 
-/** O estado inteiro, com o `open` do `useStore` e a marca do terminal `key` (por padrão, o ativo). */
+type Room = Pick<ColumnStore, 'area' | 'phone'>
+const isOver = (c: Room, view: View): boolean => c.phone || model.covers(view, c.area)
+
+/** A vista à mostra; por cima da conversa, só se a coluna foi pedida neste terminal. */
+function shown(key: string | null, open: boolean, c: Room & Pick<ColumnStore, 'view' | 'front'>, avail: Avail): View | null {
+  const view = model.effectiveView({ open, view: c.view, previous: null, fullscreen: false, marked: NO_MARKS }, avail)
+  return view && isOver(c, view) && c.front !== key ? null : view
+}
+
+/** O estado inteiro, com a coluna aberta ou não para quem olha e a marca do terminal `key` (por padrão, o ativo). */
 export function columnState(key: string | null = activeKey()): ColumnState {
   const c = useColumnStore.getState()
   const marked = (key && c.marks[key]) || NO_MARKS
-  return { open: useStore.getState().progressOpen, view: c.view, previous: c.previous, fullscreen: c.fullscreen, marked }
+  return { open: !!shown(key, useStore.getState().progressOpen, c, key ? availFor(key) : NOTHING), view: c.view, previous: c.previous, fullscreen: c.fullscreen, marked }
+}
+
+/** A medida nova. Quem estreitou a janela com a coluna ao lado da conversa fica com a conversa. */
+export function setRoom(room: Partial<Room>): void {
+  const c = useColumnStore.getState(), next = { ...c, ...room }
+  if (next.area === c.area && next.phone === c.phone) return
+  const { view } = effective()
+  const narrowed = c.area > 0 && !isOver(c, view) && isOver(next, view)
+  useColumnStore.setState({ area: next.area, phone: next.phone, ...(narrowed && { front: null }) })
 }
 
 /** O estado com a vista guardada trocada pela que o terminal ativo mostra. */
@@ -135,9 +162,13 @@ function effective(): ColumnState {
  */
 function commit(next: ColumnState): void {
   const key = activeKey()
-  const was = key ? model.effectiveView(columnState(key), availFor(key)) : null
-  if (next.open !== useStore.getState().progressOpen) useStore.getState().toggleProgress()
+  const now = columnState(key)
+  const was = key ? model.effectiveView(now, availFor(key)) : null
+  // Aberta mas fora de vista (por cima da conversa, sem ter sido pedida aqui), só um pedido a muda.
+  if ((next.open || now.open) && next.open !== useStore.getState().progressOpen) useStore.getState().toggleProgress()
   const c = useColumnStore.getState()
+  const front = next.open ? key : null
+  if (front !== c.front) useColumnStore.setState({ front })
   const cur = (key && c.marks[key]) || NO_MARKS
   const marks = !key || next.marked === cur ? c.marks : withMarks(c.marks, key, next.marked)
   if (c.view !== next.view || c.previous !== next.previous || c.fullscreen !== next.fullscreen || marks !== c.marks) {
@@ -157,6 +188,9 @@ function withMarks(marks: Record<string, View[]>, key: string, views: View[]): R
 export const useColumnStore = create<ColumnStore>(() => ({
   ...readPersisted(),
   widths: readWidths(),
+  area: 0,
+  phone: typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches,
+  front: null,
   toggleView: (v) => commit(model.toggleView(effective(), v)),
   selectView: (v) => commit(model.selectView(columnState(), v)),
   closeColumn: () => commit(model.close(columnState())),
@@ -172,7 +206,7 @@ export const useColumnStore = create<ColumnStore>(() => ({
   sideBorn: () => commit(model.sideBorn(effective())),
   // Sem a vista efetiva: a lateral já saiu do store, e a vista guardada ('side') é que diz para onde voltar.
   sideGone: () => commit(model.sideGone(columnState())),
-  agentOpened: () => commit(model.agentOpened(effective())),
+  agentOpened: () => commit(model.agentOpened(effective(), isOver(useColumnStore.getState(), 'browser'))),
   unmark: (key, v) => {
     const c = useColumnStore.getState()
     const cur = c.marks[key]
@@ -187,16 +221,28 @@ export const useColumnStore = create<ColumnStore>(() => ({
 export function useEffectiveView(projectId: number, engine: string): View | null {
   const key = useChatKey(projectId, engine)
   const open = useStore((s) => s.progressOpen)
-  const view = useColumnStore((s) => s.view)
   const side = useSideStore((s) => !!s.sides[key])
   const browser = useBrowserStore((s) => !!s.tabs[key] || !!s.failed[key])
-  return model.effectiveView({ open, view, previous: null, fullscreen: false, marked: [] }, { side, browser })
+  return useColumnStore((s) => shown(key, open, s, { side, browser }))
+}
+
+/** A vista à mostra cobre a conversa (celular ou área estreita). */
+export const useColumnOver = (view: View | null): boolean => useColumnStore((s) => !!view && isOver(s, view))
+
+/** A coluna à mostra esconde a conversa: por cima dela ou em tela cheia. */
+export function columnHidesChat(): 'over' | 'full' | null {
+  const key = activeKey(), c = useColumnStore.getState()
+  const view = shown(key, useStore.getState().progressOpen, c, key ? availFor(key) : NOTHING)
+  return !view ? null : isOver(c, view) ? 'over' : c.fullscreen ? 'full' : null
 }
 
 /** A classe do `.chat-layout` do terminal, lida dos stores na hora. */
 function layoutClass(key: string): string {
-  if (!useColumnStore.getState().fullscreen) return 'chat-layout'
+  const c = useColumnStore.getState()
   const view = model.effectiveView(columnState(key), availFor(key))
+  // Por cima, a conversa fica montada e com a medida dela: o ponto da leitura não se perde.
+  if (view && isOver(c, view)) return `chat-layout chat-layout--column-over chat-layout--over-${view}`
+  if (!c.fullscreen) return 'chat-layout'
   return view ? `chat-layout chat-layout--column-full chat-layout--full-${view}` : 'chat-layout'
 }
 

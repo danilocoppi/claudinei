@@ -2636,6 +2636,7 @@ export const en = {
     open: 'Browser', openTitle: 'Browser ({{combo}})',
     column: {
       label: 'Right column', close: 'Close the column',
+      chat: 'Chat', back: 'Back to the chat', waits: 'it is waiting for you',
       tabs: { progress: 'Progress', side: 'Side chat', browser: 'Browser' },
       fullscreen: 'Full screen', exitFullscreen: 'Exit full screen',
       resize: 'Drag to widen the column',

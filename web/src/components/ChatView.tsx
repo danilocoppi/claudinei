@@ -67,7 +67,7 @@ import { ProgressButton } from './ProgressColumn'
 import { hhmm } from './SideColumn'
 import { useSideRead } from '../branch/sideStore'
 import { RightColumn } from '../browser/RightColumn'
-import { BrowserButton, ChatLogin } from '../browser/BrowserButton'
+import { BrowserButton, ChatLogin, SideButton } from '../browser/BrowserButton'
 import { useChatLayoutClass } from '../browser/columnStore'
 import { useUndoStore } from '../undo/undoStore'
 import { followupPreview } from '../chat/fileCitations'
@@ -805,6 +805,7 @@ export function ChatView() {
   )
   const viewButtons = <>
     <ProgressButton projectId={session.projectId} engine={engine} sessionStatus={session.status} />
+    <SideButton projectId={session.projectId} engine={engine} />
     <BrowserButton projectId={session.projectId} engine={engine} tabId={session.extraTab ? session.tabId : undefined} />
     <RawButton key={JSON.stringify([session.localId,session.generation,session.engineSessionId])} session={session}/>
   </>

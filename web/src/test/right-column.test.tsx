@@ -286,7 +286,7 @@ describe('coluna da direita', () => {
     expect(coluna()!.dataset.view).toBe('side')
   })
 
-  it('na Lateral só há um ×, o de encerrar a conversa lateral', async () => {
+  it('na Lateral, fechar a coluna e encerrar a conversa não se confundem', async () => {
     api()
     montar()
     await waitFor(() => expect(coluna()).toBeTruthy())
@@ -294,11 +294,11 @@ describe('coluna da direita', () => {
     expect(within(coluna()!).getAllByRole('button', { name: 'Fechar a coluna' })).toHaveLength(1)
     act(() => { applySideMessage({ type: 'side_state', projectId: 1, engine: 'claude', side: lateral() }) })
     expect(coluna()!.dataset.view).toBe('side')
-    expect(within(coluna()!).queryByRole('button', { name: 'Fechar a coluna' })).toBeNull()
-    expect(within(coluna()!).getByRole('button', { name: 'Fechar a conversa lateral' })).toBeTruthy()
-    // Nas outras vistas o × da coluna volta.
-    fireEvent.click(aba('Acompanhamento'))
-    expect(within(coluna()!).getAllByRole('button', { name: 'Fechar a coluna' })).toHaveLength(1)
+    // O × fecha só a coluna, como nas outras vistas; encerrar a conversa vem escrito.
+    expect(within(coluna()!).getByRole('button', { name: 'Fechar a conversa lateral' }).textContent).toBe('Encerrar')
+    fireEvent.click(within(coluna()!).getByRole('button', { name: 'Fechar a coluna' }))
+    expect(coluna()).toBeNull()
+    expect(useSideStore.getState().sides['1:claude']).toBeTruthy()
   })
 
   it('sem Chromium, a vista mostra o texto do i18n com o comando; o erro sai ao fechar, ao tentar de novo e ao reconectar', async () => {

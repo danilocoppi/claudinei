@@ -2639,6 +2639,7 @@ export const ptBR: typeof en = {
     open: 'Navegador', openTitle: 'Navegador ({{combo}})',
     column: {
       label: 'Coluna da direita', close: 'Fechar a coluna',
+      chat: 'Conversa', back: 'Voltar à conversa', waits: 'ela espera você',
       tabs: { progress: 'Acompanhamento', side: 'Lateral', browser: 'Navegador' },
       fullscreen: 'Tela cheia', exitFullscreen: 'Sair da tela cheia',
       resize: 'Arraste para alargar a coluna',

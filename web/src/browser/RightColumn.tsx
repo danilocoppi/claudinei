@@ -1,4 +1,8 @@
 import { useChatKey } from '../tabScope'
+import { useTabLine } from '../tabDirectory'
+import { useTelaEstreita } from '../useTelaEstreita'
+import { useVisibleArea } from '../useVisibleArea'
+import { arrowNav } from '../press'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from '../store'
@@ -7,8 +11,9 @@ import type { SessionStatus } from '../types'
 import { ProgressColumn } from '../components/ProgressColumn'
 import { SideColumn } from '../components/SideColumn'
 import { useBrowserStore } from './browserStore'
-import { useColumnStore, useEffectiveView } from './columnStore'
-import { columnWidth, tabsFor } from './columnModel'
+import { setRoom, useColumnOver, useColumnStore, useEffectiveView } from './columnStore'
+import { columnWidth, tabsFor, type View } from './columnModel'
+import { ViewIcon } from './ViewIcon'
 import { ColumnResizer } from './ColumnResizer'
 import { deferred } from '../deferred'
 
@@ -56,15 +61,17 @@ function useSideTakesColumn(key: string): void {
 
 /**
  * A largura do `.chat-layout` (a área do chat com a coluna), medida ao montar e
- * quando ela muda (janela, lista de terminais alargada). Alargar a coluna não a
+ * quando ela muda (janela, lista de terminais alargada), com a coluna aberta ou
+ * não: dela sai se a coluna cabe ao lado da conversa. Alargar a coluna não a
  * muda: a área é a do pai.
  */
-function useArea(ref: React.RefObject<HTMLElement>, active: boolean): number {
-  const [area, setArea] = useState(0)
+function useArea(probe: React.RefObject<HTMLElement>): void {
+  const phone = useTelaEstreita()
+  useLayoutEffect(() => setRoom({ phone }), [phone])
   useLayoutEffect(() => {
-    const el = ref.current?.parentElement
-    if (!active || !el) return
-    const measure = () => setArea(el.clientWidth)
+    const el = probe.current?.parentElement
+    if (!el) return
+    const measure = () => setRoom({ area: el.clientWidth })
     measure()
     if (typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', measure)
@@ -73,79 +80,129 @@ function useArea(ref: React.RefObject<HTMLElement>, active: boolean): number {
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [active, ref])
-  return area
+  }, [probe])
 }
 
 /**
- * A coluna da direita do chat: as abas de texto das vistas que existem, o
- * puxador, a tela cheia, o fechar e a vista (Acompanhamento, Lateral ou
- * Navegador). Sem transição nem animação (frontend sem GPU): a marca da aba é
- * estática.
+ * A coluna da direita do chat: as abas das vistas que existem e a vista
+ * (Acompanhamento, Lateral ou Navegador). Onde não cabe ao lado da conversa, ela
+ * fica por cima, e as abas ganham a volta para a conversa. Sem transição nem
+ * animação (frontend sem GPU): a marca da aba é estática.
  */
-export function RightColumn({ projectId, engine, localId, sessionStatus }: Props) {
-  const { t } = useTranslation()
+export function RightColumn(props: Props) {
+  const { projectId, engine } = props
   const key = useChatKey(projectId, engine)
   useSideTakesColumn(key)
+  const probe = useRef<HTMLSpanElement>(null)
+  useArea(probe)
+  // Noutro terminal, o pedido deste não vale mais: ao voltar, aparece a conversa.
+  useEffect(() => () => { if (useColumnStore.getState().front === key) useColumnStore.setState({ front: null }) }, [key])
   const view = useEffectiveView(projectId, engine)
+  return <><span ref={probe} hidden />{view && <Column {...props} columnKey={key} view={view} />}</>
+}
+
+/**
+ * Ao cobrir a conversa, o foco vai à aba aberta; ao sair, volta a quem o tinha. Campo de
+ * texto no toque fica de fora: traria o teclado de quem só voltou para ler.
+ */
+function useCoverFocus(ref: React.RefObject<HTMLElement>, over: boolean): void {
+  useLayoutEffect(() => {
+    if (!over) return
+    const last = document.activeElement
+    if (last && ref.current?.contains(last)) return
+    ref.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+    return () => {
+      const at = document.activeElement
+      if (at && at !== document.body && !ref.current?.contains(at)) return
+      // A conversa só volta a aceitar foco depois que a classe do `.chat-layout` muda.
+      requestAnimationFrame(() => {
+        if (!(last instanceof HTMLElement) || !last.isConnected || document.activeElement !== document.body) return
+        if (!last.matches('input, textarea') || window.matchMedia?.('(hover: hover)').matches) last.focus({ preventScroll: true })
+      })
+    }
+  }, [over])
+}
+
+/** Onde a leitura de cada Acompanhamento parou: trocar de vista desmonta a lista. */
+const places = new Map<string, number>()
+
+function Column({ projectId, engine, localId, sessionStatus, columnKey: key, view }: Props & { columnKey: string; view: View }) {
+  const { t } = useTranslation()
   const hasSide = useSideStore((s) => !!s.sides[key])
   const hasBrowser = useBrowserStore((s) => !!s.tabs[key] || !!s.failed[key])
-  const fullscreen = useColumnStore((s) => s.fullscreen)
+  const over = useColumnOver(view)
+  const fullscreen = useColumnStore((s) => s.fullscreen) && !over
   const marked = useColumnStore((s) => s.marks[key])
-  const stored = useColumnStore((s) => (view ? s.widths[view] : undefined))
+  const stored = useColumnStore((s) => s.widths[view])
+  const area = useColumnStore((s) => s.area)
   const ref = useRef<HTMLElement>(null)
-  const area = useArea(ref, view !== null)
+  useVisibleArea(ref)
+  useCoverFocus(ref, over)
+  const name = useStore((s) => s.projects.find((p) => p.id === projectId)?.name)
+  const tab = useTabLine(localId)
+  // A conversa de trás está parada à espera de quem olha a coluna.
+  const waits = useStore((s) => !!s.sessions[localId]?.pendingQuestion || !!s.sessions[localId]?.pendingPermissions?.length)
   /** A largura durante o arrasto, ainda sem gravar. */
   const [live, setLive] = useState<number | null>(null)
   useEffect(() => { setLive(null) }, [view])
+  useLayoutEffect(() => {
+    const list = ref.current?.querySelector('.progress__body'), top = places.get(key)
+    if (list && top) list.scrollTop = top
+  }, [view, key])
   // A vista num elemento guardado: o arrasto do puxador redesenha a coluna a cada
   // `pointermove` (a largura), e o React pula a vista inteira quando o elemento é o mesmo.
   const body = useMemo(() => (
     view === 'progress' ? <ProgressColumn projectId={projectId} engine={engine} localId={localId} sessionStatus={sessionStatus} />
       : view === 'side' ? <SideColumn projectId={projectId} engine={engine} localId={localId} />
-        : view === 'browser' ? <BrowserColumn key={key} projectId={projectId} engine={engine} localId={localId} />
-          : null
+        : <BrowserColumn key={key} projectId={projectId} engine={engine} localId={localId} />
   ), [view, projectId, engine, localId, sessionStatus, key])
 
-  if (!view) return null
   const width = live ?? columnWidth(view, stored, area)
-  const fit = (px: number) => columnWidth(view, px, ref.current?.parentElement?.clientWidth ?? area)
+  const fit = (px: number) => columnWidth(view, px, area)
   const { selectView, closeColumn, toggleFullscreen, setWidth } = useColumnStore.getState()
 
   return (
-    <aside ref={ref} className={`right-column${fullscreen ? ' right-column--full' : ''}`} data-view={view}
-           style={fullscreen ? undefined : { width }} aria-label={t('browser.column.label')}>
-      {!fullscreen && (
+    <aside ref={ref} className={`right-column${over ? ' right-column--over' : fullscreen ? ' right-column--full' : ''}`} data-view={view}
+           style={over || fullscreen ? undefined : { width }} aria-label={t('browser.column.label')}>
+      {!fullscreen && !over && (
         <ColumnResizer width={width} onMove={(px) => setLive(fit(px))}
                        onCommit={(px) => { setWidth(view, fit(px)); setLive(null) }} />
       )}
-      <div className="right-column__bar">
-        <div className="right-column__tabs" role="tablist">
+      {over && <p className="right-column__from">{name}{tab && ' · ' + tab}</p>}
+      <div className="right-column__bar" onKeyDown={(e) => arrowNav(e, ['ArrowLeft', 'ArrowRight'])}>
+        {over && (
+          <button type="button" data-nav className="right-column__tab right-column__back" onClick={closeColumn}
+                  aria-label={t('browser.column.back') + (waits ? ' · ' + t('browser.column.waits') : '')}>
+            <span aria-hidden="true"><ViewIcon view="chat" />{waits && <b className="right-column__waits">!</b>}</span>
+            <span>{t('browser.column.chat')}</span>
+          </button>
+        )}
+        <div className="right-column__tabs" role="tablist" aria-label={t('browser.column.label')}>
           {tabsFor({ side: hasSide, browser: hasBrowser }).map((v) => (
-            <button key={v} type="button" role="tab" aria-selected={v === view}
+            <button key={v} type="button" role="tab" data-nav aria-selected={v === view} title={t(`browser.column.tabs.${v}`)}
                     className={`right-column__tab${v === view ? ' right-column__tab--on' : ''}`}
                     onClick={() => selectView(v)}>
-              {t(`browser.column.tabs.${v}`)}
+              <ViewIcon view={v} />
+              <span>{t(`browser.column.tabs.${v}`)}</span>
               {marked?.includes(v) && v !== view && (
                 <span className="right-column__mark" aria-hidden="true" />
               )}
             </button>
           ))}
         </div>
-        <button type="button" className="ghost right-column__btn" aria-pressed={fullscreen}
-                aria-label={fullscreen ? t('browser.column.exitFullscreen') : t('browser.column.fullscreen')}
-                title={fullscreen ? t('browser.column.exitFullscreen') : t('browser.column.fullscreen')}
-                onClick={toggleFullscreen}>
-          {fullscreen ? '⤡' : '⤢'}
-        </button>
-        {/* Na Lateral, o × logo abaixo (o da conversa) encerra a lateral: dois × lado a
-            lado confundiriam. Ali a coluna fecha pela aba Acompanhamento (ou pelo botão do cabeçalho). */}
-        {view !== 'side' && (
+        {!over && <>
+          <button type="button" className="ghost right-column__btn" aria-pressed={fullscreen}
+                  aria-label={fullscreen ? t('browser.column.exitFullscreen') : t('browser.column.fullscreen')}
+                  title={fullscreen ? t('browser.column.exitFullscreen') : t('browser.column.fullscreen')}
+                  onClick={toggleFullscreen}>
+            {fullscreen ? '⤡' : '⤢'}
+          </button>
           <button type="button" className="ghost right-column__btn" aria-label={t('browser.column.close')}
                   title={t('browser.column.close')} onClick={closeColumn}>×</button>
-        )}
+        </>}
       </div>
-      <div className="right-column__view">{body}</div>
+      <div className="right-column__view"
+           onScrollCapture={(e) => { if (e.target instanceof Element && e.target.matches('.progress__body')) places.set(key, e.target.scrollTop) }}>{body}</div>
     </aside>
   )
 }

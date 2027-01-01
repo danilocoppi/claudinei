@@ -2050,7 +2050,8 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
 /* Rodapé de digitação. Estas três regras eram `style` inline no ChatInput; vieram
    para cá porque só daqui o @media do celular consegue reorganizar a linha. */
 .chat-foot { padding: 16px; border-top: 1px solid var(--glass-border); }
-.chat-compose { position: relative; display: flex; gap: 8px; align-items: flex-end; }
+/* Sem largura para o campo ao lado dos botões (conversa dividida, coluna aberta), ele ganha uma linha inteira. */
+.chat-compose { position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: flex-end; }
 /* A linha acima do campo: para quem vai, como chega e, na outra ponta, o contexto.
    Aberto, o contexto ganha a largura toda numa linha própria. */
 .compose-top { display: flex; align-items: center; justify-content: space-between; column-gap: 12px; margin-bottom: 6px; }
@@ -2096,7 +2097,7 @@ button.subagent__stop:hover { opacity: 1; color: var(--err); background: color-m
   field-sizing: content; max-height: 260px; overflow-y: auto;
   /* min-width: 0 — sem isso o textarea assume a largura do atributo `cols` como
      mínimo e empurra os botões para fora numa janela estreita. */
-  flex: 1; min-width: 0; resize: none; font-size: 15px; line-height: 24px;
+  flex: 1 1 200px; min-width: 0; resize: none; font-size: 15px; line-height: 24px;
 }
 
 /* ---- Guardados (Ctrl+S) --------------------------------------------------
@@ -2772,6 +2773,8 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
   .mobile-topbar__actions .btn-label { display: none; }
   .mobile-topbar__actions .progress-btn { position: relative; }
   .mobile-topbar .mobile-topbar__actions :is(.hdr-btn, .chat-header__more) { justify-content: center; width: 38px; height: 40px; padding: 0; border-color: transparent; }
+  /* Com a Lateral e a chave de acesso na barra, os ícones se apertam para o nome do terminal caber. */
+  .mobile-topbar .mobile-topbar__actions:has(> :nth-child(6)) > :is(.hdr-btn, .chat-header__more) { width: 32px; }
   .mobile-topbar .mobile-topbar__actions .chat-header__more { display: inline-flex; align-items: center; width: 32px; }
   /* A barra já traz o título da tela: o da página some, também para o leitor de tela. No Zen não há barra. */
   .app:not(.zen) .page-title { display: none; }
@@ -4617,6 +4620,8 @@ html[data-page-hidden="true"] *::after { animation-play-state: paused !important
   position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%;
   background: var(--accent); animation: pulse 1.6s ease-in-out infinite;
 }
+/* Cartões tingidos pedem o apoio no tom mais forte. */
+.progress { --text-dim: var(--text-soft); }
 .progress {
   width: 340px; flex: none; display: flex; flex-direction: column; min-height: 0;
   border-left: 1px solid var(--glass-border); background: var(--surface);
@@ -4669,13 +4674,14 @@ html[data-page-hidden="true"] *::after { animation-play-state: paused !important
 .progress__task--done .progress__name { color: var(--text-dim); }
 .progress__note { grid-column: 2 / -1; font-size: 12px; color: var(--text-dim); line-height: 1.4; overflow-wrap: anywhere; }
 .progress__chip {
-  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
-  color: var(--text-dim); background: var(--surface-strong);
+  --tone: var(--text-soft); font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  color: var(--text); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent);
 }
-.progress__chip--done { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
-.progress__chip--in_progress { color: var(--accent-2); background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.progress__chip--review { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
-.progress__chip--blocked { color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
+/* O texto do estado usa a cor do tema, que se lê em todos; o tom fica no fundo e no contorno. */
+.progress__chip--done { --tone: var(--ok); }
+.progress__chip--in_progress { --tone: var(--accent); }
+.progress__chip--review { --tone: var(--warn); }
+.progress__chip--blocked { --tone: var(--err); }
 /* Bloco "Objetivo" (goal do servidor), no topo da coluna, fora da rolagem. */
 .progress__goal-slot { flex: none; max-height: 40vh; overflow-y: auto; padding: 12px 12px 0; }
 .progress__goal-criterion { font-weight: 650; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
@@ -4683,11 +4689,16 @@ html[data-page-hidden="true"] *::after { animation-play-state: paused !important
 .progress__goal-evidence { margin-top: 10px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .progress__goal-evidence h3 { margin-bottom: 4px; }
 .progress__waiting { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 9%, var(--surface)); }
-.progress__waiting h3 { color: var(--warn); }
+.progress__waiting h3 { color: var(--warn-text); }
 .progress__waiting ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; line-height: 1.4; }
 /* Itens do cartão "Esperando você": caixinha, texto (link quando leva à mensagem) e o rótulo "seu". */
 .waiting__item { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; }
 .waiting__check { margin: 3px 0 0; accent-color: var(--warn); cursor: pointer; }
+/* No toque, o rótulo em volta da caixa é o alvo: 40 px sem aumentar a linha. */
+@media (pointer: coarse) {
+  .waiting__tap { display: grid; place-items: center; width: 40px; height: 40px; margin: -9px -6px -9px -10px; }
+  .waiting__tap > .waiting__check { width: 20px; height: 20px; margin: 0; }
+}
 .waiting__text { min-width: 0; overflow-wrap: anywhere; }
 .waiting__item--done .waiting__text { color: var(--text-dim); text-decoration: line-through; }
 button.waiting__link {
@@ -4735,7 +4746,7 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
 .side-col, .side-col * { transition: none !important; animation: none !important; }
 .side-col .status-dot { flex: none; box-shadow: none; }
 .side-col__engine { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text-dim); min-width: 0; }
-.side-col__close { margin-left: auto; padding: 2px 9px; font-size: 18px; line-height: 1; }
+.side-col__close { flex: none; margin-left: auto; padding: 4px 11px; font-size: 12.5px; }
 .side-col__meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--text-dim); line-height: 1.4; }
 .side-col__files--can_write { color: var(--warn); }
 .side-col__body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 14px; }
@@ -4757,9 +4768,9 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
 
 /* ── Coluna da direita (browser/RightColumn) ────────────────────────────────
    Um lugar só para Acompanhamento, Lateral e Navegador, uma vista de cada vez,
-   com abas de texto. A largura (por vista) vem no `style`; em tela cheia a
-   coluna cobre a área do chat (a lista de terminais fica). No celular cobre o
-   chat, como a Lateral. Sem GPU: sem transition nem animation; a marca da aba
+   com abas de ícone e texto. A largura (por vista) vem no `style`; em tela cheia a
+   coluna cobre a área do chat (a lista de terminais fica). Onde não cabe ao lado
+   da conversa (`--over`), fica por cima dela, e no celular cobre a tela. Sem GPU: sem transition nem animation; a marca da aba
    é um ponto parado. O Zen esconde só a do Acompanhamento (regra do Zen acima). */
 .right-column {
   flex: none; position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0;
@@ -4767,18 +4778,38 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
 }
 .right-column--full { flex: 1; border-left: none; }
 .chat-layout--column-full > .chat-main { display: none; }
-/* Tela cheia no Acompanhamento com o Zen: a coluna sai, o chat volta. */
+/* Tela cheia ou por cima, no Acompanhamento com o Zen: a coluna sai, o chat volta. */
 .app.zen .chat-layout--full-progress > .chat-main { display: flex !important; }
-.right-column__bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--glass-border); }
+.app.zen .chat-layout--over-progress > .chat-main { visibility: visible; }
+.right-column__bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--glass-border); container: right-bar / inline-size; }
 .right-column__tabs { flex: 1; min-width: 0; display: flex; gap: 2px; overflow-x: auto; }
 .right-column__tab {
-  position: relative; border: none; background: transparent; color: var(--text-dim); cursor: pointer;
-  font: inherit; font-size: 12.5px; padding: 5px 10px; border-radius: var(--radius-sm); white-space: nowrap;
+  position: relative; border: none; background: transparent; color: var(--text-soft); cursor: pointer; transition: none;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px;
+  font: inherit; font-size: 12.5px; padding: 5px 9px; border-radius: var(--radius-sm); white-space: nowrap;
 }
-.right-column__tab:hover { color: var(--text); background: var(--surface-strong); }
-.right-column__tab--on { color: var(--text); background: var(--surface-strong); font-weight: 600; }
-.right-column__mark { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.right-column__btn { padding: 2px 8px; font-size: 15px; line-height: 1; }
+.right-column__tab > svg { flex: none; }
+.right-column__tab:hover { filter: none; }
+@media (hover: hover) { .right-column__tab:hover { color: var(--text); background: var(--surface-strong); } }
+.right-column :is(.right-column__tab, .right-column__btn):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Coluna estreita: as outras abas ficam só com o ícone, e nenhuma sai da faixa sem aviso. */
+@container right-bar (max-width: 400px) { .right-column:not(.right-column--over) .right-column__tab:not(.right-column__tab--on) > span:not(.right-column__mark) { display: none; } }
+@container right-bar (max-width: 300px) { .right-column .right-column__tab { gap: 4px; padding-inline: 6px; } .right-column .right-column__btn { min-width: 26px; padding-inline: 4px; } }
+/* Por cima da conversa: ela continua montada, com a mesma medida, mas fora da vista, do Tab e do leitor de tela. */
+.chat-layout--column-over { position: relative; }
+.chat-layout--column-over > .chat-main { visibility: hidden; }
+.right-column--over { position: absolute; inset: 0; z-index: 6; border-left: none; background: var(--surface-solid); }
+.right-column__from { flex: none; margin: 0; padding: 6px 14px 0; font-size: 12px; font-weight: 600; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.right-column--over .right-column__bar { gap: 2px; padding: 4px 6px; }
+.right-column--over .right-column__tabs { padding-inline-start: 4px; border-inline-start: 1px solid var(--border); }
+.right-column--over .right-column__tab { flex: 1 1 auto; flex-direction: column; justify-content: center; gap: 3px; min-width: 44px; min-height: 48px; padding: 4px 6px; font-size: 11.5px; line-height: 1.2; }
+.right-column--over .right-column__back { flex: none; color: var(--text); font-weight: 600; }
+.right-column__back > span { display: inline-flex; gap: 3px; }
+.right-column__waits { color: var(--warn-text); font-weight: 800; }
+.right-column--over .side-col__engine { display: none; }
+.right-column .right-column__tab--on { color: var(--text); background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 -2px var(--accent); font-weight: 600; }
+.right-column__mark { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.right-column__btn { flex: none; min-width: 30px; min-height: 30px; padding: 2px 8px; font-size: 15px; line-height: 1; transition: none; }
 .right-column__view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* As vistas ocupam a coluna inteira: a largura é dela, e o título está na aba. */
 .right-column__view > .progress,
@@ -4854,10 +4885,32 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
 .browser-dialog__input { width: min(320px, 100%); }
 .browser-dialog__actions { display: flex; gap: 8px; }
 @media (max-width: 768px) {
-  .right-column { position: fixed; inset: 0; z-index: 45; width: auto !important; border-left: none; background: var(--surface-solid); padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  /* A tela inteira, menos o que o teclado cobre (useVisibleArea). A barra do alto, atrás dela, sai do Tab. */
+  .right-column { position: fixed; inset: 0; z-index: 45; width: auto !important; border-left: none; background: var(--surface-solid); padding-top: max(var(--covered-top, 0px), env(safe-area-inset-top, 0px)); padding-bottom: max(var(--covered-bottom, 0px), env(safe-area-inset-bottom, 0px)); }
+  .app:has(.chat-layout--column-over) > .mobile-topbar { visibility: hidden; }
   /* As vistas ficam dentro dela, e não cobrindo a tela por conta própria. */
   .right-column .progress, .right-column .side-col { position: static; inset: auto; z-index: auto; padding: 0; background: transparent; }
   .column-resizer { display: none; }
+}
+/* No toque, alvos de 40 px; o endereço em edição fica com a linha inteira. */
+@media (pointer: coarse) {
+  .right-column :is(button, select, summary, input:not([type=checkbox], [type=radio])) { min-height: 40px; }
+  .right-column :is(.browser-head__btn, .right-column__btn) { min-width: 36px; justify-content: center; }
+  .side-col__area { font-size: 16px; }
+  .browser-head__addr { font-size: 16px; }
+  .browser-head:has(.browser-head__addr:focus) > button { display: none; }
+}
+/* Teclado aberto ou tela deitada: sai o que só informa, e fica a conversa com o campo. */
+@media (max-height: 519px) {
+  .right-column__from, .right-column--over .side-col__meta { display: none; }
+  .right-column--over .right-column__tab { min-height: 40px; }
+  .right-column--over .side-col__head { padding-block: 5px; }
+  .right-column--over .side-col__foot { gap: 5px; padding-block: 6px; }
+}
+/* Aparelho bem estreito com todos os ícones na barra: o nome do terminal ganha uma linha só dele. */
+@media (max-width: 360px) {
+  .mobile-topbar:has(.mobile-topbar__actions > :nth-child(6)) { flex-wrap: wrap; row-gap: 2px; justify-content: space-between; padding-top: calc(4px + env(safe-area-inset-top)); }
+  .mobile-topbar:has(.mobile-topbar__actions > :nth-child(6)) > .mobile-topbar__title { order: -1; flex: 1 0 100%; font-size: 13px; }
 }
 /* A anotação sobre a tela congelada: barra de ferramentas e o canvas (sem transição nem animação). */
 .browser-annot { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--surface-solid); outline: none; }

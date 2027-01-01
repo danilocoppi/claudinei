@@ -19,7 +19,7 @@ import { Icon } from './Icon'
 import { context, hold, seen, sight } from '../sight'
 import { useTelaEstreita } from '../useTelaEstreita'
 import { isLive } from '../engineSession'
-import { useColumnStore } from '../browser/columnStore'
+import { columnHidesChat, useColumnStore } from '../browser/columnStore'
 // Uma sessão concluída também pode estar em needs_attention. Só pedidos explícitos
 // entram aqui. As marcas pessoais continuam na coluna de acompanhamento.
 const WorkflowRows=deferred(()=>import('./WorkflowDecision').then(m=>m.WorkflowRows))
@@ -137,7 +137,7 @@ function goToDecision(row: Decision) {
   if (row.type === 'waiting') {
     if (store.zen) store.toggleZen()
     column.selectView('progress')
-  } else if (column.fullscreen || window.matchMedia?.('(max-width: 768px)').matches) {
+  } else if (columnHidesChat()) {
     column.closeColumn()
   }
 }

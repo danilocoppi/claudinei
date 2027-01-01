@@ -45,11 +45,13 @@ export function sideGone(s: ColumnState): ColumnState {
 
 /**
  * O agente abriu o navegador do terminal à vista: fechada ou no Acompanhamento,
- * a coluna vai ao Navegador; com a Lateral à vista, só a aba ganha a marca.
+ * a coluna vai ao Navegador; com a Lateral à vista, só a aba ganha a marca. Onde
+ * a coluna cobriria a conversa (`covering`), ela também só ganha a marca: quem
+ * está lendo ou digitando não perde a tela por uma ação do agente.
  */
-export function agentOpened(s: ColumnState): ColumnState {
+export function agentOpened(s: ColumnState, covering = false): ColumnState {
   if (s.open && s.view === 'browser') return s
-  if (s.open && s.view === 'side') return s.marked.includes('browser') ? s : { ...s, marked: [...s.marked, 'browser'] }
+  if (s.open ? s.view === 'side' : covering) return s.marked.includes('browser') ? s : { ...s, marked: [...s.marked, 'browser'] }
   return selectView(s, 'browser')
 }
 
@@ -81,16 +83,20 @@ export function tabsFor(avail: Avail): View[] {
 
 /** Folga mínima do chat ao lado da coluna. */
 const CHAT_MIN = 320
+const minWidth = (view: View): number => (view === 'browser' ? 360 : 280)
+
+/**
+ * Na área (`.chat-layout`, em px) não cabem a conversa e a vista lado a lado: em
+ * vez de espremer as duas, a coluna fica por cima da conversa. 0: ainda sem medida.
+ */
+export const covers = (view: View, area: number): boolean => area > 0 && area < minWidth(view) + CHAT_MIN
 
 /**
  * A largura da vista numa área (`.chat-layout`) de `area` px: Acompanhamento e
  * Lateral 340 por padrão, mínimo 280; Navegador metade da área, mínimo 360. O
- * máximo deixa 320 px ao chat; numa área estreita demais o mínimo vence (no
- * celular a coluna cobre o chat pelo CSS).
+ * máximo deixa 320 px ao chat; onde isso não cabe, a coluna o cobre (`covers`).
  */
 export function columnWidth(view: View, stored: number | undefined, area: number): number {
-  const browser = view === 'browser'
-  const min = browser ? 360 : 280
-  const want = stored ?? (browser ? area / 2 : 340)
-  return Math.round(Math.max(min, Math.min(area - CHAT_MIN, want)))
+  const want = stored ?? (view === 'browser' ? area / 2 : 340)
+  return Math.round(Math.max(minWidth(view), Math.min(area - CHAT_MIN, want)))
 }

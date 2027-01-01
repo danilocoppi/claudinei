@@ -2638,6 +2638,7 @@ export const es: typeof en = {
     open: 'Navegador', openTitle: 'Navegador ({{combo}})',
     column: {
       label: 'Columna derecha', close: 'Cerrar la columna',
+      chat: 'Conversación', back: 'Volver a la conversación', waits: 'te está esperando',
       tabs: { progress: 'Seguimiento', side: 'Lateral', browser: 'Navegador' },
       fullscreen: 'Pantalla completa', exitFullscreen: 'Salir de la pantalla completa',
       resize: 'Arrastra para ensanchar la columna',

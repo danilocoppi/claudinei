@@ -79,9 +79,13 @@ Contêineres e controles seguem os raios ajustáveis do tema. O padrão é 16px;
 
 - **Busca da sidebar:** campo logo abaixo do cabeçalho, na largura da lista, com a lupa e o × dentro dele. O × nativo do `type=search` fica escondido para seguir o tema. Os vazios de busca usam o mesmo texto secundário dos outros vazios da lista.
 
-- **Faixas do alto da lateral:** `StripRow` é a linha única de **Esperando você** e **Trabalhando**: 12,5px, sem borda, com o nome em negrito. Só quem está travado leva traço e estado em âmbar. O botão **Precisa de mim** tem fundo opaco e fica preso ao rolar, acima do canvas dos rostos.
+- **Resumos da lateral:** `StripRow` é a linha única de **Precisa de mim**, **Sua vez** e **Trabalhando**: 12,5px, sem borda, com o nome em negrito. Só quem parou esperando resposta leva traço e estado em âmbar. **Precisa de mim** é uma caixa opaca com dois botões (abrir o painel, recolher) e fica presa ao rolar, acima do canvas dos rostos. **Sua vez** e **Trabalhando** dividem uma linha de títulos, um aberto por vez; os títulos das seções seguem o mesmo tamanho, sem caixa-alta. `StripHead` e `StripRows` assinam o store separados: a conta de um não redesenha o outro.
 
-- **Abas:** fundo cheio e peso 650 na aberta; contorno nas outras; contorno e estado âmbar em quem espera. O contador do ☰ usa `--warn-text`.
+- **Abas:** fundo cheio e peso 650 na aberta; contorno nas outras; contorno e estado âmbar em quem espera. O contador do ☰ usa `--warn-text`. `.engine-tabs__edge` é o aviso opaco de 30px nas pontas da faixa; `EDGE` em `EngineTabs` repete essa largura para não cobrir a aba aberta.
+
+- **Painel:** **Precisa de mim** e **Projetos** têm títulos do mesmo tamanho. `.project-card` é baixo, com a cor do projeto na borda esquerda em todo tema, sem desfoque, sombra própria nem elevação: são dezenas na tela. No celular, **Responder aqui** e **Abrir conversa** dividem a última linha do pedido.
+
+- **Texto miúdo sobre cartão:** usa `--text-soft`, entre `--text-dim` e `--text`, que passa de 4,5:1 nos temas em que `--text-dim` não chega. O cartão de uso não tem texto abaixo de 11px, e no toque seus controles respondem numa área de 40px sem crescer no desenho.
 
 - **Destino da mensagem:** `ComposeTarget` divide uma linha com **Contexto e referências**, sem altura extra. O contexto aberto ocupa a largura toda.
 

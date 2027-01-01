@@ -43,9 +43,9 @@ export function ContextAlertBanner({ session }: { session: SessionInfo }) {
   const markSeen = () => { writeDismissed(session.localId, step); setDismissed(step) }
   const limit = fmtK(step)
   return (
-    <div className={`ctx-alert ctx-alert--${level}`} data-testid="ctx-alert" role="status">
+    <div className={`ctx-alert ctx-alert--${level}`} data-testid="ctx-alert" role="status" data-dock="⚠" data-word={t('controls.context')} data-note={limit}>
       <span aria-hidden="true">⚠</span>
-      <span className="ctx-alert__text">
+      <span className="ctx-alert__text dock-title">
         <strong>{t('chat.ctxAlertTitle', { limit })}</strong> {t('chat.ctxAlertBody')}
       </span>
       <span className="ctx-alert__actions">

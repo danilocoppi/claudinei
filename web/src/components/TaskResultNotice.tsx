@@ -78,10 +78,10 @@ export function TaskResultNotice({ projectId, engine }: { projectId: number; eng
     : t(first.status === 'failed' ? 'taskResult.failed' : 'taskResult.done', { id: first.id, project: first.toProjectName })
 
   return (
-    <div className="restart-notice task-result-notice" role="status">
+    <div className="restart-notice task-result-notice" role="status" data-dock="↩">
       <div className="restart-notice__head">
         <span aria-hidden="true">↩</span>
-        <span className="restart-notice__text">{message}</span>
+        <span className="restart-notice__text dock-title">{message}</span>
         {canContinue && (
           <button type="button" disabled={busy} title={t('taskResult.continueHint')}
                   onClick={() => void run('continue')}>{t('taskResult.continue')}</button>

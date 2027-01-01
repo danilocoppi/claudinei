@@ -45,8 +45,8 @@ function Card({card:c,report}:{card:LoginCard;report:(s:string)=>void}){
         {c.choices.filter(x=>x.kind===kind).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
       </select>
     </label>
-  return <fieldset className="browser-file-card browser-login">
-    <legend>{t('loginSite.title')} · {[project,engine,tab&&tab!==c.engine?tab:null].filter(Boolean).join(' · ')}</legend>
+  return <fieldset className="browser-file-card browser-login" data-dock="🔐">
+    <legend className="dock-title">{t('loginSite.title')} · {[project,engine,tab&&tab!==c.engine?tab:null].filter(Boolean).join(' · ')}</legend>
     {vault&&<Vault close={()=>{open(false);refreshLogin()}}/>}
     <form ref={form} autoComplete="off" onKeyDown={e=>{e.stopPropagation();if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}
       onSubmit={e=>{e.preventDefault();void answer(false,Number((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value'))||undefined)}}>

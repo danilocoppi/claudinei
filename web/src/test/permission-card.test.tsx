@@ -69,17 +69,27 @@ describe('PermissionCard — o corpo segue a ferramenta', () => {
     expect(screen.getByText('clima em Recife')).toBeTruthy()
   })
 
-  it('MCP: servidor, ferramenta e o input em JSON recolhido', () => {
+  it('MCP: servidor, ferramenta e o input em JSON, aberto quando é curto', () => {
     const { container } = mount(pedido({ toolName: 'mcp__hermes__post_to_board', mcpServer: 'hermes', input: { texto: 'oi' }, rules: [] }))
     expect(screen.getByText('hermes')).toBeTruthy()
     const details = container.querySelector('details')
     expect(details).toBeTruthy()
-    expect(details!.open).toBe(false)
+    expect(details!.open).toBe(true)
     expect(details!.textContent).toContain('mcp__hermes__post_to_board')
     expect(details!.querySelector('pre')?.textContent).toBe(JSON.stringify({ texto: 'oi' }, null, 2))
   })
 
-  it('ferramenta desconhecida: nome e o input em JSON recolhido', () => {
+  it('input longo fica recolhido sob a descrição; um comando aparece como comando', () => {
+    const { container, unmount } = mount(pedido({ toolName: 'mcp__x__y', description: 'Publica o aviso', input: { texto: 'a'.repeat(400) }, rules: [] }))
+    expect(container.querySelector('details')!.open).toBe(false)
+    expect(screen.getByText('Publica o aviso')).toBeTruthy()
+    unmount()
+    const outro = mount(pedido({ toolName: 'shell', input: { command: 'npm test' }, rules: [] })).container
+    expect(outro.querySelector('.qpanel__body > pre')!.textContent).toBe('npm test')
+    expect(outro.querySelector('details')!.open).toBe(false)
+  })
+
+  it('ferramenta desconhecida: nome e o input em JSON', () => {
     const { container } = mount(pedido({ toolName: 'Feitiço', input: { alvo: 42 }, rules: [] }))
     const details = container.querySelector('details')
     expect(details?.textContent).toContain('Feitiço')

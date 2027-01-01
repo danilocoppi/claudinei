@@ -26,6 +26,7 @@ export const ruleText = (r: PermissionRule) => (r.ruleContent ? `${r.toolName}($
 function ToolBody({ pending, localId }: { pending: PendingPermission; localId: string }) {
   const { toolName, input } = pending
   const path = str(input.file_path)
+  const command = str(input.command)
   switch (toolName) {
     case 'Bash': {
       const description = pending.description ?? str(input.description)
@@ -74,12 +75,14 @@ function ToolBody({ pending, localId }: { pending: PendingPermission; localId: s
         </div>
       )
     default:
-      // MCP e o resto: sem formato conhecido, o input cru, recolhido para não
-      // empurrar a caixa de mensagem para fora da tela.
+      // MCP e o resto, sem formato conhecido: o comando, se houver um, ou o que o agente
+      // descreveu, e o input cru. Ninguém deve aprovar sem ver o quê: o input curto já
+      // aparece aberto; o longo fica recolhido.
       return (
         <>
           {pending.mcpServer && <div className="pcard__server">{pending.mcpServer}</div>}
-          <details className="pcard__details">
+          {command ? <pre className="pcard__code"><code>{command}</code></pre> : pending.description && <div>{pending.description}</div>}
+          <details className="pcard__details" open={!command && JSON.stringify(input).length < 300}>
             <summary>{toolName}</summary>
             <pre className="pcard__code">{JSON.stringify(input, null, 2)}</pre>
           </details>
@@ -103,7 +106,7 @@ function ToolBody({ pending, localId }: { pending: PendingPermission; localId: s
  * até o prazo. A contagem até a negação automática anda a cada 30 s, nunca por
  * quadro.
  */
-export function PermissionCard({ localId, pending, decide, now = Date.now }: { decide?:import('../decisionFlow').Begin; localId: string; pending: PendingPermission; now?: () => number }) {
+export function PermissionCard({ localId, pending, decide, from, now = Date.now }: { from?: string; decide?:import('../decisionFlow').Begin; localId: string; pending: PendingPermission; now?: () => number }) {
   const { t } = useTranslation()
   const ws = useContext(WsContext)
   // Só o número de erros deste chat (seletor estreito: um inteiro). O clique
@@ -147,11 +150,13 @@ export function PermissionCard({ localId, pending, decide, now = Date.now }: { d
   const confirmDeny = () => answer('deny', reason.trim().slice(0, MESSAGE_MAX))
 
   return (
-    <div className="pcard" role="group" data-testid="permission-card" aria-label={title}>
+    <div className="pcard" role="group" data-testid="permission-card" aria-label={title}
+      data-dock={t('dashboard.permission')} data-note={left < 60_000 ? '<1 min' : Math.ceil(left / 60_000) + ' min'}>
       <div className="qpanel__head">
         <span className="qpanel__badge" aria-hidden="true">!</span>
-        <span className="qpanel__title">{title}</span>
-        <span className="qpanel__progress">{countdown}</span>
+        <span className="qpanel__title dock-title">{title}</span>
+        {from && <span className="qpanel__from">{from}</span>}
+        <span className={`qpanel__progress${left < 120_000 ? ' qpanel__progress--soon' : ''}`}>{countdown}</span>
       </div>
       <div className="qpanel__body">
         {LABELED.has(pending.toolName) && <div className="pcard__tool">{pending.toolName}</div>}

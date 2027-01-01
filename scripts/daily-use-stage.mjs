@@ -43,9 +43,10 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
     if (file.startsWith(assets + sep)) try { await access(file); return route.fulfill({ path: file }) } catch { /* ausente */ }
     return route.fulfill({ status: 404, body: '' })
   })
-  const sent = []
+  const sent = [], socket = {}
   await page.routeWebSocket('**/ws', ws => {
-    ws.onMessage(m => { try { sent.push(JSON.parse(m)) } catch { /* binário */ } })
+    socket.push = message => ws.send(JSON.stringify(message))
+    ws.onMessage(m => { try { sent.push(JSON.parse(m)); socket.answer?.(sent.at(-1)) } catch { /* binário */ } })
     for (const message of wire(full)) ws.send(JSON.stringify(message))
   })
   await page.goto('http://uso.invalid/')
@@ -57,7 +58,7 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
     await page.locator('.chat-scroll .markdown').first().waitFor()
   }
   await page.waitForTimeout(500)
-  return { page, context, sent }
+  return { page, context, sent, socket }
 }
 
 const shots = []

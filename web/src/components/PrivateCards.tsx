@@ -54,7 +54,7 @@ export function PrivateCards({session}:{session:SessionInfo}) {
   const cards=useList<Card[]>('/api/private?localId='+encodeURIComponent(localId))
   const card=cards?.find(c=>c.localId===localId&&c.generation===generation&&c.tabId===tabId)
   if(card && (card.state==='running'||card.state==='checking'))return <Running card={card}/>
-  if(card && (!card.state||card.state==='pending'))return <div className="notice-info">
+  if(card && (!card.state||card.state==='pending'))return <div className="notice-info" data-dock="▣" data-word={t('privateCard.title')}>
     <button onClick={()=>{setResult(undefined);setOpen(card.id)}}>{t('privateCard.title')} · {card.repo?'GitHub':card.operation==='http'?'HTTP':t('privateCard.command')}</button>
     {open===card.id && <PrivateDialog key={card.id} card={card} name={[project,tab===session.engine?undefined:tab,engine].filter(Boolean).join(' · ')}
       close={()=>setOpen(undefined)} done={r=>{setOpen(undefined);setResult(r==='running'||r==='checking'?undefined:r);refresh()}}/>}

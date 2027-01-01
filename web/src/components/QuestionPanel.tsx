@@ -33,6 +33,8 @@ export function answerOf(d: Draft | undefined, multi: boolean): string {
 type Props = {
   decide?:import('../decisionFlow').Begin
   advance?:boolean
+  /** A aba de quem perguntou. */
+  from?:string
   localId: string
   pending: PendingQuestion & { draftId?:string }
   channel?:QuestionChannel
@@ -76,7 +78,7 @@ export function QuestionPanel(props: Props) {
   return <Answers key={key} {...props} o={o} engine={respond ? 'claude' : live?.engine ?? 'claude'}/>
 }
 
-function Answers({localId,pending,onChat,respond,o,decide,advance,engine,channel=questionChannel}: Props & {o:Origin;engine:string}) {
+function Answers({from,localId,pending,onChat,respond,o,decide,advance,engine,channel=questionChannel}: Props & {o:Origin;engine:string}) {
   const { t } = useTranslation()
   const ws = useContext(WsContext)
   const key = keyOf(o)
@@ -196,10 +198,11 @@ function Answers({localId,pending,onChat,respond,o,decide,advance,engine,channel
 
   const kind = q.multiSelect ? 'checkbox' : 'radio'
   return (
-    <div className="qpanel" onKeyDownCapture={e=>{if(e.key==='Enter' && e.repeat){e.stopPropagation();e.preventDefault()}}} onKeyDown={e=>{ if (matchShortcut(e.nativeEvent,'chat.send')) e.stopPropagation() }} role="group" data-testid="question-panel" aria-label={title}>
+    <div className="qpanel" onKeyDownCapture={e=>{if(e.key==='Enter' && e.repeat){e.stopPropagation();e.preventDefault()}}} onKeyDown={e=>{ if (matchShortcut(e.nativeEvent,'chat.send')) e.stopPropagation() }} role="group" data-testid="question-panel" data-dock={t('dashboard.question')} aria-label={title}>
       <div className="qpanel__head">
         <span className="qpanel__badge" aria-hidden="true">?</span>
-        <span className="qpanel__title">{title}</span>
+        <span className="qpanel__title dock-title">{title}</span>
+        {from && <span className="qpanel__from">{from}</span>}
         {qs.length > 1 && <span className="qpanel__progress">{t('question.progress', { done, total: qs.length })}</span>}
       </div>
       <div className="qpanel__body" key={idx}>

@@ -3011,7 +3011,9 @@ fieldset.queue-panel__actions { padding: 0; border: 0; margin: 0; min-width: 0; 
   font-weight: 700; font-size: 13px; line-height: 1;
 }
 /* Em tela estreita a pílula de progresso desce de linha em vez de espremer o título. */
-.qpanel__title { flex: 1 1 200px; font-weight: 650; font-size: 13.5px; }
+.qpanel__title { flex: 0 1 auto; font-weight: 650; font-size: 13.5px; }
+.qpanel__from { flex: 0 1 auto; min-width: 0; color: var(--text-soft); font-size: 12px; overflow-wrap: anywhere; }
+.qpanel__progress--soon { color: var(--warn-text); border-color: color-mix(in srgb, var(--warn) 55%, transparent); font-weight: 600; }
 .qpanel__progress {
   margin-left: auto; color: var(--text-dim); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap;
   padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border);
@@ -3075,12 +3077,6 @@ fieldset.queue-panel__actions { padding: 0; border: 0; margin: 0; min-width: 0; 
 /* Cartão de licença (PermissionCard): o mesmo desenho do painel de pergunta, e
    aproveita as faixas dele (.qpanel__head/__body/__foot). Sem animação de entrada:
    vários cartões podem chegar juntos, e quem roda sem GPU paga cada quadro. */
-.pcard-stack {
-  display: flex; flex-direction: column; gap: 8px; flex: 0 1 auto; min-height: 0;
-  margin: 8px 20px 0;
-  /* Vários pedidos de uma vez: a pilha rola, e a conversa e a caixa continuam à vista. */
-  max-height: 60vh; overflow-y: auto; overscroll-behavior: contain;
-}
 /* Cartão alto (diff de Edit/Write, rodapé quebrado em linhas no celular): o
    cartão tem teto, só o corpo (.qpanel__body) rola, e cabeçalho e rodapé, com as
    decisões, ficam à vista. O teto em vh casa com o da pilha (um % não resolveria:
@@ -3092,9 +3088,6 @@ fieldset.queue-panel__actions { padding: 0; border: 0; margin: 0; min-width: 0; 
   border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
   font-size: 13px;
 }
-/* Um cartão só: encolhe junto com a pilha (tela baixa, a pilha também encolhe),
-   e a pilha não chega a rolar. Com vários, cada um guarda a altura e a pilha rola. */
-.pcard:only-child { flex-shrink: 1; min-height: 0; }
 .pcard__tool { font-weight: 650; font-size: 12.5px; font-family: var(--font-code); }
 .pcard__server { color: var(--text-dim); font-size: 12px; }
 .pcard__path { font-family: var(--font-code); font-size: 12.5px; overflow-wrap: anywhere; }
@@ -5163,20 +5156,6 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 
 /* Reservar a faixa e parte da lista mesmo quando chega um painel alto. */
 .chat-scroll-wrap[data-visiting] { min-height: 132px; }
-.chat-scroll-wrap[data-visiting] ~ :is(.qpanel, .pcard-stack) { max-height: 48dvh; }
-/* Com as duas decisões ao mesmo tempo, os rodapés podem ocupar mais que
-   cada metade da área livre. Cada painel passa a rolar por inteiro. */
-.chat-scroll-wrap[data-visiting] ~ .qpanel:has(~ .pcard-stack) { overflow-y: auto; }
-.chat-scroll-wrap[data-visiting] ~ .qpanel:has(~ .pcard-stack) .qpanel__body { flex: none; }
-.chat-scroll-wrap[data-visiting] ~ .qpanel ~ .pcard-stack .pcard { flex: none; max-height: none; }
-@media (max-width: 420px) {
-  .chat-scroll-wrap[data-visiting] ~ :is(.qpanel, .pcard-stack) { margin-inline: 8px; }
-  .chat-scroll-wrap[data-visiting] ~ :is(.qpanel, .pcard-stack) .qpanel__actions { gap: 4px; }
-  .chat-scroll-wrap[data-visiting] ~ :is(.qpanel, .pcard-stack) .qpanel__actions button {
-    font-size: 12px; padding: 7px 8px; white-space: normal;
-  }
-}
-
 /* Envios devolvidos permanecem separados do texto em edição. */
 .queue-panel.returned-sends {
   list-style: none; margin: 0 0 8px; max-height: min(32dvh, 240px); overflow: auto;
@@ -5191,6 +5170,100 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 @media (max-width: 480px), (pointer: coarse) {
   .returned-sends .queue-panel__actions { flex: 1 0 100%; }
   .returned-sends button { min-height: 44px; }
+}
+
+/* A ÁREA DOS CARTÕES, entre a conversa e o campo (ChatDock). Ela cede altura antes do
+   campo, a conversa guarda um mínimo, e só ela rola: nenhum cartão dela tem teto nem
+   rolagem própria, e em cada um o título e as decisões ficam presos às bordas da área.
+   `overflow: clip` mantém o canto arredondado sem criar outra rolagem. Estática. */
+.chat-main[data-docked] > .chat-scroll-wrap { min-height: clamp(84px, 14dvh, 200px); }
+@media (min-height: 700px) { .chat-main[data-docked] > .chat-scroll-wrap { min-height: clamp(84px, 18dvh, 200px); } }
+.chat-dock { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; container: dock / inline-size; }
+.chat-dock__list {
+  display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 8px 20px;
+  overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 52px 64px;
+}
+.chat-dock__list:empty { display: none; }
+.chat-dock__list[data-settling] { pointer-events: none; }
+.chat-dock__index {
+  flex: none; display: flex; gap: 4px; padding: 5px 20px; overflow-x: auto; scrollbar-width: none;
+  border-block: 1px solid var(--border); background: var(--surface);
+}
+.chat-dock__index::-webkit-scrollbar { display: none; }
+.chat-dock__index button {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 28px; min-width: 32px; justify-content: center; padding: 2px 9px;
+  background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); font-size: 12px; font-weight: 600; transition: none;
+}
+.chat-dock__index button:hover { background: var(--surface-strong); filter: none; }
+.chat-dock__index small { font-size: inherit; font-weight: 500; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.chat-dock :is(button, [data-dock]):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.chat-dock [data-dock] { scroll-margin-block: 0; }
+
+/* Celular em pé com o teclado aberto: as abas saem da frente de quem está escrevendo. A
+   barra do alto segue com o nome do terminal, e a linha do campo, com a aba. */
+@media (max-width: 768px) and (max-height: 520px) and (orientation: portrait) {
+  .chat-main[data-docked] > .chat-header { display: none; }
+  .chat-main[data-docked] > .chat-scroll-wrap { min-height: 60px; }
+  .chat-main[data-docked] > .chat-foot { padding-block: 6px; }
+}
+
+/* Uma caixa só para todos: mesma margem, raio, respiro e letra. O tom diz o tipo:
+   destaque para o que o agente pediu, âmbar para o que parou, neutro para o que informa. */
+.chat-dock .chat-dock__list > *, .chat-dock .heads-up-band { margin: 0; flex: none; }
+.chat-dock :is(.restart-notice, .reauth, .ctx-alert, .notice-info, .queue-panel) {
+  padding: 9px 12px; gap: 8px; border-radius: var(--radius-md); font-size: 13px; line-height: 1.45; color: var(--text);
+}
+.chat-dock :is(.qpanel, .pcard) { max-height: none; overflow: clip; border-radius: var(--radius-md); box-shadow: none; }
+.chat-dock .qpanel__head { position: sticky; top: -8px; z-index: 1; background: color-mix(in srgb, var(--accent) 16%, var(--surface-solid)); gap: 2px 10px; padding: 8px 12px; }
+.chat-dock .qpanel__foot { position: sticky; bottom: -8px; z-index: 1; background: color-mix(in srgb, var(--accent) 5%, var(--surface-solid)); padding: 8px 12px; }
+.chat-dock .qpanel__body { overflow: visible; flex: none; padding: 10px 12px; }
+
+/* Ações: uma cheia por pedido. Nos avisos a principal é só tingida, para não disputar com
+   a decisão que o agente espera; as outras ficam no contorno. */
+.chat-dock button { transition: none; }
+.chat-dock :is(.restart-notice, .reauth, .ctx-alert, .notice-info, .queue-panel, .heads-up) button {
+  min-height: 30px; padding: 4px 12px; font-size: 12.5px; font-weight: 600;
+}
+.chat-dock :is(.restart-notice, .reauth, .notice-info, .queue-panel) button:not(.ghost) {
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface-solid)); color: var(--text); border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.chat-dock :is(.restart-notice__close, .heads-up__close) { padding: 0; min-width: 30px; font-size: 16px; }
+.chat-dock .limit-notice__actions { justify-content: flex-end; }
+.chat-dock .limit-notice__actions > button:first-child { order: 1; }
+.chat-dock .queue-panel .queue-panel__icon { padding: 2px 8px; }
+.queue-panel__more { display: none; }
+
+@container dock (max-width: 560px) {
+  .chat-dock__list, .chat-dock__index { padding-inline: 10px; }
+  /* Título e prazo em linhas próprias; de quem é, junto do prazo. */
+  .chat-dock .qpanel__head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .chat-dock .qpanel__badge { grid-row: 1 / span 2; }
+  .chat-dock .qpanel__title { grid-column: 2 / -1; }
+  .chat-dock .qpanel__from { grid-column: 2; }
+  .chat-dock .qpanel__progress { grid-column: 3; padding: 1px 8px; line-height: 16px; }
+  .chat-dock .qpanel__foot { gap: 6px; }
+  .chat-dock :is(.qpanel__nav, .qpanel__actions) { width: 100%; margin: 0; gap: 6px; }
+  .chat-dock :is(.qpanel__nav, .qpanel__actions) button { flex: 1 1 30%; padding: 6px 8px; font-size: 12.5px; white-space: normal; align-items: center; text-align: center; }
+  /* Avisos: o texto na largura toda, o × ao lado dele e as ações embaixo, à direita. */
+  .chat-dock .restart-notice__head, .chat-dock .reauth__head { flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; }
+  .chat-dock .restart-notice__text, .chat-dock .reauth__head > span:nth-child(2) { flex: 1 1 calc(100% - 76px); }
+  .chat-dock .restart-notice__head > button:not(.restart-notice__close) { order: 1; }
+  .chat-dock .limit-notice__actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .chat-dock .limit-notice__actions > :is(:only-child, :first-child) { grid-column: 1 / -1; }
+  .chat-dock .queue-panel__spacer { display: none; }
+  .chat-dock .queue-panel__head button { margin-left: auto; }
+  .chat-dock__word { display: none; }
+  .chat-dock .queue-panel__item { flex-wrap: wrap; padding: 0; }
+  .chat-dock .queue-panel__text { flex-basis: 0; }
+  .queue-panel__more { display: inline-block; }
+  .chat-dock .queue-panel__item:has(> .queue-panel__more):not(.queue-panel__item--open) > .queue-panel__actions { display: none; }
+  .chat-dock .queue-panel__actions { flex: 1 0 100%; flex-wrap: wrap; padding-bottom: 6px; }
+}
+@media (pointer: coarse) {
+  .chat-dock button { min-height: 40px; min-width: 40px; }
+  .chat-dock__index { padding-block: 2px; }
+  .chat-dock :is(.restart-notice, .reauth, .ctx-alert, .notice-info, .queue-panel, .heads-up) button { min-height: 40px; }
+  .chat-dock summary { min-height: 40px; align-content: center; }
 }
 
 /* B3 · perguntas do agente */
@@ -5338,8 +5411,6 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 
 /* V1 · avisos da conversa adicional */
 .parallel-chat .chat-scroll-wrap { min-height: 64px; }
-.split-notices { flex: 0 1 auto; max-height: 48dvh; overflow: auto; }
-.split-notices:empty { display:none; }
 
 /* Leitura de uma ocorrência da busca entre conversas (S2). */
 .wide-reading { overflow-wrap:anywhere; }

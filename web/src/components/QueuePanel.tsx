@@ -71,6 +71,8 @@ export function QueuePanel({ projectId, engine,tabId,extraTab }: { projectId: nu
   const [error, setError] = useState<string | null>(null)
 
   const [saving, setSaving] = useState<number | null>(null)
+  // Na largura do celular cada item ocupa uma linha, e o ⋯ abre as outras ações dele.
+  const [openItem, setOpenItem] = useState<number | null>(null)
   const [notice, setNotice] = useState<{ key: string; message: string } | null>(null)
   const warning = notice?.key === key && (
     <div className="queue-panel__error" role="alert">{notice.message}
@@ -176,7 +178,7 @@ export function QueuePanel({ projectId, engine,tabId,extraTab }: { projectId: nu
       )
     }
     return (
-      <li key={item.id} className="queue-panel__item">
+      <li key={item.id} className={`queue-panel__item${openItem === item.id ? ' queue-panel__item--open' : ''}`}>
         {!item.guidance && !queue.paused && engine === 'codex' &&
           <CodexWaitNotice projectId={projectId} tabId={tabId} engine={engine}/>}
         {item.dictated && <span role="img" aria-label={t('mic.dictated')} title={t('mic.dictated')}>🎤</span>}
@@ -184,6 +186,8 @@ export function QueuePanel({ projectId, engine,tabId,extraTab }: { projectId: nu
           <small>{t(item.guidance.state==='sending'?'guidance.sending':`guidance.${item.guidance.reason??'accepted'}`)}</small>
           <span>{item.text}</span>
         </div> : <span className="queue-panel__text" title={evidence(item.text).plain.slice(0, TITLE_MAX)}>{firstLine(evidence(item.text).plain)}<Evidence text={item.text} projectId={projectId}/></span>}
+        {!item.guidance && <button type="button" className="ghost queue-panel__icon queue-panel__more" aria-expanded={openItem === item.id}
+                aria-label={t('sidebar.options')} title={t('sidebar.options')} onClick={() => setOpenItem(openItem === item.id ? null : item.id)}>⋯</button>}
         <fieldset className="queue-panel__actions" disabled={saving === item.id}>
           {/* Com o editor órfão aberto, editar outro item jogaria fora o texto dele. */}
           {!item.guidance && <button type="button" className="ghost queue-panel__icon" aria-label={t('queue.edit')} title={t('queue.edit')}
@@ -209,9 +213,10 @@ export function QueuePanel({ projectId, engine,tabId,extraTab }: { projectId: nu
   }
 
   return (
-    <section className={`queue-panel${queue.paused ? ' queue-panel--paused' : ''}`} data-testid="queue-panel" aria-label={t('queue.region')}>
+    <section className={`queue-panel${queue.paused ? ' queue-panel--paused' : ''}`} data-testid="queue-panel" aria-label={t('queue.region')}
+      data-dock="≡" data-word={t('queue.region')} data-note={queue.items.length || undefined}>
       <div className="queue-panel__head">
-        <span className="queue-panel__title">{!active.length && retained.length?t('guidance.aside'):t('queue.count', { count: active.length })}</span>
+        <span className="queue-panel__title dock-title">{!active.length && retained.length?t('guidance.aside'):t('queue.count', { count: active.length })}</span>
         {queue.paused && <span className="queue-panel__status">{t('queue.paused', { reason: t(`queue.reason.${reason}`) })}</span>}
         {held && <span className="queue-panel__status queue-panel__status--held" role="status">{t('queue.held')}</span>}
         <span className="queue-panel__spacer" />

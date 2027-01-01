@@ -290,6 +290,7 @@ Tudo o que aparece entre a conversa e o campo mora numa área só (`ChatDock`), 
 - **Nada fica escondido sem aviso**: se os cartões não cabem juntos, uma linha no alto lista todos, com o prazo de cada licença, a hora do limite e o tamanho da fila. O toque leva ao cartão e dá o foco a ele.
 - **De quem é**: pergunta e licença dizem a aba e o motor. O prazo da licença fica âmbar nos dois últimos minutos.
 - **Uma ação principal por cartão**, à direita. Nos avisos ela é só tingida; cheia, só a decisão que o agente espera. No limite de uso a principal é **Continuar quando reabrir**.
+- **Só se decide o que está à vista**: as ações de uma pergunta ou licença respondem quando o título e parte do conteúdo dela estão na tela; antes disso ficam apagadas.
 - **Aprovação é sempre um clique próprio**: por 400 ms depois que um cartão entra ou sai, a área ignora cliques, e o foco passa ao cartão que ficou no lugar, nunca a um botão. Sem cartão, vai ao campo (no toque, não: abriria o teclado). Quem já tinha saído do cartão não é puxado de volta.
 - **Ver antes de aprovar**: ferramenta sem formato conhecido mostra o comando ou a descrição, e o input curto já vem aberto.
 - **Teclado do celular aberto** (até 520 px de altura, em pé): a faixa de abas sai da tela enquanto houver cartões; a barra do alto segue com o nome do terminal, e a linha do campo, com a aba.

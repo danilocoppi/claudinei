@@ -64,6 +64,25 @@ describe('área dos cartões', () => {
     expect(document.activeElement!.className).toBe('chat-compose__area')
   })
 
+  it('um pedido só se decide com o título e parte do conteúdo à vista', () => {
+    const rect = (top: number, bottom: number) => ({ top, bottom, height: bottom - top, left: 0, right: 300, width: 300, x: 0, y: top, toJSON: () => ({}) })
+    let shift = 0
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => 50)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.className === 'chat-dock__list') return rect(100, 400)
+      const n = ['p-a', 'p-b'].indexOf(this.className)
+      return n < 0 ? rect(0, 0) : rect(100 + n * 250 - shift, 340 + n * 250 - shift)
+    })
+    const ask = (id: string) => <div key={id} className={'p-' + id} data-dock={id}><div className="qpanel__head dock-title">{id}</div><div className="qpanel__body" /><div className="qpanel__foot"><button>ok {id}</button></div></div>
+    render(<Room cards={[ask('a'), ask('b')]} />)
+    const ready = () => [...document.querySelectorAll('[data-ready]')].map(e => e.className)
+    // O segundo aparece só 50 px: nada de decidir ainda.
+    expect(ready()).toEqual(['p-a'])
+    shift = 120
+    fireEvent.scroll(document.querySelector('.chat-dock__list')!)
+    expect(ready()).toEqual(['p-b'])
+  })
+
   it('quem já saiu do cartão não é puxado de volta', async () => {
     const view = render(<Room cards={[card('a'), card('b')]} />)
     screen.getByText('Decidir a').focus()

@@ -25,15 +25,29 @@ export function ChatDock({ children }: { children: ReactNode }) {
   const enter = useCallback((card: HTMLElement) => {
     card.tabIndex = -1
     card.focus({ preventScroll: true })
-    card.scrollIntoView?.({ block: 'nearest' })
+    card.scrollIntoView?.({ block: 'start' })
   }, [])
 
   useLayoutEffect(() => {
     const el = list.current!, room = el.parentElement!.parentElement!
     let timer: ReturnType<typeof setTimeout> | undefined
     let before = cardsOf()
+    // Um pedido só se decide com o título e um pedaço do conteúdo dele à vista: sem isso, o
+    // rodapé preso de um cartão que mal apareceu ofereceria "Permitir" sem dizer o quê.
+    const open = () => {
+      const box = el.getBoundingClientRect()
+      for (const card of cardsOf()) {
+        const head = card.querySelector<HTMLElement>('.qpanel__head'), foot = card.querySelector<HTMLElement>('.qpanel__foot')
+        if (!head || !foot) continue
+        const r = card.getBoundingClientRect(), need = head.offsetHeight + foot.offsetHeight + 32
+        const seen = Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top)
+        // Área menor que isso (teclado aberto): vale o cartão que está no alto.
+        card.toggleAttribute('data-ready', seen >= Math.min(r.height - 1, need) || box.height < need + 16 && Math.abs(r.top - box.top) <= 10)
+      }
+    }
     const read = () => {
       const cards = cardsOf()
+      open()
       // A conversa só reserva altura quando há cartões disputando com ela.
       room.toggleAttribute('data-docked', el.childElementCount > 0)
       const crowded = cards.length > 1 && el.scrollHeight > el.clientHeight + 2
@@ -44,6 +58,7 @@ export function ChatDock({ children }: { children: ReactNode }) {
       const cards = cardsOf()
       if (cards.length !== before.length || cards.some((c, i) => c !== before[i])) {
         before = cards
+        measure()
         el.dataset.settling = ''
         clearTimeout(timer)
         const gone = focused.current
@@ -61,17 +76,22 @@ export function ChatDock({ children }: { children: ReactNode }) {
       }
       read()
     }
+    // Os cartões também são medidos: um que cresce empurra os outros sem rolagem nenhuma.
+    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read)
+    const measure = () => { sizes?.disconnect(); sizes?.observe(el); for (const card of before) sizes?.observe(card) }
     read()
+    measure()
     const nodes = new MutationObserver(changed)
     nodes.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-note'] })
-    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read)
-    sizes?.observe(el)
-    return () => { nodes.disconnect(); sizes?.disconnect(); clearTimeout(timer); room.removeAttribute('data-docked') }
+    el.addEventListener('scroll', open, { passive: true })
+    return () => { el.removeEventListener('scroll', open); nodes.disconnect(); sizes?.disconnect(); clearTimeout(timer); room.removeAttribute('data-docked') }
   }, [enter])
 
   const onFocus = (e: FocusEvent) => {
     const card = (e.target as HTMLElement).closest<HTMLElement>('[data-dock]')
     focused.current = card && { card, at: cardsOf().indexOf(card) }
+    // O Tab chega pelo rodapé: traz o pedido inteiro, para se ler antes de decidir.
+    if (card && e.target !== card && card.querySelector('.qpanel__foot') && !card.hasAttribute('data-ready')) card.scrollIntoView?.({ block: 'start' })
   }
   // Quem sai por vontade própria não é puxado de volta; o cartão que some não avisa aqui.
   const onBlur = (e: FocusEvent) => { if (e.relatedTarget) focused.current = null }

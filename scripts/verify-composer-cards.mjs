@@ -68,8 +68,12 @@ async function split(theme) {
 const REQUEST = '.chat-layout .chat-main :is(.qpanel, .pcard)', CARD = '.chat-layout .chat-main [data-dock]'
 const filled = () => [...document.querySelectorAll('.chat-main [data-dock]')].filter(c => [...c.querySelectorAll('button')].filter(b => b.checkVisibility() && /gradient/.test(getComputedStyle(b).backgroundImage) && !b.matches('.qpanel__tab')).length > 1).map(c => c.className)
 const small = () => [...document.querySelectorAll('.chat-main .chat-dock :is(button, select, summary)')].filter(b => b.checkVisibility()).filter(b => { const r = b.getBoundingClientRect(); return r.height < 38 || r.width < 32 }).map(b => (b.className || b.textContent).slice(0, 30))
+// Rola e espera o evento de verdade: o relógio fixo do ensaio também falsifica o
+// requestAnimationFrame, e com a máquina cheia o quadro real demora mais que o dele.
+const scrolling = () => { window.scrolled = async move => { const list = document.querySelector('.chat-dock__list'), from = list.scrollTop; const done = new Promise(r => { list.addEventListener('scroll', r, { once: true }); setTimeout(r, 4000) }); move(); if (list.scrollTop !== from) await done } }
 async function scene(id, lng, width, height) {
   const name = `${id} ${lng} ${width}x${height}`, { page, context } = await at(id, { lng, width, height })
+  await page.evaluate(scrolling)
   const view = await page.evaluate(reach, CARDS)
   ok(name + ': campo e Enviar à vista', [view.campo, view.enviar], [true, true])
   ok(name + ': sobra conversa para ler', view.conversa >= 84)
@@ -89,7 +93,9 @@ async function scene(id, lng, width, height) {
     const miss = []
     for (const b of document.querySelectorAll(sel + ' button')) {
       if (!b.checkVisibility()) continue
-      b.scrollIntoView({ block: 'nearest' }); await new Promise(requestAnimationFrame)
+      // Como faz o índice: o cartão vem ao alto, e as ações de um pedido ficam presas embaixo.
+      const card = b.closest('[data-dock]')
+      await window.scrolled(() => card.querySelector('.qpanel__foot') ? card.scrollIntoView({ block: 'start' }) : b.scrollIntoView({ block: 'nearest' }))
       const r = b.getBoundingClientRect()
       if (!b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) miss.push(b.textContent)
     }
@@ -97,6 +103,20 @@ async function scene(id, lng, width, height) {
   }, CARD), [])
   const after = await page.evaluate(reach, CARDS)
   ok(name + ': e o campo não saiu do lugar', [after.campo, after.enviar], [true, true])
+  // Em nenhum ponto da rolagem dá para decidir um pedido cujo título e conteúdo não estão à vista.
+  if (id === 'revisao' || id === 'executor') ok(name + ': nunca um botão de decisão sem o título e o conteúdo dele', await page.evaluate(async () => {
+    const list = document.querySelector('.chat-dock__list'), blind = new Set(), hit = e => { const r = e.getBoundingClientRect(); return r.height > 0 && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }
+    for (let y = 0; y <= list.scrollHeight - list.clientHeight; y += 12) {
+      await window.scrolled(() => { list.scrollTop = y })
+      for (const c of document.querySelectorAll('.chat-dock :is(.pcard, .qpanel)')) {
+        const body = c.querySelector('.qpanel__body').getBoundingClientRect(), head = c.querySelector('.qpanel__head').getBoundingClientRect(), foot = c.querySelector('.qpanel__foot').getBoundingClientRect()
+        const seen = Math.min(body.bottom, foot.top, list.getBoundingClientRect().bottom) - Math.max(body.top, head.bottom, list.getBoundingClientRect().top)
+        if ([...c.querySelectorAll('.qpanel__actions button')].some(hit) && !(hit(c.querySelector('.qpanel__title')) && seen >= 24)) blind.add([c.className, 'rolagem', y, list.scrollTop, 'conteúdo', Math.round(seen), 'pronto', c.hasAttribute('data-ready'), 'título', Math.round(head.top), 'área', Math.round(list.getBoundingClientRect().top), Math.round(list.getBoundingClientRect().bottom)].join(' '))
+      }
+    }
+    list.scrollTop = 0
+    return [...blind]
+  }), [])
   const count = await page.locator(CARD).count(), chips = page.locator('.chat-dock__index button')
   if (id === 'revisao') {
     ok(name + ': o índice lista todos os cartões', await chips.count(), count)
@@ -106,6 +126,21 @@ async function scene(id, lng, width, height) {
     await page.waitForTimeout(150)
     ok(name + ': o índice leva ao cartão e ao foco', await page.evaluate(() => { const e = document.activeElement, r = e.getBoundingClientRect(), d = document.querySelector('.chat-dock__list').getBoundingClientRect(); return [e.classList.contains('queue-panel'), r.top < d.bottom - 30 && r.bottom > d.top + 30] }), [true, true])
   }
+  await context.close()
+}
+
+// Abrir os detalhes de um pedido empurra os de baixo sem rolar nada: as ações acompanham.
+async function grow() {
+  const { page, context } = await at('revisao', { width: 1280 })
+  const second = page.locator('.pcard').nth(1)
+  await page.evaluate(scrolling)
+  await second.evaluate(e => window.scrolled(() => e.scrollIntoView({ block: 'start' })))
+  ok('o segundo pedido está pronto para decidir', await second.evaluate(e => e.hasAttribute('data-ready')))
+  // Sem a âncora do navegador, o crescimento não gera rolagem nem evento dela.
+  await page.locator('.chat-dock__list').evaluate(e => { e.style.overflowAnchor = 'none' })
+  await page.locator('.pcard').first().locator('.qpanel__body').evaluate(e => { e.style.minHeight = '900px' })
+  await page.waitForTimeout(500)
+  ok('empurrado para fora da vista, deixa de estar', await page.evaluate(() => [...document.querySelectorAll('.pcard')].map(e => { const r = e.getBoundingClientRect(), b = document.querySelector('.chat-dock__list').getBoundingClientRect(); return e.hasAttribute('data-ready') === (Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) >= Math.min(r.height - 1, e.querySelector('.qpanel__head').offsetHeight + e.querySelector('.qpanel__foot').offsetHeight + 32)) })), [true, true])
   await context.close()
 }
 
@@ -139,6 +174,17 @@ async function answer() {
 }
 
 // Teclado do celular aberto: a altura cai para a metade, com o foco no campo ou na resposta.
+async function tabbing() {
+  const { page, context, sent } = await at('revisao', { width: 390, height: 600 })
+  // De trás para a frente, da fila ao segundo pedido: o foco chega primeiro ao rodapé dele.
+  await page.locator('.reauth button').focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.waitForFunction(() => document.activeElement.closest('.pcard')?.hasAttribute('data-ready'), null, { timeout: 4000 }).catch(() => {})
+  ok('pelo Tab, o pedido vem com o título antes de se decidir', await page.evaluate(() => { const c = document.activeElement.closest('.pcard'), t = c?.querySelector('.qpanel__title').getBoundingClientRect(); return [!!c, c?.hasAttribute('data-ready'), !!t && c.contains(document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2))] }), [true, true, true])
+  ok('e nada foi decidido pelo caminho', sent.filter(m => m.type === 'answer_permission').length, 0)
+  await context.close()
+}
+
 async function keyboard() {
   const { page, context } = await at('movel', { width: 390, height: 844 })
   await page.locator('.chat-compose__area').tap()
@@ -155,11 +201,11 @@ async function keyboard() {
   await page.keyboard.type('30 dias')
   ok('teclado aberto: escrevo a resposta sem ela ficar coberta', await page.locator('.qpanel__free').evaluate(e => { const r = e.getBoundingClientRect(); return [e.value, e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 20)))] }), ['30 dias', true])
   await shot(page, 'movel-teclado-resposta')
-  ok('teclado aberto: o botão da resposta está à vista', await page.locator('.qpanel__actions button').last().evaluate(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }))
+  ok('teclado aberto: título e botões da resposta inteiros', await page.evaluate(() => [document.querySelector('.qpanel__title'), ...document.querySelectorAll('.qpanel__actions button')].map(e => { const r = e.getBoundingClientRect(); return [r.top + 2, r.bottom - 2].every(y => e.contains(document.elementFromPoint(r.left + r.width / 2, y))) })), [true, true, true])
   await context.close()
 }
 
 const all = [look(), part('dividido', () => split('dark-fun')), part('dividido claro', () => split('light-fun'))]
-await run(() => values.capture ? all : [...all, part('responder', answer), part('teclado', keyboard),
+await run(() => values.capture ? all : [...all, part('responder', answer), part('crescer', grow), part('teclado', keyboard), part('tab', tabbing),
   ...Object.keys(WHERE).flatMap(id => SIZES.map(([w, h]) => part(`${id} ${w}x${h}`, () => scene(id, 'pt-BR', w, h)))),
   ...['en', 'es'].flatMap(lng => ['revisao', 'login'].flatMap(id => [[320, 640], [390, 600]].map(([w, h]) => part(`${id} ${lng} ${w}`, () => scene(id, lng, w, h)))))])

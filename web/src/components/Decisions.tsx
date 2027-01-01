@@ -16,6 +16,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '../store'
 import { Capped, StripRow } from './WorkingStrip'
 import { Icon } from './Icon'
+import { context, hold, seen, sight } from '../sight'
 import { useTelaEstreita } from '../useTelaEstreita'
 import { isLive } from '../engineSession'
 import { useColumnStore } from '../browser/columnStore'
@@ -103,6 +104,14 @@ export function DecisionShortcut({ list = false }: { list?: boolean }) {
   </>
 }
 
+/** Os pedidos que se decidem aqui mesmo. A linha de cada um, que só leva à conversa, fica de fora. */
+const REQUESTS='.decision-detail, .browser-login, .site-request, .finance-notice'
+/** Além do que `context` confere, o nome de quem pede, quando cabe na tela junto com a decisão. */
+function known(card:HTMLElement,control:HTMLElement) {
+  const title=card.querySelector('h3, legend, strong'), room=card.closest('.project-home')?.clientHeight ?? innerHeight
+  return context(card,control) && (!title || control.getBoundingClientRect().bottom-title.getBoundingClientRect().top>room-12 || seen(title,[.2,.5,.8]))
+}
+
 const shownRows=(root:ParentNode|null)=>[...root?.querySelectorAll<HTMLElement>('.decision-row')??[]]
 
 function goToDecision(row: Decision) {
@@ -174,8 +183,28 @@ export function Decisions() {
     if (!expanded || pending || rows.some(row=>row.id===expanded && !row.restricted)) return
     useJourney.setState({current:undefined,notice:useJourney.getState().late?'uncertain':'elsewhere',after:false,focus:{}})
   },[expanded,pending,rows])
+  const open=rows.length+flows.length+budgets.length+sites.length+logins.length>0
+  useLayoutEffect(()=>{
+    const el=root.current
+    if (!el) return
+    // Um pedido que entra, sai ou avança empurra os outros: por um instante, nada decide.
+    const placed=()=>[...el.querySelectorAll('.decisions__list > li, '+REQUESTS)]
+    let before=placed(), last:Element|null=null
+    const moves=new MutationObserver(()=>{
+      const now=placed()
+      if (now.length!==before.length || now.some((e,i)=>e!==before[i])) {
+        if (document.activeElement!==document.body) last=document.activeElement
+        // O segundo toque de um duplo cai no vazio e leva o foco embora: ele volta ao título do próximo.
+        hold(el,()=>{if (document.activeElement===document.body && el.contains(last)) (last as HTMLElement).focus({preventScroll:true})})
+      }
+      before=now
+    })
+    moves.observe(el,{childList:true,subtree:true})
+    const free=sight(el,REQUESTS,known)
+    return ()=>{moves.disconnect();free()}
+  },[open])
   const result=notice && <p role="status">{t(`advance.${notice}`,{count:rows.length})}</p>
-  if (!rows.length&&!flows.length&&!budgets.length&&!sites.length&&!logins.length) return pending || notice ? <div className="decisions">
+  if (!open) return pending || notice ? <div className="decisions">
     <h2 ref={summary} tabIndex={-1}>{t('dashboard.decisions',{count:0})}</h2>
     {pending?<span role="status">{t('answerDraft.sending')}</span>:result}
   </div>:null
@@ -249,6 +278,7 @@ export function Decisions() {
         {part.flows && <WorkflowRows items={flows}/>}
         {part.budgets && <BudgetRows items={budgets}/>}
       </ul></div>)}
+      <span className="told" aria-live="polite" data-told={t('chat.dockUnseen')}/>
     </section>
   )
 }

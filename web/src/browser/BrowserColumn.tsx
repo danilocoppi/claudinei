@@ -1,6 +1,7 @@
 import {LoginKey,LoginRequests,useLogins} from './LoginRequests'
 import {useStore} from '../store'
 import {SiteRequests} from './SiteRequests'
+import {context,sight} from '../sight'
 import {BrowserPolicy} from './BrowserPolicy'
 import {BrowserFiles} from './BrowserFiles'
 import {NetworkPanel} from './NetworkPanel'
@@ -360,6 +361,10 @@ function BrowserLive({ projectId, engine, localId }: Props) {
     dialogRef.current?.querySelector<HTMLElement>('.browser-dialog__input, .browser-dialog__ok')?.focus()
   }, [dialogId])
 
+  // Os pedidos de site, login e arquivo rolam dentro do próprio cartão: sem o botão e o que ele decide à vista, nada sai.
+  const down = !!st?.unavailable
+  useEffect(() => rootRef.current ? sight(rootRef.current, '.browser-file-card', context) : undefined, [down])
+
   const answer = (accept: boolean) => {
     if (!dialog) return
     setAnswered(dialog.id)
@@ -443,6 +448,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
       {/* As faixas que ficam (servidores; a última ação, que não volta a null; os avisos, que
           o servidor não esvazia) vêm acima da tela, fora da área medida: quando uma aparece,
           o canvas se ajusta sem alterar a página. */}
+      <span className="told" aria-live="polite" data-told={t('chat.dockUnseen')}/>
       <SiteRequests projectId={projectId}/>
       <LoginRequests key={key} projectId={projectId} engine={engine} tabId={loginTab}/>
       {st?.transfer&&<BrowserFiles key={st.transfer.id} item={st.transfer} projectId={projectId} engine={engine}/>}

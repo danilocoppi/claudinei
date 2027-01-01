@@ -5,7 +5,8 @@
 //
 // --capture só fotografa (serve para a versão de antes). Sem ele, também confere
 // cortes, alvos de toque, teclado, nomes acessíveis e movimento dos indicadores.
-import { drawer, ok, open, part, run, shot, values } from './daily-use-stage.mjs'
+import { licence, outside } from './daily-use-fixtures.mjs'
+import { GESTURES, answers, drawer, named, ok, open, part, posted, replies, run, settled, settling, shot, values } from './daily-use-stage.mjs'
 
 // Nada pode sair da tela nem ficar sob outro controle; o alvo precisa existir de verdade.
 const layout = ({ touch }) => {
@@ -291,6 +292,221 @@ async function journey() {
   await plain.context.close()
 }
 
+// PRECISA DE MIM: a mesma regra do chat. O foco fica no botão enquanto o painel rola, e nenhum
+// gesto decide lá fora: o primeiro só traz o pedido, e decidir pede outro, com ele à vista.
+const row = text => page => page.locator('.decisions li').filter({ hasText: text })
+const deploy = row('npm run deploy'), coupon = row('Cupom acumula')
+const opened = li => async page => { await named('Responder aqui')(li(page)).click() }
+const PANEL = {
+  licença: { at: deploy, open: opened(deploy), body: '.qpanel__body', button: named('Permitir uma vez'), decided: answers('answer_permission'), once: ['m0 once'] },
+  'licença, negar': { at: deploy, open: opened(deploy), body: '.qpanel__body', button: named('Confirmar'), decided: answers('answer_permission'), once: ['m0 deny'], ready: async li => { await named('Negar')(li).click(); await li.locator('textarea').fill('agora não') }, kept: [li => li.locator('textarea'), 'agora não'] },
+  pergunta: { at: coupon, open: opened(coupon), body: '.qpanel__body', button: named('Enviar respostas'), decided: replies, once: ['answer'], ready: li => li.locator('.qpanel__opt').first().click() },
+  'pergunta, avançar': { at: coupon, open: opened(coupon), body: '.qpanel__body', button: named('Responder e avançar'), decided: replies, once: ['answer'], ready: li => li.locator('.qpanel__opt').first().click() },
+  'pergunta, dispensar': { at: coupon, open: opened(coupon), body: '.qpanel__body', button: named('Dispensar e avançar'), decided: replies, once: ['dismiss'] },
+  'terminal offline': { at: row('Observabilidade está offline'), open: opened(row('Observabilidade está offline')), body: '.wake-card__requests', button: named('Acordar e enviar'), decided: posted('/api/projects/8/terminals/claude/wake-request', p => p.action + ' ' + p.ids), once: ['wake 41'] },
+  login: { at: page => page.locator('.decisions .browser-login'), body: '.browser-login-fields', button: named('Preencher desta vez'), decided: posted('/api/browser-login', p => p.id + ' ' + p.action), once: ['l1 fill'],
+    ready: async card => { await card.locator('[name=username]').fill('pessoa'); await card.locator('[name=password]').fill('senha de teste') }, kept: [card => card.locator('[name=username]'), 'pessoa'] },
+  site: { at: page => page.locator('.decisions .site-request'), body: 'p', button: named('Só desta vez'), decided: posted('/api/browser-access', p => p.id + ' ' + p.choice), once: ['s1 once'] },
+  automação: { at: row('Publicar a versão'), open: page => row('Publicar a versão')(page).locator('.decision-row').click(), body: '.flow-answer strong', button: named('Aprovar'), decided: posted('/api/projects/6/workflows', p => p.id + ' ' + p.choice), once: ['e1 approve'] },
+  'limite de gasto': { at: page => page.locator('.decisions .finance-notice'), body: 'strong', button: named('Liberar até o fim deste período'), decided: posted('/api/usage/finance', p => p.id + ' ' + p.allow), once: ['b1 true'] },
+}
+async function needs(options) {
+  let logins = [outside.login], sites = [outside.site], flows = [outside.flow], budgets = [outside.budget]
+  const view = await open({ full: true, go: false, ...options, extra: {
+    '/api/questions': (url, body) => ({ state: 'confirmed', operationId: body?.operationId }),
+    '/api/browser-login': (url, body) => body?.action === 'list' ? logins : (logins = [], { ok: true }),
+    '/api/browser-access': (url, body) => body ? (sites = [], { ok: true }) : sites,
+    '/api/workflows/pending': () => ({ cursor: String(flows.length), items: flows }), '/api/projects/6/workflows': () => (flows = [], { ok: true }),
+    '/api/usage/finance/alerts': () => budgets, '/api/usage/finance': () => (budgets = [], { ok: true }),
+    '/api/projects/8/terminals/claude/wake-request': () => { view.socket.push({ ...outside.wake, state: { ...outside.wake.state, wakeRequests: [] } }); return { ok: true } },
+  } })
+  const { page } = view
+  view.socket.push(outside.wake)
+  await page.locator('.decisions .browser-login').waitFor()
+  await page.locator('.decisions .site-request').waitFor()
+  await page.locator('.decisions .finance-notice').waitFor()
+  await row('Publicar a versão')(page).waitFor()
+  await row('Observabilidade está offline')(page).waitFor()
+  await settled(page)
+  return view
+}
+// O botão e um pedaço do que ele decide, com o nome de quem pede quando os dois cabem.
+const shown = (b, body) => {
+  const home = b.closest('.project-home').getBoundingClientRect(), card = b.closest('.decision-detail, .browser-login, .site-request, .finance-notice')
+  const style = document.createElement('style'); style.textContent = '.decisions * { pointer-events: auto !important }'; document.head.append(style)
+  const at = (e, top = -1e9, bottom = 1e9) => { const r = e.getBoundingClientRect(), a = Math.max(r.top, home.top, top), z = Math.min(r.bottom, home.bottom, bottom); return z - a >= 12 && [.2, .5, .8].some(h => e.contains(document.elementFromPoint(r.left + Math.min(r.width / 2, 40), a + (z - a) * h))) }
+  const r = b.getBoundingClientRect(), title = card.querySelector('h3') ?? card.querySelector('legend') ?? card.querySelector('strong')
+  const all = [at(b) && Math.min(r.bottom, home.bottom) - Math.max(r.top, home.top) >= r.height * .9, at(card.querySelector(body)), r.bottom - title.getBoundingClientRect().top > home.height - 12 || at(title)]
+  style.remove()
+  return all
+}
+async function out(page, button, body, move) {
+  for (const end of [1e6, 0]) {
+    if (move) await move(end)
+    else await page.locator('.project-home').evaluate((e, end) => { e.scrollTop = end }, end)
+    await page.waitForTimeout(120)
+    if (!(await button.evaluate(shown, body))[0]) break
+  }
+  return [(await button.evaluate(shown, body))[0], await button.evaluate(b => document.activeElement === b)]
+}
+async function begin(kind, size) {
+  const r = PANEL[kind], view = await needs(size), card = r.at(view.page).first(), button = r.button(card)
+  await r.open?.(view.page)
+  // Sem isto o Playwright tenta vários alinhamentos de rolagem e clica num botão com o resto do cartão fora da tela.
+  await settled(view.page)
+  await r.ready?.(card)
+  await button.focus()
+  await settled(view.page)
+  return { ...view, r, card, button }
+}
+async function offstage(kind, gesture, width, height) {
+  const name = `Precisa de mim, ${kind}, ${gesture}, ${width}x${height}`, view = await begin(kind, { width, height }), { page, r, card, button } = view
+  const press = () => GESTURES[gesture](button)
+  ok(name + ': o ensaio tira o pedido de vista com o foco nele', await out(page, button, r.body), [false, true])
+  await press()
+  ok(name + ': o primeiro gesto não decide', await r.decided(view), [])
+  ok(name + ': e traz o pedido, com o foco no lugar', [await button.evaluate(shown, r.body), await button.evaluate(b => document.activeElement === b)], [[true, true, true], true])
+  if (r.kept) ok(name + ': o que foi escrito continua lá', await r.kept[0](card).inputValue(), r.kept[1])
+  await press()
+  const close = await settling(page)
+  if (close) ok(name + ': o segundo, colado no primeiro, também não', await r.decided(view), [])
+  await settled(page)
+  if (close) await press()
+  await page.waitForTimeout(150)
+  ok(name + ': com o pedido à vista, um novo gesto decide', await r.decided(view), r.once)
+  if (gesture !== 'leitor de tela' || await button.count()) await press()
+  await page.waitForTimeout(150)
+  ok(name + ': e uma vez só', [await r.decided(view), view.sent.filter(m => m.type === 'answer_permission').length + view.posts.filter(p => p.choice || p.allow !== undefined || ['answer', 'dismiss', 'fill', 'deny', 'wake'].includes(p.action)).length], [r.once, 1])
+  await view.context.close()
+}
+// À vista, nada muda: o primeiro gesto decide, com teclado, mouse ou dedo.
+async function plain(kind, width, height) {
+  const view = await begin(kind, { width, height }), { page, r, button } = view
+  await button.evaluate(b => b.scrollIntoView({ block: 'center' }))
+  await page.waitForTimeout(100)
+  if (width < 700) await button.tap(); else if (kind.includes(',')) await button.click(); else await page.keyboard.press('Enter')
+  await page.waitForTimeout(150)
+  ok(`Precisa de mim, ${kind}, ${width}x${height}: à vista, o primeiro gesto decide`, await r.decided(view), r.once)
+  await view.context.close()
+}
+async function elsewhere() {
+  for (const [how, width] of [['roda', 1280], ['toque', 390], ['PageDown', 1280]]) {
+    const view = await begin('licença', { width, height: 600 }), { page, button, r } = view, box = await page.locator('.project-home').boundingBox(), cdp = await view.context.newCDPSession(page), x = box.x + box.width / 2
+    const gone = await out(page, button, r.body, async () => {
+      if (how === 'roda') { await page.mouse.move(x, box.y + box.height - 20); for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 900) }
+      else if (how === 'toque') for (let n = 0; n < 6; n++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: box.y + box.height - 20 }] })
+        for (let i = 1; i <= 8; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: box.y + box.height - 20 - i * 40 }] }); await page.waitForTimeout(8) }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      }
+      else for (let i = 0; i < 4; i++) { await page.keyboard.press('PageDown'); await page.waitForTimeout(150) }
+      await page.waitForTimeout(400)
+    })
+    ok(`Precisa de mim, ${how}: o pedido sai de vista e o foco fica`, gone, [false, true])
+    await page.keyboard.press('Enter')
+    ok(`Precisa de mim, ${how}: Enter só o traz de volta`, [r.decided(view), (await button.evaluate(shown, r.body))[0]], [[], true])
+    await view.context.close()
+  }
+  const held = await begin('licença', { width: 390, height: 600 })
+  await out(held.page, held.button, held.r.body)
+  for (let i = 0; i < 12; i++) { await held.page.keyboard.down('Enter'); await held.page.waitForTimeout(60) }
+  await held.page.keyboard.up('Enter')
+  ok('Precisa de mim, tecla presa: não decide ao repetir', held.r.decided(held), [])
+  await held.context.close()
+  const over = await begin('licença', { width: 390, height: 844 })
+  await over.button.evaluate(b => b.scrollIntoView({ block: 'center' }))
+  await drawer(over.page)
+  await over.button.evaluate(b => b.focus({ preventScroll: true }))
+  await over.page.keyboard.press('Enter')
+  ok('Precisa de mim, sob a gaveta: Enter não decide', over.r.decided(over), [])
+  await over.context.close()
+  // Um pedido que some acima empurra os de baixo: nessa hora, nem o teclado nem o dedo decidem.
+  const moved = await begin('licença', { width: 1280, height: 860 })
+  await moved.button.evaluate(b => b.scrollIntoView({ block: 'center' }))
+  const seen = moved.page.evaluate(() => new Promise(done => { const list = document.querySelector('.decisions'); new MutationObserver((_, o) => { o.disconnect(); done() }).observe(list, { childList: true, subtree: true }) }))
+  const other = (await import('./daily-use-fixtures.mjs')).day(true).sessions.find(s => s.localId === 'executor')
+  moved.socket.push({ type: 'session_status', ...other, pendingPermissions: [] })
+  await seen
+  await moved.page.keyboard.press('Enter')
+  ok('Precisa de mim, outro pedido sai: o Enter na troca não decide', moved.r.decided(moved), [])
+  await moved.page.waitForTimeout(500)
+  await moved.button.focus()
+  await moved.page.keyboard.press('Enter')
+  ok('Precisa de mim, passada a troca: decide', moved.r.decided(moved), ['m0 once'])
+  await moved.context.close()
+}
+// Pedido longo e resposta escrita: continuam respondíveis, também com pouca altura.
+async function longer(width, height) {
+  const name = `Precisa de mim ${width}x${height}`
+  const long = await needs({ width, height }), live = (await import('./daily-use-fixtures.mjs')).day(true).sessions.find(s => s.localId === 't13')
+  long.socket.push({ type: 'session_status', ...live, pendingPermissions: [licence('longo', 'shell', '', { command: Array.from({ length: 90 }, (_, i) => `echo "passo ${i + 1} do pedido longo"`).join('\n') })] })
+  const li = long.page.locator('.decisions li').filter({ hasText: 'Portal do cliente' })
+  await named('Responder aqui')(li).click()
+  const allow = named('Permitir uma vez')(li)
+  await allow.focus()
+  await settled(long.page)
+  await out(long.page, allow, '.qpanel__body')
+  await long.page.keyboard.press('Enter')
+  ok(name + ', pedido longo: o primeiro Enter só o traz', [answers('answer_permission')(long), (await allow.evaluate(shown, '.qpanel__body')).slice(0, 2)], [[], [true, true]])
+  await settled(long.page)
+  await long.page.keyboard.press('Enter')
+  await long.page.waitForTimeout(100)
+  ok(name + ', pedido longo: o segundo decide uma vez', answers('answer_permission')(long), ['longo once'])
+  await long.context.close()
+
+  const write = await begin('pergunta', { width, height }), field = write.card.locator('textarea').first()
+  await write.card.locator('.qpanel__opt').last().click()
+  await field.pressSequentially('só no')
+  await out(write.page, field, '.qpanel__body')
+  await write.page.keyboard.press('Enter')
+  ok(name + ', resposta escrita: fora da vista, Enter volta ao campo com o texto', [replies(write), await field.evaluate(e => { const r = e.getBoundingClientRect(); return [document.activeElement === e, e.value, r.top >= 0 && r.top < innerHeight - 20] })], [[], [true, 'só no', true]])
+  await settled(write.page)
+  await write.page.keyboard.type(' pagamento à vista')
+  await write.page.keyboard.press('Enter')
+  await write.page.waitForTimeout(150)
+  ok(name + ', resposta escrita: à vista, envia uma vez', replies(write), ['answer'])
+  await write.context.close()
+}
+// A coluna do navegador tem os mesmos pedidos de site e de login, com rolagem dentro do cartão.
+async function column(width, height) {
+  const site = { ...outside.site, projectId: 8, origin: 'https://homologacao.loja-com-nome-comprido.exemplo' }
+  const view = await open({ width, height, full: 'cards', go: false, extra: { '/api/browser-access': (url, body) => body ? { ok: true } : [site], '/api/browser-login': (url, body) => body?.action === 'list' ? [outside.login] : { ok: true } } }), { page } = view
+  await drawer(page)
+  await page.locator('.term-card').filter({ hasText: 'Login único' }).first().click()
+  await page.getByRole('button', { name: /navegador/i }).first().click()
+  const button = named('Só desta vez')(page.locator('.browser-col .site-request'))
+  await button.focus()
+  const top = () => button.evaluate(e => { const r = e.getBoundingClientRect(); return [e.contains(document.elementFromPoint(r.left + 20, (r.top + r.bottom) / 2)), document.activeElement === e] })
+  await page.locator('.browser-col .site-request').evaluate(e => { e.scrollTop = 0 })
+  await page.waitForTimeout(150)
+  const name = `coluna do navegador ${width}x${height}`, decided = posted('/api/browser-access', p => p.id + ' ' + p.choice)
+  ok(name + ': o botão sai de vista com o foco nele', await top(), [false, true])
+  await page.keyboard.press('Enter')
+  ok(name + ': o primeiro Enter não decide', decided(view), [])
+  await settled(page)
+  ok(name + ': e traz o botão, com o foco', await top(), [true, true])
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(100)
+  ok(name + ': o segundo decide', decided(view), ['s1 once'])
+  await named('Recusar')(page.locator('.browser-col .browser-login')).tap()
+  await page.waitForTimeout(100)
+  ok(name + ': à vista, o toque decide no primeiro', posted('/api/browser-login', p => p.id + ' ' + p.action)(view), ['l1 deny'])
+  await view.context.close()
+}
+// Avançar abre o pedido seguinte no lugar do outro: o segundo toque de um duplo não pode caber a ele.
+async function advance() {
+  const view = await begin('pergunta', { width: 390, height: 844 }), { page } = view, go = named('Responder e avançar')(view.card)
+  await go.evaluate(b => b.scrollIntoView({ block: 'center' }))
+  const box = await go.boundingBox()
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForTimeout(120)
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForTimeout(500)
+  ok('avançar: dois toques respondem um pedido só', [replies(view), answers('answer_permission')(view)], [['answer'], []])
+  ok('avançar: abre o próximo, com o foco no título dele', await page.evaluate(() => [document.activeElement.tagName, !!document.activeElement.closest('.decision-detail')]), ['H3', true])
+  await view.context.close()
+}
+
 // Cartão de uso: texto legível (4,5:1) e controles que o dedo acerta.
 async function usage() {
   await Promise.all(['dark-fun', 'light-fun'].map(async theme => {
@@ -366,4 +582,8 @@ async function motion() {
   await context.close()
 }
 
-await run(() => values.capture ? [look(), panels(false), panels(true)] : [look(), panels(false), panels(true), ...['pt-BR', 'en', 'es'].map(screens), part('computador', desktop), part('movimento', motion), lists(false), lists(true), part('abas', strip), part('régua', rail), part('painel', journey), part('uso', usage), part('não lidas', unread)])
+const sight = () => [...Object.keys(PANEL).flatMap(kind => Object.keys(GESTURES).flatMap(gesture => [[390, 600], [1280, 600], ...gesture === 'Enter' ? [[320, 460], [740, 360]] : []]
+  .map(([w, h]) => part(`à vista: ${kind}, ${gesture}, ${w}x${h}`, () => offstage(kind, gesture, w, h))))), ...Object.keys(PANEL).flatMap(kind => [[390, 844], [1280, 860]].map(([w, h]) => part(`à vista: uso normal, ${kind} ${w}`, () => plain(kind, w, h)))),
+  part('à vista: outras formas', elsewhere), part('à vista: avançar', advance), part('à vista: coluna', () => column(320, 460)), ...[[320, 460], [390, 340], [1280, 600]].map(([w, h]) => part(`à vista: longo ${w}x${h}`, () => longer(w, h)))]
+const views = () => values.only ? [] : [look(), panels(false), panels(true)]
+await run(() => values.capture ? views() : [...views(), ...(values.only ? [] : [...['pt-BR', 'en', 'es'].map(screens), lists(false), lists(true)]), part('computador', desktop), part('movimento', motion), part('abas', strip), part('régua', rail), part('painel', journey), part('uso', usage), part('não lidas', unread), ...sight()])

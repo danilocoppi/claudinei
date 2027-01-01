@@ -84,6 +84,7 @@ export function FlowAnswerCard({decision:d,send,disabled=false}:{decision:FlowDe
         <button className="ghost" onClick={()=>void act('reject')}>{t('flows.reject')}</button>
       </div>}
     </>}
+    <span className="told" aria-live="polite" data-told={t('chat.dockUnseen')}/>
     {state&&<small role="status">{t(state==='saving'?'answerDraft.sending':state==='changed'?'flows.staleDecision':state==='ok'?'flows.recorded':'flows.unavailable')}</small>}
   </fieldset>
 }

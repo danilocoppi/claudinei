@@ -1001,7 +1001,7 @@ button.ghost.needs__fold { flex: none; align-self: stretch; width: 32px; padding
 .decision-head { position: relative; display: flex; align-items: center; gap: 4px; padding-right: 8px; }
 .decision-head > .decision-row { flex: 1; min-width: 0; }
 .decision-head > .ghost { flex: none; padding-inline: 12px; font-size: 12.5px; color: var(--text); }
-.decision-detail { padding: 4px 10px 12px; overflow-wrap: anywhere; }
+.decision-detail { padding: 0 10px 12px; overflow-wrap: anywhere; }
 .decision-row {
   display: grid; grid-template-columns: minmax(100px, 27%) minmax(0, 1fr) auto; gap: 14px;
   text-align: left; align-items: center; background: transparent; width: 100%; padding: 8px 12px;
@@ -5380,12 +5380,19 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 .advance-toggle { display: flex; align-items: center; gap: .6em; min-height: 40px; font-size: 13px; color: var(--text-soft); }
 .advance-toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
 .decisions :is(h2,h3):focus, .rc-popup h3:focus, .waiting-return:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
-.decision-detail h3 { font-size: 15px; margin: 6px 0 10px; }
+/* O nome de quem pede fica preso no alto enquanto o pedido rola, como no chat: sem ele à
+   vista, nada decide (sight.ts). O recuo negativo desconta o respiro de `.project-home`. */
+.decision-detail h3 {
+  position: sticky; top: calc(-1 * clamp(12px, 2vw, 24px)); z-index: 1; font-size: 15px;
+  margin: 0 -10px 10px; padding: 8px 10px; background: var(--surface-solid); border-block: 1px solid var(--border);
+}
+.decision-detail :is(button, input, textarea, select, a, summary, label) { scroll-margin-top: 48px; }
 .decisions button, .waiting-return { min-height: 40px; white-space: normal; }
 .qpanel .qpanel__actions:has(.advance-action) { flex-wrap: wrap; }
 .qpanel .qpanel__actions .advance-action { white-space: normal; color: var(--accent); border: 1px solid var(--accent); }
 @media(max-width:600px) {
   .decision-detail { padding-inline: 4px; }
+  .decision-detail h3 { margin-inline: -4px; }
   .decisions .qpanel .qpanel__actions:has(.advance-action) { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
   .qpanel .qpanel__actions:has(.advance-action) button { flex: 1 1 88px; min-width: 0; }
 }

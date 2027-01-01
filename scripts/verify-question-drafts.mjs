@@ -224,7 +224,8 @@ async function verify(browser) {
       await page.setViewportSize({width,height})
       await answer.focus()
       for(const el of [opts.first(),answer,page.locator(".answer-media__tools button").last(),submit]){
-        await el.scrollIntoViewIfNeeded()
+        // Respeita a folga do nome de quem pede, preso no alto do pedido em Precisa de mim.
+        await el.evaluate(e=>e.scrollIntoView({block:'nearest'}))
         assert(await el.evaluate(e=>{
           const b=e.getBoundingClientRect()
           return b.height>=40 && e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))

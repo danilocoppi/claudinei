@@ -32,6 +32,10 @@ it.each(['confirmed','uncertain'])('o QR passa ao título da próxima pergunta c
   fireEvent.click(await screen.findByText('Responder'))
   const panel=within(await screen.findByRole('dialog'))
   fireEvent.change(panel.getByRole('textbox'),{target:{value:'teste'}})
+  // O toque que abre o pedido ainda não pode decidir: por 400 ms, nada decide.
+  fireEvent.click(panel.getByText('Responder e avançar'))
+  expect(actions).toEqual([])
+  await waitFor(()=>expect(document.querySelector('[data-settling]')).toBeNull())
   fireEvent.click(panel.getByText('Responder e avançar'))
   if(state==='uncertain'){
     await screen.findAllByText(/Não houve confirmação|não foi possível confirmar/i)

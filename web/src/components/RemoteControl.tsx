@@ -26,6 +26,7 @@ import { useStore } from '../store'
 import { copyText } from '../clipboard'
 import './remote.css'
 import { deferred } from '../deferred'
+import { context, sight } from '../sight'
 
 const FlowAnswerCard=deferred(()=>import('./WorkflowDecision').then(m=>m.FlowAnswerCard))
 // Só o administrador abre, no computador: não pesa na abertura do celular.
@@ -445,6 +446,7 @@ export function RemotePhone() {
     if (scroll.current && stick.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }
   useLayoutEffect(bottom, [state?.lines])
+  useEffect(() => sight(main.current!, '.rc-controls, .flow-answer', context), [])
   useEffect(() => {
     const vv = window.visualViewport
     function fit() {

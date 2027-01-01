@@ -9,7 +9,156 @@ const root = resolve(process.argv[2] || 'web/dist')
 const webkitPath = process.env.WEBKIT_PATH
 const browser = webkitPath ? await webkit.launch({ executablePath: webkitPath }) :
   await chromium.launch({ channel: 'chrome', args: ['--disable-gpu', '--disable-software-rasterizer'] })
+// O QUE SE DECIDE PRECISA ESTAR À VISTA, como no chat: o foco fica no botão enquanto o pedido
+// rola, e nenhum gesto decide lá fora. O primeiro só traz o pedido; decidir pede outro.
+// Páginas próprias, com o estado pedido, ao lado do percurso completo de baixo.
+const wrong = []
+let right = 0
+const check = (name, value, wanted = true) => { try { assert.deepEqual(value, wanted); right++ } catch { wrong.push(`${name}: ${JSON.stringify(value)} (esperado ${JSON.stringify(wanted)})`) } }
+const long = '{"command":"' + 'echo teste && '.repeat(220) + 'true"}'
+const ASK = {
+  licença: { open: 'Permissão', card: 'dialog', button: 'Permitir uma vez', body: 'pre', once: [['permission', 'p1', 'once']], controls: { permission: { requestId: 'p1', tool: 'Bash', input: long, expiresAt: 4e12 } } },
+  recusa: { open: 'Permissão', card: 'dialog', button: 'Negar', body: 'pre', once: [['permission', 'p1', 'deny']], controls: { permission: { requestId: 'p1', tool: 'Bash', input: long, expiresAt: 4e12 } } },
+  pergunta: { open: 'Responder', card: 'dialog', button: 'Enviar respostas', body: '.qpanel__body', once: [['answer']], ready: d => d.locator('.qpanel__opt').first().click(),
+    controls: { question: { transport: true, draftId: 'd1'.padEnd(64, 'x'), questionOwner: 'paired', toolUseId: 'q1', capabilities: { freeText: true }, questions: [{ header: 'Cor', question: 'Qual das opções vale para a versão de sexta-feira?', multiSelect: false,
+      options: ['Azul', 'Verde', 'Amarelo', 'Roxo', 'Laranja'].map(label => ({ label, description: 'Explicação de quando a cor ' + label.toLowerCase() + ' faz sentido na tela.' })) }] } } },
+  automação: { card: '.flow-answer', button: 'Aprovar', body: 'strong', once: [['workflow', 'e1', 'approve']], automations: ['e1', 'e2', 'e3'].map(run => ({ run, name: 'publicar', label: 'Publicar ' + run, title: 'Publicar a versão na homologação?', revision: 1, kind: 'approval' })) },
+  parar: { open: 'Parar o turno', card: 'dialog', button: 'Parar o turno', body: 'p', once: [['interrupt', 101]], controls: { turn: 101 } },
+}
+async function remote(kind, width, height) {
+  const ask = ASK[kind], phone = width < 1000, decided = []
+  const page = await browser.newPage({ isMobile: phone, hasTouch: phone, viewport: { width, height } })
+  page.setDefaultTimeout(6000)
+  let over = false
+  const q = ask.controls?.question
+  await page.route('**/*', route => {
+    const { pathname } = new URL(route.request().url()), body = route.request().method() === 'POST' ? route.request().postDataJSON() : {}
+    if (pathname === '/api/remote/phone/questions') { if (body.action !== 'receipt') decided.push([body.action]); over = true; return route.fulfill({ json: { operationId: body.operationId, state: 'confirmed' } }) }
+    if (pathname === '/api/remote/phone') {
+      if (body.action === 'pair') return route.fulfill({ json: { token: 'y'.repeat(43) } })
+      if (body.action !== 'read') { decided.push([body.action, body.requestId ?? body.run ?? body.turn, body.decision ?? body.choice].filter(x => x !== undefined)); over = true; return route.fulfill({ json: {} }) }
+      return route.fulfill({ json: { selected: 'a', targets: [{ localId: 'a', engine: 'codex', name: 'Claudinei', status: q && !over ? 'question' : 'working', blocked: !!ask.open && kind !== 'parar' && !over, questionOwner: 'paired', questionDraftId: q && !over ? q.draftId : undefined }], expires: Date.now() + 86400000, revision: 2,
+        automations: over ? [] : ask.automations, controls: { ready: false, models: [], efforts: [], model: '', effort: '', ...(!over && ask.controls) }, lines: [{ role: 'user', text: 'Como ficou o projeto?' }, { role: 'assistant', text: 'Tudo pronto.\n\n'.repeat(8) }] } })
+    }
+    const path = resolve(root, pathname === '/remote' ? 'index.html' : '.' + pathname)
+    return path.startsWith(root + sep) && existsSync(path) ? route.fulfill({ path }) : route.fulfill({ status: 404, body: '' })
+  })
+  await page.goto('https://phone.invalid:9196/remote#' + 'x'.repeat(43) + '.pt-BR')
+  const press = el => phone ? el.tap() : el.click()
+  if (ask.open) await press(page.getByRole('button', { name: ask.open, exact: true }))
+  else for (const s of [page.locator('.rc-flow > summary'), page.locator('.rc-flow details > summary').first()]) await press(s)
+  const card = page.locator(ask.card).first(), button = card.getByRole('button', { name: ask.button, exact: true })
+  await button.waitFor()
+  await settled(page)
+  await ask.ready?.(card)
+  return { page, ask, card, button, decided, press }
+}
+const settled = page => page.waitForFunction(() => !document.querySelector('[data-settling]'), null, { polling: 50 })
+const settling = page => page.evaluate(() => !!document.querySelector('[data-settling]'))
+const focused = b => b.evaluate(e => document.activeElement === e)
+// O alvo e um pedaço do pedido, dentro do que a rolagem mostra.
+const facing = (b, body) => {
+  const style = document.createElement('style'); style.textContent = '.rc * { pointer-events: auto !important }'; document.head.append(style)
+  const scroller = e => { for (let n = e.parentElement; n; n = n.parentElement) if (/auto|scroll|hidden/.test(getComputedStyle(n).overflowY)) return n.getBoundingClientRect(); return { top: 0, bottom: innerHeight } }
+  const at = (e, least) => { const r = e.getBoundingClientRect(), box = scroller(e), a = Math.max(r.top, box.top, 0), z = Math.min(r.bottom, box.bottom, innerHeight); return z - a >= least && e.contains(document.elementFromPoint(r.left + Math.min(r.width / 2, 40), (a + z) / 2)) }
+  const all = [at(b, b.offsetHeight * .9), at(b.closest('dialog, .flow-answer').querySelector(body), 12)]
+  style.remove()
+  return all
+}
+// Rola só o que envolve o pedido, até o alvo sair de vista. O foco não muda.
+const away = async (page, b, body) => {
+  for (const end of [0, 1e6]) {
+    await b.evaluate((e, end) => { for (let n = e.parentElement; n; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowY)) n.scrollTop = end }, end)
+    await page.waitForTimeout(80)
+    if (!(await b.evaluate(facing, body))[0]) break
+  }
+  return [(await b.evaluate(facing, body))[0], await focused(b)]
+}
+const KEYS = { Enter: b => b.page().keyboard.press('Enter'), Espaço: b => b.page().keyboard.press('Space'), 'leitor de tela': b => b.evaluate(e => e.click()) }
+async function offstage(kind, gesture, width, height) {
+  const name = `${kind}, ${gesture}, ${width}x${height}`, { page, ask, button, decided } = await remote(kind, width, height)
+  await button.focus()
+  const gone = await away(page, button, ask.body)
+  // Onde o pedido inteiro cabe na tela, não há o que esconder: ali vale o uso normal.
+  if (gone[0]) { await KEYS[gesture](button); await page.waitForTimeout(200); check(name + ': cabe inteiro, e o primeiro gesto decide', decided, ask.once); return page.close() }
+  check(name + ': o ensaio tira o alvo de vista com o foco nele', gone, [false, true])
+  await KEYS[gesture](button)
+  await page.waitForTimeout(60)
+  check(name + ': o primeiro gesto não decide', decided, [])
+  check(name + ': e traz o pedido, com o foco no lugar', [await button.evaluate(facing, ask.body).catch(() => null), await focused(button).catch(() => null)], [[true, true], true])
+  if (await button.count()) await KEYS[gesture](button)
+  const close = await settling(page)
+  if (close) check(name + ': o segundo, colado no primeiro, também não', decided, [])
+  await settled(page)
+  if (close) await KEYS[gesture](button)
+  await page.waitForTimeout(200)
+  check(name + ': com o pedido à vista, um novo gesto decide', decided, ask.once)
+  if (gesture !== 'leitor de tela') await KEYS[gesture](button)
+  await page.waitForTimeout(150)
+  check(name + ': e uma vez só', decided, ask.once)
+  await page.close()
+}
+// À vista nada muda, com o dedo ou o teclado; e o pedido que acaba de abrir não recebe o toque que o abriu.
+async function usual(kind, width, height) {
+  const { page, ask, button, decided, press } = await remote(kind, width, height)
+  await button.scrollIntoViewIfNeeded()
+  if (width === 320) { await button.focus(); await page.keyboard.press('Enter') } else await press(button)
+  await page.waitForTimeout(200)
+  check(`${kind} ${width}x${height}: à vista, o primeiro gesto decide uma vez`, decided, ask.once)
+  await page.close()
+}
+async function twice() {
+  for (const kind of ['licença', 'parar']) {
+    const { page, ask, decided, button } = await remote(kind, 390, 844)
+    await page.getByRole('button', { name: 'Fechar', exact: true }).or(page.getByRole('button', { name: 'Cancelar', exact: true })).first().tap()
+    await page.locator('dialog').waitFor({ state: 'hidden' })
+    // O segundo toque de um duplo, já com o pedido aberto debaixo do dedo.
+    await page.getByRole('button', { name: ask.open, exact: true }).tap()
+    await button.evaluate(e => e.click())
+    check(kind + ': o toque que abre não decide', decided, [])
+    await settled(page)
+    await page.keyboard.press('Escape')
+    await page.locator('dialog').waitFor({ state: 'hidden' })
+    const box = await page.getByRole('button', { name: ask.open, exact: true }).boundingBox()
+    for (const wait of [110, 300]) { await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2); await page.waitForTimeout(wait) }
+    check(kind + ': dois toques no mesmo lugar abrem o pedido, e ele continua aberto', [decided, await page.locator('dialog').count()], [[], 1])
+    await page.close()
+  }
+  const { page, ask, button, decided } = await remote('licença', 320, 460)
+  await button.focus()
+  await away(page, button, ask.body)
+  for (let i = 0; i < 12; i++) { await page.keyboard.down('Enter'); await page.waitForTimeout(60) }
+  await page.keyboard.up('Enter')
+  check('tecla presa: traz o pedido e não decide ao repetir', decided, [])
+  await page.close()
+}
+// Com pouca altura, a resposta escrita continua no lugar e sai com Enter só quando à vista.
+async function written(width, height) {
+  const name = `resposta escrita ${width}x${height}`, { page, card, decided } = await remote('pergunta', width, height)
+  await card.locator('.qpanel__opt').last().tap()
+  const field = card.locator('.qpanel__free')
+  await field.pressSequentially('só na')
+  const gone = await away(page, field, '.qpanel__body')
+  await page.keyboard.press('Enter')
+  check(name + ': fora da vista, Enter só volta ao campo', [gone, decided, await field.inputValue(), (await field.evaluate(facing, '.qpanel__body'))[0]], [[false, true], [], 'só na', true])
+  await settled(page)
+  await page.keyboard.type(' sexta')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(200)
+  check(name + ': à vista, envia uma vez', decided, [['answer']])
+  await page.close()
+}
+async function sight() {
+  const jobs = [...Object.keys(ASK).flatMap(kind => Object.keys(KEYS).flatMap(key => [[320, 460], [390, 340], [1280, 420]].map(([w, h]) => [`${kind} ${key} ${w}x${h}`, () => offstage(kind, key, w, h)]))),
+    ...Object.keys(ASK).flatMap(kind => [[320, 640], [390, 844], [1280, 860]].map(([w, h]) => [`${kind} ${w}`, () => usual(kind, w, h)])),
+    ...[[320, 460], [390, 340]].map(([w, h]) => [`escrita ${w}`, () => written(w, h)]), ['duas vezes', twice]]
+  await Promise.all(Array.from({ length: 10 }, async () => { for (let job; (job = jobs.shift());) await job[1]().catch(e => wrong.push(`${job[0]}: parou em ${String(e.message).split('\n')[0]}`)) }))
+  if (wrong.length) console.error(wrong.map(w => '✗ ' + w).join('\n'))
+  console.log('À vista:', wrong.length, 'de', right + wrong.length, 'conferências falharam')
+  assert.equal(wrong.length, 0)
+}
 try {
+  if (process.argv.includes('--sight')) { await sight(); process.exitCode = 0 } else {
   const page = await browser.newPage({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 })
   page.setDefaultTimeout(8500)
   const errors = [], sent = [], parts = []
@@ -269,5 +418,8 @@ try {
   assert.equal(submissions.length,3)
   console.log('Anexos, áudio, recusa, dispensa e revogação',images)
   assert.deepEqual(errors, [])
+  await page.close()
+  await sight()
   console.log(webkitPath ? 'WebKit' : 'Chrome', 'OK', initialBlocks, 'audio blocks,', parts.length, 'question blocks,', wav.length, 'bytes')
+  }
 } finally { await browser.close() }

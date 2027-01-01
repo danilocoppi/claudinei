@@ -7,7 +7,8 @@
 // cortes, alvos de toque, teclado, nomes acessíveis e movimento dos indicadores.
 import { column as browserTab } from './column-fixtures.mjs'
 import { licence, outside } from './daily-use-fixtures.mjs'
-import { GESTURES, answers, drawer, named, ok, open, part, posted, replies, run, settled, settling, shot, values } from './daily-use-stage.mjs'
+import { GESTURES, answers, drawer, named, ok, open, part, posted, replies, run, settled, shot, values } from './daily-use-stage.mjs'
+import { caught } from './page-checks.mjs'
 
 // Nada pode sair da tela nem ficar sob outro controle; o alvo precisa existir de verdade.
 const layout = ({ touch }) => {
@@ -369,7 +370,7 @@ async function offstage(kind, gesture, width, height) {
   ok(name + ': e traz o pedido, com o foco no lugar', [await button.evaluate(shown, r.body), await button.evaluate(b => document.activeElement === b)], [[true, true, true], true])
   if (r.kept) ok(name + ': o que foi escrito continua lá', await r.kept[0](card).inputValue(), r.kept[1])
   await press()
-  const close = await settling(page)
+  const close = await caught(page)
   if (close) ok(name + ': o segundo, colado no primeiro, também não', await r.decided(view), [])
   await settled(page)
   if (close) await press()

@@ -3,7 +3,8 @@
 //
 //   node scripts/verify-composer-cards.mjs --assets=PASTA --out=PASTA [--capture]
 import { NOW, licence, outside } from './daily-use-fixtures.mjs'
-import { GESTURES, answers, named, ok, open, part, posted, replies, run, settled, settling, shot, values } from './daily-use-stage.mjs'
+import { GESTURES, answers, named, ok, open, part, posted, replies, run, settled, shot, values } from './daily-use-stage.mjs'
+import { caught } from './page-checks.mjs'
 
 const WHERE = { executor: ['API de pagamentos', 'Executor'], gestor: ['API de pagamentos', 'Gestor'], revisao: ['API de pagamentos', 'Revisão'], movel: ['App móvel'], login: ['Login único'] }
 const SIZES = [[320, 640], [390, 844], [390, 600], [1280, 860]]
@@ -258,7 +259,7 @@ async function blind(kind, gesture, width, height) {
   if (r.kept) ok(name + ': o que foi escrito continua lá', await r.kept[0](card).inputValue(), r.kept[1])
   await press()
   // Com a máquina cheia, o segundo pode cair depois da janela: aí ele já é um novo gesto.
-  const close = await settling(page)
+  const close = await caught(page)
   if (close) ok(name + ': o segundo, colado no primeiro, também não', await r.decided(view), [])
   await settled(page)
   if (close) await press()

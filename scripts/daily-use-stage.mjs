@@ -6,6 +6,7 @@ import { join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium } from 'playwright-core'
 import { NOW, responses, wire } from './daily-use-fixtures.mjs'
+import { watchGestures } from './page-checks.mjs'
 
 export const { values } = parseArgs({ options: { assets: { type: 'string' }, out: { type: 'string' }, capture: { type: 'boolean' }, only: { type: 'string' } } })
 if (!values.assets || !values.out) throw Error('Informe --assets e --out.')
@@ -24,6 +25,7 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
   page.on('pageerror', e => errors.push(e.message))
   current = page
   await page.clock.setFixedTime(NOW)
+  await watchGestures(page)
   const data = { ...responses(full), ...extra }, posts = []
   data['/api/prefs'] = { appearance: { theme, ...prefs } }
   await page.addInitScript(([lng, appearance, local]) => {
@@ -79,7 +81,6 @@ export const answers = type => view => view.sent.filter(m => m.type === type).ma
 export const posted = (path, keep) => view => view.posts.filter(p => p.path === path && p.action !== 'list').map(keep)
 export const replies = view => view.posts.filter(p => p.path === '/api/questions' && ['answer', 'dismiss'].includes(p.action)).map(p => p.action)
 // A janela em que os pedidos mudam de lugar e nada decide.
-export const settling = page => page.evaluate(() => !!document.querySelector('[data-settling]'))
 export const settled = page => page.waitForFunction(() => !document.querySelector('[data-settling]'), null, { polling: 50 })
 
 const shots = []

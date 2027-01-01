@@ -37,3 +37,10 @@ export async function tabs(page, scope, count) {
 export const filled = scope => [...document.querySelectorAll(scope + ' button')].filter(b => b.checkVisibility() && /gradient/.test(getComputedStyle(b).backgroundImage) && !b.closest('.ap-swatch, .ap-accent')).map(b => b.textContent.trim())
 // À vista de verdade: inteiro na tela e sem nada por cima do meio dele.
 export const inView = e => { const r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!at && (e.contains(at) || at.contains(e)) && r.top >= 0 && r.bottom <= innerHeight }
+// O gesto caiu na janela em que nada decide? Anotado no instante dele: perguntar depois já é outro momento, e com a
+// página lenta um gesto que chegou tarde (e decidiu, como deve) passava por protegido, ou o contrário.
+export const watchGestures = page => page.addInitScript(() => {
+  const note = e => { if (e.type === 'click' || e.key === 'Enter') window.gestureCaught = !!document.querySelector('[data-settling]') }
+  addEventListener('keydown', note, true); addEventListener('click', note, true)
+})
+export const caught = page => page.evaluate(() => window.gestureCaught)

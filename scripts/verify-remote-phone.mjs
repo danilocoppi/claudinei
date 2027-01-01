@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { resolve, sep } from 'node:path'
 import { existsSync,mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { caught, watchGestures } from './page-checks.mjs'
 
 const root = resolve(process.argv[2] || 'web/dist')
 const webkitPath = process.env.WEBKIT_PATH
@@ -28,6 +29,7 @@ const ASK = {
 async function remote(kind, width, height) {
   const ask = ASK[kind], phone = width < 1000, decided = []
   const page = await browser.newPage({ isMobile: phone, hasTouch: phone, viewport: { width, height } })
+  await watchGestures(page)
   page.setDefaultTimeout(6000)
   let over = false
   const q = ask.controls?.question
@@ -54,7 +56,6 @@ async function remote(kind, width, height) {
   return { page, ask, card, button, decided, press }
 }
 const settled = page => page.waitForFunction(() => !document.querySelector('[data-settling]'), null, { polling: 50 })
-const settling = page => page.evaluate(() => !!document.querySelector('[data-settling]'))
 const focused = b => b.evaluate(e => document.activeElement === e)
 // O alvo e um pedaço do pedido, dentro do que a rolagem mostra.
 const facing = (b, body) => {
@@ -87,7 +88,7 @@ async function offstage(kind, gesture, width, height) {
   check(name + ': o primeiro gesto não decide', decided, [])
   check(name + ': e traz o pedido, com o foco no lugar', [await button.evaluate(facing, ask.body).catch(() => null), await focused(button).catch(() => null)], [[true, true], true])
   if (await button.count()) await KEYS[gesture](button)
-  const close = await settling(page)
+  const close = await caught(page)
   if (close) check(name + ': o segundo, colado no primeiro, também não', decided, [])
   await settled(page)
   if (close) await KEYS[gesture](button)

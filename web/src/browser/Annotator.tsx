@@ -5,6 +5,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { useTranslation } from 'react-i18next'
 import { requestAppend } from '../branch/sideStore'
 import { toViewport } from './coords'
+import { guardLeaving } from './leaving'
+import { LeaveDialog } from './LeaveDialog'
 import {
   accentColor, addMark, drawAnnotation, normRect, sendAnnotation, undoMark, type AnnotationState, type Mark,
 } from './annotate'
@@ -35,6 +37,10 @@ const SHADE = 'rgba(0, 0, 0, 0.45)'
  * sobe o recorte e acrescenta o texto com o token ao campo da principal.
  *
  * O bitmap do congelado é fechado ao desmontar (qualquer saída).
+ *
+ * Com trabalho feito (marca, recorte, elemento, comentário, texto no campo ou o
+ * envio a caminho), a saída que alguém pede pergunta antes (`leaving.ts`), e a
+ * tela segue congelada até a resposta. O que é forçado desmonta sem perguntar.
  */
 export function Annotator({ still, viewport: vp, url, localId, onExit, ...pickProps }: Props) {
   const { t } = useTranslation()
@@ -205,6 +211,55 @@ export function Annotator({ still, viewport: vp, url, localId, onExit, ...pickPr
 
   const undo = () => setS(undoMark)
 
+  const [asking, setAsking] = useState(false)
+  /** As saídas à espera da resposta, na ordem em que foram pedidas. */
+  const exits = useRef<Array<() => void>>([])
+  /** Quem tinha o foco ao perguntar. */
+  const from = useRef<HTMLElement | null>(null)
+  const left = useRef(false)
+  /** O que se perderia agora. Lido na hora: o texto do campo e o arrasto não passam pelo estado. */
+  const unfinished = () => !left.current && (!!s.marks.length || !!s.crop || !!pick.picks.length || !!pick.comment.trim() || pick.busy
+    || !!field.current?.text.trim() || !!drag.current || !!rootRef.current?.querySelector('[data-paste-pending]'))
+  const ask = (go?: () => void) => {
+    if (go) exits.current.push(go)
+    if (!asking) from.current = document.activeElement as HTMLElement | null
+    setAsking(true)
+  }
+  const guard = useRef((_go?: () => void): boolean => false)
+  guard.current = (go) => {
+    // O envio a caminho também se perde com a saída, mesmo sem marca nenhuma.
+    if (!unfinished() && !(sending && !left.current)) return false
+    if (go) ask(go)
+    return true
+  }
+  useEffect(() => guardLeaving((go) => guard.current(go)), [])
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (guard.current()) { e.preventDefault(); e.returnValue = '' } }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [])
+  /** Sai da anotação e segue para onde a pessoa pediu. */
+  const exit = () => {
+    left.current = true
+    const next = exits.current.splice(0)
+    if (asking) from.current?.focus({ preventScroll: true })
+    onExitRef.current()
+    for (const go of next) go()
+  }
+  const stay = () => {
+    exits.current = []
+    setAsking(false)
+  }
+  const cancel = () => { if (unfinished()) ask(); else exit() }
+  // Quem continua a editar volta ao que editava, e não à aba em que tocou.
+  useEffect(() => {
+    if (!asking) return
+    return () => {
+      const root = rootRef.current, at = from.current
+      if (!left.current) (root?.contains(at) ? at : root)?.focus({ preventScroll: true })
+    }
+  }, [asking])
+
   const send = async () => {
     const bmp = bitmapRef.current
     if (!bmp || !localId || sending) return
@@ -216,7 +271,8 @@ export function Annotator({ still, viewport: vp, url, localId, onExit, ...pickPr
         picks:pick.picks,comment:pick.comment,localId, still: bmp, s, url, viewport: vp, color: colorRef.current,
         append: (id,text,files) => { if (alive.current) requestAppend(id,pick.picks.length?wrapEvidence(text):text,files) },
       })
-      if (alive.current) onExitRef.current()
+      // A saída pedida durante o envio já não perde nada: segue.
+      if (alive.current) exit()
     } catch (err) {
       if (alive.current) setError(t('browser.annotate.sendFailed', { detail: (err as Error).message }))
     } finally {
@@ -228,7 +284,7 @@ export function Annotator({ still, viewport: vp, url, localId, onExit, ...pickPr
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      onExitRef.current()
+      cancel()
     } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
       e.preventDefault()
       e.stopPropagation()
@@ -252,7 +308,7 @@ export function Annotator({ still, viewport: vp, url, localId, onExit, ...pickPr
           {t('browser.annotate.undo')}
         </button>
         <span className="browser-annot__gap" />
-        <button type="button" className="ghost browser-annot__btn" onClick={() => onExitRef.current()}>
+        <button type="button" className="ghost browser-annot__btn" onClick={cancel}>
           {t('browser.annotate.cancel')}
         </button>
         <button type="button" className="browser-annot__btn browser-annot__send" disabled={!ready || !localId || sending || pick.busy || (tool==='element' && !pick.picks.length)}
@@ -262,6 +318,7 @@ export function Annotator({ still, viewport: vp, url, localId, onExit, ...pickPr
       </div>
       {pick.controls}
       {error && <div className="browser-annot__error" role="alert">{error}</div>}
+      {asking && <LeaveDialog onStay={stay} onLeave={exit} />}
       <div ref={areaRef} className="browser-annot__area">
         {!ready && <p className="browser-annot__waiting">{t('browser.annotate.waiting')}</p>}
         <div className="browser-annot__stage" hidden={!ready}

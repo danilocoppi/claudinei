@@ -81,7 +81,7 @@ export function TabDialog({action,projectId,close,start,children}:{
       if(!current())return
       close()
       const s=useStore.getState()
-      if(kind==='remove' && s.activeLocalId && s.sessions[s.activeLocalId]?.tabId===tab?.tabId) s.openDashboard()
+      if(kind==='remove' && s.activeLocalId && s.sessions[s.activeLocalId]?.tabId===tab?.tabId) useStore.setState({view:'dashboard',activeLocalId:undefined})
     } catch (err) {
       if(current()){
         setBusy(false)

@@ -4929,6 +4929,13 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
   position: absolute; z-index: 2; inset: 4px 4px auto; max-height: calc(100% - 8px);
   overflow: auto; background: var(--surface-solid);
 }
+/* A pergunta antes de uma saída que perderia a anotação: o botão cheio é o que não perde nada. */
+.leave-ask { width: 400px; max-width: calc(100vw - 32px); padding: 20px; border-radius: var(--radius); outline: none; }
+.leave-ask h3 { margin: 0; }
+.leave-ask p { margin: 8px 0 16px; color: var(--text-dim); line-height: 1.5; }
+.leave-ask div { display: flex; flex-wrap: wrap; gap: 10px; }
+.leave-ask button { flex: 1 1 auto; min-height: 40px; }
+.leave-ask .ghost { color: color-mix(in srgb, var(--err) 70%, var(--text)); }
 .browser-annot__text { position: absolute; z-index: 1; min-width: 120px; padding: 2px 6px; font-size: 13px; transform: translateY(-2px); }
 
 /* As superfícies opacas dispensam o desfoque no modo padrão. */

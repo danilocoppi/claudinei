@@ -21,6 +21,7 @@ import { useEffectiveView } from './columnStore'
 import { BrowserScreen, type FrameSink } from './BrowserScreen'
 import { ServersStrip } from './ServersStrip'
 import { Annotator } from './Annotator'
+import { held } from './leaving'
 import { noticeText } from './notices'
 
 type Props = { projectId: number; engine: string; /** A sessão principal do terminal (o campo que recebe a anotação). */ localId?: string }
@@ -163,7 +164,8 @@ function BrowserLive({ projectId, engine, localId }: Props) {
    */
   const receivePick = useRef<((reply:PickReply)=>void)|null>(null)
   const [annot, setAnnot] = useState<Annot | null>(null)
-  const [annotError, setAnnotError] = useState<string | null>(null)
+  /** O porquê da anotação que não foi até o fim; vale só na página (`url`) em que aconteceu. */
+  const [annotError, setAnnotError] = useState<{ text: string; url?: string } | null>(null)
   const annotRef = useRef(false)
   const stillTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** O último `state`, para a URL do congelado. */
@@ -196,11 +198,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
       onOpen: () => resetRef.current?.(),
       onPick: reply => receivePick.current?.(reply),
       onState: (s) => {
-        if(annotRef.current&&s.pages?.find(p=>p.active)?.id!==stRef.current?.pages?.find(p=>p.active)?.id){
-          annotRef.current=false
-          setAnnot(null)
-          send({type:'freeze',on:false})
-        }
+        if(s.pages?.find(p=>p.active)?.id!==stRef.current?.pages?.find(p=>p.active)?.id)dropRef.current(s.url)
         setSt(s)
         if (!s.closed) return
         closedReason.current = s.closed
@@ -227,7 +225,9 @@ function BrowserLive({ projectId, engine, localId }: Props) {
       onClose: (code, retrying) => {
         if (retrying) return
         finalRef.current = true
-        if (code === 1008) setRefused(true)
+        if (code !== 1008) return
+        setRefused(true)
+        dropRef.current(stRef.current?.url)
       },
     })
     connRef.current = c
@@ -292,12 +292,16 @@ function BrowserLive({ projectId, engine, localId }: Props) {
       send({ type: 'freeze', on: false })
     }
     setAnnot(null)
-    setAnnotError(error ?? null)
+    setAnnotError(error ? { text: error, url: stRef.current?.url } : null)
   }, [send])
-
-  // O porquê da anotação que falhou é da página em que ela foi tentada.
-  const url = st?.url
-  useEffect(() => { setAnnotError(null) }, [url])
+  /** A página trocou ou o acesso acabou: a anotação sai sem perguntar e, se havia trabalho, a tela diz. */
+  const dropRef = useRef((_url?: string) => {})
+  dropRef.current = (url) => {
+    if (!annotRef.current) return
+    const lost = held()
+    endAnnot()
+    if (lost) setAnnotError({ text: t('browser.annotate.lost'), url })
+  }
 
   const startAnnot = () => {
     if (annotRef.current || !st) return
@@ -313,6 +317,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
   }
 
   const closeTab = () => {
+    if (held(closeTab)) return
     setCloseError(null)
     closeBrowserTab(projectId, engine)
       .then(() => setBrowserTab(key, false))
@@ -462,9 +467,9 @@ function BrowserLive({ projectId, engine, localId }: Props) {
           {closeError && <li>{closeError}</li>}
         </ul>
       )}
-      {annotError && (
+      {annotError && annotError.url === st?.url && (
         <div className="browser-notices browser-notices--dismissable" role="status">
-          <span>{annotError}</span>
+          <span>{annotError.text}</span>
           <button type="button" className="ghost browser-notices__close" aria-label={t('browser.annotate.dismissError')}
                   title={t('browser.annotate.dismissError')} onClick={() => setAnnotError(null)}>×</button>
         </div>

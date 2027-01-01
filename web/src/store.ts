@@ -1,5 +1,6 @@
 import {sameAccess} from './sameAccess'
 import { withSibling } from '../../shared/terminal-tabs'
+import { held } from './browser/leaving'
 import { isBackgroundOnly } from '../../shared/background-tasks'
 import { compactSlice } from './chat/coldResults'
 import { awayResult } from './away'
@@ -663,7 +664,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   // Agendas segue o cartão escolhido. activeLocalId continua sendo o chat de origem.
-  openSchedules: (schedulesProjectId) => set({ view: 'schedules', schedulesProjectId }),
+  openSchedules: (schedulesProjectId) => leave({ view: 'schedules', schedulesProjectId }),
 
   setContextAlert: (limits) => set({ contextAlert: limits, contextAlertLoaded: true }),
   markActive: (localId) => set((s) => (s.sessions[localId]
@@ -1241,23 +1242,27 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  openSession: (localId) =>
-    set((s) => ({ activeLocalId: localId, view: 'chat', unread: { ...s.unread, [localId]: 0 } })),
+  openSession: (localId) => {
+    const go = () => set((s) => ({ activeLocalId: localId, view: 'chat', unread: { ...s.unread, [localId]: 0 } }))
+    // O terminal que já está à vista, mesmo com outra sessão, não é uma saída.
+    const s = get(), key = terminalOf(s.sessions[localId])
+    if ((s.view === 'chat' && key && key === terminalOf(s.sessions[s.activeLocalId ?? ''])) || !held(go)) go()
+  },
 
-  openTerminal: (localId) => set({ view: 'terminal', activeLocalId: localId }),
+  openTerminal: (localId) => leave({ view: 'terminal', activeLocalId: localId }),
 
-  openDashboard: () => set({ view: 'dashboard', activeLocalId: undefined }),
+  openDashboard: () => leave({ view: 'dashboard', activeLocalId: undefined }),
 
   setBoard: (posts) => set({ board: posts }),
 
-  openBoard: () => set({ view: 'board', activeLocalId: undefined }),
+  openBoard: () => leave({ view: 'board', activeLocalId: undefined }),
 
   setTasks: (tasks) => set({ tasks }),
 
-  openTasks: () => set({ view: 'tasks', activeLocalId: undefined }),
-  openRace: (raceProjectId, raceTargetId) => set({ view: 'race', raceProjectId, raceTargetId, activeLocalId: undefined }),
+  openTasks: () => leave({ view: 'tasks', activeLocalId: undefined }),
+  openRace: (raceProjectId, raceTargetId) => leave({ view: 'race', raceProjectId, raceTargetId, activeLocalId: undefined }),
 
-  openUsage: () => set({ view: 'usage', activeLocalId: undefined }),
+  openUsage: () => leave({ view: 'usage', activeLocalId: undefined }),
 
   openFile: (path, kind, projectId) => set({ fileViewer: { path, kind, projectId } }),
 
@@ -1431,6 +1436,13 @@ export function conversationTitle(s: State, id: string) {
     .filter((v, i, all) => v && all.indexOf(v) === i).join(' · ')
 }
 
+const terminalOf = (s?: SessionInfo) => s && progressKey(s.projectId, s.engine, s.extraTab ? s.tabId : undefined)
+/** Troca de tela pedida por alguém: com uma anotação por terminar no navegador, antes pergunta. */
+function leave(next: Partial<State>): void {
+  const go = () => useStore.setState(next)
+  if (!held(go)) go()
+}
+
 let splitOpener: HTMLElement | null = null
 export function openBeside(id: string, opener: HTMLElement | null, executorPanel?:State['executorPanel']) {
   if (!canOpenBeside(useStore.getState(), id)) return
@@ -1438,9 +1450,10 @@ export function openBeside(id: string, opener: HTMLElement | null, executorPanel
   useStore.setState({ beside: id, executorPanel })
 }
 export function closeSplit() {
+  const fromTasks=useStore.getState().executorPanel?.fromTasks
+  if (fromTasks && held(closeSplit)) return
   const target = splitOpener
   splitOpener = null
-  const fromTasks=useStore.getState().executorPanel?.fromTasks
   useStore.setState({ beside: undefined,executorPanel:undefined,...(fromTasks&&{view:'tasks' as const,activeLocalId:undefined}) })
   requestAnimationFrame(() => (target?.isConnected ? target : document.querySelector<HTMLElement>('.chat-compose__area'))?.focus({preventScroll:true}))
 }

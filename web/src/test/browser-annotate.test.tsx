@@ -560,3 +560,185 @@ it('subir e voltar preservam o comentário e a busca acrescenta outro elemento p
   expect(screen.queryByLabelText('Comentário 2')).toBeNull()
   expect(screen.getByText('1. Filho')).toBeTruthy()
 })
+
+// A saída que alguém pede com trabalho feito pergunta antes; a forçada passa, e a tela diz o que houve.
+describe('sair com a anotação por terminar', () => {
+  const pergunta = () => screen.queryByRole('alertdialog', { name: 'Descartar a anotação?' })
+  const botao = (name: string) => screen.getByRole('button', { name })
+  /** Os primeiros 400 ms do diálogo não respondem; aqui eles já passaram. */
+  const assentar = () => document.querySelector('[data-settling]')?.removeAttribute('data-settling')
+  const descartar = () => { assentar(); fireEvent.click(botao('Descartar e sair')) }
+  const congelada = () => (freezes().at(-1) as { on: boolean }).on
+  const coluna = () => useColumnStore.getState()
+  const vista = () => document.querySelector('.right-column')?.getAttribute('data-view') ?? null
+  const marcar = async () => { canvasFalso(); await montar(); await anotar(); arrastar(10, 10, 100, 60) }
+
+  const TRABALHO: Array<[string, () => void | Promise<void>]> = [
+    ['marca', () => arrastar(10, 10, 100, 60)],
+    ['recorte', () => { fireEvent.click(botao('Recorte')); arrastar(10, 10, 100, 60) }],
+    ['texto no campo', () => { fireEvent.click(botao('Texto')); arrastar(20, 20, 20, 20); fireEvent.change(screen.getByRole('textbox', { name: 'Texto da anotação' }), { target: { value: 'torto' } }) }],
+    ['seleção a caminho', () => { fireEvent.click(botao('Elemento')); arrastar(20, 20, 20, 20) }],
+    ['elemento com comentário', () => {
+      fireEvent.click(botao('Elemento')); arrastar(20, 20, 20, 20)
+      const pedido = conn().sent.filter((m) => (m as BrowserClientMsg).type === 'pick').at(-1) as { id: number }
+      act(() => { (conn().h as unknown as { onPick(r: unknown): void }).onPick({ type: 'picked', id: pedido.id, element: { name: 'Pagar', role: 'button', rect: { x: 1, y: 1, w: 9, h: 9 } } }) })
+      fireEvent.change(screen.getByRole('textbox', { name: 'Comentário 1' }), { target: { value: 'aumentar' } })
+    }],
+  ]
+  it.each(TRABALHO)('%s: pergunta, continua com tudo no lugar e só sai ao descartar', async (_nome, fazer) => {
+    canvasFalso()
+    await montar()
+    await anotar()
+    await fazer()
+    act(() => coluna().selectView('progress'))
+    expect([!!pergunta(), vista(), congelada()]).toEqual([true, 'browser', true])
+    assentar()
+    fireEvent.click(botao('Continuar editando'))
+    expect([!!pergunta(), vista(), congelada(), screen.getByTestId('annotate').contains(document.activeElement)]).toEqual([false, 'browser', true, true])
+    act(() => coluna().selectView('progress'))
+    descartar()
+    expect([!!pergunta(), vista(), congelada(), conn().closed]).toEqual([false, 'progress', false, true])
+  })
+
+  it('sem trabalho, ou com a marca desfeita, sai direto', async () => {
+    canvasFalso()
+    await montar()
+    await anotar()
+    arrastar(10, 10, 100, 60)
+    fireEvent.click(botao('Desfazer'))
+    act(() => coluna().closeColumn())
+    expect([!!pergunta(), vista(), congelada()]).toEqual([false, null, false])
+  })
+
+  it('trocar de terminal ou de tela também espera; outra sessão do mesmo terminal não é saída', async () => {
+    await marcar()
+    const sessao = (localId: string, projectId: number) => ({ localId, projectId, status: 'idle', engineSessionId: 'c', updatedAt: 'x', engine: 'claude' })
+    act(() => useStore.setState((s) => ({ sessions: { ...s.sessions, a2: sessao('a2', 1), b: sessao('b', 2) } as never })))
+    act(() => useStore.getState().openSession('a2'))
+    expect([!!pergunta(), useStore.getState().activeLocalId]).toEqual([false, 'a2'])
+    for (const [sair, chegou] of [
+      [() => useStore.getState().openSession('b'), { view: 'chat', activeLocalId: 'b' }],
+      [() => useStore.getState().openDashboard(), { view: 'dashboard', activeLocalId: undefined }],
+      [() => useStore.getState().openTerminal('a2'), { view: 'terminal', activeLocalId: 'a2' }],
+      [() => useStore.getState().openSchedules(1), { view: 'schedules', activeLocalId: 'a2' }],
+    ] as const) {
+      act(sair)
+      expect([!!pergunta(), useStore.getState().view, useStore.getState().activeLocalId]).toEqual([true, 'chat', 'a2'])
+      assentar()
+      fireEvent.click(botao('Continuar editando'))
+      expect(useStore.getState()).not.toMatchObject(chegou)
+    }
+    act(() => useStore.getState().openSession('b'))
+    descartar()
+    expect(useStore.getState()).toMatchObject({ view: 'chat', activeLocalId: 'b' })
+  })
+
+  it('duas saídas pedidas juntas acontecem na ordem', async () => {
+    await marcar()
+    act(() => { useStore.getState().openDashboard(); useStore.getState().openSession('a') })
+    act(() => { useStore.getState().openBoard() })
+    descartar()
+    expect(useStore.getState().view).toBe('board')
+  })
+
+  it('Cancelar e Esc perguntam com trabalho; Esc no diálogo continua', async () => {
+    await marcar()
+    fireEvent.click(botao('Cancelar'))
+    expect(pergunta()).toBeTruthy()
+    fireEvent.keyDown(pergunta()!, { key: 'Escape' })
+    expect([!!pergunta(), !!screen.queryByTestId('annotate')]).toEqual([false, true])
+    fireEvent.keyDown(screen.getByTestId('annotate'), { key: 'Escape' })
+    descartar()
+    expect([!!screen.queryByTestId('annotate'), congelada(), vista()]).toEqual([false, false, 'browser'])
+  })
+
+  it('o segundo toque de quem bateu duas vezes não descarta', async () => {
+    await marcar()
+    act(() => coluna().closeColumn())
+    fireEvent.click(botao('Descartar e sair'))
+    expect([!!pergunta(), !!screen.queryByTestId('annotate')]).toEqual([true, true])
+  })
+
+  it('a saída pedida durante o envio espera; enviado, nada se perde e ela segue', async () => {
+    canvasFalso()
+    let soltar: (r: Response) => void = () => {}
+    vi.mocked(globalThis.fetch).mockImplementation(async (url) => String(url) === '/api/uploads' ? new Promise<Response>((r) => { soltar = r }) : json({}))
+    await montar()
+    await anotar()
+    await act(async () => { fireEvent.click(botao('Mandar ao campo')) })
+    act(() => coluna().closeColumn())
+    expect(pergunta()).toBeTruthy()
+    await act(async () => { soltar(json({ path: '/up/x.png', name: 'x.png' })) })
+    await waitFor(() => expect(useSideStore.getState().appendRequest).not.toBeNull())
+    expect([!!pergunta(), vista(), congelada()]).toEqual([false, null, false])
+  })
+
+  it('a página trocada e a recusa do servidor não esperam, e a tela diz que a anotação se foi', async () => {
+    const aviso = () => screen.queryByText(/a anotação foi descartada/)
+    const pagina = (id: number, url: string) => estado({ url, pages: [{ id, active: true, origin: url, title: 'P' }] } as never)
+    canvasFalso()
+    await montar()
+    for (const perguntando of [false, true]) {
+      act(() => conn().h.onState(pagina(1, 'http://um.exemplo/')))
+      await anotarAqui()
+      arrastar(10, 10, 100, 60)
+      if (perguntando) act(() => coluna().closeColumn())
+      act(() => conn().h.onState(pagina(2, 'http://dois.exemplo/')))
+      expect([!!pergunta(), !!screen.queryByTestId('annotate'), congelada(), !!aviso()]).toEqual([false, false, false, true])
+      act(() => conn().h.onState(pagina(2, 'http://dois.exemplo/outra')))
+      expect(aviso()).toBeNull()
+    }
+    act(() => conn().h.onState(pagina(3, 'http://um.exemplo/')))
+    await anotarAqui()
+    act(() => conn().h.onState(pagina(4, 'http://dois.exemplo/')))
+    expect([!!screen.queryByTestId('annotate'), !!aviso()]).toEqual([false, false])
+    await anotarAqui()
+    arrastar(10, 10, 100, 60)
+    act(() => conn().h.onClose(1008, false))
+    expect([!!screen.queryByTestId('annotate'), !!aviso()]).toEqual([false, true])
+  })
+
+  it('encerrar a sessão ou sair da conta desmonta sem perguntar, e nada fica no aparelho', async () => {
+    await marcar()
+    const c = conn()
+    act(() => useBrowserStore.setState({ tabs: {}, failed: {} }))
+    expect([!!pergunta(), vista(), c.closed]).toEqual([false, 'progress', true])
+    expect(c.sent.slice(-2)).toEqual([{ type: 'freeze', on: false }, { type: 'visible', visible: false }])
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toMatch(/anota|marks":\[/)
+    // Sem ninguém a responder, as trocas voltam a ser diretas.
+    act(() => useStore.getState().openDashboard())
+    expect(useStore.getState().view).toBe('dashboard')
+  })
+
+  it('a anotação nova nasce vazia, com a imagem de agora', async () => {
+    await marcar()
+    fireEvent.click(botao('Cancelar'))
+    descartar()
+    expect(bitmaps[0].close).toHaveBeenCalled()
+    fireEvent.click(botao('Anotar'))
+    expect([screen.queryByText('Congelando a tela…') !== null, (botao('Desfazer') as HTMLButtonElement).disabled]).toEqual([true, true])
+  })
+
+  it('a lateral que nasce no meio não toma a coluna: a aba dela ganha a marca', async () => {
+    await marcar()
+    act(() => coluna().sideBorn())
+    expect([vista(), !!pergunta(), coluna().marks]).toEqual(['browser', false, { '1:claude': ['side'] }])
+  })
+
+  it('recarregar a página com trabalho pede a confirmação do navegador', async () => {
+    const recarregar = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented }
+    canvasFalso()
+    await montar()
+    await anotar()
+    expect(recarregar()).toBe(false)
+    arrastar(10, 10, 100, 60)
+    expect(recarregar()).toBe(true)
+  })
+
+  /** Como `anotar`, sem trocar o estado que o teste pôs. */
+  async function anotarAqui() {
+    fireEvent.click(botao('Anotar'))
+    await act(async () => { conn().h.onFrame({ header: stillHeader(), image: new Blob(['png'], { type: 'image/png' }) }) })
+    await waitFor(() => expect((botao('Mandar ao campo') as HTMLButtonElement).disabled).toBe(false))
+  }
+})

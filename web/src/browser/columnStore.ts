@@ -6,6 +6,7 @@ import { useSideStore } from '../branch/sideStore'
 import { openBrowserTab, type BrowserApiError } from './api'
 import { clearBrowserFailure, setBrowserFailure, setBrowserTab, useBrowserStore } from './browserStore'
 import * as model from './columnModel'
+import { held } from './leaving'
 import type { Avail, ColumnState, View } from './columnModel'
 
 /**
@@ -139,13 +140,13 @@ export function columnState(key: string | null = activeKey()): ColumnState {
   return { open: !!shown(key, useStore.getState().progressOpen, c, key ? availFor(key) : NOTHING), view: c.view, previous: c.previous, fullscreen: c.fullscreen, marked }
 }
 
-/** A medida nova. Quem estreitou a janela com a coluna ao lado da conversa fica com a conversa. */
+/** A medida nova. Quem estreitou a janela com a coluna ao lado da conversa fica com a conversa, ou com a anotação por terminar. */
 export function setRoom(room: Partial<Room>): void {
   const c = useColumnStore.getState(), next = { ...c, ...room }
   if (next.area === c.area && next.phone === c.phone) return
   const { view } = effective()
   const narrowed = c.area > 0 && !isOver(c, view) && isOver(next, view)
-  useColumnStore.setState({ area: next.area, phone: next.phone, ...(narrowed && { front: null }) })
+  useColumnStore.setState({ area: next.area, phone: next.phone, ...(narrowed && { front: held() ? activeKey() : null }) })
 }
 
 /** O estado com a vista guardada trocada pela que o terminal ativo mostra. */
@@ -179,6 +180,13 @@ function commit(next: ColumnState): void {
   if (key && was === 'browser' && model.effectiveView(columnState(key), availFor(key)) !== 'browser') clearBrowserFailure(key)
 }
 
+/** O que a pessoa pediu à coluna. Deixar o Navegador com uma anotação por terminar espera a resposta dela. */
+function ask(step: () => ColumnState): void {
+  const key = activeKey(), next = step()
+  const stays = key && model.effectiveView(next, availFor(key)) === 'browser'
+  if (stays || !held(() => commit(step()))) commit(next)
+}
+
 function withMarks(marks: Record<string, View[]>, key: string, views: View[]): Record<string, View[]> {
   if (views.length) return { ...marks, [key]: views }
   const { [key]: _gone, ...rest } = marks
@@ -191,9 +199,9 @@ export const useColumnStore = create<ColumnStore>(() => ({
   area: 0,
   phone: typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches,
   front: null,
-  toggleView: (v) => commit(model.toggleView(effective(), v)),
-  selectView: (v) => commit(model.selectView(columnState(), v)),
-  closeColumn: () => commit(model.close(columnState())),
+  toggleView: (v) => ask(() => model.toggleView(effective(), v)),
+  selectView: (v) => ask(() => model.selectView(columnState(), v)),
+  closeColumn: () => ask(() => model.close(columnState())),
   toggleFullscreen: () => {
     const s = columnState()
     commit({ ...s, fullscreen: !s.fullscreen })
@@ -203,7 +211,8 @@ export const useColumnStore = create<ColumnStore>(() => ({
     useColumnStore.setState({ widths })
     save(WIDTHS_KEY, widths)
   },
-  sideBorn: () => commit(model.sideBorn(effective())),
+  // Nascida com uma anotação por terminar, a lateral só marca a aba dela.
+  sideBorn: () => commit(model.sideBorn(effective(), held())),
   // Sem a vista efetiva: a lateral já saiu do store, e a vista guardada ('side') é que diz para onde voltar.
   sideGone: () => commit(model.sideGone(columnState())),
   agentOpened: () => commit(model.agentOpened(effective(), isOver(useColumnStore.getState(), 'browser'))),

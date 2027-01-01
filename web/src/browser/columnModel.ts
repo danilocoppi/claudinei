@@ -26,8 +26,14 @@ const unmark = (marked: View[], v: View): View[] => (marked.includes(v) ? marked
 /** Fechar a coluna também sai da tela cheia: reabrir é voltar à coluna ao lado do chat. */
 export const close = (s: ColumnState): ColumnState => ({ ...s, open: false, fullscreen: false })
 
-/** A lateral nasceu: toma a coluna e lembra o que havia (a vista, ou a coluna fechada). */
-export function sideBorn(s: ColumnState): ColumnState {
+const mark = (s: ColumnState, v: View): ColumnState => (s.marked.includes(v) ? s : { ...s, marked: [...s.marked, v] })
+
+/**
+ * A lateral nasceu: toma a coluna e lembra o que havia (a vista, ou a coluna fechada).
+ * Com trabalho por terminar na coluna (`busy`), ela só ganha a marca.
+ */
+export function sideBorn(s: ColumnState, busy = false): ColumnState {
+  if (busy) return mark(s, 'side')
   if (s.open && s.view === 'side') return s
   return { ...s, previous: s.open ? s.view : 'closed', open: true, view: 'side', marked: unmark(s.marked, 'side') }
 }
@@ -51,7 +57,7 @@ export function sideGone(s: ColumnState): ColumnState {
  */
 export function agentOpened(s: ColumnState, covering = false): ColumnState {
   if (s.open && s.view === 'browser') return s
-  if (s.open ? s.view === 'side' : covering) return s.marked.includes('browser') ? s : { ...s, marked: [...s.marked, 'browser'] }
+  if (s.open ? s.view === 'side' : covering) return mark(s, 'browser')
   return selectView(s, 'browser')
 }
 

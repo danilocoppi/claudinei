@@ -2,6 +2,14 @@ import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { screens, screenChoice, type BrowserClientMsg, type BrowserStateMsg } from '../../../shared/browser'
 
+/** Um menu da faixa abre logo abaixo dela, em quantas linhas ela estiver, sem cobrir botão nenhum, e cabe na coluna. */
+export function below(button:HTMLElement|null) {
+  const box=button?.closest<HTMLElement>('.browser-col'), bar=button?.closest('.browser-meta')
+  if(!bar||!box)return
+  const top=Math.round(bar.getBoundingClientRect().bottom-box.getBoundingClientRect().top)+2
+  return {top, maxHeight:`calc(100% - ${top+8}px)`}
+}
+
 export function ScreenMenu({state,send}:{state:BrowserStateMsg;send:(m:BrowserClientMsg)=>void}) {
   const {t}=useTranslation()
   const [open,setOpen]=useState(false)
@@ -19,7 +27,7 @@ export function ScreenMenu({state,send}:{state:BrowserStateMsg;send:(m:BrowserCl
       title={t('browser.sizes.title')} onClick={()=>{
         setWidth(String(state.viewport.width));setHeight(String(state.viewport.height));setOpen(!open)
       }}>{state.viewport.width} × {state.viewport.height} ▾</button>
-    {open && <div className="browser-sizes" role="group" aria-label={t('browser.sizes.title')}>
+    {open && <div className="browser-sizes" style={below(anchor.current)} role="group" aria-label={t('browser.sizes.title')}>
       <strong>{t('browser.sizes.title')}</strong>
       <button type="button" className="ghost" aria-pressed={state.screen==='column'}
         onClick={()=>choose(state.baton.kind==='operator' && state.baton.you ? {type:'fit'} : {type:'screen',mode:'column'})}>

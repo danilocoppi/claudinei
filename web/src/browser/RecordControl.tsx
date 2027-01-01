@@ -1,3 +1,4 @@
+import {below} from './ScreenMenu'
 import {wrapEvidence} from './Evidence'
 import {useState,useEffect,useRef} from 'react'
 import {useTranslation} from 'react-i18next'
@@ -83,7 +84,7 @@ export function RecordControl({projectId,engine,localId,since,loginPending}:{log
       onClick={()=>since?void stop():open?close():(setOpen(true),say(''),void refresh().catch(()=>say(t('browser.record.failed'))))}>
       {since?<><span className="rec-dot" aria-hidden="true">●</span> {t('browser.record.stop')} {duration(Math.max(0,time-since))}</>:t('browser.record.open')}
     </button>
-    {open&&!loginPending&&<section className="browser-records" aria-label={t('browser.record.title')} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();confirm?dismiss():close()}}}>
+    {open&&!loginPending&&<section className="browser-records" style={below(trigger.current)} aria-label={t('browser.record.title')} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();confirm?dismiss():close()}}}>
       <header><strong>{t('browser.record.title')}</strong>
         <button type="button" className="ghost" onClick={close}>{t('browser.record.close')}</button></header>
       {!since&&<>

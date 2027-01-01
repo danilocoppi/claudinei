@@ -46,7 +46,7 @@ const exceptions = {
   'components/VpsSetup input domain': 'Domínio do acesso remoto',
   'components/VpsSetup textarea hostKey': 'Chave do acesso remoto',
   'components/Worktree input name': 'Nome de branch',
-  'browser/BrowserColumn input addr ?? st?.url ?? \'\'': 'Navegação do operador',
+  'browser/AddressField textarea value': 'Navegação do operador',
   'browser/BrowserColumn input v': 'Diálogo da página visitada',
   'browser/NetworkPanel input query': 'Filtro local dos eventos de rede e console',
   'browser/BrowserFiles input path': 'Caminho relativo para troca de arquivo pelo operador, sem envio ao agente',

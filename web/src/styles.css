@@ -4834,9 +4834,23 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
 .browser-col--live { display: flex; flex-direction: column; padding: 0; overflow: hidden; gap: 0; }
 .browser-col button { transition: none; }
 .browser-col__retry { padding: 4px 12px; font-size: 12.5px; }
-.browser-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--glass-border); }
+.browser-head { --bar-pad: 6px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: var(--bar-pad) 8px; border-bottom: 1px solid var(--glass-border); container: browser-bar / inline-size; reading-flow: flex-visual; }
 .browser-head__btn { display: inline-flex; align-items: center; padding: 3px 8px; font-size: 14px; line-height: 1; }
-.browser-head__addr { flex: 1; min-width: 0; padding: 4px 8px; font-size: 12.5px; font-family: var(--font-code); }
+/* O endereço: parado, a origem em destaque (o campo de baixo, transparente, tem o endereço todo); com o foco,
+   o endereço inteiro por cima da faixa e do que vem abaixo, sem mudar a medida da tela. Sem espaço para a origem
+   ao lado dos botões, ele fica com uma linha só dele, no alto; sem página aberta, não há o que mostrar nela. */
+.browser-addr { position: relative; flex: 1 1 0; min-width: 0; height: 28px; }
+@container browser-bar (max-width: 460px) { .browser-addr:not([data-empty]) { order: -1; flex-basis: 100%; } }
+.browser-head__addr, .browser-addr__shown { padding: 5px 8px; font-size: 12.5px; line-height: 16px; font-family: var(--font-code); }
+.browser-head__addr { position: absolute; inset: 0 0 auto; width: 100%; height: 100%; margin: 0; resize: none; overflow: hidden; white-space: pre; color: transparent; transition: none; }
+.browser-head__addr:focus { inset: var(--bar-pad) 8px auto; width: auto; max-height: min(60dvh, 240px); overflow: hidden auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); background: var(--surface-solid); box-shadow: 0 6px 18px var(--shadow); }
+.browser-head:has(.browser-head__addr:focus) { position: relative; z-index: 11; }
+.browser-addr:focus-within { position: static; }
+.browser-addr__shown { position: absolute; inset: 0; display: flex; align-items: center; border: 1px solid transparent; white-space: nowrap; pointer-events: none; color: var(--text-soft); }
+.browser-head__addr:focus + .browser-addr__shown { display: none; }
+.browser-addr__origin, .browser-addr__rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.browser-addr__origin { direction: rtl; color: var(--text); font-weight: 600; }
+.browser-addr__rest { flex: 1 1 0; }
 .browser-meta { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 10px; font-size: 12px; }
 .browser-meta:empty { display: none; }
 .browser-meta__btn { padding: 2px 8px; font-size: 12px; }
@@ -4857,7 +4871,11 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
 .browser-servers__actions button:hover { text-decoration: underline; filter: none; }
 .browser-servers__stopping { margin-left: 6px; color: var(--text-dim); }
 .browser-servers__error { flex-basis: 100%; color: var(--err); }
-.browser-last { flex: none; padding: 3px 10px; font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Embaixo da tela, numa linha só: a Rede e a última ação do agente. Aberta, a Rede fica com a largura toda. */
+.browser-foot { flex: none; display: flex; align-items: center; }
+.browser-foot:has(> .browser-net) { display: contents; }
+.browser-last { flex: 0 1 auto; min-width: 0; padding: 0 10px 0 4px; font-size: 12px; line-height: 1.35; color: var(--text-dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.browser-last:first-child, .browser-net + .browser-last { flex: none; padding: 3px 10px; }
 .browser-notices { flex: none; max-height: 5em; overflow: auto; overflow-wrap: anywhere; list-style: none; margin: 0; padding: 3px 10px; font-size: 12px; color: var(--warn); }
 .browser-notices--dismissable { display: flex; align-items: center; gap: 6px; }
 .browser-notices__close { flex: none; margin-left: auto; padding: 0 4px; font-size: 14px; line-height: 1; color: var(--text-dim); }
@@ -4892,13 +4910,18 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
   .right-column .progress, .right-column .side-col { position: static; inset: auto; z-index: auto; padding: 0; background: transparent; }
   .column-resizer { display: none; }
 }
-/* No toque, alvos de 40 px; o endereço em edição fica com a linha inteira. */
+/* No toque, alvos de 40 px. */
 @media (pointer: coarse) {
   .right-column :is(button, select, summary, input:not([type=checkbox], [type=radio])) { min-height: 40px; }
   .right-column :is(.browser-head__btn, .right-column__btn) { min-width: 36px; justify-content: center; }
   .side-col__area { font-size: 16px; }
-  .browser-head__addr { font-size: 16px; }
-  .browser-head:has(.browser-head__addr:focus) > button { display: none; }
+  /* As três faixas apertam a folga, não o alvo: a linha do endereço não sai da altura da página. */
+  .browser-head { --bar-pad: 3px; }
+  .browser-meta { padding-block: 3px; }
+  .browser-inspect { margin-block: 2px; }
+  .browser-addr { height: 40px; }
+  .browser-head__addr { padding-block: 9px; font-size: 16px; line-height: 20px; }
+  .browser-addr__shown { font-size: 14px; }
 }
 /* Teclado aberto ou tela deitada: sai o que só informa, e fica a conversa com o campo. */
 @media (max-height: 519px) {
@@ -4906,6 +4929,9 @@ button.waiting__approve-all[aria-disabled="true"] { opacity: .5; cursor: not-all
   .right-column--over .right-column__tab { min-height: 40px; }
   .right-column--over .side-col__head { padding-block: 5px; }
   .right-column--over .side-col__foot { gap: 5px; padding-block: 6px; }
+  /* Anotando, ou com um pedido à espera, a altura vai para a imagem e para o pedido. O endereço continua. */
+  .browser-col--live:has(.browser-annot, .browser-file-card) > :is(.browser-meta, .browser-foot) { display: none; }
+  @container browser-bar (max-width: 460px) { .browser-col--live:has(.browser-annot, .browser-file-card) > .browser-head > button { display: none; } }
 }
 /* Aparelho bem estreito com todos os ícones na barra: o nome do terminal ganha uma linha só dele. */
 @media (max-width: 360px) {
@@ -5752,7 +5778,7 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 /* O menu não muda a altura medida da coluna. */
 .browser-col--live { position: relative; }
 .browser-sizes {
-  position: absolute; z-index: 9; inset: 82px 6px auto; max-height: calc(100% - 90px);
+  position: absolute; z-index: 9; inset-inline: 6px;
   max-width: 330px; overflow: auto; display: grid; gap: 4px; padding: 10px;
   background: var(--surface-solid); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm);
 }
@@ -5765,7 +5791,7 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 /* Navegador · gravações */
 .rec-dot { color:var(--err); }
 .browser-records {
-  position:absolute; z-index:10; inset:86px 6px auto; max-height:calc(100% - 94px);
+  position:absolute; z-index:10; inset-inline:6px;
   overflow:auto; padding:12px; font-size:13px; line-height:1.45;
   border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface-solid); color:var(--text);
 }
@@ -5790,7 +5816,7 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 .browser-records video {width:100%;max-height:38vh}
 
 /* Navegador · páginas, arquivos e inspeção */
-.browser-pages {overflow-x:auto}
+.browser-pages {overflow-x:auto;flex-wrap:nowrap}
 .browser-pages>div {display:flex; flex:1; min-width:115px; border-bottom:2px solid transparent}
 .browser-pages>div[data-current=true] {border-color:var(--accent);background:var(--surface)}
 .browser-pages button:first-child {flex:1;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}

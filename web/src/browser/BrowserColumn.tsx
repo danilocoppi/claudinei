@@ -7,7 +7,7 @@ import {BrowserFiles} from './BrowserFiles'
 import {NetworkPanel} from './NetworkPanel'
 import { RecordControl } from './RecordControl'
 import { chatKey, useChatKey } from '../tabScope'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ScreenMenu } from './ScreenMenu'
 import type { BrowserClientMsg, BrowserStateMsg, PickReply } from '../../../shared/browser'
@@ -21,6 +21,7 @@ import { useEffectiveView } from './columnStore'
 import { BrowserScreen, type FrameSink } from './BrowserScreen'
 import { ServersStrip } from './ServersStrip'
 import { Annotator } from './Annotator'
+import { AddressField } from './AddressField'
 import { held } from './leaving'
 import { noticeText } from './notices'
 
@@ -137,8 +138,6 @@ function BrowserLive({ projectId, engine, localId }: Props) {
   const [docHidden, setDocHidden] = useState(() => document.hidden)
   const [intersecting, setIntersecting] = useState(true)
   const [warned, setWarned] = useState(readWarned)
-  /** O endereço em edição (null: a barra mostra a URL da aba). */
-  const [addr, setAddr] = useState<string | null>(null)
   /** O diálogo já respondido (esconde até o próximo `state`). */
   const [answered, setAnswered] = useState<number | null>(null)
   const [promptText, setPromptText] = useState('')
@@ -327,19 +326,6 @@ function BrowserLive({ projectId, engine, localId }: Props) {
   const onIntersect = useCallback((on: boolean) => setIntersecting(on), [])
   const openUrl = useCallback((url: string) => send({ type: 'navigate', url }), [send])
 
-  const onAddrKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      const url = (addr ?? st?.url ?? '').trim()
-      if (url) send({ type: 'navigate', url })
-      setAddr(null)
-      e.currentTarget.blur()
-    } else if (e.key === 'Escape') {
-      setAddr(null)
-      e.currentTarget.blur()
-    }
-  }
-
   const baton = st?.baton
   const you = baton?.kind === 'operator' && baton.you
   const closedShown = isClosedFailure(failure)
@@ -407,9 +393,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
                 onClick={() => send({ type: 'history', action: 'forward' })}>→</button>
         <button type="button" className="ghost browser-head__btn" aria-label={t('browser.reload')} title={t('browser.reload')}
                 onClick={() => send({ type: 'history', action: 'reload' })}>↻</button>
-        <input className="browser-head__addr" aria-label={t('browser.address')} spellCheck={false} autoComplete="off"
-               value={addr ?? st?.url ?? ''} aria-busy={st?.loading || undefined}
-               onChange={(e) => setAddr(e.target.value)} onKeyDown={onAddrKey} onBlur={() => setAddr(null)} />
+        <AddressField url={st?.url ?? ''} loading={st?.loading} onGo={openUrl} />
         <button type="button" className="ghost browser-head__btn" aria-label={t('browser.annotate.open')}
                 title={t('browser.annotate.openTitle')} aria-pressed={!!annot}
                 disabled={!st || !!st.closed || st.crashed || !!st.dialog || !!annot} onClick={startAnnot}>
@@ -450,15 +434,14 @@ function BrowserLive({ projectId, engine, localId }: Props) {
           <span className="browser-meta__nosandbox" title={t('browser.noSandboxTitle')}>{t('browser.noSandbox')}</span>
         )}
       </div>
-      {/* As faixas que ficam (servidores; a última ação, que não volta a null; os avisos, que
-          o servidor não esvazia) vêm acima da tela, fora da área medida: quando uma aparece,
-          o canvas se ajusta sem alterar a página. */}
+      {/* As faixas que ficam (servidores; os avisos, que o servidor não esvazia) vêm acima da tela,
+          fora da área medida: quando uma aparece, o canvas se ajusta sem alterar a página. A última
+          ação divide a linha de baixo com a Rede. */}
       <span className="told" aria-live="polite" data-told={t('chat.dockUnseen')}/>
       <SiteRequests projectId={projectId}/>
       <LoginRequests key={key} projectId={projectId} engine={engine} tabId={loginTab}/>
       {st?.transfer&&<BrowserFiles key={st.transfer.id} item={st.transfer} projectId={projectId} engine={engine}/>}
       <ServersStrip projectId={projectId} engine={engine} visible={visible} onOpen={openUrl} />
-      {la && <div className="browser-last" data-testid="browser-last-action">{t('browser.lastAction', { text: la.text })}</div>}
       {(!!notices?.length || closeError) && (
         <ul className="browser-notices" aria-label={t('browser.notices.label')}>
           {notices?.slice(-3).map((n, i) => (
@@ -519,7 +502,10 @@ function BrowserLive({ projectId, engine, localId }: Props) {
           <Annotator sendRequest={send} receivePick={receivePick} still={annot.still} viewport={annot.viewport} url={annot.url} localId={localId} onExit={endAnnot} />
         )}
       </div>
-      {st && visible && <NetworkPanel key={"network-"+key+st.pages?.find(p=>p.active)?.id} projectId={projectId} engine={engine}/>}
+      <div className="browser-foot">
+        {st && visible && <NetworkPanel key={"network-"+key+st.pages?.find(p=>p.active)?.id} projectId={projectId} engine={engine}/>}
+        {la && <div className="browser-last" data-testid="browser-last-action" title={la.text}>{t('browser.lastAction', { text: la.text })}</div>}
+      </div>
     </div>
   )
 }

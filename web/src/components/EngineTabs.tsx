@@ -22,6 +22,10 @@ import { HandoffMenu } from './HandoffMenu'
 import { StopServersDialog } from '../browser/StopServersDialog'
 import { serversOf, stopAll, type EngineServer } from '../browser/serversOnStop'
 
+// Largura do aviso de abas fora da faixa (ver .engine-tabs__edge no CSS).
+const EDGE = 30
+const ends = ['left', 'right'] as const
+
 const TransferDialog = deferred(() => import('./TransferDialog').then(m => m.TransferDialog))
 const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
 
@@ -114,6 +118,23 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   // aqui mesmo, o mesmo do ⋮ → Editar.
   const [editOpen, setEditOpen] = useState(false)
   const strip = useRef<HTMLDivElement>(null)
+  // Abas fora da faixa de cada lado, e se alguma delas espera você: "2,1,0,1".
+  const [hiddenTabs, setHiddenTabs] = useState('')
+  const measure = () => {
+    const row = strip.current
+    if (!row) return
+    const all = [...row.querySelectorAll<HTMLElement>('.engine-tab')]
+    const count = (from: number, to: number) => [
+      all.filter(e => e.offsetLeft < from - 8),
+      all.filter(e => e.offsetLeft + e.offsetWidth > to + 8),
+    ]
+    const left = row.scrollLeft, right = left + row.clientWidth
+    const cut = count(left, right)
+    // O próprio aviso cobre um pedaço da faixa: conta de novo sem esse pedaço.
+    const out = cut[0].length || cut[1].length ? count(left + (cut[0].length ? EDGE : 0), right - (cut[1].length ? EDGE : 0)) : cut
+    setHiddenTabs(out[0].length || out[1].length
+      ? [...out.map(l => l.length), ...out.map(l => l.some(e => e.classList.contains('engine-tab--waiting')) ? 1 : 0)].join() : '')
+  }
   const selected = useRef<HTMLDivElement>(null)
   // Os servidores que o motor deixou no ar: consultados depois do "Encerrar"
   // e antes do stopSession. Com algum, a pergunta "Parar também?".
@@ -240,10 +261,13 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
     const tab = selected.current
     if (!row || !tab) return
     const reveal = () => {
-      const left = tab.offsetLeft
-      const right = left + tab.offsetWidth
-      if (left < row.scrollLeft || tab.offsetWidth >= row.clientWidth) row.scrollLeft = left
+      // Havendo vizinha daquele lado, sobra lugar para o aviso sem cobrir a aba aberta.
+      const over = row.scrollWidth > row.clientWidth + 1
+      const left = tab.offsetLeft - (over && tab.previousElementSibling ? EDGE : 0)
+      const right = tab.offsetLeft + tab.offsetWidth + (over && tab.nextElementSibling ? EDGE : 0)
+      if (left < row.scrollLeft || right - left >= row.clientWidth) row.scrollLeft = left
       else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth + 1
+      measure()
     }
     reveal()
     const resize = new ResizeObserver(reveal)
@@ -251,6 +275,8 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
     resize.observe(tab)
     return () => resize.disconnect()
   }, [activeLocalId, order, shared])
+  // Quem passou a esperar muda só a cor do aviso: a faixa fica onde o operador a deixou.
+  useLayoutEffect(measure, [waiting])
   // Há para onde levar a conversa: outro motor instalado na lista do terminal.
   const canSwapFrom = (from: string) => engines.some((e) => e.id !== from && e.available !== false && listed.includes(e.id))
   // Nenhum motor da lista do terminal está instalado (um id que o catálogo não
@@ -301,7 +327,8 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
       }}/>}
       {managed && <button className="engine-tabs__add" title={listLabel} aria-label={listLabel} onClick={()=>show({kind:'list'})}>☰{
         waiting>0 && <span className="engine-tabs__waiting" aria-hidden="true">{waiting}</span>}</button>}
-      <div className="engine-tabs" ref={strip} role="tablist" aria-label={t('session.engine')} onKeyDown={e=>arrowNav(e,['ArrowLeft','ArrowRight'])}>
+      <div className="engine-strip">
+      <div className="engine-tabs" ref={strip} role="tablist" aria-label={t('session.engine')} onScroll={measure} onKeyDown={e=>arrowNav(e,['ArrowLeft','ArrowRight'])}>
         {rows.map((e,index) => {
           const {tab,session:tabSession}=e
           const live = isLive(tabSession)
@@ -373,6 +400,15 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
             </button>
           </div>
         )}
+      </div>
+      {hiddenTabs && ends.map((side, i) => {
+        const [count, calls] = [0, 2].map(n => +hiddenTabs.split(',')[i + n])
+        const title = t('sidebar.showMore', { count })
+        // Fora do Tab: pelo teclado, as setas já andam por todas as abas.
+        return count > 0 && <button key={side} type="button" tabIndex={-1} title={title} aria-label={title}
+          className={`engine-tabs__edge engine-tabs__edge--${side}${calls ? ' engine-tabs__edge--waiting' : ''}`}
+          onClick={() => strip.current?.scrollBy({ left: (i ? 1 : -1) * (strip.current.clientWidth - 2 * EDGE) })}>{i ? count + '›' : '‹' + count}</button>
+      })}
       </div>
       {resumeModel.dialog}
       {dialog && <TabDialog key={dialog.kind} action={dialog} close={()=>show(undefined)} projectId={projectId} start={handleStartEngine}>

@@ -792,6 +792,17 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); }
    (era o comportamento só do mobile; agora vale em qualquer largura). */
 .engine-bar { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .engine-tabs { position: relative; display: flex; gap: 4px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
+/* Há abas fora da faixa: diz quantas, de que lado, e leva até elas. Opaco, sobre a ponta
+   da faixa; âmbar se alguma delas espera você. */
+.engine-strip { position: relative; display: flex; flex: 0 1 auto; min-width: 0; }
+button.engine-tabs__edge {
+  position: absolute; top: 0; bottom: 0; width: 30px; padding: 0; z-index: 1; font-size: 12.5px; font-weight: 600; line-height: 1;
+  background: var(--surface-solid); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-md); transition: none;
+}
+button.engine-tabs__edge:hover { filter: none; background: color-mix(in srgb, var(--accent) 18%, var(--surface-solid)); }
+.engine-tabs__edge--left { left: 0; }
+.engine-tabs__edge--right { right: 0; }
+button.engine-tabs__edge--waiting { color: var(--warn-text); border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
 .engine-tab { flex: none; }
 .engine-tab {
   display: flex; align-items: center; gap: 2px; border-radius: var(--radius-md);
@@ -5216,7 +5227,6 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
 }
 /* M4 · Abas do terminal */
 .engine-bar--tabs { flex: 1 1 auto; }
-.engine-bar--tabs .engine-tabs { flex: 0 1 auto; }
 .engine-bar--tabs .engine-tab { max-width: min(190px,100%); }
 .engine-bar--tabs .engine-tab__main { min-width: 0; flex: 1; }
 .engine-bar--tabs .engine-tab__name, .engine-bar--tabs .engine-tab__info { min-width: 0; max-width: 100%; }
@@ -5233,8 +5243,6 @@ button.ghost.race-shortcut:is(:hover, .active), button.ghost.terminal-menu-actio
   .chat-header:has(.engine-bar--tabs), .terminal-view__bar:has(.engine-bar--tabs) { flex-wrap: wrap; }
   .chat-header .engine-bar--tabs, .terminal-view__bar .engine-bar--tabs { order: 10; flex: 1 0 100%; max-width: 100%; }
   .engine-bar--tabs .engine-tab__more, .engine-bar--tabs .engine-tabs__add { min-width: 34px; min-height: 40px; }
-  /* Criar aba continua na lista (☰). Aqui o lugar do + mostra mais uma aba. */
-  .engine-bar--tabs .engine-tabs + .engine-tabs__add, .engine-bar--tabs .tab-warning + .engine-tabs__add { display: none; }
   .tab-dialog .tab-choice { grid-template-columns: minmax(0,1fr); }
 }
 

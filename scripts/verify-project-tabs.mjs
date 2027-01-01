@@ -124,9 +124,9 @@ try{
       await pick(5)
       assert.equal(await active(),name)
       assert.equal(await field.inputValue(),'outro texto')
-      // Em até 480 px o + sai da faixa. Criar continua na lista do ☰.
-      if(width<=480)assert.equal(await button('Criar aba').isVisible(),false)
-      for (const el of [menu,...(width>480?[button('Criar aba')]:[]),button('Opções · '+name)]) {
+      // Criar fica à vista em qualquer largura, e a faixa diz quantas abas ficaram de fora.
+      assert.match(await p.locator('.engine-tabs__edge--left').innerText(),/^‹[1-5]$/)
+      for (const el of [menu,button('Criar aba'),button('Opções · '+name)]) {
         const box=await el.boundingBox()
         assert(box.x>=0 && box.x+box.width<=width)
       }

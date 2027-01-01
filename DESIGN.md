@@ -111,6 +111,10 @@ Contêineres e controles seguem os raios ajustáveis do tema. O padrão é 16px;
 
 - **Teclado do celular:** `useVisibleArea` põe na camada quanto o teclado cobre (`--covered-top`, `--covered-bottom`), e a janela mede a própria altura com `@container`. Até 519px ela solta as barras que não são busca nem ação.
 
+- **Coluna da direita:** cada lugar tem ícone e nome (`ViewIcon.tsx`), os mesmos do cabeçalho da conversa. Com menos de 400px, só a aba aberta mostra o nome. Onde não cabem 320px de conversa ao lado dela (`covers`), a coluna fica por cima (`--over`): abas com o ícone sobre o nome, **Conversa** na frente e, no alto, o terminal e a aba. A conversa continua montada, com `visibility: hidden`.
+
+- **Controle remoto:** o título é o terminal, com o motor e o estado, e o seletor do sistema cobre esse rótulo. Embaixo, uma linha só para a conexão e para quem mais espera resposta. Controles, fila e fotos dividem a linha acima do campo; com até 440px de altura, fila e fotos vazias ficam só com o ícone.
+
 - **Configurações:** `.ap-panel` é opaco, com a altura igual em toda aba, e o fundo atrás dele escurece sem desfoque: sem GPU, desfocar a tela animada custava um núcleo inteiro com a janela parada. Abas na vertical, com os destinos do menu da conta logo abaixo; até 720px elas viram uma `Strip` e a janela ocupa a tela toda, com a rolagem em `.ap-main`. Só a busca e as ações são fixas; o rodapé fica numa linha em qualquer idioma, com o texto de restaurar quebrando dentro do próprio botão. Um ajuste novo leva `data-set` e entra no índice de `SettingsSearch.tsx`, com os mesmos textos da tela.
 
 - **Pasta padrão:** na aba **Terminais** de Configurações, segue o desenho de “Nesta máquina”: título de seção, subrótulo, o caminho em fonte de código com reticências e os botões “Escolher…” e “Usar a pasta pessoal” inteiros ao lado; o aviso de pasta sumida usa `ap-error`. No modal de novo terminal, “Criar pasta nova dentro desta” usa o checkbox nativo com `accent-color`, e a prévia do caminho final vem em fonte de código e texto secundário, quebrando em qualquer ponto.

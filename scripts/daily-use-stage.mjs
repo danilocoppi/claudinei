@@ -16,7 +16,7 @@ export const browser = await chromium.launch({ headless: true, args: ['--disable
 const unknown = new Set(), errors = []
 let current
 
-export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng = 'pt-BR', touch = width < 700, go = true, full = false, prefs = {}, local = {}, extra = {}, mic = false } = {}) {
+export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng = 'pt-BR', touch = width < 700, go = true, full = false, prefs = {}, local = {}, extra = {}, sockets = {}, mic = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1,
     serviceWorkers: 'block', locale: lng, timezoneId: 'America/Sao_Paulo' })
   const page = await context.newPage()
@@ -59,6 +59,7 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
     ws.onMessage(m => { try { sent.push(JSON.parse(m)); socket.answer?.(sent.at(-1)) } catch { /* binário */ } })
     for (const message of wire(full)) ws.send(JSON.stringify(message))
   })
+  for (const [at, serve] of Object.entries(sockets)) await page.routeWebSocket(at, serve)
   await page.goto('http://uso.invalid/')
   await page.locator('.sidebar :is(.term-card, .rail-row)').first().waitFor({ state: 'attached' })
   if (go) {

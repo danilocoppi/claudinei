@@ -323,6 +323,15 @@ Tudo o que aparece entre a conversa e o campo mora numa área só (`ChatDock`), 
 
 Verificação: `scripts/verify-screens.mjs` (três larguras, três idiomas, claro e escuro, contraste nos 23 temas, teclado, toque, estados, teclado do celular aberto, título único e janelas), `web/src/test/window-blur.test.ts`, que barra uma camada de tela inteira com desfoque, e `web/src/test/late-css.test.ts`, que barra um componente cujo estilo só chegue com outra tela.
 
+### Coluna da direita
+
+- **Onde cabe**, a coluna fica ao lado da conversa. **Onde não cabe** (celular em pé ou deitado, janela estreita, conversa dividida), ela cobre a conversa em vez de espremer as duas. Com duas conversas, cobre só a do lado dela.
+- **Cobrir só a pedido**: entrar num terminal, recarregar ou estreitar a janela mostra a conversa. Ao alargar, a coluna volta ao lado. Se o agente abre o navegador enquanto alguém lê ou digita, o botão do cabeçalho ganha a marca e a tela não muda.
+- **Ir e voltar**: por cima, **Conversa** é sempre a primeira da barra, e um **!** avisa quando ela espera resposta. Ao lado, o **×** fecha a coluna em toda vista. Encerrar a conversa lateral é outro botão, escrito. Com a lateral aberta e fora de vista, o cabeçalho tem um botão que volta a ela.
+- **Nada se perde**: rascunho, anexos e ponto da leitura da lateral continuam ao trocar de vista ou de terminal, e cada lateral tem o seu. Um envio em curso não pode sair de novo na volta. A conversa fica como estava, e o foco volta a quem abriu a coluna.
+
+Verificação: `scripts/verify-column.mjs`, `web/src/test/column-over.test.tsx` e `web/src/test/side-draft.test.tsx`.
+
 ## Conversa e busca
 
 ### Leitura e decisões
@@ -424,6 +433,11 @@ Verificação: `web/src/test/chat-find.test.tsx` (fatias até o começo, teto de
 
 ### Controle remoto no celular
 
+- O título é o terminal escolhido, com o estado dele; tocar nele troca de terminal, e cada um guarda o próprio rascunho. Quando outro terminal espera resposta, o nome dele aparece embaixo: o toque leva até lá, sem abrir nem decidir o pedido.
+- A linha da conexão diz até quando o acesso vale, avisa quando a rede cai e quando volta. Sem poder enviar (sem rede, compactando ou com mensagem na frente), o botão do campo passa a guardar na fila e mostra **Liberar envio**. Liberar continua um gesto à parte.
+- Enviar não fecha o teclado. Enquanto a mensagem sai, a tela diz, e tocar de novo não repete o envio.
+- **Sair** pede confirmação, porque apaga rascunhos e fila e exige outro QR Code.
+- O zoom de pinça não refaz a tela. Com o teclado aberto, a tela e os pedidos cabem no que ele deixa livre, também no iPhone. Conferência: `scripts/verify-phone-screen.mjs`.
 - A barra do terminal mostra o último percentual medido. Os controles mostram o limite automático global e permitem ajustar o limite do terminal, o modelo e o esforço conforme o motor. Parar exige confirmação vinculada ao turno exibido.
 - Com o terminal livre, **Compactar agora** preserva o rascunho. A confirmação vem do motor. **Continuar** envia uma nova instrução apenas ao toque. Quando a regra de compactação está ativa, um erro explícito de contexto cheio permite uma tentativa de recuperação, sem repetir a mensagem.
 - Perguntas podem ser respondidas no celular. Revisar permissões de ferramentas exige habilitar a opção ao gerar o QR Code e só permite aprovar uma vez ou negar.

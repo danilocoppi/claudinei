@@ -22,6 +22,10 @@ import type { EngineMeta, SessionInfo } from '../types'
  * toma (a lateral ao nascer, o agente ao abrir o navegador).
  */
 
+// O Navegador só é buscado quando abre. Com a máquina cheia, essa primeira busca sozinha passa de 1 s,
+// o prazo de um `findBy`. A abertura continua sob demanda, com o módulo já lido.
+beforeAll(async () => { await import('../browser/BrowserColumn') })
+
 const meta = (id: string, label: string): EngineMeta => ({
   id, label, icon: id, models: [''], efforts: [], permissions: [], slashSource: 'none', slashCommands: [], midTurnInput: true,
 })

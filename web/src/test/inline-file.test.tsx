@@ -4,6 +4,10 @@ import { FileOpenMenu } from '../components/FileOpenMenu'
 import { InlineFileView } from '../components/InlineFileView'
 import { useStore } from '../store'
 
+// O visualizador só é buscado quando abre. Com a máquina cheia, a primeira busca sozinha passa de 1 s, o
+// prazo de um `findBy`, e o teste media a máquina. A abertura continua sob demanda, com o módulo já lido.
+beforeAll(async () => { await import('../components/FileViewerModal') })
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()

@@ -1019,6 +1019,10 @@ button.ghost.needs__fold { flex: none; align-self: stretch; width: 32px; padding
 .decision-row__request > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* Projetos: cartões baixos, um botão por aba viva. O que se usa pouco fica na última linha. */
+/* Camada própria: sem ela o painel divide a pintura com a lateral, e cada quadro do anel de
+   quem espera repintava o painel inteiro (118 → 73 ms/s na thread principal, com quarenta
+   terminais e sem GPU). Os diálogos daqui vão ao fim do documento, fora desta camada. */
+.project-home { will-change: transform; }
 .project-home__head { justify-content: space-between; margin-bottom: 12px; }
 .project-home__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 10px; }
 /* Sem desfoque nem elevação por cartão: são dezenas, e a tela roda sem GPU. */

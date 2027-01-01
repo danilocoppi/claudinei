@@ -24,11 +24,12 @@ import type { RemoteAdmin, RemoteState } from '../../../shared/remote'
 import { displayStatusKey } from '../engineSession'
 import { useStore } from '../store'
 import { copyText } from '../clipboard'
-import { VpsSetup } from './VpsSetup'
 import './remote.css'
 import { deferred } from '../deferred'
 
 const FlowAnswerCard=deferred(()=>import('./WorkflowDecision').then(m=>m.FlowAnswerCard))
+// Só o administrador abre, no computador: não pesa na abertura do celular.
+const VpsSetup = deferred(() => import('./VpsSetup').then(m => m.VpsSetup))
 const RemotePopup = deferred(() => import('./RemotePopup').then(m => m.RemotePopup))
 
 async function request(body: object, token?: string, signal?: AbortSignal) {
@@ -133,7 +134,7 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
       <header><strong>{t('remote.title')}</strong><button onClick={close}>{t('common.close')}</button></header>
       {error && <p role="alert">{t('remote.error')}</p>}
       {tunnelError && <p role="alert">{t('remote.' + tunnelError, { origin: state?.origin, defaultValue: t('remote.tunnelError') })}</p>}
-      {setup ? <VpsSetup back={changed => {
+      {setup ? <VpsSetup closeLoad={() => configure(false)} back={changed => {
         configure(false)
         if (changed) { edit(undefined); showTunnelError(''); set(undefined); void update('status') }
       }} /> : state?.expires ? <>

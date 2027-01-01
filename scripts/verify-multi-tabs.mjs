@@ -2783,7 +2783,7 @@ async function browserCase(){
     await visit('login')
     await w1.keyboard.press('Alt+b')
     await canvas(w1).waitFor({state:'detached'})
-    await w1.locator('.chat-header .browser-login-key').click()
+    await w1.locator(':is(.chat-header, .mobile-topbar) .browser-login-key').click()
     await card.waitFor()
     for(const lang of ['pt-BR','en','es']){
       await w1.evaluate(lang=>sessionStorage.setItem('testLocale',lang),lang)

@@ -110,7 +110,7 @@ describe('a hora escrita na mensagem', () => {
 
   it('embaixo da bolha, e no começo da linha do Encaminhar na resposta', () => {
     const { container, unmount } = bloco({ kind: 'user_text', text: 'faz', at: T })
-    expect(container.querySelector('.msg-bubble')!.nextElementSibling).toBe(hora())
+    expect(container.querySelector('.msg-bubble')!.nextElementSibling!.firstElementChild).toBe(hora())
     unmount()
     bloco({ kind: 'assistant_text', text: 'feito', at: T })
     expect(document.querySelector('.msg-foot')!.firstElementChild).toBe(hora())

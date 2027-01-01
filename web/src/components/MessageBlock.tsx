@@ -299,8 +299,6 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
   if (hidden) return toggle
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-end', gap: 6, margin: '8px 0' }}>
-      <MarkCount itemKey={item.key} currentLocalId={currentLocalId} />
-      {!instruction && <ForwardButton text={item.text} currentLocalId={currentLocalId} />}
       <div className="msg-col">
         {toggle}
         <div className={`msg-bubble${bubbleKind}`}>
@@ -326,18 +324,24 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
             </button>
           )}
         </div>
-        <MessageTime at={item.at} />
+        {/* A hora e as ações da mensagem juntas, sob a bolha: soltas dos dois lados dela,
+            o ↪ ficava longe da hora e o lápis roubava largura do texto. */}
+        <div className="msg-actions">
+          <MessageTime at={item.at} />
+          <MarkCount itemKey={item.key} currentLocalId={currentLocalId} />
+          {!instruction && <ForwardButton text={item.text} currentLocalId={currentLocalId} />}
+          {/* Editar só o que o operador escreveu: reenviar uma skill ou o prompt de
+              um subagente como se fosse mensagem sua não faz sentido. */}
+          {onEdit && !injected && (
+            <button type="button" className="ghost msg-edit" aria-label={t('chat.edit')} title={t('chat.edit')} onClick={onEdit}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+              </svg>
+            </button>
+          )}
+        </div>
       </div>
-      {/* Editar só o que o operador escreveu: reenviar uma skill ou o prompt de
-          um subagente como se fosse mensagem sua não faz sentido. */}
-      {onEdit && !injected && (
-        <button type="button" className="ghost msg-edit" aria-label={t('chat.edit')} title={t('chat.edit')} onClick={onEdit}>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-          </svg>
-        </button>
-      )}
     </div>
   )
 }

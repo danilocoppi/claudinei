@@ -36,6 +36,9 @@ export function MobileTopbar({ open, onToggle, title, onBack }: {
         </svg>
       </button>
       <span className="mobile-topbar__title">{title}</span>
+      {/* A conversa aberta põe aqui as ações dela (ver ChatView): na altura desta barra
+          elas não custam uma linha inteira da leitura. */}
+      <div className="mobile-topbar__actions" id="topbar-actions" />
     </div>
   )
 }

@@ -1,5 +1,7 @@
 import { deferred } from '../deferred'
 import {sameAccess} from '../sameAccess'
+import { createPortal } from 'react-dom'
+import { useTelaEstreita } from '../useTelaEstreita'
 import { Fragment, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Virtuoso, type Components, type ContextProp, type ListProps } from 'react-virtuoso'
@@ -778,10 +780,31 @@ export function ChatView() {
     onFooterGrow,
   } : null, [session?.localId, session?.status, backgroundOnly, session?.backgroundTasks, session?.compactingSince, items, hasStreaming, space, edge, loadOlder, onFooterGrow])
 
+  // Na tela estreita as ações da conversa moram na barra do alto, ao lado do nome.
+  // Com duas conversas, não: a barra não diria de qual das duas elas são.
+  const narrow = useTelaEstreita()
+  const split = useStore(s => !!s.beside)
+  const [topbar, setTopbar] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => { setTopbar(narrow && !split ? document.getElementById('topbar-actions') : null) }, [narrow, split])
+
   if (!session || !project || !listContext) return <div style={{ padding: 24 }}>{t('chat.select')}</div>
 
   // O acompanhamento de tarefas longas é do terminal: projeto + motor da aba.
   const engine = session.engine
+  const moreButton = (
+    <button className="ghost chat-header__more" title={t('sidebar.options')} aria-label={t('sidebar.options')}
+            onClick={(e) => {
+              const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+              setMenuAt({ x: r.left, y: r.bottom + 6 })
+            }}>
+      <MoreIcon size={14} />
+    </button>
+  )
+  const viewButtons = <>
+    <ProgressButton projectId={session.projectId} engine={engine} sessionStatus={session.status} />
+    <BrowserButton projectId={session.projectId} engine={engine} tabId={session.extraTab ? session.tabId : undefined} />
+    <RawButton key={JSON.stringify([session.localId,session.generation,session.engineSessionId])} session={session}/>
+  </>
 
   return (
     <div className={layoutClass}>
@@ -792,13 +815,7 @@ export function ChatView() {
         {/* O mesmo menu do cartão da lista, aqui no título: quem está lendo a
             conversa não devia ter que voltar à barra lateral para renomear o
             terminal ou abrir a pasta dele. */}
-        <button className="ghost chat-header__more" title={t('sidebar.options')}
-                onClick={(e) => {
-                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-                  setMenuAt({ x: r.left, y: r.bottom + 6 })
-                }}>
-          <MoreIcon size={14} />
-        </button>
+        {!topbar && moreButton}
         {/* Ícone + nome num só bloco para o celular poder escondê-los: lá a topbar
             já mostra o nome do projeto, e repeti-lo custava uma linha inteira
             de um cabeçalho que precisa caber em uma. */}
@@ -822,10 +839,9 @@ export function ChatView() {
         {session.status === 'dead' && session.detail && (
           <span style={{ color: 'var(--err)' }}>{session.detail.slice(0, 140)}</span>
         )}
-        <ProgressButton projectId={session.projectId} engine={engine} sessionStatus={session.status} />
-        <BrowserButton projectId={session.projectId} engine={engine} tabId={session.extraTab ? session.tabId : undefined} />
-        <RawButton key={JSON.stringify([session.localId,session.generation,session.engineSessionId])} session={session}/>
+        {!topbar && viewButtons}
       </div>
+      {topbar && createPortal(<>{viewButtons}{moreButton}</>, topbar)}
       {menuAt && <TerminalMenu project={project} localId={session.localId} x={menuAt.x} y={menuAt.y} onDone={() => setMenuAt(null)}
         onDelivery={!visiting && lastDelivery ? () => setUndoPanel(lastDelivery.state === 'no_git'
           ? { declared: [], deliveryId: lastDelivery.id } : { turnId: lastDelivery.id }) : undefined} />}

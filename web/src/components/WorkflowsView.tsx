@@ -7,6 +7,7 @@ import { newOperation } from '../questionChannel'
 import { useStore } from '../store'
 import { useTemporaryText } from '../temporaryText'
 import { useDialogKeys } from './undo/useDialogKeys'
+import { useVisibleArea } from '../useVisibleArea'
 import { ShowMissing, StepFields, Timeline, FlowText, Seconds, kinds, stepLabel, unit } from './WorkflowSteps'
 import { ReviewedInput } from './ReviewedField'
 import type {Source} from '../../../shared/workflow-code'
@@ -45,7 +46,8 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
     const label=engines.find(e=>e.id===tab.engine)?.label??tab.engine
     return (p===projectId?'':(projects.find(x=>x.id===p)?.name??t('flows.missing'))+' · ')+(tab.name===tab.engine?label:tab.name+' · '+label)+(tabs.filter(v=>v.name===tab.name && v.engine===tab.engine).length>1?' · '+id.slice(0,6):'')
   }
-  const box=useRef<HTMLDivElement>(null)
+  const box=useRef<HTMLDivElement>(null),layer=useRef<HTMLDivElement>(null)
+  useVisibleArea(layer)
   const [clock,tick]=useState(Date.now)
   useEffect(()=>{const timer=setInterval(()=>tick(Date.now()),60000);return ()=>clearInterval(timer)},[])
   const [archived,undo]=useState<Flow>()
@@ -239,7 +241,7 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
     (!filter||filter===status(!!item.enabled,data?.stats?.[item.id]))
   const filtered=data?.flows?.filter(f=>matches(f))??[]
   const states=(all?data?.overview?.filter(f=>projects.some(p=>p.id===f.project)):data?.flows)?.map(f=>status(!!f.enabled,data?.stats?.[f.id]))??[]
-  return createPortal(<div className="waiting-overlay flow-page">
+  return createPortal(<div className="waiting-overlay flow-page" ref={layer}>
     <div className="waiting-dialog tab-dialog flows" role="dialog" aria-modal="true" aria-label={t('flows.title')} ref={box} tabIndex={-1} onKeyDown={keys}>
       <header className="flow-top">
         <h3>{t('flows.title')} <small> / {all?t('flows.overview'):project?.name}</small></h3>
@@ -247,7 +249,7 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
           <option value={0}>{t('flows.overview')}</option>
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
         </select>}
-        <button className="ghost flow-close" disabled={busy} onClick={exit} aria-label={t('common.cancel')}>×</button>
+        <button className="ghost flow-close" disabled={busy} onClick={exit} aria-label={t(editing?'common.cancel':'privateCard.close')}>×</button>
       </header>
       {data && !data.enabled && <p className="sx-state" data-tone="warn"><strong>{t('flows.disabled')}</strong></p>}
       {!data && !editing && !error && <p className="sx-state" role="status">{t('common.loading')}</p>}
@@ -378,7 +380,7 @@ function WorkflowPage({projectId,close,initialRun,initialFlow,review,all,changeP
       </>}
       {!!data?.faults && <div className="sx-state" data-tone="warn" role="alert">{t('flows.scanFault',{count:data.faults})}</div>}
       {error && <div className="sx-state" data-tone="err" role="alert">{error}</div>}
-      <footer><button className="ghost" disabled={busy} onClick={exit}>{t(draft||confirm||code||triggers?'flows.back':'privateCard.close')}</button>
+      <footer className={editing?undefined:'flow-exit'}><button className="ghost" disabled={busy} onClick={exit}>{t(editing?'flows.back':'privateCard.close')}</button>
         {draft && <button disabled={busy || (!!Object.keys(specs).length&&!grant) || !draft.steps.length ||draft.budget<1||draft.budget>10000000}
           onClick={()=>{
             if(!draft.name.trim()||draft.steps.some(stepProblem)){

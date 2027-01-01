@@ -5,6 +5,7 @@ import type {FlowPage,FlowStat} from '../../../shared/workflows'
 import {useWorkflowInbox} from '../workflowInbox'
 import {supportsReplies} from '../workflowNotification'
 import {ReviewedInput} from './ReviewedField'
+import {Strip} from './Strip'
 
 export function status(on:boolean,stats?:FlowStat){
   if(stats?.state==='approval'||stats?.state==='uncertain')return stats.state
@@ -92,10 +93,10 @@ export function BoardTools({data,project,text,find,state,filter,keep,children,st
     </div>}
     </FlowMenu>
     {/* Só os estados que existem agora, com a conta de cada um: dá para ver o que há sem abrir nada. */}
-    {(states.length>1||!!state)&&<div className="flow-filter" role="group" aria-label={t('flows.filter')}>
+    {(states.length>1||!!state)&&<Strip className="flow-filter" role="group" aria-label={t('flows.filter')} current={state}>
       <button type="button" className="ghost" aria-pressed={!state} onClick={()=>filter('')}>{t('flows.any')} <small>{states.length}</small></button>
       {order.filter(s=>s===state||states.includes(s)).map(s=><button type="button" key={s} className="ghost" data-tone={tones[s]} aria-pressed={state===s}
         onClick={()=>filter(state===s?'':s)}><span aria-hidden="true">{symbols[s]??'·'}</span>{t(('flows.'+s) as 'flows.ready')} <small>{states.filter(x=>x===s).length}</small></button>)}
-    </div>}
+    </Strip>}
   </div>
 }

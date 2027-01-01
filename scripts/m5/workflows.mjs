@@ -240,7 +240,7 @@ export async function verifyInbox({page,button,api,path,terminal,browser,base,ou
   await button('Confirmar início').click()
   await button('Aprovar').waitFor({timeout:15000})
   const run=(await api(path)).runs[0].id
-  await page.getByRole('dialog').getByRole('button',{name:'Fechar'}).click()
+  await page.getByRole('dialog').getByRole('button',{name:'Fechar'}).first().click()
   await page.setViewportSize({width:1280,height:800})
   await page.locator('.decision-shortcut').first().click({timeout:14000})
   const row=page.locator('.decision-row').filter({hasText:'Continuar no celular?'})

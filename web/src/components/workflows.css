@@ -39,9 +39,10 @@
 .flows section code { overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
 
 /* Página de automações. O chat continua montado, com a seleção e o rascunho. */
-.waiting-overlay.flow-page { padding: 0; background: var(--surface-solid); }
+/* A camada mede a área que o teclado deixa livre (useVisibleArea). */
+.waiting-overlay.flow-page { padding: var(--covered-top, 0px) 0 var(--covered-bottom, 0px); background: var(--surface-solid); container: flows / size; }
 .flow-page .waiting-dialog.flows {
-  width: 100%; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0;
+  width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; scroll-padding-block: 72px 64px;
   padding: 0 max(18px, (100vw - 1320px) / 2) 18px; gap: 16px;
 }
 .flow-top, .flow-tools, .flow-numbers { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
@@ -81,7 +82,8 @@
 .flow-tile > div:first-child { display: grid; gap: 2px; }
 .flow-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
 .flow-head > :first-child { flex: 1 1 150px; min-width: 0; }
-.flow-filter { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+.flow-tools > .strip { flex: 1 0 100%; }
+.flow-filter { display: flex; flex-wrap: wrap; gap: 6px; }
 .flow-filter button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 99px; font-size: 13px; transition: none; }
 .flow-filter button > small { font-variant-numeric: tabular-nums; }
 .flow-filter button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
@@ -99,8 +101,8 @@
   .flows .flow-jump { display: block; }
   .flow-page .waiting-dialog.flows { padding-inline: 12px; }
   .flow-top h3 small { display: none; }
-  /* Uma linha só de filtros, que rola de lado: a lista começa mais cedo. */
-  .flow-filter { flex-wrap: nowrap; overflow-x: auto; margin-inline: -12px; padding: 2px 12px 6px; scrollbar-width: none; }
+  /* Uma linha só de filtros, que rola de lado: a lista começa mais cedo. O aviso ao lado conta os que ficaram fora. */
+  .flow-filter { flex-wrap: nowrap; overflow-x: auto; margin: -4px; padding: 4px; scrollbar-width: none; }
   .flow-filter::-webkit-scrollbar { display: none; }
   .flow-filter button { flex: none; white-space: nowrap; }
   .flow-columns { display: flex; flex-direction: column; }
@@ -110,6 +112,8 @@
   .flow-tools { gap: 4px; }
   /* O nome do terminal inteiro, numa linha dele, em vez de cortado ao lado do título. */
   .flows .flow-top select { order: 1; width: 100%; max-width: 100%; }
+  /* Na lista, o × do alto já fecha: a barra de baixo repetiria a mesma ação. */
+  .flows .flow-exit { display: none; }
   .flows .flow-timeline .flow-branch { grid-column: 1 / -1; margin-left: 12px; }
 }
 
@@ -173,9 +177,19 @@
 
 .flows .flow-recent { grid-template-columns: minmax(0,1fr); }
 .flow-card .flows-buttons { gap: 6px; }
+/* Teclado aberto: uma barra fixa só, com o terminal e o ×, e o resultado da busca logo abaixo dela. */
+@media (max-width: 760px) {
+  @container flows (max-height: 519px) {
+    .flow-page .waiting-dialog.flows { gap: 10px; }
+    .flow-top { padding-block: 6px; flex-wrap: nowrap; }
+    .flow-top:has(select) h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .flows .flow-top select { order: 0; flex: 1; width: auto; min-width: 0; }
+    .flows:has(.flow-tools > input:not(:placeholder-shown)) :is(.flow-actions, .flow-jump) { display: none; }
+  }
+}
 @media(max-width:480px) {
   .flow-tools { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
-  .flow-filter { grid-column: 1 / -1; }
+  .flow-tools > .strip { grid-column: 1 / -1; }
   .flow-recent button { grid-template-columns: minmax(0,1fr) auto; }
   .flow-recent b { grid-column: 1 / -1; }
   .flow-recent small { text-align: start; }

@@ -265,9 +265,9 @@ describe('Sidebar — desempenho da triagem (AGENTS.md)', () => {
     expect(screen.getAllByTestId('working-row')).toHaveLength(1)
     commits.mockClear()
 
-    // Ocioso → ocioso e lido, e ainda uma volta por "esperando você": nada disso é da faixa.
+    // Ocioso → ocioso e lido, e ainda uma volta por "pronta": nada disso é da faixa.
     act(() => { useStore.setState({ sessions: { ...useStore.getState().sessions, s2: session(2, 'idle', { updatedAt: 'y' }) }, unread: { s2: 0 } }) })
-    act(() => { useStore.setState({ sessions: { ...useStore.getState().sessions, s2: session(2, 'needs_attention') } }) })
+    act(() => { useStore.setState({ sessions: { ...useStore.getState().sessions, s2: session(2, 'starting') } }) })
     act(() => { useStore.setState({ sessions: { ...useStore.getState().sessions, s2: session(2, 'idle') } }) })
     expect(commits).toHaveBeenCalledTimes(0)
 

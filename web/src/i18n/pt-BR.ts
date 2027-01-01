@@ -1721,7 +1721,7 @@ export const ptBR: typeof en = {
     pinSaveError: 'Não foi possível fixar ou desafixar o terminal. Tente novamente.',
     triageSaveError: 'Não foi possível mudar a triagem do terminal. Tente novamente.',
     pinOrderSaveError: 'Não foi possível salvar a ordem dos fixados. Tente novamente.',
-    sectionWaiting: 'Esperando você', showMore: 'Mostrar mais {{count}}', showLess: 'Mostrar menos', filterActive: 'Ativos',
+    showMore: 'Mostrar mais {{count}}', showLess: 'Mostrar menos', filterActive: 'Ativos',
     sectionWorking: 'Trabalhando', sectionPinned: 'Fixados', sectionSnoozed: 'Adiados', sectionSettled: 'Assentados',
     snoozedBackAt: 'volta às {{time}}', snoozedBackOn: 'volta {{day}} {{time}}',
     search: 'Buscar terminais', searchPlaceholder: 'Buscar terminal…', searchClear: 'Limpar busca',
@@ -1763,7 +1763,8 @@ export const ptBR: typeof en = {
   },
   dashboard: {
     needsMe: 'Precisa de mim', decisions: 'Precisa de mim ({{count}})',
-    permission: 'Permissão', question: 'Pergunta', waiting: 'Pendência do agente', wake: 'Terminal offline',
+    permission: 'Permissão', question: 'Pergunta', waiting: 'Pendência', wake: 'Terminal offline',
+    until: 'nega sozinho às {{time}}', others: '+{{count}} no painel', blocking: 'Parados até você responder', calm: 'Não travam o trabalho',
     seeProgress: 'Ver acompanhamento', seeChat: 'Abrir conversa',
     projects: 'Projetos',
     empty: 'Nenhum projeto ainda. Crie o primeiro!',

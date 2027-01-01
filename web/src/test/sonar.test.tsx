@@ -72,9 +72,10 @@ describe('o sonar de quem espera você', () => {
   it('grupo fechado assume o pulso do terminal escondido', () => {
     render(<Sidebar />)
     fireEvent.click(screen.getByText('Backend'))
-    // O cartão se escondeu no grupo; o terminal segue na faixa de quem espera.
+    // O cartão se escondeu no grupo; o terminal segue contado em Sua vez.
     expect(document.querySelector('.term-card__name[title="Alpha"]')).toBeNull()
-    expect(screen.getByTestId('waiting-row').textContent).toContain('Alpha')
+    fireEvent.click(screen.getByRole('button', { name: /^Sua vez/ }))
+    expect(screen.getByTestId('turn-row').textContent).toContain('Alpha')
     expect(headerOf('Backend', '.term-group__header').querySelector('.sonar')).toBeTruthy()
   })
 

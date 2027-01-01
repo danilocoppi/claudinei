@@ -16,6 +16,23 @@ export const resetJourney=()=>useJourney.setState(empty,true)
 export function selectDecision(current?:string) {
   useJourney.setState({current,after:false,notice:undefined,focus:undefined,late:undefined,pending:undefined,order:undefined})
 }
+
+/**
+ * O lugar do operador no painel, para voltar ao mesmo ponto depois de ver uma conversa:
+ * a rolagem, a linha por onde saiu (e a posição dela, se o pedido já tiver sido
+ * resolvido), o pedido que estava aberto e a sessão visitada. Só nesta aba do navegador.
+ */
+type Place={scroll:number; row?:string; index:number; open?:string; from?:string; back?:boolean}
+const nowhere:Place={scroll:0,index:0}
+export const usePlace=create<Place>(()=>nowhere)
+export const resetPlace=()=>usePlace.setState(nowhere,true)
+/** A porta do painel: devolve o foco à linha de onde se saiu e fecha a gaveta do celular. */
+export function openPanel() {
+  usePlace.setState({back:true})
+  useStore.getState().openDashboard()
+  window.dispatchEvent(new Event('claudinei:open-result'))
+}
+
 function available() {
   return decisionRows(useStore.getState()).filter(d=>!d.restricted &&
     (d.expiresAt??d.question?.expiresAt??Infinity)>Date.now())
@@ -78,6 +95,7 @@ export function waitingDecision(localId:string|undefined,text:string) {
 
 useStore.subscribe((s,p)=>{
   const {visit,current,pending,notice}=useJourney.getState()
+  if (p.view==='dashboard' && s.view!==p.view) usePlace.setState({open:visit?undefined:current})
   if (!current && !visit && !notice && !pending) return
   const before=visit?.localId?p.sessions[visit.localId]:undefined
   const now=visit?.localId?s.sessions[visit.localId]:undefined
@@ -91,4 +109,15 @@ useStore.subscribe((s,p)=>{
   if (s.me?.id!==p.me?.id || s.authStatus!=='ready' ||
     (s.view!==p.view || s.activeLocalId!==p.activeLocalId) &&
     !(visit && s.view==='chat' && s.activeLocalId===visit.localId)) resetJourney()
+})
+
+// Depois do ouvinte de cima, que zera a jornada a cada troca de tela: aqui o pedido que
+// estava aberto no painel é guardado na saída e reaberto na volta.
+useStore.subscribe((s,p)=>{
+  if (s.me?.id!==p.me?.id || s.authStatus!==p.authStatus) return resetPlace()
+  const {open,from}=usePlace.getState()
+  // Passou a outra conversa: voltar já não é voltar ao painel.
+  if (from && s.activeLocalId && s.activeLocalId!==from) usePlace.setState({from:undefined})
+  if (s.view===p.view || s.view!=='dashboard') return
+  if (open && !useJourney.getState().current && available().some(d=>d.id===open)) useJourney.setState({current:open})
 })

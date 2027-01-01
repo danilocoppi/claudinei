@@ -426,7 +426,8 @@ async function workflowCase(){
   const source={projectId:id,engine:a.engine,tabId:a.tabId}
   const card=await api('/hermes/private',{...source,repo:'example/test'},'POST',service.request)
   const button=name=>w1.getByRole('button',{name,exact:true})
-  await w1.getByRole('button',{name:/Cartão privado/}).click()
+  // A lateral também lista o cartão em Precisa de mim; aqui vale o botão da conversa.
+  await w1.locator('.main').getByRole('button',{name:/Cartão privado/}).click()
   await w1.getByLabel('Token do GitHub').fill(canary)
   await w1.keyboard.press('Enter')
   for(const width of [320,390,1280]){

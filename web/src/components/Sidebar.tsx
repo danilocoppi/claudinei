@@ -898,9 +898,12 @@ export function Sidebar() {
       const live = liveSessionsOf(p.id, projectSessions(p))
       const principal = sessionOf(p)
       const esperando = live.some(isWaitingForYou)
+      const aberto = abertoEm === p.id && (view === 'chat' || view === 'terminal')
       return (
-        <div key={key} title={p.name}
-             className={`rail-row ${abertoEm === p.id && (view === 'chat' || view === 'terminal') ? 'active' : ''}`}
+        <div key={key} title={p.name} data-nav="" {...pressable}
+             aria-label={`${p.name} · ${principal ? t(`status.${displayStatusKey(principal)}` as 'status.in_terminal') : t('sidebar.noSession')}`}
+             aria-current={aberto ? 'page' : undefined}
+             className={`rail-row ${aberto ? 'active' : ''}`}
              onClick={() => (principal ? openSession(principal.localId) : setStartFor(p))}>
           <RailGuides guides={guides} />
           <span className="rail-body">
@@ -921,7 +924,7 @@ export function Sidebar() {
     }
 
     return (
-      <div className="rail" data-testid="rail">
+      <div className="rail" data-testid="rail" onKeyDown={arrowNav}>
         {/* Fixados no topo, depois os ícones da faixa Trabalhando, depois a árvore.
             O bloco dos Fixados fica montado mesmo vazio, como as seções largas. */}
         <div className="rail-pinned" data-testid="rail-pinned"
@@ -933,7 +936,7 @@ export function Sidebar() {
           if (l.kind !== 'project') {
             const c = l.group!
             return (
-              <div key={l.key} className="rail-row" title={c.name}
+              <div key={l.key} className="rail-row" title={c.name} data-nav="" {...pressable} aria-label={c.name} aria-expanded={!l.collapsed}
                    onClick={() => (l.kind === 'sector' ? toggleSector(c.id) : toggleGroup(c.id))}>
                 <RailGuides guides={l.guides} />
                 <span className="rail-body">
@@ -1045,7 +1048,7 @@ export function Sidebar() {
       )}
 
       <div className="term-list" onKeyDown={arrowNav}>
-        {/* De cima para baixo: Trabalhando, Fixados, a árvore, Adiados, Assentados.
+        {/* De cima para baixo: Sua vez e Trabalhando, Fixados, a árvore, Adiados, Assentados.
             Cada uma num contêiner fixo nesta ordem — trocar de seção é trocar de
             pai, então só a triagem (nunca o status de uma sessão) faz isso. */}
         <WorkingStrip />

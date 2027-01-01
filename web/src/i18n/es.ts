@@ -1721,7 +1721,7 @@ export const es: typeof en = {
     pinSaveError: 'No se pudo fijar o dejar de fijar la terminal. Inténtalo de nuevo.',
     triageSaveError: 'No se pudo cambiar la clasificación de la terminal. Inténtalo de nuevo.',
     pinOrderSaveError: 'No se pudo guardar el orden de las terminales fijadas. Inténtalo de nuevo.',
-    sectionWaiting: 'Esperándote', showMore: 'Mostrar {{count}} más', showLess: 'Mostrar menos', filterActive: 'Activos',
+    showMore: 'Mostrar {{count}} más', showLess: 'Mostrar menos', filterActive: 'Activos',
     sectionWorking: 'Trabajando', sectionPinned: 'Fijados', sectionSnoozed: 'Pospuestos', sectionSettled: 'Asentados',
     snoozedBackAt: 'vuelve a las {{time}}', snoozedBackOn: 'vuelve el {{day}} {{time}}',
     search: 'Buscar terminales', searchPlaceholder: 'Buscar terminal…', searchClear: 'Limpiar búsqueda',
@@ -1763,7 +1763,8 @@ export const es: typeof en = {
   },
   dashboard: {
     needsMe: 'Me necesita', decisions: 'Me necesita ({{count}})',
-    permission: 'Permiso', question: 'Pregunta', waiting: 'Solicitud del agente', wake: 'Terminal sin conexión',
+    permission: 'Permiso', question: 'Pregunta', waiting: 'Solicitud', wake: 'Terminal sin conexión',
+    until: 'se deniega sola a las {{time}}', others: '+{{count}} en el panel', blocking: 'Parados hasta que respondas', calm: 'No bloquean el trabajo',
     seeProgress: 'Ver seguimiento', seeChat: 'Abrir conversación',
     projects: 'Proyectos',
     empty: 'Aún no hay proyectos. ¡Crea el primero!',

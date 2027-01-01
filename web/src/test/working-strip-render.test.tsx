@@ -57,10 +57,17 @@ describe('a faixa Trabalhando dentro de um pai que re-renderiza', () => {
     hostRenders = 0
 
     setSession(session(2, 'idle', { updatedAt: 'y' }))
-    setSession(session(2, 'needs_attention'))
+    setSession(session(2, 'starting'))
     setSession(session(2, 'idle'))
     expect(hostRenders).toBe(3)
     expect(renders.count).toBe(0)
+
+    // Passar a esperar você e deixar de esperar: só o título Sua vez renderiza (as linhas de
+    // Trabalhando custariam quatro chamadas a cada mudança; o React pode fechar uma a mais).
+    setSession(session(2, 'needs_attention'))
+    expect(screen.getByRole('button', { name: /^Sua vez/ })).toBeTruthy()
+    setSession(session(2, 'idle'))
+    expect(renders.count).toBeLessThanOrEqual(3)
 
     // Prova de que a contagem mede: mudar quem está na faixa renderiza a faixa.
     setSession(session(1, 'working', { compactingSince: 1 }))

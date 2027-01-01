@@ -3,7 +3,11 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { Sidebar } from '../components/Sidebar'
 import { EngineTabs } from '../components/EngineTabs'
 import { ChatInput } from '../components/ChatInput'
-import { waitingRows, workingRows } from '../triageSections'
+import { Dashboard } from '../components/Dashboard'
+import { useSiteRequests } from '../browser/SiteRequests'
+import { backToDecisions, openPanel, resetPlace, usePlace } from '../decisionFlow'
+import { decisionRows } from '../decisionQueue'
+import { turnRows, workingRows } from '../triageSections'
 import { useStore } from '../store'
 import type { SessionInfo, TriageItem } from '../types'
 
@@ -31,56 +35,212 @@ beforeEach(() => {
   useStore.setState({ ...initial, engines, enginesLoaded: true, me: { setupRequired: false, id: 1, username: 'u', isAdmin: true }, view: 'chat',
     projects: names.slice(1).map((name, i) => ({ id: i + 1, name, path: '/p' + i, color: '#fff', icon: '📁', sortOrder: i, engines: ['codex', 'claude'] })) }, true)
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks(); useStore.setState(initial, true) })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); useStore.setState(initial, true) })
 
-describe('quem espera você', () => {
-  it('primeiro quem está travado: a licença que vence antes, a outra, a pergunta; depois quem só terminou', () => {
-    const sessions = byId(sess('fim', 1, 'needs_attention'), sess('perg', 2, 'working', { pendingQuestion: pergunta }),
-      sess('tarde', 3, 'working', { pendingPermissions: [licence(NOW + 9e5)] }), sess('cedo', 4, 'working', { pendingPermissions: [licence(NOW + 1e5)] }),
-      sess('livre', 5, 'idle'))
-    expect(waitingRows(sessions, {}, NOW).map(r => [r.localId, r.blocked])).toEqual([['cedo', true], ['tarde', true], ['perg', true], ['fim', false]])
+const linhas = (id: string) => screen.queryAllByTestId(id)
+const nomes = (id: string) => linhas(id).map(r => r.querySelector('.working-strip__name')!.textContent)
+const resumo = (n: RegExp) => within(screen.getByTestId('working-strip')).getByRole('button', { name: n })
+const estreita = () => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(max-width: 768px)', media: q }))
+
+describe('os resumos do alto da lateral', () => {
+  it('Precisa de mim lista a licença que vence antes, a outra e a pergunta; quem só terminou tem conta própria', () => {
+    useStore.setState({ sessions: byId(sess('fim', 1, 'needs_attention'), sess('perg', 2, 'working', { pendingQuestion: pergunta }),
+      sess('tarde', 3, 'working', { pendingPermissions: [licence(NOW + 9e5)] }), sess('cedo', 4, 'working', { pendingPermissions: [licence(NOW + 1e5)] }), sess('livre', 5, 'idle')) })
+    render(<Sidebar />)
+    expect(nomes('needs-row')).toEqual(['Delta', 'Gama', 'Beta'])
+    expect(screen.getByRole('button', { name: 'Precisa de mim (3)' }).textContent).toBe('Precisa de mim3')
+    expect(resumo(/^Sua vez/).textContent).toBe('Sua vez1')
+    fireEvent.click(resumo(/^Sua vez/))
+    expect(nomes('turn-row')).toEqual(['Alpha'])
   })
 
   it('um pedido pendente não conta como trabalho, mesmo com o turno aberto', () => {
     const sessions = byId(sess('a', 1, 'working'), sess('b', 2, 'working', { pendingPermissions: [licence(NOW + 1e5)] }), sess('c', 3, 'working', { pendingQuestion: pergunta }))
     expect(workingRows(sessions, {}, NOW).map(r => r.localId)).toEqual(['a'])
+    expect(turnRows(sessions, {}, NOW)).toEqual([])
   })
 
-  it('assentado e adiado só aparecem se o agente estiver travado', () => {
-    const sessions = byId(sess('a', 1, 'needs_attention'), sess('b', 2, 'needs_attention'), sess('c', 3, 'working', { pendingQuestion: pergunta }))
-    const item = { 1: triage(1, { settled: true }), 2: triage(2, { snoozedUntil: new Date(NOW + 1e6).toISOString() }), 3: triage(3, { settled: true }) }
-    expect(waitingRows(sessions, item, NOW).map(r => r.localId)).toEqual(['c'])
+  it('Sua vez deixa de fora assentado, adiado e quem já está em Precisa de mim', () => {
+    const sessions = byId(...[1, 2, 3, 4].map(n => sess('s' + n, n, 'needs_attention')))
+    const item = { 1: triage(1, { settled: true }), 2: triage(2, { snoozedUntil: new Date(NOW + 1e6).toISOString() }) }
+    expect(turnRows(sessions, item, NOW, s => s.localId === 's3').map(r => r.localId)).toEqual(['s4'])
+  })
+
+  it('a soma das linhas é o número do título: a mesma aba junta os pedidos iguais', () => {
+    useStore.setState({ sessions: byId(sess('a', 1, 'needs_attention'), sess('b', 2, 'working', { pendingQuestion: pergunta })),
+      decisions: { '1:codex': { waiting: ['um', 'dois', 'três', 'feito'], done: ['feito'] } } })
+    render(<Sidebar />)
+    expect(screen.getByRole('button', { name: 'Precisa de mim (4)' })).toBeTruthy()
+    expect(linhas('needs-row').map(r => r.querySelector('.working-strip__state')!.textContent)).toEqual(['Pergunta', 'Pendência · 3'])
+    // Não repete em Sua vez quem já tem pendência listada.
+    expect(screen.queryByTestId('working-strip')).toBeNull()
   })
 
   it('a linha abre a aba que pediu, e diz qual é', () => {
     useStore.setState({ tabs, sessions: byId(sess('gestor', 1, 'working', { tabId: 'g' }), sess('executor', 1, 'working', { tabId: 'x', extraTab: true, pendingPermissions: [licence(NOW + 1e5)] })) })
     render(<Sidebar />)
-    const row = screen.getByTestId('waiting-row')
+    const row = screen.getByTestId('needs-row')
     expect(row.textContent).toBe('📁AlphaExecutorPermissão')
-    expect(row.getAttribute('aria-label')).toBe('Alpha · Executor · Codex · pedindo licença')
-    expect(screen.getAllByTestId('working-row').map(r => r.textContent)).toEqual(['📁AlphaGestorTrabalhando'])
+    expect(row.getAttribute('aria-label')).toBe('Alpha · Executor · Codex · Permissão')
+    expect(linhas('working-row').map(r => r.textContent)).toEqual(['📁AlphaGestorTrabalhando'])
     fireEvent.click(row)
     expect(useStore.getState().activeLocalId).toBe('executor')
   })
 
-  it('tem um título só: o botão Precisa de mim, ou o próprio quando não há decisão', () => {
-    useStore.setState({ sessions: byId(sess('a', 1, 'needs_attention')) })
+  it('mostra cinco e guarda o resto num botão, que não aparece para esconder uma linha só', () => {
+    const asking = (n: number) => byId(...Array.from({ length: n }, (_, i) => sess('s' + i, i + 1, 'working', { pendingQuestion: pergunta })))
+    useStore.setState({ sessions: asking(7) })
     render(<Sidebar />)
-    const strip = screen.getByTestId('waiting-strip')
-    expect(within(strip).getByText('Esperando você')).toBeTruthy()
-    act(() => useStore.setState({ sessions: byId(sess('a', 1, 'working', { pendingQuestion: pergunta })) }))
-    expect(screen.getByRole('button', { name: 'Precisa de mim (1)' })).toBeTruthy()
-    expect(within(strip).queryByText('Esperando você')).toBeNull()
+    expect(linhas('needs-row')).toHaveLength(5)
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar mais 2' }))
+    expect(linhas('needs-row')).toHaveLength(7)
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar menos' }))
+    expect(linhas('needs-row')).toHaveLength(5)
+    act(() => useStore.setState({ sessions: asking(6) }))
+    expect(linhas('needs-row')).toHaveLength(6)
   })
 
-  it('mostra cinco e guarda o resto num botão', () => {
-    useStore.setState({ sessions: byId(...[1, 2, 3, 4, 5, 6, 7].map(n => sess('s' + n, n, 'needs_attention'))) })
+  it('recolhe e expande, lembra a escolha e mantém o número à vista', () => {
+    useStore.setState({ sessions: byId(sess('a', 1, 'working', { pendingQuestion: pergunta })) })
+    const view = render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: 'Recolher · Precisa de mim' }))
+    expect(linhas('needs-row')).toHaveLength(0)
+    view.unmount()
     render(<Sidebar />)
-    expect(screen.getAllByTestId('waiting-row')).toHaveLength(5)
-    fireEvent.click(screen.getByRole('button', { name: 'Mostrar mais 2' }))
-    expect(screen.getAllByTestId('waiting-row')).toHaveLength(7)
-    fireEvent.click(screen.getByRole('button', { name: 'Mostrar menos' }))
-    expect(screen.getAllByTestId('waiting-row')).toHaveLength(5)
+    expect(linhas('needs-row')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Precisa de mim (1)' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Expandir · Precisa de mim' }))
+    expect(linhas('needs-row')).toHaveLength(1)
+  })
+
+  it('abrir Sua vez fecha Trabalhando, e vice-versa', () => {
+    useStore.setState({ sessions: byId(sess('a', 1, 'working'), sess('b', 2, 'needs_attention')) })
+    render(<Sidebar />)
+    expect([linhas('working-row').length, linhas('turn-row').length]).toEqual([1, 0])
+    fireEvent.click(resumo(/^Sua vez/))
+    expect([linhas('working-row').length, linhas('turn-row').length]).toEqual([0, 1])
+    expect(resumo(/^Trabalhando/).getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('no celular: três pendências à vista e os outros resumos fechados até o operador abrir', () => {
+    estreita()
+    useStore.setState({ sessions: byId(...[1, 2, 3, 4, 5].map(n => sess('s' + n, n, 'working', { pendingQuestion: pergunta })), sess('w', 6, 'working')) })
+    render(<Sidebar />)
+    expect([linhas('needs-row').length, linhas('working-row').length]).toEqual([3, 0])
+    fireEvent.click(resumo(/^Trabalhando/))
+    expect(linhas('working-row')).toHaveLength(1)
+  })
+
+  it('o que não tem aba (site, orçamento, fluxo) entra na conta e leva ao painel', () => {
+    useSiteRequests.setState([{ id: 'x', origin: 'https://exemplo.test', projectId: 1 }], true)
+    useStore.setState({ authStatus: 'ready', sessions: byId(sess('a', 1, 'working', { pendingQuestion: pergunta })) })
+    render(<Sidebar />)
+    expect(screen.getByRole('button', { name: 'Precisa de mim (2)' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '+1 no painel' }))
+    expect(useStore.getState().view).toBe('dashboard')
+    act(() => useStore.setState({ view: 'chat', sessions: {} }))
+    // Só ele: o título basta, sem linhas nem o que recolher.
+    expect(screen.getByRole('button', { name: 'Precisa de mim (1)' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Recolher · / })).toBeNull()
+    expect(screen.queryByRole('button', { name: '+1 no painel' })).toBeNull()
+    act(() => useSiteRequests.setState([], true))
+  })
+
+  it('o pedido a um terminal que a pessoa não pode ver não diz o que é', () => {
+    useStore.setState({ sessions: byId(sess('a', 1, 'idle')), terminalStates: { '1:codex': { projectId: 1, engine: 'codex', wakeRequests: [{ restricted: true, requests: [{ id: 1, kind: 'task', excerpt: 'segredo' }], engines: [] }] } } as never })
+    render(<Sidebar />)
+    expect(screen.getByTestId('needs-row').textContent).toBe('📁AlphaPendência')
+  })
+
+  it('no painel o computador não repete a lista; no celular a gaveta cobre o painel, então mostra', () => {
+    useStore.setState({ view: 'dashboard', sessions: byId(sess('a', 1, 'working', { pendingQuestion: pergunta })) })
+    const view = render(<Sidebar />)
+    expect(screen.queryByRole('button', { name: 'Precisa de mim (1)' })).toBeNull()
+    view.unmount()
+    estreita()
+    const closed = vi.fn()
+    window.addEventListener('claudinei:open-result', closed)
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: 'Precisa de mim (1)' }))
+    window.removeEventListener('claudinei:open-result', closed)
+    expect(closed).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('régua pelo teclado', () => {
+  it('fixados, Trabalhando e a árvore recebem foco, dizem o que são e respondem às setas', () => {
+    useStore.setState({ railMode: true, tabs, activeLocalId: 'gestor', triage: { 2: triage(2, { pinned: true }) },
+      groups: [{ id: 9, name: 'Loja', icon: '🛍️', color: '#fff', sortOrder: -1 }] as never,
+      projects: useStore.getState().projects.map(p => p.id === 3 ? { ...p, groupId: 9 } : p),
+      sessions: byId(sess('gestor', 1, 'working', { tabId: 'g' }), sess('b', 2, 'idle')) })
+    render(<Sidebar />)
+    const rows = [...document.querySelectorAll<HTMLElement>('.rail-row')]
+    expect(rows.slice(0, 5).map(r => r.getAttribute('aria-label'))).toEqual(['Beta · ociosa', 'Alpha · Gestor · Codex · trabalhando', 'Loja', 'Gama · sem sessão', 'Alpha · trabalhando'])
+    expect(rows.every(r => r.tabIndex === 0 && r.getAttribute('role') === 'button')).toBe(true)
+    rows[0].focus()
+    fireEvent.keyDown(rows[0], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(rows[1])
+    fireEvent.keyDown(rows[1], { key: 'Enter' })
+    expect(useStore.getState().activeLocalId).toBe('gestor')
+    expect(rows[4].getAttribute('aria-current')).toBe('page')
+    expect(rows[2].getAttribute('aria-expanded')).toBe('true')
+    fireEvent.keyDown(rows[2], { key: ' ' })
+    expect(screen.getByRole('button', { name: 'Loja' }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('button', { name: 'Gama · sem sessão' })).toBeNull()
+  })
+})
+
+describe('painel: ir à conversa e voltar', () => {
+  const asking = (n: number, q: string) => sess('s' + n, n, 'working', { pendingQuestion: { toolUseId: 'q' + n, questions: [{ question: q, header: 'H', multiSelect: false, options: [] }] } as unknown as SessionInfo['pendingQuestion'] })
+  const row = (text: string) => [...document.querySelectorAll<HTMLElement>('.decision-row')].find(e => e.textContent!.includes(text))!
+  const Tela = () => useStore(s => s.view) === 'dashboard' ? <Dashboard /> : null
+  beforeEach(() => { resetPlace(); useStore.setState({ authStatus: 'ready', view: 'dashboard', sessions: byId(asking(1, 'Qual cor?'), asking(2, 'Qual prazo?'), asking(3, 'Qual preço?')) }) })
+
+  it('se o pedido já foi resolvido, o foco cai no que ocupou o lugar dele; sem nenhum, no título', () => {
+    render(<Tela />)
+    fireEvent.click(row('Qual prazo?'))
+    act(() => useStore.setState({ sessions: byId(asking(1, 'Qual cor?'), asking(3, 'Qual preço?')) }))
+    act(() => openPanel())
+    expect(document.activeElement).toBe(row('Qual preço?'))
+  })
+
+  it('a visita comum ao painel não mexe no foco, e trocar de conta esquece o lugar', () => {
+    render(<Tela />)
+    expect(document.activeElement).toBe(document.body)
+    fireEvent.click(row('Qual preço?'))
+    act(() => useStore.setState({ me: { setupRequired: false, id: 2, username: 'outro', isAdmin: true } }))
+    act(() => useStore.getState().openDashboard())
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('em Resolver e avançar, o foco é da próxima decisão, não da linha de onde se saiu', () => {
+    useStore.setState({ decisions: { '4:codex': { waiting: ['Escolher o nome'], done: [], revision: 'r1' } }, sessions: byId(asking(1, 'Qual cor?'), asking(2, 'Qual prazo?'), sess('s4', 4, 'idle')) })
+    render(<Tela />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resolver e avançar' }))
+    expect(useStore.getState().activeLocalId).toBe('s4')
+    const next = decisionRows(useStore.getState()).find(d => d.localId === 's2')!.id
+    act(() => backToDecisions('next', next))
+    expect(document.activeElement!.tagName).toBe('H3')
+    expect(document.activeElement!.textContent).toContain('Beta')
+  })
+
+  it('depois de passar a outra conversa, voltar já não é voltar ao painel', () => {
+    render(<Tela />)
+    fireEvent.click(row('Qual prazo?'))
+    expect(usePlace.getState().from).toBe('s2')
+    act(() => useStore.getState().openSession('s1'))
+    expect(usePlace.getState().from).toBeUndefined()
+  })
+
+  it('separa o que trava do que pode esperar, com a aba e o prazo da licença', () => {
+    useStore.setState({ tabs, sessions: byId(sess('executor', 1, 'working', { tabId: 'x', extraTab: true, pendingPermissions: [licence(NOW + 1e5)] }), sess('b', 2, 'idle')),
+      decisions: { '2:codex': { waiting: ['Escolher o nome'], done: [] } } })
+    render(<Dashboard />)
+    const parts = [...document.querySelectorAll('.decisions__part')]
+    expect(parts.map(p => p.querySelector('h3')!.textContent)).toEqual(['Parados até você responder', 'Não travam o trabalho'])
+    expect(parts[0].textContent).toContain('Executor · Codex')
+    expect(parts[0].textContent).toContain(new Date(NOW + 1e5).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))
+    expect(parts[1].textContent).toContain('Escolher o nome')
   })
 })
 

@@ -1719,7 +1719,7 @@ export const en = {
     pinSaveError: 'Could not pin or unpin the terminal. Try again.',
     triageSaveError: 'Could not change the terminal triage. Try again.',
     pinOrderSaveError: 'Could not save the order of pinned terminals. Try again.',
-    sectionWaiting: 'Waiting for you', showMore: 'Show {{count}} more', showLess: 'Show less', filterActive: 'Active',
+    showMore: 'Show {{count}} more', showLess: 'Show less', filterActive: 'Active',
     sectionWorking: 'Working', sectionPinned: 'Pinned', sectionSnoozed: 'Snoozed', sectionSettled: 'Settled',
     snoozedBackAt: 'back at {{time}}', snoozedBackOn: 'back {{day}} {{time}}',
     search: 'Search terminals', searchPlaceholder: 'Search terminal…', searchClear: 'Clear search',
@@ -1761,7 +1761,8 @@ export const en = {
   },
   dashboard: {
     needsMe: 'Needs me', decisions: 'Needs me ({{count}})',
-    permission: 'Permission', question: 'Question', waiting: 'Agent request', wake: 'Terminal offline',
+    permission: 'Permission', question: 'Question', waiting: 'Request', wake: 'Terminal offline',
+    until: 'auto-denies at {{time}}', others: '+{{count}} in the overview', blocking: 'Stopped until you answer', calm: 'Not blocking work',
     seeProgress: 'View progress', seeChat: 'Open chat',
     projects: 'Projects',
     empty: 'No projects yet. Create the first one!',

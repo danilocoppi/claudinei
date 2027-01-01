@@ -12,6 +12,7 @@ export type Decision = {
   revision?:string
   /** Ausente só no `wake` de um terminal sem sessão guardada: a linha abre o cartão. */
   localId?: string
+  projectId: number
   project: string
   engine: string
   /** No `wake`, o texto sai do cartão. */
@@ -36,7 +37,7 @@ export function decisionRows(source:Source,waking=Object.values(source.terminalS
     if (!actual || actual.updatedAt < session.updatedAt) byTerminal.set(key, session)
     const { localId, projectId, engine, pendingQuestion, pendingPermissions } = session
     const owner=[me?.id,projectId,session.tabId,localId,session.generation]
-    const base = { localId, project: names.get(projectId)!, engine: withSibling(engines.find(e=>e.id===engine)?.label??engine,source.tabs?.[projectId],engine,session.tabId) }
+    const base = { localId, projectId, project: names.get(projectId)!, engine: withSibling(engines.find(e=>e.id===engine)?.label??engine,source.tabs?.[projectId],engine,session.tabId) }
     if(me?.isAdmin && session.generation && source.privatePending?.[localId]===session.generation)
       cards.push({...base,type:'private',id:JSON.stringify([...owner,'private'])})
     for (const p of pendingPermissions ?? []) {
@@ -61,7 +62,7 @@ export function decisionRows(source:Source,waking=Object.values(source.terminalS
       const ids=card.requests.map(r=>r.id).sort((a,b)=>a-b)
       const restricted=!!card.restricted || card.projectId==null || !names.has(card.projectId)
       rows.push({type:'wake',restricted,id:JSON.stringify([me?.id,projectId,engine,tabId,'wake',card.projectId,
-        card.requestedTabId,card.requestedEngine,ids,card.revision]),localId:local?.localId,
+        card.requestedTabId,card.requestedEngine,ids,card.revision]),localId:local?.localId,projectId,
         project: names.get(projectId)!, engine: withSibling(engines.find(e=>e.id===engine)?.label??engine,source.tabs?.[projectId],engine,local?.tabId??tabId),
         wake: { from: { projectId, engine,tabId:local?.tabId??tabId }, card:restricted?{...card,restricted:true,projectName:undefined}:card } })
     }
@@ -72,7 +73,7 @@ export function decisionRows(source:Source,waking=Object.values(source.terminalS
     for (const text of new Set(state.waiting)) {
       if (state.done.includes(text)) continue
       const revision=state.itemIds?.[state.waiting.indexOf(text)]??state.revision
-      rows.push({ type: 'waiting', id: JSON.stringify([me?.id,key,'w',localId,sessions[localId]?.generation,text,revision??state.waiting]), revision,localId, preview: text,
+      rows.push({ type: 'waiting', id: JSON.stringify([me?.id,key,'w',localId,sessions[localId]?.generation,text,revision??state.waiting]), revision,localId,projectId, preview: text,
         project: names.get(projectId)!, engine: withSibling(engines.find(e=>e.id===engine)?.label??engine,source.tabs?.[projectId],engine,sessions[localId]?.tabId) })
     }
   }

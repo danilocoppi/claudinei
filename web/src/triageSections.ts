@@ -143,9 +143,6 @@ export interface WorkingRow {
   statusKey: string
 }
 
-/** Uma linha da faixa Esperando você. `blocked`: o agente parou e só segue com a resposta. */
-export interface WaitingRow extends WorkingRow { blocked: boolean }
-
 const rowOf = (s: SessionInfo): WorkingRow =>
   ({ ...(s.tabId&&{tabId:s.tabId}), localId: s.localId, projectId: s.projectId, engine: s.engine, statusKey: displayStatusKey(s) })
 const byPlace = (a: WorkingRow, b: WorkingRow) =>
@@ -155,7 +152,7 @@ const byPlace = (a: WorkingRow, b: WorkingRow) =>
  * As linhas da faixa numa passagem só pelas sessões (nunca um `isWorking` por
  * projeto, que seria projetos × sessões a cada evento). O assentado entra (não
  * acorda por trabalhar); o adiado vigente não entra, porque o operador pediu
- * silêncio. Quem espera o operador sai daqui e vai para `waitingRows`, mesmo com
+ * silêncio. Quem pediu algo ao operador está em Precisa de mim (`decisionRows`), mesmo com
  * o turno aberto: uma licença pendente não é trabalho em curso. Ordenadas por
  * projeto, motor e sessão: a mesma situação dá sempre a mesma lista, e quem
  * compara por valor não vê mudança onde não há.
@@ -171,23 +168,17 @@ export function workingRows(sessions: Record<string, SessionInfo>, triage: Recor
 }
 
 /**
- * Quem espera o operador, pela mesma regra que acende o cartão (`isWaitingForYou`).
- * Primeiro quem está travado: licenças, pela que vence antes, e perguntas. Depois
- * quem só terminou o turno, e esses saem se o terminal foi assentado ou adiado.
- * Um pedido que trava o agente aparece sempre, como em Precisa de mim.
+ * Sua vez: quem só terminou o turno e espera a próxima mensagem. Ninguém está travado
+ * aqui, então some se o terminal foi assentado ou adiado. Pergunta, licença e quem tem
+ * pendência listada (`listed`) ficam em Precisa de mim, para não aparecer duas vezes.
  */
-export function waitingRows(sessions: Record<string, SessionInfo>, triage: Record<number, TriageItem>, now: number): WaitingRow[] {
-  const rows: Array<{ row: WaitingRow; due: number }> = []
-  for (const s of Object.values(sessions)) {
-    if (!isWaitingForYou(s)) continue
-    const licences = s.status === 'in_terminal' ? [] : s.pendingPermissions ?? []
-    const blocked = licences.length > 0 || (!!s.pendingQuestion && s.status !== 'in_terminal')
+export function turnRows(sessions: Record<string, SessionInfo>, triage: Record<number, TriageItem>, now: number, listed: (s: SessionInfo) => boolean = () => false): WorkingRow[] {
+  return Object.values(sessions).filter((s) => {
+    if (!isWaitingForYou(s) || listed(s)) return false
+    if (s.status !== 'in_terminal' && (s.pendingQuestion || s.pendingPermissions?.length)) return false
     const state = triageStateOf(triage[s.projectId], now)
-    if (!blocked && (state === 'snoozed' || state === 'settled')) continue
-    const due = !blocked ? Infinity : licences.length ? Math.min(...licences.map(p => p.expiresAt)) : Number.MAX_VALUE
-    rows.push({ row: { ...rowOf(s), blocked }, due })
-  }
-  return rows.sort((a, b) => (a.due === b.due ? byPlace(a.row, b.row) : a.due - b.due)).map(r => r.row)
+    return state !== 'snoozed' && state !== 'settled'
+  }).map(rowOf).sort(byPlace)
 }
 
 /** Quando (epoch ms) vence o próximo adiamento ainda futuro; `null` = nenhum. */

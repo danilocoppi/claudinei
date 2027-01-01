@@ -22,9 +22,8 @@ import { HandoffMenu } from './HandoffMenu'
 import { StopServersDialog } from '../browser/StopServersDialog'
 import { serversOf, stopAll, type EngineServer } from '../browser/serversOnStop'
 
-// Largura do aviso de abas fora da faixa (ver .engine-tabs__edge no CSS).
-const EDGE = 30
-const ends = ['left', 'right'] as const
+// Lugar do aviso de abas fora da faixa: 30 px e o vão (ver .engine-tabs__edge no CSS).
+const EDGE = 34
 
 const TransferDialog = deferred(() => import('./TransferDialog').then(m => m.TransferDialog))
 const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
@@ -118,22 +117,24 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   // aqui mesmo, o mesmo do ⋮ → Editar.
   const [editOpen, setEditOpen] = useState(false)
   const strip = useRef<HTMLDivElement>(null)
-  // Abas fora da faixa de cada lado, e se alguma delas espera você: "2,1,0,1".
+  // Quantas abas estão fora da faixa antes e depois, e se alguma espera você: "1,2,1".
+  // Vazio, todas cabem e o aviso não existe.
   const [hiddenTabs, setHiddenTabs] = useState('')
+  const activeShown = useRef(true)
   const measure = () => {
     const row = strip.current
     if (!row) return
-    const all = [...row.querySelectorAll<HTMLElement>('.engine-tab')]
-    const count = (from: number, to: number) => [
-      all.filter(e => e.offsetLeft < from - 8),
-      all.filter(e => e.offsetLeft + e.offsetWidth > to + 8),
-    ]
+    const shown = row.parentElement!.childElementCount > 1
     const left = row.scrollLeft, right = left + row.clientWidth
-    const cut = count(left, right)
-    // O próprio aviso cobre um pedaço da faixa: conta de novo sem esse pedaço.
-    const out = cut[0].length || cut[1].length ? count(left + (cut[0].length ? EDGE : 0), right - (cut[1].length ? EDGE : 0)) : cut
-    setHiddenTabs(out[0].length || out[1].length
-      ? [...out.map(l => l.length), ...out.map(l => l.some(e => e.classList.contains('engine-tab--waiting')) ? 1 : 0)].join() : '')
+    const before: Element[] = [], after: Element[] = []
+    for (const e of row.querySelectorAll<HTMLElement>('.engine-tab')) {
+      const cut = e.offsetLeft < left - 8 ? before : e.offsetLeft + e.offsetWidth > right + 8 ? after : null
+      cut?.push(e)
+      if (e === selected.current) activeShown.current = !cut
+    }
+    // O próprio aviso ocupa lugar: sem ele, as abas caberiam?
+    setHiddenTabs(row.scrollWidth <= row.clientWidth + (shown ? EDGE : 0) + 1 ? ''
+      : [before.length, after.length, [...before, ...after].some(e => e.classList.contains('engine-tab--waiting')) ? 1 : 0].join())
   }
   const selected = useRef<HTMLDivElement>(null)
   // Os servidores que o motor deixou no ar: consultados depois do "Encerrar"
@@ -261,20 +262,23 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
     const tab = selected.current
     if (!row || !tab) return
     const reveal = () => {
-      // Havendo vizinha daquele lado, sobra lugar para o aviso sem cobrir a aba aberta.
-      const over = row.scrollWidth > row.clientWidth + 1
-      const left = tab.offsetLeft - (over && tab.previousElementSibling ? EDGE : 0)
-      const right = tab.offsetLeft + tab.offsetWidth + (over && tab.nextElementSibling ? EDGE : 0)
-      if (left < row.scrollLeft || right - left >= row.clientWidth) row.scrollLeft = left
+      const left = tab.offsetLeft
+      const right = left + tab.offsetWidth
+      if (left < row.scrollLeft || tab.offsetWidth >= row.clientWidth) row.scrollLeft = left
       else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth + 1
       measure()
     }
     reveal()
-    const resize = new ResizeObserver(reveal)
+    // Uma vizinha que muda de largura empurra a aberta: ela volta à vista, a menos que o
+    // operador tenha rolado a faixa para olhar as outras.
+    const resize = new ResizeObserver(entries => {
+      if (activeShown.current || entries.some(e => e.target === row || e.target === tab)) reveal()
+      else measure()
+    })
     resize.observe(row)
-    resize.observe(tab)
+    for (const e of row.children) resize.observe(e)
     return () => resize.disconnect()
-  }, [activeLocalId, order, shared])
+  }, [activeLocalId, order, shared, !!hiddenTabs])
   // Quem passou a esperar muda só a cor do aviso: a faixa fica onde o operador a deixou.
   useLayoutEffect(measure, [waiting])
   // Há para onde levar a conversa: outro motor instalado na lista do terminal.
@@ -401,14 +405,15 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
           </div>
         )}
       </div>
-      {hiddenTabs && ends.map((side, i) => {
-        const [count, calls] = [0, 2].map(n => +hiddenTabs.split(',')[i + n])
-        const title = t('sidebar.showMore', { count })
-        // Fora do Tab: pelo teclado, as setas já andam por todas as abas.
-        return count > 0 && <button key={side} type="button" tabIndex={-1} title={title} aria-label={title}
-          className={`engine-tabs__edge engine-tabs__edge--${side}${calls ? ' engine-tabs__edge--waiting' : ''}`}
-          onClick={() => strip.current?.scrollBy({ left: (i ? 1 : -1) * (strip.current.clientWidth - 2 * EDGE) })}>{i ? count + '›' : '‹' + count}</button>
-      })}
+      {hiddenTabs && (() => {
+        const [before, after, calls] = hiddenTabs.split(',').map(Number)
+        const title = t('sidebar.showMore', { count: before + after })
+        // Anda para a frente; no fim, volta ao começo. Fora do Tab: pelo teclado, as setas já andam por todas.
+        return <button type="button" tabIndex={-1} title={title} aria-label={title}
+          className={`engine-tabs__edge${calls ? ' engine-tabs__edge--waiting' : ''}`}
+          onClick={() => { const row = strip.current!; row.scrollLeft = after ? row.scrollLeft + row.clientWidth * .8 : 0 }}>
+          {before > 0 && '‹'}{before + after}{after > 0 && '›'}</button>
+      })()}
       </div>
       {resumeModel.dialog}
       {dialog && <TabDialog key={dialog.kind} action={dialog} close={()=>show(undefined)} projectId={projectId} start={handleStartEngine}>

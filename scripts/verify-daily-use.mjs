@@ -5,75 +5,7 @@
 //
 // --capture só fotografa (serve para a versão de antes). Sem ele, também confere
 // cortes, alvos de toque, teclado, nomes acessíveis e movimento dos indicadores.
-import assert from 'node:assert/strict'
-import { access, mkdir, writeFile } from 'node:fs/promises'
-import { join, resolve, sep } from 'node:path'
-import { parseArgs } from 'node:util'
-import { chromium } from 'playwright-core'
-import { NOW, responses, wire } from './daily-use-fixtures.mjs'
-
-const { values } = parseArgs({ options: { assets: { type: 'string' }, out: { type: 'string' }, capture: { type: 'boolean' } } })
-if (!values.assets || !values.out) throw Error('Informe --assets e --out.')
-const assets = resolve(values.assets), out = resolve(values.out)
-await mkdir(out, { recursive: true })
-
-const browser = await chromium.launch({ headless: true, args: ['--disable-gpu'], ...(process.env.CHROME_BIN && { executablePath: process.env.CHROME_BIN }) })
-const unknown = new Set(), errors = []
-let current
-
-export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng = 'pt-BR', touch = width < 700, go = true, full = false, prefs = {}, local = {} } = {}) {
-  const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1,
-    serviceWorkers: 'block', locale: lng, timezoneId: 'America/Sao_Paulo' })
-  const page = await context.newPage()
-  page.setDefaultTimeout(6000)
-  page.on('pageerror', e => errors.push(e.message))
-  current = page
-  await page.clock.setFixedTime(NOW)
-  const data = responses(full)
-  data['/api/prefs'] = { appearance: { theme, ...prefs } }
-  await page.addInitScript(([lng, appearance, local]) => {
-    localStorage.setItem('claudinei.locale', lng)
-    localStorage.setItem('claudinei:appearance', JSON.stringify(appearance))
-    localStorage.setItem('claudinei:sidebarWidth', '292')
-    for (const [key, value] of Object.entries(local)) localStorage.setItem(key, value)
-  }, [lng, data['/api/prefs'].appearance, local])
-  await page.route('**/*', async route => {
-    const path = new URL(route.request().url()).pathname
-    if (path.startsWith('/api/')) {
-      if (Object.hasOwn(data, path)) return route.fulfill({ json: data[path] })
-      unknown.add(route.request().method() + ' ' + path)
-      return route.fulfill({ json: [] })
-    }
-    const file = resolve(assets, path === '/' ? 'index.html' : '.' + path)
-    if (file.startsWith(assets + sep)) try { await access(file); return route.fulfill({ path: file }) } catch { /* ausente */ }
-    return route.fulfill({ status: 404, body: '' })
-  })
-  const sent = []
-  await page.routeWebSocket('**/ws', ws => {
-    ws.onMessage(m => { try { sent.push(JSON.parse(m)) } catch { /* binário */ } })
-    for (const message of wire(full)) ws.send(JSON.stringify(message))
-  })
-  await page.goto('http://uso.invalid/')
-  await page.locator('.sidebar :is(.term-card, .rail-row)').first().waitFor({ state: 'attached' })
-  if (go) {
-    if (touch) await page.locator('.mobile-topbar button').first().click()
-    await page.locator('.term-card, .rail-row').and(page.locator(':has([title="API de pagamentos"]), [title^="API de pagamentos"]')).first().click()
-    await page.locator('.engine-tab__main').filter({ hasText: 'Gestor' }).click()
-    await page.locator('.chat-scroll .markdown').first().waitFor()
-  }
-  await page.waitForTimeout(500)
-  return { page, context, sent }
-}
-
-const shots = []
-async function shot(page, name) { await page.screenshot({ path: join(out, name + '.png') }); shots.push(name) }
-const drawer = page => page.locator('.mobile-topbar button').first().click().then(() => page.waitForTimeout(350))
-const checks = [], broken = []
-// Todas as falhas de uma vez: comparar duas versões não pode parar na primeira.
-function ok(name, value, wanted = true) { try { assert.deepEqual(value, wanted) ; checks.push(name) } catch { broken.push(`${name}: ${JSON.stringify(value)} (esperado ${JSON.stringify(wanted)})`) } }
-
-// Uma parte que para no meio conta como falha e não impede as outras.
-const part = (name, run) => run().catch(e => { broken.push(`${name}: parou em ${String(e.message).split('\n')[0]} ${(e.stack?.match(/verify-daily-use\.mjs:\d+/g) ?? []).at(-1) ?? ''}`) })
+import { drawer, ok, open, part, run, shot, values } from './daily-use-stage.mjs'
 
 // Nada pode sair da tela nem ficar sob outro controle; o alvo precisa existir de verdade.
 const layout = ({ touch }) => {
@@ -244,28 +176,30 @@ async function lists(full) {
   }))))
 }
 
-// A faixa de abas avisa o que ficou de fora, e criar continua a um toque.
+// A faixa de abas avisa o que ficou de fora num lugar próprio, sem cobrir aba nenhuma.
 async function strip() {
   await Promise.all([320, 390].map(async width => {
     const { page, context } = await open({ width, height: 700 })
     const state = () => page.evaluate(() => {
-      const row = document.querySelector('.engine-tabs'), box = row.getBoundingClientRect(), edges = [...document.querySelectorAll('.engine-tabs__edge')].map(e => e.getBoundingClientRect())
-      const left = Math.max(box.left, ...edges.filter(r => r.left < box.left + 40).map(r => r.right)), right = Math.min(box.right, ...edges.filter(r => r.right > box.right - 40).map(r => r.left))
-      const a = document.querySelector('.engine-tab.active').getBoundingClientRect(), add = [...document.querySelectorAll('.engine-bar > .engine-tabs__add')].at(-1).getBoundingClientRect()
-      return { ativa: a.left >= left - 1 && a.right <= right + 1, criar: add.width >= 32 && add.height >= 36 && add.right <= innerWidth, avisos: [...document.querySelectorAll('.engine-tabs__edge')].map(e => e.textContent) }
+      const box = document.querySelector('.engine-tabs').getBoundingClientRect(), a = document.querySelector('.engine-tab.active').getBoundingClientRect()
+      const edge = document.querySelector('.engine-tabs__edge'), e = edge?.getBoundingClientRect(), add = [...document.querySelectorAll('.engine-bar > .engine-tabs__add')].at(-1).getBoundingClientRect()
+      const covered = [...document.querySelectorAll('.engine-tab')].filter(t => { const r = t.getBoundingClientRect(); return e && Math.min(r.right, box.right) > e.left + 1 && Math.max(r.left, box.left) < e.right - 1 }).length
+      return { ativa: a.left >= box.left - 1 && a.right <= box.right + 1, criar: add.width >= 32 && add.height >= 36 && add.right <= innerWidth, aviso: edge?.textContent ?? '', cobertas: covered, alvo: !!e && e.width >= 30 && e.height >= 36 }
     })
-    const first = await state()
-    ok(width + ': aba aberta inteira e + à vista', [first.ativa, first.criar], [true, true])
-    ok(width + ': diz quantas abas ficaram fora', first.avisos, ['2›'])
+    ok(width + ': aba aberta inteira, + à vista e nada coberto', await state(), { ativa: true, criar: true, aviso: '2›', cobertas: 0, alvo: true })
     ok(width + ': nome acessível do aviso', await page.locator('.engine-tabs__edge').getAttribute('aria-label').catch(() => null), 'Mostrar mais 2')
     await page.locator('.engine-tabs__edge').tap({ timeout: 1500 }).catch(() => {})
     await page.waitForTimeout(250)
     ok(width + ': o toque anda a faixa', await page.locator('.engine-tabs').evaluate(e => e.scrollLeft > 40))
     await page.locator('.engine-tab__main', { hasText: 'Revisão' }).tap()
     await page.locator('.engine-tab.active', { hasText: 'Revisão' }).waitFor()
-    await page.waitForTimeout(200)
+    // As vizinhas ainda mudam de largura (medidor, estado): a aberta não pode sair da vista.
+    await page.evaluate(() => { document.querySelector('.engine-tab:not(.active) .engine-tab__label').textContent = 'Gestor do lançamento' })
+    await page.waitForTimeout(250)
     const last = await state()
-    ok(width + ': na última aba o aviso passa para a esquerda', [last.ativa, last.avisos.map(x => /^‹[12]$/.test(x))], [true, [true]])
+    ok(width + ': na última, o aviso aponta para trás e nada é coberto', { ...last, aviso: /^‹[12]$/.test(last.aviso) }, { ativa: true, criar: true, aviso: true, cobertas: 0, alvo: true })
+    await page.locator('.engine-tabs__edge').tap(); await page.waitForTimeout(250)
+    ok(width + ': e volta ao começo', await page.locator('.engine-tabs').evaluate(e => e.scrollLeft < 40))
     await shot(page, width + '-abas')
     await context.close()
   }))
@@ -281,11 +215,21 @@ async function rail() {
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown')
   ok('régua: as setas passam dos fixados para Trabalhando', await at(), 'API de pagamentos · Gestor · Codex · trabalhando')
   ok('régua: o foco aparece', await page.evaluate(() => getComputedStyle(document.activeElement.querySelector('.rail-body') ?? document.activeElement).outlineStyle), 'solid')
+  // Quem navega sem o mouse lê o nome do terminal e da aba, e a lista não anda por isso.
+  const tip = () => page.locator('.rail-tip').evaluate(e => { const r = e.getBoundingClientRect(), at = document.activeElement.getBoundingClientRect(); return { texto: e.textContent, ao_lado: r.left >= at.right - 2 && r.top < at.bottom && r.bottom > at.top, cabe: r.right <= innerWidth && r.width < 400 } }).catch(() => null)
+  const places = () => rows.evaluateAll(a => a.map(e => e.getBoundingClientRect()).map(r => [r.left, r.top, r.width]))
+  const still = await places()
+  ok('régua: o foco do teclado mostra terminal e aba', await tip(), { texto: 'API de pagamentosGestor · Codex · trabalhando', ao_lado: true, cabe: true })
   await shot(page, '1280-trilho-foco')
+  await page.keyboard.press('ArrowDown')
+  ok('régua: o nome acompanha o foco e a lista fica parada', [(await tip())?.texto, await places()], ['Loja webClaude Code · trabalhando', still])
+  await page.keyboard.press('ArrowUp')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(250)
   ok('régua: Enter abre a aba da linha', await page.locator('.engine-tab.active .engine-tab__label').textContent({ timeout: 1500 }).catch(() => null), 'Gestor')
   ok('régua: o foco não se perde ao abrir', await at(), 'API de pagamentos · Gestor · Codex · trabalhando')
+  await page.mouse.click(700, 400)
+  ok('régua: o nome some quando o foco sai', await page.locator('.rail-tip').count(), 0)
   const folder = page.locator('.rail-row[aria-expanded]').first()
   await folder.focus({ timeout: 1500 }).catch(() => {})
   const before = await rows.count()
@@ -379,6 +323,31 @@ async function usage() {
   }))
 }
 
+// Não lidas: 4,5:1 em todos os temas, no painel e na lateral.
+async function unread() {
+  const css = await import('node:fs').then(fs => fs.readFileSync(new URL('../web/src/styles.css', import.meta.url), 'utf8'))
+  const themes = [...new Set([...css.matchAll(/data-theme="([a-z-]+)"/g)].map(m => m[1]))]
+  const { page, context } = await open({ go: false })
+  await page.locator('.project-card .badge').first().waitFor()
+  const faint = await page.evaluate(themes => {
+    const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+    const rgb = v => { c.clearRect(0, 0, 1, 1); c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3) }
+    const lum = ([r, g, b]) => { const f = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; return .2126 * f(r) + .7152 * f(g) + .0722 * f(b) }
+    const out = []
+    for (const theme of themes) {
+      document.documentElement.dataset.theme = theme
+      for (const e of document.querySelectorAll('.project-card .badge, .sidebar .badge')) {
+        const s = getComputedStyle(e), [a, b] = [lum(rgb(s.color)), lum(rgb(s.backgroundColor))].sort((x, y) => y - x), ratio = (a + .05) / (b + .05)
+        if (ratio < 4.5) out.push(theme + ' ' + e.closest('.sidebar, .project-home').className.split(' ')[0] + ' ' + ratio.toFixed(1))
+      }
+    }
+    return out
+  }, themes)
+  ok('não lidas: os temas foram todos medidos', themes.length, 23)
+  ok('não lidas: 4,5:1 em todos os temas', faint, [])
+  await context.close()
+}
+
 // Os indicadores mudaram de vizinhança, não de desenho: mesma amostragem, e parados fora da tela.
 async function motion() {
   const { page, context } = await open()
@@ -397,15 +366,4 @@ async function motion() {
   await context.close()
 }
 
-try {
-  // Um navegador e contextos independentes: as partes não dividem estado.
-  await Promise.all(values.capture ? [look(), panels(false), panels(true)] : [look(), panels(false), panels(true), ...['pt-BR', 'en', 'es'].map(screens), part('computador', desktop), part('movimento', motion), lists(false), lists(true), part('abas', strip), part('régua', rail), part('painel', journey), part('uso', usage)])
-  if (errors.length) throw Error('Erros na página: ' + [...new Set(errors)].join(' | '))
-  if (broken.length) { console.error(broken.map(b => '✗ ' + b).join('\n')); throw Error(`${broken.length} de ${broken.length + checks.length} conferências falharam`) }
-  await writeFile(join(out, 'resumo.json'), JSON.stringify({ shots, checks, unknown: [...unknown] }, null, 2))
-  console.log(shots.length, 'capturas em', out, '·', checks.length, 'conferências')
-} catch (error) {
-  await current?.screenshot({ path: join(out, 'falha.png') }).catch(() => {})
-  if (errors.length) console.error('Erros na página:', [...new Set(errors)].join(' | '))
-  throw error
-} finally { await browser.close() }
+await run(() => values.capture ? [look(), panels(false), panels(true)] : [look(), panels(false), panels(true), ...['pt-BR', 'en', 'es'].map(screens), part('computador', desktop), part('movimento', motion), lists(false), lists(true), part('abas', strip), part('régua', rail), part('painel', journey), part('uso', usage), part('não lidas', unread)])

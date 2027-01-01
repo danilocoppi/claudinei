@@ -1,0 +1,86 @@
+// Palco dos ensaios de uso diário: serve uma distribuição pronta com dados sintéticos
+// fixos, sem servidor, conta ou banco, e junta capturas e conferências.
+import assert from 'node:assert/strict'
+import { access, mkdir, writeFile } from 'node:fs/promises'
+import { join, resolve, sep } from 'node:path'
+import { parseArgs } from 'node:util'
+import { chromium } from 'playwright-core'
+import { NOW, responses, wire } from './daily-use-fixtures.mjs'
+
+export const { values } = parseArgs({ options: { assets: { type: 'string' }, out: { type: 'string' }, capture: { type: 'boolean' } } })
+if (!values.assets || !values.out) throw Error('Informe --assets e --out.')
+const assets = resolve(values.assets), out = resolve(values.out)
+await mkdir(out, { recursive: true })
+
+export const browser = await chromium.launch({ headless: true, args: ['--disable-gpu'], ...(process.env.CHROME_BIN && { executablePath: process.env.CHROME_BIN }) })
+const unknown = new Set(), errors = []
+let current
+
+export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng = 'pt-BR', touch = width < 700, go = true, full = false, prefs = {}, local = {} } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1,
+    serviceWorkers: 'block', locale: lng, timezoneId: 'America/Sao_Paulo' })
+  const page = await context.newPage()
+  page.setDefaultTimeout(6000)
+  page.on('pageerror', e => errors.push(e.message))
+  current = page
+  await page.clock.setFixedTime(NOW)
+  const data = responses(full)
+  data['/api/prefs'] = { appearance: { theme, ...prefs } }
+  await page.addInitScript(([lng, appearance, local]) => {
+    localStorage.setItem('claudinei.locale', lng)
+    localStorage.setItem('claudinei:appearance', JSON.stringify(appearance))
+    localStorage.setItem('claudinei:sidebarWidth', '292')
+    for (const [key, value] of Object.entries(local)) localStorage.setItem(key, value)
+  }, [lng, data['/api/prefs'].appearance, local])
+  await page.route('**/*', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.startsWith('/api/')) {
+      if (Object.hasOwn(data, path)) return route.fulfill({ json: typeof data[path] === 'function' ? data[path](route.request().url()) : data[path] })
+      unknown.add(route.request().method() + ' ' + path)
+      return route.fulfill({ json: [] })
+    }
+    const file = resolve(assets, path === '/' ? 'index.html' : '.' + path)
+    if (file.startsWith(assets + sep)) try { await access(file); return route.fulfill({ path: file }) } catch { /* ausente */ }
+    return route.fulfill({ status: 404, body: '' })
+  })
+  const sent = []
+  await page.routeWebSocket('**/ws', ws => {
+    ws.onMessage(m => { try { sent.push(JSON.parse(m)) } catch { /* binário */ } })
+    for (const message of wire(full)) ws.send(JSON.stringify(message))
+  })
+  await page.goto('http://uso.invalid/')
+  await page.locator('.sidebar :is(.term-card, .rail-row)').first().waitFor({ state: 'attached' })
+  if (go) {
+    if (touch) await page.locator('.mobile-topbar button').first().click()
+    await page.locator('.term-card, .rail-row').and(page.locator(':has([title="API de pagamentos"]), [title^="API de pagamentos"]')).first().click()
+    await page.locator('.engine-tab__main').filter({ hasText: 'Gestor' }).click()
+    await page.locator('.chat-scroll .markdown').first().waitFor()
+  }
+  await page.waitForTimeout(500)
+  return { page, context, sent }
+}
+
+const shots = []
+export async function shot(page, name) { await page.screenshot({ path: join(out, name + '.png') }); shots.push(name) }
+export const drawer = page => page.locator('.mobile-topbar button').first().click().then(() => page.waitForTimeout(350))
+export const checks = [], broken = []
+// Todas as falhas de uma vez: comparar duas versões não pode parar na primeira.
+export function ok(name, value, wanted = true) { try { assert.deepEqual(value, wanted) ; checks.push(name) } catch { broken.push(`${name}: ${JSON.stringify(value)} (esperado ${JSON.stringify(wanted)})`) } }
+
+// Uma parte que para no meio conta como falha e não impede as outras.
+export const part = (name, run) => run().catch(e => { broken.push(`${name}: parou em ${String(e.message).split('\n')[0]} ${(e.stack?.match(/verify-[\w-]+\.mjs:\d+/g) ?? []).at(-1) ?? ''}`) })
+
+// Roda as partes (independentes: cada uma abre os seus contextos), relata tudo e fecha o navegador.
+export async function run(parts) {
+  try {
+    await Promise.all(parts())
+    if (errors.length) throw Error('Erros na página: ' + [...new Set(errors)].join(' | '))
+    if (broken.length) { console.error(broken.map(b => '✗ ' + b).join('\n')); throw Error(`${broken.length} de ${broken.length + checks.length} conferências falharam`) }
+    await writeFile(join(out, 'resumo.json'), JSON.stringify({ shots, checks, unknown: [...unknown] }, null, 2))
+    console.log(shots.length, 'capturas em', out, '·', checks.length, 'conferências')
+  } catch (error) {
+    await current?.screenshot({ path: join(out, 'falha.png') }).catch(() => {})
+    if (errors.length) console.error('Erros na página:', [...new Set(errors)].join(' | '))
+    throw error
+  } finally { await browser.close() }
+}

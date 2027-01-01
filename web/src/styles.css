@@ -711,7 +711,12 @@ button.ghost.zen-exit:hover { color: var(--text); filter: none; }
 }
 /* Mensagem nova não é erro: na lateral o contador usa a cor da casa, sem brilho, e o
    âmbar fica só para quem espera você. */
-:is(.sidebar, .project-card) .badge, .sidebar .rail-badge { background: color-mix(in srgb, var(--accent) 90%, var(--surface-solid)); color: var(--on-accent); box-shadow: none; }
+/* Não lidas: texto do tema sobre um véu do destaque. Com o destaque cheio, o número não
+   passava de 3,7:1 em alguns temas, e a pessoa ainda pode escolher outra cor de destaque. */
+:is(.sidebar, .project-card) .badge, .sidebar .rail-badge {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-solid)); color: var(--text); font-weight: 650;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 65%, transparent);
+}
 .badge { background: var(--err); color: var(--on-accent); border-radius: var(--radius-lg); font-size: 11px; padding: 2px 8px; box-shadow: 0 0 10px color-mix(in srgb, var(--err) 50%, transparent); }
 .card {
   background: var(--surface); backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
@@ -792,17 +797,20 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); }
    (era o comportamento só do mobile; agora vale em qualquer largura). */
 .engine-bar { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .engine-tabs { position: relative; display: flex; gap: 4px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
-/* Há abas fora da faixa: diz quantas, de que lado, e leva até elas. Opaco, sobre a ponta
-   da faixa; âmbar se alguma delas espera você. */
-.engine-strip { position: relative; display: flex; flex: 0 1 auto; min-width: 0; }
+/* Há abas fora da faixa: diz quantas e para que lado, num lugar só dele ao lado da
+   faixa, e leva até elas. Âmbar se alguma espera você. */
+.engine-strip { display: flex; gap: 4px; flex: 0 1 auto; min-width: 0; }
 button.engine-tabs__edge {
-  position: absolute; top: 0; bottom: 0; width: 30px; padding: 0; z-index: 1; font-size: 12.5px; font-weight: 600; line-height: 1;
-  background: var(--surface-solid); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-md); transition: none;
+  flex: none; width: 30px; padding: 0; font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap;
+  background: none; color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-md); transition: none;
 }
-button.engine-tabs__edge:hover { filter: none; background: color-mix(in srgb, var(--accent) 18%, var(--surface-solid)); }
-.engine-tabs__edge--left { left: 0; }
-.engine-tabs__edge--right { right: 0; }
+button.engine-tabs__edge:hover { filter: none; background: var(--surface-strong); }
 button.engine-tabs__edge--waiting { color: var(--warn-text); border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
+/* Sobrando menos que meia aba, a aberta ocupa a faixa inteira: um pedaço sem nome nem estado não informa. */
+@media (max-width: 360px) {
+  .engine-bar--tabs .engine-tabs:not(:only-child) > .engine-tab.active { min-width: 100%; }
+  .engine-bar--tabs .engine-tabs:not(:only-child) > .engine-tab.active .engine-tab__main { max-width: none; }
+}
 .engine-tab { flex: none; }
 .engine-tab {
   display: flex; align-items: center; gap: 2px; border-radius: var(--radius-md);
@@ -2534,6 +2542,13 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 }
 .rail-row:hover .rail-body { background: var(--surface-strong); }
 .rail-row.active .rail-body { background: var(--surface-strong); box-shadow: inset 0 0 0 1px var(--border); }
+.rail-tip {
+  position: fixed; z-index: 45; transform: translateY(-50%); pointer-events: none; max-width: min(320px, calc(100vw - 90px));
+  display: grid; gap: 1px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-solid); color: var(--text-soft); font-size: 12px; box-shadow: 0 6px 18px var(--shadow);
+}
+.rail-tip strong { color: var(--text); font-size: 13px; }
+.rail-tip > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-row:focus-visible { outline: none; }
 .rail-row:focus-visible .rail-body { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-strong); }
 

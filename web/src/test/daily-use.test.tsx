@@ -175,7 +175,7 @@ describe('régua pelo teclado', () => {
       sessions: byId(sess('gestor', 1, 'working', { tabId: 'g' }), sess('b', 2, 'idle')) })
     render(<Sidebar />)
     const rows = [...document.querySelectorAll<HTMLElement>('.rail-row')]
-    expect(rows.slice(0, 5).map(r => r.getAttribute('aria-label'))).toEqual(['Beta · ociosa', 'Alpha · Gestor · Codex · trabalhando', 'Loja', 'Gama · sem sessão', 'Alpha · trabalhando'])
+    expect(rows.slice(0, 5).map(r => r.getAttribute('aria-label'))).toEqual(['Beta · Codex · ociosa', 'Alpha · Gestor · Codex · trabalhando', 'Loja', 'Gama · sem sessão', 'Alpha · Gestor · Codex · trabalhando'])
     expect(rows.every(r => r.tabIndex === 0 && r.getAttribute('role') === 'button')).toBe(true)
     rows[0].focus()
     fireEvent.keyDown(rows[0], { key: 'ArrowDown' })

@@ -186,7 +186,7 @@ export const WorkingRail = memo(function WorkingRail() {
     <div className="rail-working" data-testid="rail-working">
       {rows.map((r) => {
         const { title } = rowText(r)
-        return <div key={r.localId} className="rail-row" data-testid="working-row" data-nav="" title={title} aria-label={title}
+        return <div key={r.localId} className="rail-row" data-testid="working-row" data-nav="" data-name={r.project.name} title={title} aria-label={title}
                     {...pressable} onClick={() => openSession(r.localId)}>
           {/* A goteira vazia alinha o ícone com as linhas da árvore. */}
           <span className="rail-guide" aria-hidden="true" />

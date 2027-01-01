@@ -107,13 +107,43 @@ const moreSessions = more.map((p, i) => ({ ...session('t' + p.id, 1, 1, i < 12 |
 const asked = more.slice(12, 18).map((p, i) => ({ projectId: p.id, engine: p.engines[0], done: [],
   waiting: [['Aprovar o texto do aviso', 'Conferir a conta de testes', 'Escolher o nome do plano', 'Liberar o acesso à homologação', 'Revisar a política de retenção', 'Confirmar a data da virada'][i]] }))
 
-export const day = full => full
+// O dia dos pedidos: cada aba aberta tem cartões sobre o campo, sozinhos ou juntos.
+//   Executor    licença e fila           App móvel    pergunta com opções e fila
+//   Gestor      pergunta (para dividir a tela com o Executor, do mesmo motor)
+//   Login único credencial, limite e fila segurada
+//   Revisão     tudo de uma vez: pergunta, duas licenças, credencial, interrompido, limite, goal, contexto e fila
+const ask = (id, text, labels, more = {}) => { const q = question(id, text, labels); q.questions[0].options = labels.map(([label, description]) => ({ label, description })); return { ...q, ...more } }
+const upd = { executor: {}, gestor: { pendingQuestion: ask('qg', 'O changelog em inglês segue o tom do português ou o do site?', [['Tom do português', 'Mais direto, frases curtas.'], ['Tom do site', 'Mais institucional.']]) },
+  movel: { pendingQuestion: ask('q1', 'O carrinho offline deve expirar depois de quanto tempo?', [['1 dia', 'Evita preço velho, mas perde compra de fim de semana.'], ['7 dias', 'Cobre a maior parte das voltas ao carrinho.'], ['Nunca', 'Confere preço e estoque só na hora de pagar.']]) },
+  login: { authExpired: true, contextTokens: 88_000, contextWindow: 200_000 },
+  revisao: { status: 'working', authExpired: true, contextTokens: 182_000, contextWindow: 200_000,
+    pendingQuestion: ask('qr', 'Encontrei dois caminhos para o teste com o Redis fora do ar. Qual deles vale?', [['Derrubar o contêiner', 'Mais fiel, leva 40 s a mais.'], ['Simular a queda', 'Rápido, não cobre a reconexão.']]),
+    pendingPermissions: [
+      permission('r1', 'Bash', 'Derruba o Redis de teste', { command: 'docker compose -f compose.test.yml stop redis && npm run test:limiter -- --runInBand', description: 'Derruba o Redis de teste' }),
+      { ...permission('r2', 'Edit', 'Ajusta o limite', { file_path: '/trabalho/projeto-1/test/limiter.redis.test.ts', old_string: 'const limit = 20\nconst windowMs = 60_000', new_string: 'const limit = 20\nconst windowMs = 1_000\nconst grace = 50' }),
+        rules: [{ toolName: 'Edit', ruleContent: '/test/**' }], expiresAt: NOW + 90_000 }] } }
+const queued = (id, text) => ({ id, text, createdAt: at(-3), via: 'chat' })
+const queues = {
+  '1:codex:executor': { tabId: tabOf(1, 2).tabId, items: [queued(1, 'Depois do teste, atualize o README com o novo cabeçalho Retry-After.'), queued(2, 'E abra o rascunho do PR.')], paused: false, pauseReason: null },
+  '1:claude': { items: [queued(3, 'Confira também o teste de carga.'), queued(4, 'Compare com a versão de dezembro.'), queued(5, 'Resuma em três linhas.')], paused: true, pauseReason: 'manual' },
+  '4:claude': { items: [queued(6, 'Use a mesma regra no app do tablet.')], paused: false, pauseReason: null },
+  '8:claude': { items: [queued(7, 'Continue de onde parou.')], paused: false, pauseReason: null },
+}
+const cardStates = [
+  state(8, 'claude', { usageLimit: { hitAt: at(-20), resetsAt: Math.floor(NOW / 1000) + 5400, action: 'none', origin: 'operator' } }),
+  state(1, 'claude', { usageLimit: { hitAt: at(-9), resetsAt: Math.floor(NOW / 1000) + 7800, action: 'none', origin: 'operator' }, interruption: { at: at(-50), reason: 'off' },
+    goal: { criterion: 'Testes verdes', status: 'paused', pause: 'limit', turns: 6, max: 20, evidence: null } }),
+]
+
+export const day = scene => scene === 'cards'
+  ? { projects, groups, tabs, decisions: [], pins: [1, 6], sessions: sessions.map(s => ({ ...s, ...upd[s.localId] })) }
+  : scene
   ? { projects: [...projects, ...more], groups: [...groups, { id: 3, name: 'Operação', icon: '🚚', color: '#60a5fa', sortOrder: 3, sectorId: 1 }], sessions: [...sessions, ...moreSessions], tabs: { ...tabs, ...moreTabs }, decisions: asked, pins: [1, 6, 13, 19, 32, 35] }
   : { projects, groups, sessions, tabs, decisions: [], pins: [1, 6] }
 
 export function responses(full = false) {
   const { projects, groups, sessions, tabs, pins } = day(full)
-  const panel = { projects, groups, sectors, schedules: [], 'slash-commands': ['/compact', '/model'], 'context-alert': { steps: [] } }
+  const panel = { projects, groups, sectors, schedules: [], 'slash-commands': ['/compact', '/model'], 'context-alert': { steps: full === 'cards' ? [150_000] : [] } }
   return {
     '/api/auth/me': { id: 1, setupRequired: false, username: 'demo', isAdmin: true, projectIds: [] },
     '/api/initial-panel': panel, '/api/projects': projects, '/api/groups': groups, '/api/sectors': sectors, '/api/schedules': [],
@@ -121,15 +151,20 @@ export function responses(full = false) {
     '/api/prefs': {}, '/api/terminals/state': states, '/api/browser/tabs': { tabs: [] }, '/api/local-apps/terminals': { options: [], chosen: null },
     '/api/usage': { limits, codexCredits: { balance: 19 }, active: ['claude', 'codex'] },
     '/api/triage': [...pins.map((id, i) => triage(id, { pinned: true, pinOrder: i + 1 })), triage(12, { settled: true })],
+    ...(full === 'cards' && {
+      '/api/context-alert': { steps: [150_000] },
+      ...Object.fromEntries(['1:codex', '1:claude', '4:claude', '8:claude'].map(key => [`/api/projects/${key.replace(':', '/terminals/')}/queue`,
+        url => queues[key + (url.includes(tabOf(1, 2).tabId) ? ':executor' : '')] ?? { items: [], paused: false, pauseReason: null }])),
+    }),
     ...Object.fromEntries(Object.entries(tabs).map(([id, rows]) => [`/api/projects/${id}/tabs`, rows])),
-    ...Object.fromEntries(sessions.map(s => [`/api/sessions/${s.localId}/history`, { events: s.localId === 'gestor' ? conversation : [], before: 0, atStart: true }])),
+    ...Object.fromEntries(sessions.map(s => [`/api/sessions/${s.localId}/history`, { events: s.localId === 'gestor' || full === 'cards' ? conversation : [], before: 0, atStart: true }])),
   }
 }
 
 // O que o servidor mandaria pelo WebSocket ao abrir a página.
 export const wire = (full = false) => [
   (({ sessions, tabs, decisions }) => ({ type: 'sessions_snapshot', sessions, tabs, extraTabs: true, decisions }))(day(full)),
-  ...states.map(state => ({ type: 'terminal_state', state })),
+  ...(full === 'cards' ? cardStates : states).map(state => ({ type: 'terminal_state', state })),
   ...['O token novo já está nos botões.', 'Atualizei os campos de formulário.', 'Faltam só os avisos.'].map(text =>
     ({ type: 'session_event', localId: 'design', generation: 'g-design', event: say(-10, text) })),
 ]

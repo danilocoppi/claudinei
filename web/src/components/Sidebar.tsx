@@ -101,6 +101,32 @@ const RailGuides = ({ guides }: { guides: RailGuide[] }) => (
   </span>
 )
 
+/**
+ * O nome de quem está em foco na régua, para quem navega pelo teclado: na largura dela
+ * só cabem rosto e ícone, e a dica do navegador pede o mouse. Ao lado da linha e fora do
+ * fluxo, sem empurrar nada. O leitor de tela já tem o mesmo texto no nome da linha.
+ */
+function RailTip() {
+  const here = useRef<HTMLSpanElement>(null)
+  const [tip, show] = useState<{ name: string; rest: string; top: number; left: number } | null>(null)
+  useEffect(() => {
+    const rail = here.current!.parentElement!
+    const update = () => {
+      const row = document.activeElement?.closest<HTMLElement>('.rail-row')
+      if (!row || !rail.contains(row) || !row.matches(':focus-visible')) return show(null)
+      const r = row.getBoundingClientRect(), name = row.dataset.name ?? row.title
+      show({ name, rest: row.getAttribute('aria-label')!.slice(name.length + 3), top: r.top + r.height / 2, left: r.right + 4 })
+    }
+    const hide = () => show(null)
+    rail.addEventListener('focusin', update)
+    rail.addEventListener('focusout', hide)
+    rail.addEventListener('scroll', update)
+    return () => { rail.removeEventListener('focusin', update); rail.removeEventListener('focusout', hide); rail.removeEventListener('scroll', update) }
+  }, [])
+  return <><span ref={here} hidden />{tip && createPortal(
+    <div className="rail-tip" aria-hidden="true" style={{ top: tip.top, left: tip.left }}><strong>{tip.name}</strong>{tip.rest && <span>{tip.rest}</span>}</div>, document.body)}</>
+}
+
 const Sonar = () => <span className="sonar" aria-hidden="true"><i /><i /></span>
 
 const ACTIVE_ONLY_KEY = 'claudinei:activeOnly'
@@ -901,7 +927,8 @@ export function Sidebar() {
       const aberto = abertoEm === p.id && (view === 'chat' || view === 'terminal')
       return (
         <div key={key} title={p.name} data-nav="" {...pressable}
-             aria-label={`${p.name} · ${principal ? t(`status.${displayStatusKey(principal)}` as 'status.in_terminal') : t('sidebar.noSession')}`}
+             aria-label={[p.name, ...(principal ? [withSibling(engineOf(principal)?.label ?? principal.engine, tabs[p.id], principal.engine, principal.tabId),
+               t(`status.${displayStatusKey(principal)}` as 'status.in_terminal')] : [t('sidebar.noSession')])].join(' · ')}
              aria-current={aberto ? 'page' : undefined}
              className={`rail-row ${aberto ? 'active' : ''}`}
              onClick={() => (principal ? openSession(principal.localId) : setStartFor(p))}>
@@ -950,6 +977,7 @@ export function Sidebar() {
           }
           return linhaDoTerminal(l.project!, l.key, l.guides)
         })}
+        <RailTip />
       </div>
     )
   }

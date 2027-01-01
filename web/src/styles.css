@@ -979,6 +979,7 @@ button.ghost.needs__fold { flex: none; align-self: stretch; width: 32px; padding
 .decision-shortcut strong { color: var(--warn-text); }
 .rail-mode .decision-shortcut { justify-content: center; }
 .rail-mode .decision-shortcut span { display: none; }
+.needs-rows { margin: -2px 4px 2px; }
 .decisions { margin-bottom: 26px; }
 .decisions__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; margin-bottom: 8px; }
 .decisions h2, .project-home h2 { margin: 0; font-size: 19px; }
@@ -988,7 +989,6 @@ button.ghost.needs__fold { flex: none; align-self: stretch; width: 32px; padding
   margin: 0; padding: 0; list-style: none; background: var(--surface);
   border: 1px solid var(--border); border-radius: var(--radius-lg);
 }
-.needs-rows { margin: -2px 4px 2px; }
 .decisions__list > li + li { border-top: 1px solid var(--border); }
 .decision-head { position: relative; display: flex; align-items: center; gap: 4px; padding-right: 8px; }
 .decision-head > .decision-row { flex: 1; min-width: 0; }
@@ -1303,17 +1303,17 @@ button.term-card__favorite:disabled { cursor: wait; }
 .switch--sm { width: 30px; height: 17px; }
 .switch--sm .thumb { width: 12px; height: 12px; top: 2px; left: 2px; }
 .switch--sm input:checked ~ .thumb { transform: translateX(13px); }
-.usage-card__title { margin-bottom: 2px; }
+.usage-card__title { margin-bottom: 2px; color: var(--text-soft); }
 .usage-row { display: flex; flex-direction: column; gap: 3px; }
 .usage-row__head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
 .usage-row__name { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
 .usage-row__label { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usage-row__pace, .usage-row__pct { flex: none; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-row__pace, .usage-row__pct { flex: none; color: var(--text-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-bar { height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--ink) calc(30% * var(--ink-k)), transparent); overflow: hidden; }
 .usage-bar__fill { height: 100%; border-radius: 999px; transition: width .4s ease, background .4s ease; }
-.usage-row__reset { font-size: 10.5px; color: var(--text-dim); }
+.usage-row__reset { font-size: 11.5px; color: var(--text-soft); }
 /* Rótulo de grupo (separa Claude / Codex dentro do card) */
-.usage-card__group { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); opacity: .8; margin-top: 2px; }
+.usage-card__group { font-size: 12px; color: var(--text); margin-top: 2px; }
 .usage-credit-warning { color: var(--usage-red, var(--err)); font-size: 12px; }
 .usage-credit-alert { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 11px; }
 .usage-credit-alert input { width: 8ch; padding: 2px 4px; font: inherit; }
@@ -1330,19 +1330,28 @@ button.term-card__favorite:disabled { cursor: wait; }
 .usage-tokens__group > span { font-family: var(--emoji); font-size: 13px; line-height: 1; }
 .usage-tokens__total { display: flex; align-items: baseline; gap: 5px; }
 .usage-tokens__num { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.usage-tokens__unit { font-size: 11px; color: var(--text-dim); }
-.usage-tokens__today { font-size: 10.5px; color: var(--text-dim); margin-left: auto; }
-.usage-tokens__breakdown { font-size: 10.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.usage-tokens__unit { font-size: 11px; color: var(--text-soft); }
+.usage-tokens__today { font-size: 11.5px; color: var(--text-soft); margin-left: auto; }
+.usage-tokens__breakdown { font-size: 11.5px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
 /* "Ver detalhes": abre a página de uso. Botão discreto, sem o gradiente padrão. */
 button.usage-card__details {
   align-self: flex-start; padding: 2px 0; font-size: 11.5px; font-weight: 500; font-family: inherit;
-  background: transparent; color: var(--accent); border: 0; transition: none;
+  background: transparent; color: var(--text); border: 0; transition: none;
+  text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px;
 }
-button.usage-card__details:hover { filter: none; text-decoration: underline; }
+button.usage-card__details:hover { filter: none; text-decoration-thickness: 2px; }
+.usage-card button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* O desenho continua miúdo; a área do dedo é que chega a 40px. */
+@media (pointer: coarse) {
+  button.usage-card__details { min-height: 40px; min-width: 40px; }
+  .usage-card .switch--sm input { inset: -12px -6px; width: auto; height: 41px; }
+  .usage-card .usage-info-btn { position: relative; }
+  .usage-card .usage-info-btn::after { content: ''; position: absolute; inset: 50% auto auto 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); }
+}
 /* Cartão sem limites nem tokens: só o "Ver detalhes", sem ocupar espaço à toa. */
 .usage-card--empty { padding: 6px 12px; }
 /* Nenhum motor em uso nas últimas 24 h: só esta linha e o Ver detalhes. */
-.usage-card__idle { font-size: 11px; color: var(--text-dim); }
+.usage-card__idle { font-size: 11px; color: var(--text-soft); }
 
 /* Página de uso. Sem GPU (AGENTS.md): blocos sem backdrop-filter, barras em div
    com largura em %, nada de transition nem animation. */
@@ -2525,6 +2534,8 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 }
 .rail-row:hover .rail-body { background: var(--surface-strong); }
 .rail-row.active .rail-body { background: var(--surface-strong); box-shadow: inset 0 0 0 1px var(--border); }
+.rail-row:focus-visible { outline: none; }
+.rail-row:focus-visible .rail-body { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-strong); }
 
 /* Contêiner é CHIP, terminal é rosto. Sem essa diferença a régua vira uma pilha
    de ícones iguais e o traço fica sozinho contando a história. */
@@ -2545,8 +2556,6 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
   display: grid; place-items: center; width: 26px; height: 22px; line-height: 1;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--c) 26%, transparent);
-.rail-row:focus-visible { outline: none; }
-.rail-row:focus-visible .rail-body { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-strong); }
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent);
 }
 .rail-chip.closed { opacity: .55; }
@@ -2644,6 +2653,8 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
   .decision-head { padding-right: 0; }
   .decision-head > .ghost { position: absolute; left: 12px; bottom: 5px; min-height: 40px; }
   .decision-shortcut { min-height: 40px; }
+  .sidebar__top { margin-bottom: 4px; }
+  .term-header, .term-search-row { margin-bottom: 0; }
   .ctx-alert { margin: 6px 10px; }
   /* Aviso de cache frio, dentro do rodapé: teto de altura e botões que quebram
      linha, para o campo não sair da tela com o teclado aberto. */
@@ -2664,8 +2675,6 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
   }
   .mobile-topbar__menu {
     display: inline-flex; align-items: center; justify-content: center;
-  .sidebar__top { margin-bottom: 4px; }
-  .term-header, .term-search-row { margin-bottom: 0; }
     flex: none; width: 40px; height: 40px; padding: 0; line-height: 0; border-radius: var(--radius-md);
     background: transparent; border: 1px solid var(--border); color: var(--text);
   }
@@ -2792,12 +2801,12 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 }
 
 /* ⓘ do card de Usage (explica as cores de ritmo) + amostras no modal. */
-.usage-card__group { display: flex; align-items: center; gap: 6px; }
+.usage-card__group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* Número guardado de quando a Anthropic recusou a consulta: diz de quando é. */
 .usage-card__stale { margin-left: auto; text-transform: none; letter-spacing: 0; }
 button.usage-info-btn {
   font-size: 12px; padding: 0 3px; line-height: 1.4; font-weight: 400;
-  color: var(--text-dim); border: none; background: transparent; cursor: pointer;
+  color: var(--text-soft); border: none; background: transparent; cursor: pointer;
 }
 button.usage-info-btn:hover { color: var(--accent); filter: none; background: transparent; }
 .usage-info__colors { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }

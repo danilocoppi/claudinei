@@ -12,6 +12,8 @@ import { VpsSetup } from './VpsSetup'
 import { DefaultFolderField } from './DefaultFolderField'
 import { ShortcutsTab } from './ShortcutsTab'
 import { trapTab } from './undo/useDialogKeys'
+import { useVisibleArea } from '../useVisibleArea'
+import { Strip } from './Strip'
 import { SettingsField, SettingsResults, accountScreens, findSpots, useSpots, type AccountScreen, type SettingsTab } from './SettingsSearch'
 import { isMac } from '../shortcuts/combo'
 import { pruneOverrides, sameOverrides, type Overrides } from '../shortcuts/resolve'
@@ -114,6 +116,8 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState('')
   const box = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
+  const overlay = useRef<HTMLDivElement>(null), main = useRef<HTMLDivElement>(null), place = useRef(0)
+  useVisibleArea(overlay)
   const userId = useStore(s => s.me?.id)
   const [voiceBefore] = useState(() => readVoice(userId))
   const [voice, setVoice] = useState(voiceBefore)
@@ -142,7 +146,13 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
   // Abre por cima: o que ainda não foi salvo aqui continua esperando embaixo.
   const visit = (screen: AccountScreen) => window.dispatchEvent(new CustomEvent('claudinei:account', { detail: screen }))
   const spots = useSpots({ admin: kbAdmin, tabs, reveal, visit })
-  const found = query.trim() ? findSpots(spots, query) : undefined
+  const found = query.trim() ? findSpots(spots, query) : undefined, searching = !!found
+  // No celular tudo rola junto: a busca começa do alto e, ao sair dela, o lugar volta; outra aba começa do alto.
+  useLayoutEffect(() => {
+    const e = main.current!
+    if (searching) { place.current = e.scrollTop; e.scrollTop = 0 } else e.scrollTop = place.current
+  }, [searching])
+  useLayoutEffect(() => { main.current!.scrollTop = place.current = 0 }, [tab])
   useLayoutEffect(() => {
     if (!target) return
     const at = target.id ? box.current?.querySelector<HTMLElement>(`[data-set="${target.id}"]`) : null
@@ -228,7 +238,7 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
   // contenção — um `position: fixed` lá dentro para de se ancorar na janela e fica
   // preso na coluna. É o mesmo caminho que os outros modais do app já usam.
   return createPortal(
-    <div className="modal-overlay ap-overlay" onClick={cancel}>
+    <div className="modal-overlay ap-overlay" ref={overlay} onClick={cancel}>
       <div className="glass ap-panel" data-testid="appearance-panel" role="dialog" aria-modal="true" aria-label={t('remote.settings')} tabIndex={-1}
            ref={box} onKeyDown={keys} onClick={(e) => e.stopPropagation()}>
         <header className="ap-panel__head">
@@ -237,16 +247,16 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
           <SettingsField value={query} change={setQuery} first={found?.find((s) => s.go)} input={field} />
         </header>
 
-        <div className="ap-main">
+        <div className="ap-main" ref={main} data-searching={searching || undefined}>
         <nav className="ap-nav">
-          <div className="ap-tabs" role="tablist" aria-label={t('remote.settings')} onKeyDown={walkTabs}>
+          <Strip className="ap-tabs" role="tablist" aria-label={t('remote.settings')} onKeyDown={walkTabs} current={tab}>
             {tabs.map(([id, label]) => (
               <button key={id} type="button" role="tab" data-testid={`ap-tab-${id}`} aria-selected={tab === id && !found}
                       className={`ap-tab ${tab === id && !found ? 'on' : ''}`} onClick={() => { setQuery(''); setTab(id) }}>
                 {label}
               </button>
             ))}
-          </div>
+          </Strip>
           {/* Motores, usuários e cofres moram no menu da conta; quem procura uma configuração procura aqui. */}
           <div className="ap-else">
             <p className="sx-note" id="ap-else">{t('settings.account')}</p>
@@ -260,11 +270,11 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
           {tab === 'voice' && <VoiceTab value={voice} onChange={setVoice} />}
           {tab === 'shortcuts' && <ShortcutsTab draft={kbDraft} onChange={setKbDraft} admin={kbAdmin} mac={isMac()} />}
           {tab === 'appearance' && (<>
-            <div className="ap-parts" role="group" aria-label={t('appearance.title')}>
+            <div className="ap-parts"><Strip className="ap-parts__row" role="group" aria-label={t('appearance.title')}>
               {([['theme', t('appearance.theme')], ['companions', t('studio.companions')], ['text', t('settings.text')], ['effects', t('settings.effects')]] as const).map(([id, label]) => (
                 <button key={id} type="button" className="ap-pill" onClick={() => box.current?.querySelector(`[data-set="${id}"]`)?.scrollIntoView?.({ block: 'start' })}>{label}</button>
               ))}
-            </div>
+            </Strip></div>
             <ThemePicker value={draft.theme} pick={theme => change({ theme })} />
 
             <div data-set="companions"><MascotPicker value={draft.mascot} pick={mascot => change({ mascot })} /></div>
@@ -372,7 +382,8 @@ export function AppearancePanel({ onClose }: { onClose: () => void }) {
           <p className="sx-note">{!found && t('settings.instant')}</p>
           <button className="ghost" onClick={cancel}>{t('common.close')}</button>
         </footer> : <footer className="ap-panel__foot">
-          {instant ? <p className="sx-note">{t('settings.instant')}</p> : tab === 'appearance' ? (
+          {/* Na busca a aba de trás não aparece: restaurar nela seria às cegas. */}
+          {found ? <span /> : instant ? <p className="sx-note">{t('settings.instant')}</p> : tab === 'appearance' ? (
             <button className="ghost" onClick={() => { setDraft(DEFAULT_APPEARANCE); apply(DEFAULT_APPEARANCE) }}>
               {t('appearance.restore')}
             </button>

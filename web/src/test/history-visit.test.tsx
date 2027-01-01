@@ -289,7 +289,7 @@ it('responde aos dois painéis vivos que chegaram durante a visita, sem sair del
     input: { command: 'echo teste' }, rules: [], createdAt: Date.now(), expiresAt: Date.now() + 60000 }] })
   fireEvent.click(screen.getByLabelText('Azul'))
   fireEvent.click(screen.getByRole('button', { name: /enviar respostas/i }))
-  expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's', toolUseId: 'q1', answers: { 'Quais cores?': 'Azul' } })
+  expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's', toolUseId: 'q1', groups:[['Azul']], answers: { 'Quais cores?': 'Azul' } })
   fireEvent.click(screen.getByRole('button', { name: /permitir uma vez/i }))
   expect(send).toHaveBeenCalledWith({ type: 'answer_permission', localId: 's', requestId: 'r', decision: 'once' })
   expect(current()?.focus.key).toBe('p20')

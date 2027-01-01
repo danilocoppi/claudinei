@@ -6,7 +6,7 @@ import type {SessionInfo,TerminalState,WakeCard} from './types'
 import type {RemoteTarget} from '../../shared/remote'
 
 export type Decision = {
-  type: 'question' | 'permission' | 'waiting' | 'wake'
+  type: 'private' | 'question' | 'permission' | 'waiting' | 'wake'
   id: string
   restricted?:boolean
   revision?:string
@@ -23,11 +23,11 @@ export type Decision = {
 }
 
 type Source=Pick<ReturnType<typeof useStore.getState>,'sessions'|'projects'|'engines'|'decisions'|'me'>
-  & {tabs?:ReturnType<typeof useStore.getState>['tabs'];terminalStates?:Record<string,TerminalState>}
+  & {privatePending?:Record<string,string>;tabs?:ReturnType<typeof useStore.getState>['tabs'];terminalStates?:Record<string,TerminalState>}
 export function decisionRows(source:Source,waking=Object.values(source.terminalStates??{})) {
   const {sessions,projects,decisions,engines,me}=source
   const names = new Map(projects.filter(p=>me?.isAdmin!==false || me.projectIds?.includes(p.id)).map(p => [p.id, p.name]))
-  const rows: Decision[] = []
+  const rows: Decision[] = [], cards:Decision[]=[]
   const byTerminal = new Map<string, SessionInfo>()
   for (const session of Object.values(sessions)) {
     if (!isLive(session) || session.status === 'in_terminal' || !names.has(session.projectId)) continue
@@ -37,6 +37,8 @@ export function decisionRows(source:Source,waking=Object.values(source.terminalS
     const { localId, projectId, engine, pendingQuestion, pendingPermissions } = session
     const owner=[me?.id,projectId,session.tabId,localId,session.generation]
     const base = { localId, project: names.get(projectId)!, engine: withSibling(engines.find(e=>e.id===engine)?.label??engine,source.tabs?.[projectId],engine,session.tabId) }
+    if(me?.isAdmin && session.generation && source.privatePending?.[localId]===session.generation)
+      cards.push({...base,type:'private',id:JSON.stringify([...owner,'private'])})
     for (const p of pendingPermissions ?? []) {
       rows.push({ ...base, type: 'permission', permission: p, id: JSON.stringify([...owner,'p',p.requestId]),
         preview: [p.toolName, p.description || p.blockedPath].filter(Boolean).join(' · '), expiresAt: p.expiresAt })
@@ -48,6 +50,7 @@ export function decisionRows(source:Source,waking=Object.values(source.terminalS
   }
   // Licenças mais próximas do vencimento primeiro. As perguntas vêm em seguida.
   rows.sort((a,b)=>a.type===b.type ? (a.expiresAt??Infinity)-(b.expiresAt??Infinity) : a.type==='permission'?-1:1)
+  rows.push(...cards)
   // Pedidos a um terminal offline: esperam o operador mesmo com quem pediu parado.
   for (const { projectId, engine, tabId, wakeRequests } of waking) {
     if (!names.has(projectId)) continue

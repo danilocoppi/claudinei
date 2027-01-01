@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { openDb } from '../src/db.js'
 import { createTasksService } from '../src/tasks.js'
 import Database from 'better-sqlite3'
@@ -40,4 +40,24 @@ describe('openDb', () => {
     expect(t).toMatchObject({ description: 'antiga', parentTaskId: null, rootTaskId: null, depth: null })
     db.close()
   })
+})
+
+it('cria tabelas novas com as colunas atuais sem uma migração por coluna', async () => {
+  const {journal} = await import('../src/workflows/journal.js')
+  const exec = Database.prototype.exec
+  const changes: string[] = []
+  const probe = vi.spyOn(Database.prototype, 'exec').mockImplementation(function(this: Database.Database, sql) {
+    if (!sql.includes("REFERENCES terminal_tabs") && /^ALTER TABLE (flow_runs|terminal_state|tasks) ADD COLUMN/.test(sql)) changes.push(sql)
+    return exec.call(this, sql)
+  })
+  try {
+    const db = openDb(':memory:')
+    try {
+      journal(db, Date.now)
+      expect(changes).toEqual([])
+      for (const [table, column] of [['flow_runs','slot'], ['tasks','started_at'], ['terminal_state','resume_stage']]) {
+        expect(db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get(table,column)).toBeTruthy()
+      }
+    } finally { db.close() }
+  } finally { probe.mockRestore() }
 })

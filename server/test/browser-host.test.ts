@@ -165,7 +165,7 @@ describe('BrowserHost: páginas isoladas', () => {
   it('withIsolatedPage devolve o valor de fn e fecha o contexto', async () => {
     const out = await host.withIsolatedPage(VIEW, async (page) => (await page.screenshot({ fullPage: true })).toString())
     expect(out).toBe('png')
-    expect(lastPage(fl).screenshots).toEqual([{ type: 'png', fullPage: true }])
+    expect(lastPage(fl).screenshots).toEqual([{ type: 'png', fullPage: true, clip: { x:0, y:0, width:1920, height:2000 } }])
     expect(fl.browsers[0].contexts[0].closed).toBe(true)
   })
 
@@ -319,10 +319,10 @@ describe('BrowserHost: abas dos terminais', () => {
     expect(host.existingTab(KEY)).toBeUndefined()
   })
 
-  it('contexto da aba: viewport 1280×800, deviceScaleFactor 1, sem downloads e sem service workers; state() com sandbox', async () => {
+  it('contexto da aba: viewport 1280×800, deviceScaleFactor 1, com quarentena e sem service workers; state() com sandbox', async () => {
     const t = await host.tab(KEY)
     expect(fl.browsers[0].contexts[0].options).toEqual({
-      viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, acceptDownloads: false, serviceWorkers: 'block',
+      viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, acceptDownloads: true, serviceWorkers: 'block',
     })
     expect(t.state()).toMatchObject({ url: 'about:blank', viewport: { width: 1280, height: 800 }, sandbox: true })
   })
@@ -425,11 +425,15 @@ describe('BrowserHost: abas dos terminais', () => {
     expect(host.existingTab({ projectId: 1, engine: 'claude' })).toBe(tabs[0])
   })
 
-  it('a aba nova nasce com o viewport da última coluna visível (sem nenhuma, 1280×800)', async () => {
+  it('a aba nova nasce com o viewport ajustado da última coluna visível (sem nenhuma, 1280×800)', async () => {
     const t = await host.tab(KEY)
     expect(fl.browsers[0].contexts[0].options?.viewport).toEqual({ width: 1280, height: 800 })
     const vs = viewersFor(t)
-    vs.add({ userId: 1, name: 'ana', sink: { bufferedAmount: 0, sendBinary() {}, sendText() {} }, visible: true, frozen: false, size: { width: 700, height: 500 } })
+    const column = vs.add({ userId: 1, name: 'ana', sink: { bufferedAmount: 0, sendBinary() {}, sendText() {} }, visible: true, frozen: false, size: { width: 700, height: 500 } })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(t.state().viewport).toEqual({ width: 1280, height: 800 })
+    t.baton.operatorAct({userId: 1, name:'ana'})
+    vs.fit(column.id)
     await vi.advanceTimersByTimeAsync(10)
     expect(t.state().viewport).toEqual({ width: 700, height: 500 })
     await host.tab({ projectId: 2, engine: 'claude' })

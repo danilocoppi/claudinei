@@ -56,8 +56,11 @@ function mcpConfig(hermes?: HermesOptions): unknown {
       command: hermes.command,
       args: hermes.args,
       env: {
-        CLAUDINEI_API: hermes.apiUrl,
-        CLAUDINEI_PROJECT_ID: String(hermes.projectId),
+        // Mesma pasta com dois projetos: a identidade também vem do processo.
+        ...(hermes.tabId ? {} : {
+          CLAUDINEI_API: hermes.apiUrl,
+          CLAUDINEI_PROJECT_ID: String(hermes.projectId),
+        }),
         ...(hermes.serviceTokenFile
           ? { CLAUDINEI_SERVICE_TOKEN_FILE: hermes.serviceTokenFile }
           : hermes.serviceToken ? { CLAUDINEI_SERVICE_TOKEN: hermes.serviceToken } : {}),
@@ -93,6 +96,9 @@ export function ensureKimiHomeAt(dir: string, hermes?: HermesOptions): string {
   }
   // tmp + rename: uma sessão nova não pode ler um mcp.json meio escrito por outra.
   const target = join(dir, 'mcp.json')
+  // O Raw reutiliza a configuração da aba. A identidade da aba é herdada
+  // pelo processo e nunca é escrita no arquivo compartilhado.
+  if (!hermes && existsSync(target)) return dir
   const tmp = `${target}.tmp-${process.pid}`
   writeFileSync(tmp, JSON.stringify(mcpConfig(hermes), null, 2), { mode: 0o600 })
   renameSync(tmp, target)

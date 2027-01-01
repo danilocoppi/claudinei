@@ -6,7 +6,7 @@ import { useStore, isAdminMe } from '../store'
 import { effortsForModel, type CatalogDiagnostics } from '../../../shared/engine-options'
 import '../studio.css'
 
-type Info = Partial<CatalogDiagnostics> & { id: string; version: string | null; account?: boolean; liveCatalog?: boolean; unknown?: number; checked?: number }
+type Info = Partial<CatalogDiagnostics> & { ptraceScope?:number|null; id: string; version: string | null; account?: boolean; liveCatalog?: boolean; unknown?: number; checked?: number }
 const sourceKey = { live: 'liveCatalog', cache: 'cachedCatalog', fallback: 'embeddedCatalog', unavailable: 'noCatalog' } as const
 export function Diagnostics() {
   const { t } = useTranslation()
@@ -37,10 +37,17 @@ export function Diagnostics() {
     <div className="studio">
       <div className="studio-row"><button className="ghost" disabled={busy} onClick={check}>{busy ? '…' : t('studio.refresh')}</button>
         <small>{t('studio.diagHelp')}</small></div>
+      {checked&&<small role={rows[0]?.ptraceScope===0?'alert':undefined} className={rows[0]?.ptraceScope===0?'diag-warn':undefined}>
+        {t(('localVault.yama'+(rows[0]?.ptraceScope??'Unknown')) as 'localVault.yama0')}
+      </small>}
       {error && <small role="alert">{error}</small>}
       {engines.map(e => {
         const d = rows.find(r => r.id === e.id)
         const live = Object.values(sessions).filter(s => s.engine === e.id && !['dead','stopped'].includes(s.status))
+        if(e.acp) return e.available===false ? null : <section key={e.id} className="studio studio-box">
+          <b>{e.label}</b><small>{t('chat.acpIntro')}</small>
+          {live.map(s=><small key={s.localId}>#{s.projectId} · {s.model || t('studio.default')}</small>)}
+        </section>
         return <section key={e.id} className="studio studio-box">
           <b>{e.label} · {e.available === false ? t('studio.missing') : d?.version ?? t('studio.unknown')}</b>
           {checked && <small>{t('studio.catalogAt')} · {new Date(checked).toLocaleString()} · {t('studio.accessHint')}</small>}

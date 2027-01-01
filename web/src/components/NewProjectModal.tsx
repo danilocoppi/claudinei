@@ -1,3 +1,4 @@
+import {useEngineOrder} from '../engineOrder'
 import { useTemporaryText } from '../temporaryText'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -64,6 +65,17 @@ export function NewProjectModal({ onClose, editProject }: { onClose: () => void;
   const savedEngines = editProject ? listedOf(editProject) : null
   const [picked, setPicked] = useState<string[] | null>(savedEngines)
   const checked = picked ?? defaultListed(engines)
+  const {hidden}=useEngineOrder()
+  const optional = engines.filter(e => (hidden.includes(e.id) || e.available === false) && !checked.includes(e.id))
+  const row = (e:typeof engines[number]) => (
+    <label key={e.id} className="new-folder__toggle">
+      <input type="checkbox" checked={checked.includes(e.id)} disabled={createdId !== null}
+             onChange={() => toggleEngine(e.id)} />
+      <EngineIcon icon={e.icon} />
+      <span style={{overflowWrap:'anywhere'}}>{e.label}{e.acp ? ' · ACP · '+t('motors.unverified') : ''}</span>
+      {e.available === false && <span className="engine-picker__missing">{e.id==='pi'?t('chat.acpPi'):t('chat.engineNotInstalled')}</span>}
+    </label>
+  )
   const toggleEngine = (id: string) => setPicked((cur) => {
     const base = cur ?? defaultListed(engines)
     return base.includes(id) ? base.filter((x) => x !== id) : [...base, id]
@@ -264,15 +276,12 @@ export function NewProjectModal({ onClose, editProject }: { onClose: () => void;
             <div className="project-engines" role="group" aria-label={t('project.engines')}>
               <div className="project-engines__title">{t('project.engines')}</div>
               <div className="project-engines__hint">{t('project.enginesHint')}</div>
-              {engines.map((e) => (
-                <label key={e.id} className="new-folder__toggle">
-                  <input type="checkbox" checked={checked.includes(e.id)} disabled={createdId !== null}
-                         onChange={() => toggleEngine(e.id)} />
-                  <EngineIcon icon={e.icon} />
-                  <span>{e.label}</span>
-                  {e.available === false && <span className="engine-picker__missing">{t('chat.engineNotInstalled')}</span>}
-                </label>
-              ))}
+              {engines.filter(e=>!optional.includes(e)).map(row)}
+              {!!optional.length && <details>
+                <summary>{t('motors.more')} ({optional.length})</summary>
+                {optional.map(row)}
+              </details>}
+              {engines.some(e=>e.acp && checked.includes(e.id)) && <small>{t('chat.acpIntro')}</small>}
               {noEngine && <span style={{ color: 'var(--err)', fontSize: 13 }}>{t('project.enginesRequired')}</span>}
             </div>
           )}

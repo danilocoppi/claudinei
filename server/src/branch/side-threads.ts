@@ -1,3 +1,5 @@
+import {checkVersion} from '../engine/opencode/version.js'
+import { agentEnv } from '../agent-env.js'
 import { execFile } from 'node:child_process'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -80,7 +82,8 @@ const execFileP = promisify(execFile)
 
 /** O `opencode session delete` com prazo: a CLI travada não segura o fechamento. */
 const runPadrao: ExecLike = async (file, args) => {
-  const { stdout } = await execFileP(file, args, { timeout: 10_000, encoding: 'utf8' })
+  await checkVersion(file)
+  const { stdout } = await execFileP(file, args, { env: agentEnv(), timeout: 10_000, encoding: 'utf8' })
   return { stdout }
 }
 

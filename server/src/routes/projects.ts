@@ -43,7 +43,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
   /** O terminal vai ser excluído: o que não sai pela cascata (os arquivos das páginas) sai aqui. */
   onRemoving?: (projectId: number) => void
   /** O terminal foi excluído, e com ele os pedidos que esperavam por ele e as perguntas que ele tinha na fila de outros. */
-  onRemoved?: () => void
+  onRemoved?: (id:number) => void
 }) {
   registerWorktrees(app, deps.db)
   const svc = createProjectsService(deps.db)
@@ -321,7 +321,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: {
     }
     const tasks = createTasksService(deps.db)
     for (const taskId of svc.remove(id)) deps.broadcast?.({ type: 'task_update', task: tasks.get(taskId) })
-    deps.onRemoved?.()
+    deps.onRemoved?.(id)
     return reply.code(204).send()
   })
 }

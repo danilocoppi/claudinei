@@ -1,3 +1,5 @@
+import { createGroupsService } from '../groups.js'
+import { createSchedulesStore } from '../schedules/store.js'
 import { publicSession } from './execution-evidence.js'
 import { registerConflicts } from './conflicts.js'
 import { checkSelection, selectionError } from '../engine/selection.js'
@@ -183,6 +185,17 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     }
     return { steps: DEFAULT_STEPS }
   }
+  // As leituras individuais continuam filtrando os projetos de usuários restritos.
+  app.get('/api/initial-panel', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
+    reply.header('Cache-Control', 'no-store')
+    const groups = createGroupsService(deps.db)
+    return {
+      projects: projects.list(), groups: groups.list(), sectors: groups.listSectors(),
+      schedules: createSchedulesStore(deps.db, { dir: deps.config.schedulesDir }).list(),
+      'slash-commands': settings.getSlashCommands(), 'context-alert': contextAlert(),
+    }
+  })
   app.get('/api/context-alert', async () => contextAlert())
   app.put('/api/context-alert', async (req, reply) => {
     if (!requireAdmin(req, reply)) return
@@ -194,33 +207,37 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     return contextAlert()
   })
 
-  // Global, desligado por padrão. Sem timer até o admin habilitar.
-  let restTimer: ReturnType<typeof setInterval> | undefined
-  function scheduleRest(minutes: number) {
-    clearInterval(restTimer)
-    if (!minutes) return
-    const enabledAt = Date.now()
-    restTimer = setInterval(() => {
-      void deps.manager.restIdleCodex(minutes, enabledAt).catch(err => console.warn('[codex-rest]', err))
-    }, 60_000)
-    restTimer.unref()
-  }
-  scheduleRest(settings.getCodexRestMinutes())
-  app.addHook('onClose', async () => { clearInterval(restTimer) })
-  app.get('/api/codex-auto-rest', async (req, reply) => {
-    if (!requireAdmin(req, reply)) return
-    return { minutes: settings.getCodexRestMinutes() }
-  })
-  app.put('/api/codex-auto-rest', async (req, reply) => {
-    if (!requireAdmin(req, reply)) return
-    const minutes = (req.body as { minutes?: number })?.minutes
-    if (typeof minutes !== 'number' || ![0, 15, 30, 60, 120].includes(minutes)) {
-      return reply.code(400).send({ error: 'invalid_minutes' })
+  for(const engine of ['codex','kimi','opencode']){
+    const key=engine+'RestMinutes'
+    const current=()=>engine==='codex'?settings.getCodexRestMinutes():Number(settings.get(key)??15)
+    const endpoint='/api/'+engine+'-auto-rest'
+    let restTimer: ReturnType<typeof setInterval> | undefined
+    function scheduleRest(minutes: number) {
+      clearInterval(restTimer)
+      if (!minutes) return
+      const enabledAt = Date.now()
+      restTimer = setInterval(() => {
+        void deps.manager.restIdleCodex(minutes, enabledAt, engine).catch(err => console.warn('[auto-rest]', err))
+      }, 60_000)
+      restTimer.unref()
     }
-    settings.set('codexRestMinutes', String(minutes))
-    scheduleRest(minutes)
-    return { minutes }
-  })
+    scheduleRest(current())
+    app.addHook('onClose', async () => { clearInterval(restTimer) })
+    app.get(endpoint, async (req, reply) => {
+      if (!requireAdmin(req, reply)) return
+      return { minutes: current() }
+    })
+    app.put(endpoint, async (req, reply) => {
+      if (!requireAdmin(req, reply)) return
+      const minutes = (req.body as { minutes?: number })?.minutes
+      if (typeof minutes !== 'number' || ![0, 15, 30, 60, 120].includes(minutes)) {
+        return reply.code(400).send({ error: 'invalid_minutes' })
+      }
+      settings.set(key, String(minutes))
+      scheduleRest(minutes)
+      return { minutes }
+    })
+  }
 
   // Prazo dos cartões de permissão: minutos até o pedido sem resposta ser negado
   // sozinho. Global da instalação, como o auto-compact; a sessão o lê a cada
@@ -340,7 +357,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     const { localId } = req.params as { localId: string }
     const info = guardSession(req, reply, localId)
     if (!info) return
-    const body = (req.body ?? {}) as { catalogRevision?:string; model?: string; permissionMode?: string; effort?: string; contextCap?:number }
+    const body = (req.body ?? {}) as { catalogRevision?:string; model?: string; permissionMode?: string; effort?: string; acp?:{id:string;value:string}; contextCap?:number }
     if (body.contextCap !== undefined && (!getEngine(info.engine).capabilities().contextManagement ||
         ![0, 32000, 64000, 128000, 256000].includes(body.contextCap)))
       return reply.code(400).send({error:'invalid_context_cap'})
@@ -351,7 +368,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     try {
       if (body.catalogRevision !== undefined && (body.model !== undefined || body.effort !== undefined))
         checkSelection(info.engine,{catalogRevision:body.catalogRevision,model:model ?? info.model,effort:body.effort ?? info.effort})
-      return publicSession(await deps.manager.setSessionOptions(localId, { model, permissionMode: body.permissionMode as PermissionMode | undefined, effort: body.effort, contextCap:body.contextCap }),projects)
+      return publicSession(await deps.manager.setSessionOptions(localId, { model, permissionMode: body.permissionMode as PermissionMode | undefined, effort: body.effort, acp: body.acp, contextCap:body.contextCap }),projects)
     } catch (err) {
       if (err instanceof ConversationActive) return reply.code(409).send(conflictDetail(err.owner,id=>canAccessProject(req.authUser,id)))
       return reply.code(400).send(errorBody(err))
@@ -364,8 +381,8 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     if (!info) return
     const p = info.projectId
     const blocked = () => reply.code(409).send({error:'O terminal tem trabalho pendente ou ainda não pode entrar em repouso.'})
-    if (info.engine !== 'codex' || !info.engineSessionId || info.status !== 'idle' ||
-        hasPendingCodexWork(deps.db, p, info.tabId)) return blocked()
+    if (!getEngine(info.engine).chat?.rest || info.acpOptions?.resume===false || !info.engineSessionId || info.status !== 'idle' ||
+        hasPendingCodexWork(deps.db, p, info.tabId, info.engine)) return blocked()
     try { await deps.manager.rest(localId) } catch { return blocked() }
     const rested = deps.manager.get(localId)
     return rested && publicSession(rested,projects)

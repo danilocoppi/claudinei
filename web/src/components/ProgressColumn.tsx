@@ -1,3 +1,4 @@
+import {useHasPrivate} from '../privateState'
 import { chatKey, extraId, useChatKey } from '../tabScope'
 import { useMinuteTick } from '../useMinuteTick'
 import {useJourney,backToDecisions} from '../decisionFlow'
@@ -157,7 +158,7 @@ export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Pr
   const marks = useMarks(projectId, engine)
   const agentItems = progress?.waiting ?? NADA
   // As pendências do operador não dependem do acompanhamento: sem ele, o cartão fica sozinho.
-  const waiting = hasWaitingItems(marks, agentItems)
+  const waiting = useHasPrivate(localId) || hasWaitingItems(marks, agentItems)
   useMinuteTick()
 
   const discard = () => {

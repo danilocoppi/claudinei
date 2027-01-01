@@ -114,7 +114,8 @@ function logs(t,duplicate=false) {
   const log=join(cc,'p','s.jsonl')
   writeFileSync(log,line('a',false)+line('b',true))
   const copy=join(cc,'p','z.jsonl')
-  if(duplicate) writeFileSync(copy,readFileSync(log))
+  if(typeof duplicate==='function') duplicate(log,copy)
+  else if(duplicate) writeFileSync(copy,readFileSync(log))
   const rollout=join(cx,'turn.jsonl')
   writeFileSync(rollout,JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),
     payload:{type:'token_count',info:{last_token_usage:{input_tokens:100,cached_input_tokens:10,output_tokens:5}}}})+'\n')
@@ -216,4 +217,81 @@ for(const caso of ['troca','perda','duplicação','crescimento','crescimento inv
   assert.equal(report.arquivosComTroca,2)
   assert.equal(report.divergenciasConsumo>0,error)
   if(grows)assert.equal(report.arquivosAlterados,1)
+})
+
+test('migração reconhece a diferença provada de máximo por mensagem e preserva o saldo bruto', t=>{
+  const {file,option,log}=logs(t)
+  const orig=readFileSync(log,'utf8')
+  appendFileSync(log,orig.split('\n')[0].replace('"output_tokens":4','"output_tokens":17')+'\n')
+  const db=new Database(file)
+  const st=statSync(log)
+  db.prepare('UPDATE usage_index_files SET size=?,mtime_ms=?,offset=? WHERE path=?').run(st.size,Math.floor(st.mtimeMs),st.size,log)
+  db.close()
+  const r=run(file,option)
+  assert.equal(r.code,0)
+  assert.equal(r.correcaoClaude,13)
+  assert.equal(r.divergenciasConsumo,0)
+})
+
+test('migração reconhece o prefixo do fork sem perdoar uma perda fora dele',t=>{
+  const {file,option,rollout}=logs(t)
+  const timestamp=new Date().toISOString()
+  const row=JSON.parse(readFileSync(rollout,'utf8'))
+  row.timestamp=timestamp
+  const meta={type:'session_meta',timestamp,payload:{id:'child',forked_from_id:'parent'}}
+  writeFileSync(rollout,[meta,row].map(o=>JSON.stringify(o)+'\n').join(''))
+  const db=new Database(file)
+  const st=statSync(rollout)
+  db.prepare('UPDATE usage_index_files SET size=?,mtime_ms=?,offset=? WHERE path=?').run(st.size,Math.floor(st.mtimeMs),st.size,rollout)
+  const r=run(file,option)
+  assert.equal(r.code,0)
+  assert.equal(r.correcaoCodex,-105)
+  db.exec("UPDATE usage_index_hourly SET output=output+1 WHERE engine='codex'")
+  db.close()
+  assert.equal(run(file,option).code,2)
+})
+
+function withRequest(log,requestId,output=4){
+  const msg=JSON.parse(readFileSync(log,'utf8').split('\n')[0])
+  msg.requestId=requestId
+  msg.message.usage.output_tokens=output
+  return JSON.stringify(msg)+'\n'
+}
+
+for(const [src,dst] of [['pedido-1','pedido-2'],[undefined,'pedido-2'],['pedido-1',undefined]]){
+  test('mesmo message.id entre históricos com requestId '+src+' e '+dst,t=>{
+    const {file,option}=logs(t,(log,copy)=>{
+      const rest=readFileSync(log,'utf8').split('\n')[1]+'\n'
+      writeFileSync(log,withRequest(log,src)+rest)
+      writeFileSync(copy,withRequest(log,dst,7))
+    })
+    const r=run(file,option)
+    assert.equal(r.code,0,JSON.stringify({...r,tabelas:undefined}))
+    assert.equal(r.correcaoCopiasClaude,-19)
+    assert.equal(r.correcaoClaude,3)
+    assert.equal(r.divergenciasOrigem,0)
+    assert.equal(r.divergenciasConsumo,0)
+    if(src&&dst){
+      const db=new Database(file)
+      db.exec("UPDATE usage_index_hourly SET output=output-1 WHERE cache_write>0 AND engine='claude'")
+      db.close()
+      const lost=run(file,option)
+      assert.equal(lost.code,2)
+      assert.ok(lost.divergenciasConsumo>0)
+    }
+  })
+}
+
+test('mensagem passa para um arquivo alterado com outro requestId e o resto estável continua conferido',t=>{
+  const {file,option,log}=logs(t,(log,copy)=>{
+    writeFileSync(copy,withRequest(log,'antigo'))
+    writeFileSync(log,'{}\n')
+  })
+  appendFileSync(log,withRequest(join(log,'..','z.jsonl'),'novo'))
+  const r=run(file,option)
+  assert.equal(r.code,0,JSON.stringify({...r,tabelas:undefined}))
+  assert.equal(r.arquivosAlterados,1)
+  assert.equal(r.arquivosComTroca,2)
+  assert.equal(r.divergenciasConsumo,0)
+  assert.equal(r.divergenciasOrigem,0)
 })

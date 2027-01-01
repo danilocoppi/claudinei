@@ -87,15 +87,15 @@ function throttle(run: () => void, ms: number) {
 }
 
 /**
- * A tela do navegador: um `<canvas>` do tamanho do viewport, que só desenha
+ * A tela do navegador: um `<canvas>` na resolução do quadro, que só desenha
  * quando chega quadro (sem laço de quadros, sem transição), e um `<textarea>`
  * invisível por cima, que recebe teclado, colar e composição. Com o foco nele,
  * toda tecla vai à página, menos a combinação de `view.browser`, que sobe ao
  * atalho global. Clicar fora devolve o teclado ao Claudinei.
  *
  * A área mede a si mesma (`ResizeObserver`): o canvas cabe nela sem passar da
- * escala 1, e o `resize` da aba pede o mesmo tamanho (1:1 depois que o
- * viewport muda). As faixas que ficam (servidores, última ação, avisos) estão
+ * escala 1. O `resize` só informa o espaço disponível para um eventual
+ * ajuste explícito. As faixas que ficam (servidores, última ação, avisos) estão
  * acima da área, na coluna; o aviso de senha é uma camada sobre o topo da
  * tela e não muda a medida. O `IntersectionObserver` diz se a tela está na vista.
  * O que cobre a tela (diálogo, página travada, navegador fechado) fica fora
@@ -138,7 +138,7 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
         const k = `${rw}x${rh}`
         if (k === sent) return
         sent = k
-        live.current.send({ type: 'resize', width: rw, height: rh })
+        live.current.send({ type: 'resize', ...(window.devicePixelRatio>1&&{density:Math.min(2,window.devicePixelRatio)}), width: rw, height: rh })
       }, RESIZE_WAIT_MS)
     })
     ro.observe(el)
@@ -243,11 +243,12 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
       const k = pressed.get(id)
       if (!k) return
       pressed.delete(id)
-      live.current.send(keyMsg('up', { key: e.key, code: e.code }, e))
+      live.current.send(keyMsg('up', k, e))
     }
     const release = () => {
       for (const k of pressed.values()) live.current.send(keyMsg('up', k))
       pressed.clear()
+      live.current.send({ type: 'blur' })
     }
     const onPaste = (e: ClipboardEvent) => {
       e.preventDefault()
@@ -255,10 +256,21 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
       const text = e.clipboardData?.getData('text/plain') ?? ''
       if (text) sendText(text)
     }
+    const onBeforeInput = (e: InputEvent) => {
+      if (e.isComposing) return
+      const key = e.inputType === 'deleteContentBackward' ? 'Backspace' : e.inputType === 'deleteContentForward' ? 'Delete' : null
+      if (!key || pressed.has(key)) return
+      e.preventDefault()
+      skipped = false
+      live.current.send(keyMsg('down', { key, code: key }))
+      live.current.send(keyMsg('up', { key, code: key }))
+    }
+    const onCompositionStart = () => live.current.send({type:'composition', active:true})
     const onCompositionEnd = (e: CompositionEvent) => {
       // O `input` que alguns navegadores soltam depois do fim da composição não repete o texto.
       skipped = false
       if (e.data) sendText(e.data)
+      live.current.send({type:'composition', active:false})
       ta.value = ''
     }
     // Sem composição, a tecla já foi como `key` e o que cair no campo é descartado; a
@@ -274,6 +286,9 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
     ta.addEventListener('keydown', onKeyDown)
     ta.addEventListener('keyup', onKeyUp)
     ta.addEventListener('blur', release)
+    window.addEventListener('blur', release)
+    ta.addEventListener('beforeinput', onBeforeInput)
+    ta.addEventListener('compositionstart', onCompositionStart)
     ta.addEventListener('paste', onPaste)
     ta.addEventListener('compositionend', onCompositionEnd)
     ta.addEventListener('input', onInput)
@@ -283,6 +298,9 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
       ta.removeEventListener('keydown', onKeyDown)
       ta.removeEventListener('keyup', onKeyUp)
       ta.removeEventListener('blur', release)
+      window.removeEventListener('blur', release)
+      ta.removeEventListener('beforeinput', onBeforeInput)
+      ta.removeEventListener('compositionstart', onCompositionStart)
       ta.removeEventListener('paste', onPaste)
       ta.removeEventListener('compositionend', onCompositionEnd)
       ta.removeEventListener('input', onInput)
@@ -308,17 +326,23 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
     let lastDown = { at: -Infinity, x: 0, y: 0, button: '', count: 0 }
     let down: { button: (typeof BUTTONS)[number]; count: number } | null = null
 
+    const flags = (e: MouseEvent) => ({
+      ...(e.ctrlKey && {ctrl:true}), ...(e.altKey && {alt:true}),
+      ...(e.shiftKey && {shift:true}), ...(e.metaKey && {meta:true}),
+    })
+    let wheelFlags: ReturnType<typeof flags> = {}
+    let moveFlags: ReturnType<typeof flags> = {}
     let movePos: { x: number; y: number } | null = null
     const mover = throttle(() => {
       if (!movePos || !live.current.you) return
-      live.current.send({ type: 'pointer', phase: 'move', x: movePos.x, y: movePos.y, button: down?.button ?? 'left' })
+      live.current.send({ ...moveFlags, type: 'pointer', phase: 'move', x: movePos.x, y: movePos.y, button: down?.button ?? 'left' })
       movePos = null
     }, MOVE_MS)
 
     let wheel = { x: 0, y: 0, dx: 0, dy: 0 }
     const roller = throttle(() => {
       if (!wheel.dx && !wheel.dy) return
-      live.current.send({ type: 'wheel', x: wheel.x, y: wheel.y, dx: Math.round(wheel.dx), dy: Math.round(wheel.dy) })
+      live.current.send({ ...wheelFlags, type: 'wheel', x: wheel.x, y: wheel.y, dx: Math.round(wheel.dx), dy: Math.round(wheel.dy) })
       wheel = { ...wheel, dx: 0, dy: 0 }
     }, MOVE_MS)
 
@@ -344,7 +368,7 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
       lastDown = { at: now, x, y, button, count }
       down = { button, count }
       try { canvas.setPointerCapture?.(e.pointerId) } catch { /* ponteiro já solto */ }
-      live.current.send({ type: 'pointer', phase: 'down', x, y, button, clickCount: count })
+      live.current.send({ ...flags(e), type: 'pointer', phase: 'down', x, y, button, clickCount: count })
     }
     const onPointerUp = (e: PointerEvent) => {
       if (isTouch(e)) {
@@ -355,8 +379,8 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
         // Um toque: clique.
         keysRef.current?.focus({ preventScroll: true })
         const { x, y } = pos(e.clientX, e.clientY)
-        live.current.send({ type: 'pointer', phase: 'down', x, y, button: 'left', clickCount: 1 })
-        live.current.send({ type: 'pointer', phase: 'up', x, y, button: 'left', clickCount: 1 })
+        live.current.send({ ...flags(e), type: 'pointer', phase: 'down', x, y, button: 'left', clickCount: 1 })
+        live.current.send({ ...flags(e), type: 'pointer', phase: 'up', x, y, button: 'left', clickCount: 1 })
         return
       }
       if (e.button < 0 || e.button > 2) { e.preventDefault(); return }
@@ -367,7 +391,7 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
       // O `move` pendente é descartado: o `up` leva a posição (o servidor move antes de soltar).
       mover.cancel()
       movePos = null
-      live.current.send({ type: 'pointer', phase: 'up', x, y, button: d.button, clickCount: d.count })
+      live.current.send({ ...flags(e), type: 'pointer', phase: 'up', x, y, button: d.button, clickCount: d.count })
     }
     const onPointerMove = (e: PointerEvent) => {
       if (isTouch(e)) {
@@ -375,6 +399,7 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
         if (!touch.moved && Math.hypot(e.clientX - touch.startX, e.clientY - touch.startY) < TAP_PX) return
         touch.moved = true
         // Arrastar vira rolagem, com os deltas invertidos (o dedo sobe, a página desce).
+        wheelFlags = flags(e)
         const k = scale()
         const { x, y } = pos(e.clientX, e.clientY)
         wheel = { x, y, dx: wheel.dx + (touch.lastX - e.clientX) * k, dy: wheel.dy + (touch.lastY - e.clientY) * k }
@@ -385,14 +410,17 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
       }
       // Sem o bastão, o servidor não aplica: nem sai.
       if (!live.current.you) return
+      moveFlags = flags(e)
       movePos = pos(e.clientX, e.clientY)
       mover.schedule()
     }
     const onPointerCancel = (e: PointerEvent) => {
       if (isTouch(e)) touch = null
+      else if (down) { down = null; live.current.send({ type:'blur' }) }
     }
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      wheelFlags = flags(e)
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? live.current.viewportHeight : 1
       const { x, y } = pos(e.clientX, e.clientY)
       wheel = { x, y, dx: wheel.dx + e.deltaX * unit, dy: wheel.dy + e.deltaY * unit }
@@ -431,14 +459,15 @@ export const BrowserScreen = memo(function BrowserScreen(p: Props) {
 
   const vw = p.viewportWidth
   const vh = p.viewportHeight
-  // A tela cabe na área sem passar da escala 1 (nítida); sem medida ainda, o tamanho do viewport.
-  const k = area ? Math.min(1, area.w / vw, area.h / vh) : 1
+  // A tela cabe na área sem passar da escala 2 (nítida); sem medida ainda, o tamanho do viewport.
+  const k = area ? Math.min(2, area.w / vw, area.h / vh) : 1
+  const density=Math.min(2,Math.max(1,k)*(window.devicePixelRatio||1))
   const showMark = p.mark && markGone !== p.mark.at ? p.mark : null
 
   return (
     <div ref={areaRef} className="browser-screen">
       <div className="browser-screen__stage" style={{ width: Math.floor(vw * k), height: Math.floor(vh * k) }}>
-        <canvas ref={canvasRef} className="browser-screen__canvas" width={vw} height={vh} />
+        <canvas ref={canvasRef} className="browser-screen__canvas" width={Math.round(vw*density)} height={Math.round(vh*density)} />
         {showMark && (
           <span className="browser-screen__mark" data-testid="browser-action-mark" aria-hidden="true"
                 style={{ left: `${(showMark.x / vw) * 100}%`, top: `${(showMark.y / vh) * 100}%` }} />

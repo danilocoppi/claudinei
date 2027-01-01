@@ -90,3 +90,66 @@ describe('rotas do operador do navegador', () => {
     expect((await f.app.inject({ method: 'POST', url: tabUrl(f.p1.id) })).statusCode).toBe(401)
   })
 })
+it('repetir toma o controle mesmo se o corpo mencionar inspect',async()=>{
+  const {default:fastify}=await import('fastify')
+  const {registerBrowserOperatorRoutes}=await import('../src/browser/operator-routes.js')
+  const app=fastify()
+  const tab=await f.host.tab({projectId:f.p1.id,engine:'claude'})
+  const act=vi.spyOn(tab.baton,'operatorAct')
+  registerBrowserOperatorRoutes(app,{records:{get:()=>({steps:[]})},host:f.host,projects:{get:()=>f.p1,extraTab:()=>undefined}} as any)
+  const response=await app.inject({method:'POST',url:tabUrl(f.p1.id)+'/records/id/replay',payload:{action:'inspect'}})
+  await app.close()
+  expect(response.statusCode).toBe(200)
+  expect(act).toHaveBeenCalledOnce()
+})
+
+it('leva o nome UTF-8 pelo formulário do aparelho e pelo cabeçalho da resposta',async()=>{
+  const {offer,fileState,propose}=await import('../src/browser/files.js')
+  const {writeFileSync}=await import('node:fs')
+  const url=tabUrl(f.p1.id)
+  await f.app.inject({method:'POST',url,cookies:f.adminCookie})
+  const tab=f.host.existingTab({projectId:f.p1.id,engine:'claude'})!
+  const page=tab.page()
+  await page.goto('https://site.test/')
+  const sent=vi.fn(async (_files:any[])=>{})
+  const choose=()=>offer(tab,page,{element:()=>({ownerFrame:()=>page.mainFrame(),getAttribute:()=>null}),isMultiple:()=>false,setFiles:sent} as any)
+  await choose()
+  const name='nota fiscal ç 日本.png'
+  const payload=['--sep','Content-Disposition: form-data; name="ticket"','',fileState(tab)!.id,
+    '--sep','Content-Disposition: form-data; name="file"; filename="'+name+'"','Content-Type: image/png','','x','--sep--',''].join('\r\n')
+  const res=await f.app.inject({method:'POST',url:url+'/file',cookies:f.adminCookie,headers:{'content-type':'multipart/form-data; boundary=sep'},payload:Buffer.from(payload)})
+  expect(res.statusCode).toBe(200)
+  expect(sent.mock.calls[0][0][0].name).toBe(name)
+  await choose()
+  writeFileSync(f.uploadsDir+'/'+name,'x')
+  propose(tab,f.uploadsDir,name)
+  const preview=await f.app.inject({method:'POST',url:url+'/file',cookies:f.adminCookie,payload:{ticket:fileState(tab)!.id,action:'inspect',image:true}})
+  expect(preview.statusCode).toBe(200)
+  expect(preview.headers['content-disposition']).toContain("filename*=UTF-8''"+encodeURIComponent(name))
+})
+
+it('mantém a conferência do endereço só na gravação local, fora da API, do resumo e do teste exportado',async()=>{
+  const {default:fastify}=await import('fastify')
+  const {registerBrowserOperatorRoutes}=await import('../src/browser/operator-routes.js')
+  const {summary}=await import('../src/browser/recordings.js')
+  const app=fastify()
+  const url='https://site.test/itens'
+  const step={initial:url,initialSalt:'sal-local',initialDigest:'resumo-local',action:'click',url,
+    at:100,author:'agent',result:'ok'} as const
+  const record={key:'k',id:'id',since:100,bytes:100,duration:20,images:[],video:'',issues:[],steps:[step]}
+  const records={list:()=>[record],get:()=>record}
+  registerBrowserOperatorRoutes(app,{records,host:f.host,projects:{get:()=>f.p1,extraTab:()=>undefined}} as any)
+  const base=tabUrl(f.p1.id)+'/records'
+  try{
+    for(const suffix of ['','/id/summary','/id/test']){
+      const res=await app.inject({method:'GET',url:base+suffix})
+      expect(res.statusCode).toBe(200)
+      expect(res.body).toContain(url)
+      if(suffix==='/id/test')expect(res.body).toContain('// URL parameters or fragment omitted')
+      expect(res.body).not.toMatch(/initialSalt|initialDigest|sal-local|resumo-local/)
+    }
+    expect(summary(record)).not.toMatch(/initialSalt|initialDigest|sal-local|resumo-local/)
+    expect(step.initialDigest).toBe('resumo-local')
+    expect(step.initialSalt).toBe('sal-local')
+  }finally{await app.close()}
+})

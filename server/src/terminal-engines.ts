@@ -1,3 +1,4 @@
+import { acpProviders } from './engine/acp/catalog.js'
 import type { Db } from './db.js'
 
 /**
@@ -7,7 +8,7 @@ import type { Db } from './db.js'
  */
 
 /** Ordem de exibição: a mesma do registro em engine/index.ts. */
-export const CANONICAL_ENGINE_ORDER: readonly string[] = ['claude', 'codex', 'kimi', 'opencode']
+export const CANONICAL_ENGINE_ORDER: readonly string[] = ['claude', 'codex', 'kimi', 'opencode', ...acpProviders.map(p => p.id)]
 
 /** Forma de um id de motor aceito na lista (inclusive os que ainda não existem). */
 export const ENGINE_ID_RE = /^[a-z0-9-]{1,32}$/

@@ -1,3 +1,5 @@
+import {checkVersion} from '../engine/opencode/version.js'
+import { agentEnv } from '../agent-env.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readTranscriptTail } from '../claude/transcript-copies.js'
@@ -105,8 +107,9 @@ export async function codexCut(file: string): Promise<CutPoint | null> {
 const execFileP = promisify(execFile)
 
 const runPadrao: ExecLike = async (file, args) => {
+  await checkVersion(file)
   // Mesmos limites do readHistory do OpenCode: o export pode levar segundos e ser grande.
-  const { stdout } = await execFileP(file, args, { timeout: 8000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  const { stdout } = await execFileP(file, args, { env: agentEnv(), timeout: 8000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   return { stdout }
 }
 

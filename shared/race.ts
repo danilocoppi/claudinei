@@ -123,7 +123,7 @@ export interface RaceLane extends Racer {
   copyRemoved?:boolean
   digest?: string
   permission?: { requestId: string; tool: string; detail: string }
-  question?: { toolUseId: string; questions: { question: string; options: { label: string }[] }[] }
+  question?: { toolUseId: string; questions: { question: string; multiSelect?:boolean; options: { label: string }[] }[] }
 }
 export interface Race {
   parentId?:string

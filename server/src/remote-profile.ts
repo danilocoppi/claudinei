@@ -1,3 +1,4 @@
+import { agentEnv } from './agent-env.js'
 import { execFileSync } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -21,13 +22,13 @@ const schema = z.object({
   hostKey: key,
 }).strict()
 
-export const setupRequest = z.discriminatedUnion('action', [
+export const setupRequest = z.lazy(() => z.discriminatedUnion('action', [
   z.object({ action: z.literal('get') }),
   z.object({ action: z.literal('check'), origin: schema.shape.origin }),
   z.object({ action: z.literal('generate') }),
   z.object({ action: z.literal('save'), profile: schema }),
   z.object({ action: z.literal('clear') }),
-])
+]))
 
 // Only fixed filenames under the instance directory. No caller-supplied paths,
 // private keys or SSH options. Never create anything on startup or status.
@@ -55,7 +56,7 @@ export function remoteProfile(dbPath: string, userId: number, settings: Settings
       let hostKey = ''
       try {
         const known = execFileSync('/usr/bin/ssh-keygen', ['-F', name, '-f', join(homedir(), '.ssh', 'known_hosts')],
-          { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] })
+          { env: agentEnv(), encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] })
         hostKey = known.split('\n').map(line => line.split(/\s+/).slice(1, 3).join(' '))
           .find(line => key.safeParse(line).success) ?? ''
       } catch { /* request a verified server key before saving */ }
@@ -86,7 +87,7 @@ export function remoteProfile(dbPath: string, userId: number, settings: Settings
     if (request.action === 'generate' && !useExternalKey() && !existsSync(identity)) {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       execFileSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-C', 'claudinei-tunnel', '-N', '', '-f', identity],
-        { stdio: 'ignore', timeout: 3000 })
+        { env: agentEnv(), stdio: 'ignore', timeout: 3000 })
     }
     if (request.action === 'save') {
       if (!load().publicKey) throw Error('missing_key')

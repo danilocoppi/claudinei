@@ -17,7 +17,7 @@ export type TabCloseReason = 'idle' | 'evicted' | 'closed_by_user' | 'closed_by_
 
 /** Textos ao agente (inglês, verbatim das Global Constraints); ao operador vão pelo i18n. */
 export const TEXTS = {
-  OPERATOR_IN_CONTROL: "The operator is controlling the browser. Do not retry in a loop; read-only tools still work; ask the operator to click 'Return to agent' if you need it",
+  OPERATOR_IN_CONTROL: "The operator is controlling the browser. Wait at least 60 seconds, then check control with browser_open without a URL. Do not retry in a loop; read-only tools still work; ask the operator to click 'Return to agent' if you need it",
   STALE_REF: 'the page changed since your last snapshot; take a new browser_snapshot',
   NOT_INSTALLED: 'Browser not installed. On the server, run `npx -y playwright-core@1.65.1 install --no-remove chromium-headless-shell`',
   SCHEME_REFUSED: 'only http:, https: and about:blank URLs are allowed',

@@ -1,3 +1,6 @@
+import { engineLedger } from './engines.js'
+import { reportedSince,dailyFallback } from './reported.js'
+import { localClock } from '../usage-zone.js'
 import { portions } from './attribution.js'
 import { cacheReuse, type NormalizedUsage, type UsageEngine, type UsageOrigin } from '../../../shared/usage-tokens.js'
 import { incompleteInput, quality } from './quality.js'
@@ -17,6 +20,8 @@ export interface UsageTotals { input: number; output: number; cacheRead: number;
 export interface UsageCost { total: number; main: number; sub: number; cold: number; unassigned?: number }
 
 export interface UsageReport {
+  engines?:import('../../../shared/usage-engines.js').EngineBreakdown
+  reported?:import('../../../shared/usage-pricing.js').EngineCharge[]
   byTab: import('../../../shared/usage-tabs.js').TabConsumption[]
   cacheDrops: ReturnType<typeof cacheDrops>
   agents: AgentUsage[]
@@ -160,12 +165,13 @@ const byCost = (a: { totals: UsageTotals; cost: UsageCost | number | null }, b: 
  */
 export function buildUsageReport(
   db: Db,
-  opts: { tariffs?: Catalog; period: UsagePeriod; now: Date; tzOffsetMin: number; projects: ProjectRef[] },
+  opts: { owner?: number; tariffs?: Catalog; period: UsagePeriod; now: Date; tzOffsetMin: number; timeZone?:string; projects: ProjectRef[] },
 ): UsageReport {
   const { period, now, projects } = opts
 
   // Início do período: agora menos N dias, arredondado para baixo na hora UTC.
   const startMs = Math.floor((now.getTime() - PERIOD_DAYS[period] * DAY_MS) / HOUR_MS) * HOUR_MS
+  const end=now.toISOString().slice(0,13)
   const start = new Date(startMs).toISOString().slice(0, 13)
 
   // A vista usa uma única fonte por arquivo/hora/modelo/pasta, inclusive em bases
@@ -175,34 +181,37 @@ export function buildUsageReport(
       SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cacheRead,
       SUM(write_5m) AS write5m, SUM(write_1h) AS write1h, SUM(write_unknown) AS writeUnknown,
       SUM(cache_write) AS cacheWrite, SUM(reasoning) AS reasoning
-    FROM usage_live_normalized WHERE hour >= ?
+    FROM usage_live_normalized WHERE hour BETWEEN ? AND ?
     GROUP BY hour, engine, model, cwd, kind, cold, flags
-  `).all(start) as AggRow[]
+  `).all(start,end) as AggRow[]
+  const extra=dailyFallback(db,start,end)
+  if(extra.length)rows.push(...extra)
   const agents = db.prepare(`
     SELECT kind AS role, engine, model, COUNT(DISTINCT file) AS sessions,
       SUM(input+output+cache_write) AS spent, SUM(cache_write) AS cacheWrite, SUM(cache_read) AS cacheRead
-    FROM usage_live_normalized WHERE hour >= ? GROUP BY kind, engine, model ORDER BY spent DESC
-  `).all(start) as AgentUsage[]
+    FROM usage_live_normalized WHERE hour BETWEEN ? AND ? GROUP BY kind, engine, model ORDER BY spent DESC
+  `).all(start,end) as AgentUsage[]
   const topAgents = db.prepare(`
     SELECT file, SUM(input+output+cache_write) AS spent, SUM(cache_write) AS cacheWrite,
       GROUP_CONCAT(DISTINCT model) AS models, MIN(cwd) AS cwd
-    FROM usage_live_normalized WHERE hour >= ? AND engine = 'claude' AND kind = 'sub'
+    FROM usage_live_normalized WHERE hour BETWEEN ? AND ? AND engine = 'claude' AND kind = 'sub'
     GROUP BY file ORDER BY spent DESC, file LIMIT 10
-  `).all(start) as UsageReport['topAgents']
+  `).all(start,end) as UsageReport['topAgents']
   const oldest = db.prepare(`SELECT MIN(h) AS h FROM (SELECT MIN(hour) AS h FROM usage_live_claude
     UNION ALL SELECT MIN(hour) FROM usage_live_hourly)`).get() as { h: string | null }
 
   // Série local, crescente e preenchida com zero do balde do início até o balde de agora.
   const hourly = period === '24h'
-  const tzMs = (Number.isFinite(opts.tzOffsetMin) ? opts.tzOffsetMin : 0) * 60_000
+  const local = localClock(opts.timeZone, Number.isFinite(opts.tzOffsetMin) ? opts.tzOffsetMin : 0)
   const step = hourly ? HOUR_MS : DAY_MS
   const series: UsageReport['series'] = []
-  const seriesAt = new Map<string, UsageReport['series'][number]>()
-  const lastBucket = bucketStart(now.getTime() - tzMs, hourly)
-  for (let b = bucketStart(startMs - tzMs, hourly); b <= lastBucket; b += step) {
-    const point = { coverage: emptyCoverage(), bucket: label(b, hourly), input: 0, output: 0, cacheWrite: 0, spent: 0, cacheRead: 0, cost: 0 }
+  const seriesAt = new Map<number, UsageReport['series'][number]>()
+  const seriesKey = (ms:number)=>hourly ? bucketStart(ms,true) : bucketStart(local(ms),false)
+  const lastBucket = seriesKey(+now)
+  for (let b = seriesKey(startMs); b <= lastBucket; b += step) {
+    const point = { coverage: emptyCoverage(), bucket: label(hourly?local(b):b, hourly), input: 0, output: 0, cacheWrite: 0, spent: 0, cacheRead: 0, cost: 0 }
     series.push(point)
-    seriesAt.set(point.bucket, point)
+    seriesAt.set(b, point)
   }
 
   const totals = zero()
@@ -215,17 +224,20 @@ export function buildUsageReport(
   const models = new Map<string, UsageReport['models'][number]>()
   const matchCache = new Map<string, ProjectRef[]>()
 
+  const ledger=engineLedger(db,start,end,h=>label(local(hourMs(h)),false),opts.owner)
   let lastHour = '', ms = NaN
   let point: UsageReport['series'][number] | undefined
   for (const r of rows) {
     if (r.hour !== lastHour) {
       lastHour = r.hour
       ms = hourMs(lastHour)
-      point = seriesAt.get(label(ms - tzMs, hourly))
+      point = seriesAt.get(seriesKey(ms))
     }
     add(totals, r)
 
     const { dollars: c, coverage } = pricing.charge(r, ms)
+    ledger.add(r.engine,label(local(ms),false),r.input+r.cacheRead+r.cacheWrite+r.output,
+      coverage.knownTokens||coverage.estimatedTokens?c.total:null,r.kind==='sub')
     if (coverage.unpricedTokens) {
       unpricedTokens += coverage.unpricedTokens
       unpricedModels.add(r.model)
@@ -281,12 +293,15 @@ export function buildUsageReport(
 
   const coverage=pricing.result()
   const reuse = cacheReuse(totals, !rows.some(r => r.flags & incompleteInput))
+  const byTab=process.env.CLAUDINEI_TAB_COST==='0' ? [] : portions(db,start,totals,tariffs,cost.total,coverage,end)
   return {
     period,
+    engines:ledger.finish(byTab,[...terminals.values()]),
+    ...reportedSince(db,start,end,ledger.hours),
     agents, topAgents,
     totals,
     cost,
-    byTab: process.env.CLAUDINEI_TAB_COST==='0' ? [] : portions(db,start,totals,tariffs,cost.total,coverage),
+    byTab,
     pricing: coverage,
     unpriced: { tokens: unpricedTokens, models: [...unpricedModels].sort() },
     cacheDrops: cacheDrops(rows, now.getTime()),

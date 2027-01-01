@@ -1,3 +1,7 @@
+import Database from 'better-sqlite3'
+import { createUsageIndexStore } from './store.js'
+import { discoverKimi, kimiParser, readOpenCode, type KimiSource } from './native.js'
+import type { UsageAudit } from '../../../shared/usage-engines.js'
 import { constants as bufferConstants } from 'node:buffer'
 import { promises as fsp, type Stats, type Dirent } from 'node:fs'
 import { join } from 'node:path'
@@ -17,6 +21,9 @@ export interface UsageIndexerDeps {
   store: UsageIndexStore
   claudeProjectsDir: string
   codexSessionsDir: string
+  kimiRoots?:string[]
+  openCodeDb?:string
+  sampleFiles?:ReadonlyMap<string,FileState>
   sliceBytes?: number
   sliceMs?: number
   yieldNow?: () => Promise<void>
@@ -24,10 +31,12 @@ export interface UsageIndexerDeps {
 }
 
 export interface UsageIndexer {
+  audit():Promise<UsageAudit[]>
   runPass(): Promise<void>
   start(intervalMs?: number): void
   stop(): Promise<void>
   status(): IndexStatus
+  lastComplete?():number|null
 }
 
 const CHUNK = 1024 * 1024
@@ -40,12 +49,16 @@ const CLAUDE_MARK = Buffer.from('"type":"assistant"')
 const COMMAND_MARK = Buffer.from('<command-name>')
 /** Gravação mínima para um pedido contar como regravação do contexto (cache expirado). */
 const COLD_MIN_WRITE = 30_000
-const CODEX_MARKS = [Buffer.from('"session_meta"'), Buffer.from('"turn_context"'), Buffer.from('"token_count"')]
+const CODEX_MARKS = [Buffer.from('"thread_settings_applied"'), Buffer.from('"session_meta"'), Buffer.from('"turn_context"'), Buffer.from('"token_count"')]
 
-interface Target { path: string; engine: UsageEngine }
+interface Target { kimi?:KimiSource; path: string; engine: UsageEngine }
 interface Located extends Target { info: Stats; identity: string }
 interface Pass { aborted: boolean; failed: boolean }
 type Hit = { key?: string; row: UsageRow }
+
+function fileIdentity(t: Target, info: Stats) {
+  return info.ino ? [t.engine, info.dev, info.ino, info.birthtimeMs].join(':') : t.path
+}
 
 function errCode(e: unknown): string {
   const code = (e as NodeJS.ErrnoException | null)?.code
@@ -72,7 +85,7 @@ function inStore<T>(fn: () => T): T {
 }
 
 /**
- * Indexador incremental dos históricos JSONL do Claude e do Codex.
+ * Indexador incremental dos históricos JSONL do Claude, Codex e Kimi e do SQLite do OpenCode.
  * Lê só o que cresceu desde a última passada, em fatias de `sliceBytes` ou `sliceMs`
  * (o orçamento vale para a passada inteira, somando arquivos), grava cada fatia de um
  * arquivo num único `commitSlice` e cede o laço de eventos entre as fatias.
@@ -84,6 +97,7 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
   const yieldNow = deps.yieldNow ?? (() => new Promise<void>((r) => setImmediate(r)))
   const log = deps.log ?? ((msg: string) => console.log(msg))
 
+  let lastComplete:number|null=null
   const st: Omit<IndexStatus, 'pluginBackfill' | 'claudeDetail'> = { running: false, filesDone: 0, filesTotal: 0, lastPassAt: null }
   let current: Promise<void> | null = null
   let currentPass: Pass | null = null
@@ -155,7 +169,8 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
     }
     // Codex: todo *.jsonl sob a pasta de sessões.
     if (await walk(deps.codexSessionsDir, 'codex', out, pass)) return null
-    return out
+    for(const target of await discoverKimi(deps.kimiRoots??[],()=>pass.aborted))out.push(target)
+    return deps.sampleFiles?out.filter(t=>deps.sampleFiles!.has(t.path)):out
   }
 
   // Conferir um trecho da última linha consumida quando o arquivo crescer.
@@ -177,32 +192,34 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
 
   /** Lê o que falta de um arquivo; devolve true se a passada foi interrompida. */
   async function indexFile(t: Located, pass: Pass): Promise<boolean> {
-    const { size, mtimeMs } = t.info
+    // Em uma conferência, a linha incompleta no fim da passada pode já ter
+    // terminado. Use o último byte consumido, não o tamanho observado no disco.
+    const sample = deps.sampleFiles?.get(t.path)
+    const size = sample?.offset ?? t.info.size
+    const mtimeMs = sample?.mtimeMs ?? t.info.mtimeMs
     let saved = inStore(() => store.file(t.path))
     // Os usos de plugin já foram lidos de tudo antes do offset? (arquivo novo: sim, do zero)
-    const pluginsCurrent = t.engine !== 'claude' || !saved || (saved.pluginV ?? 0) >= INDEX_EXTRAS_VERSION
+    const currentFormat = !saved || (saved.pluginV ?? 0) >= INDEX_EXTRAS_VERSION
     const sameFile = !saved?.identity || t.identity === saved.identity
     const sameTime = saved?.mtimeMs === (saved?.identity ? mtimeMs : Math.floor(mtimeMs))
-    if (saved && pluginsCurrent && sameFile && saved.size === size && sameTime) return false
+    if (saved && currentFormat && sameFile && saved.size === size && sameTime) return false
     // Arquivo reescrito: o que veio dele só é apagado logo antes do primeiro commit, depois
     // de abrir e ler o arquivo novo. Se ele sumir ou não abrir, os números antigos ficam.
     let resetPending = false
-    if (saved && (!sameFile || size < saved.offset || mtimeMs < saved.mtimeMs ||
+    if (saved && (!currentFormat || !sameFile || size < saved.offset || mtimeMs < saved.mtimeMs ||
       (size === saved.size && !sameTime) || !await matchesAnchor(saved))) {
-      resetPending = true
+      resetPending = !t.kimi // ao desfazer, preserva o gasto anterior e relê só chaves novas
       saved = undefined
     }
+    const kimi=t.kimi?kimiParser(t.kimi,mtimeMs,saved?.parser):null
     const codex: CodexParser | null = t.engine === 'codex' ? createCodexParser(saved?.parser, t.identity) : null
     let offset = saved?.offset ?? 0 // byte logo depois da última linha completa consumida
-    // Backfill dos usos de plugin: relê do começo; os tokens já contados caem no dedupe por chave.
-    const backfill = !!saved && !pluginsCurrent
-    if (backfill) offset = 0
-    const keptPluginV = backfill ? saved?.pluginV ?? 0 : INDEX_EXTRAS_VERSION
+    // Um arquivo antigo é substituído na primeira fatia válida. O offset novo já usa a regra atual.
     let anchor = saved?.anchor
     let hits: Hit[] = []
     let uses: PluginUse[] = []
     let details: ClaudeDetail[] = []
-    let hadRequest = !backfill && (saved?.hadRequest ?? offset > 0)
+    let hadRequest = saved?.hadRequest ?? offset > 0
     let touched = false // já contado em `updated` nesta passada
     const commit = (final: boolean): void => {
       // Uma fatia intermediária grava `size` = offset: se a passada parar aqui, o arquivo
@@ -210,8 +227,8 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
       if (resetPending && !final && !hits.length && !uses.length) return
       const state: FileState = {
         identity: t.identity, anchor, hadRequest, complete: final,
-        path: t.path, engine: t.engine, size: final ? size : offset, mtimeMs, offset, parser: codex ? codex.state() : null,
-        pluginV: final ? INDEX_EXTRAS_VERSION : keptPluginV,
+        path: t.path, engine: t.engine, size: final ? size : offset, mtimeMs, offset, parser: codex?.state() ?? kimi?.state() ?? null,
+        pluginV: INDEX_EXTRAS_VERSION,
       }
       const batch = hits
       const pluginBatch = uses
@@ -232,7 +249,10 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
         log(`uso: linha grande demais ignorada em ${t.path} (${line.length} bytes)`)
         return
       }
-      if (codex) {
+      if(kimi){
+        const hit=kimi.feed(line)
+        if(hit)hits.push(hit)
+      } else if (codex) {
         if (!CODEX_MARKS.some((m) => line.includes(m))) return
         const row = codex.feed(line.toString('utf8'))
         if (row) hits.push({ key: row.eventKey, row })
@@ -248,7 +268,7 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
             const write = r.cacheWrite
             const kind = r.origin ?? 'unknown'
             details.push({
-              native:r.native, anchor:r.anchor,
+              native:r.native, anchor:r.anchor, afterFirst:hadRequest,
               flags: r.flags, reasoning: r.reasoning, writeUnknown: hit.writeUnknown,
               key: hit.key, hour: r.hour, cwd: r.cwd, model: r.model, kind,
               cold: kind === 'main' && hadRequest && write >= COLD_MIN_WRITE && write > r.cacheRead,
@@ -261,7 +281,7 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
       }
     }
 
-    if (offset < size || resetPending || backfill) {
+    if (offset < size || resetPending) {
       const fh = await fsp.open(t.path, 'r')
       try {
         let pos = offset
@@ -315,11 +335,10 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
     try {
       const targets = await discover(p)
       if (!targets) return
-      st.filesTotal = targets.length
+      const op=deps.openCodeDb&&(!deps.sampleFiles||deps.sampleFiles.has(deps.openCodeDb))?deps.openCodeDb:null
+      st.filesTotal = targets.length+Number(!!op)
       // Arquivos do Claude ainda no disco nesta passada. No fim, só os pendentes da releitura que
       // SUMIRAM saem da conta; um erro passageiro (EACCES, EMFILE) deixa o arquivo para a próxima.
-      const present = new Set<string>()
-      for (const t of targets) if (t.engine === 'claude') present.add(t.path)
       // Localizar arquivos girados antes de substituir o caminho que ocupavam.
       const located: Located[] = []
       const identities = new Set<string>()
@@ -327,7 +346,9 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
         try {
           const info = await fsp.stat(target.path)
           if (!info.isFile()) continue
-          const identity = info.ino ? [target.engine, info.dev, info.ino, info.birthtimeMs].join(':') : target.path
+          const identity = fileIdentity(target, info)
+          const sample = deps.sampleFiles?.get(target.path)
+          if (sample && (sample.identity !== identity || info.size < sample.size)) continue
           if (identities.has(identity)) continue
           identities.add(identity)
           inStore(() => store.moveIfRenamed(identity, target.path))
@@ -368,8 +389,19 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
         st.filesDone++
         if (spent() && (await cede(p))) return
       }
-      inStore(() => store.closePluginBackfill(present))
+      let nativeFailed=false
+      if(op){
+        try{await readOpenCode(op,store,()=>p.aborted,yieldNow,deps.sampleFiles?.get(op))}
+        catch(e){nativeFailed=true;logOnce(op,errCode(e),'uso: histórico do OpenCode indisponível ('+errCode(e)+')')}
+        st.filesDone++
+      }
+      if (!p.failed) {
+        const present = new Set(targets.map(t=>t.path))
+        if (op) present.add(op)
+        inStore(() => store.closePluginBackfill(present))
+      }
       if (!p.failed && !p.aborted) store.publishCompletePass()
+      if(!p.failed&&!p.aborted&&!nativeFailed)lastComplete=Date.now()
       st.lastPassAt = new Date().toISOString()
       // Passada sem nada novo e rápida (a de quase todo relógio de 10 min) não vai para o log.
       const ms = Math.round(performance.now() - t0)
@@ -407,7 +439,57 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
     runPass().catch((e) => log(`uso: passada do índice falhou: ${errCode(e)}`))
   }
 
+  let checking:Promise<UsageAudit[]>|undefined
+  async function check(){
+    const results = new Map<string, UsageAudit>()
+    const files = new Map<string, FileState>()
+    for (const {path, engine} of store.sample()) {
+      const saved = store.file(path)
+      if (!results.has(engine)) results.set(engine, {engine, files:0, delta:null, copies:0})
+      // Antes, o fechamento da passada não incluía o SQLite entre os
+      // arquivos presentes. O carimbo do leitor também conserva o inode.
+      if (saved?.identity === 'archive' && saved.engine === 'opencode' && saved.parser)
+        saved.identity = saved.parser.split(':')[1]
+      if (saved && saved.identity !== 'archive') files.set(path, saved)
+    }
+    while (files.size) {
+      const db = new Database(':memory:')
+      try {
+        const scope = store.auditScope(new Set(files.keys()))
+        const scratch = createUsageIndexStore(db, scope)
+        const reader = createUsageIndexer({...deps, store:scratch, sampleFiles:files, log:()=>{}})
+        await reader.runPass()
+        let lostClaude = false
+        for (const [path, saved] of files) {
+          const read = scratch.file(path)
+          const info = await fsp.lstat(path).catch(()=>null)
+          if (read && read.offset === saved.offset && read.anchor === saved.anchor &&
+              info?.isFile() && info.size >= saved.size &&
+              saved.identity === (saved.engine === 'opencode' ? String(info.ino) : fileIdentity(saved, info))) continue
+          files.delete(path)
+          const item = results.get(saved.engine)!
+          item.changed = (item.changed ?? 0) + 1
+          if (saved.engine === 'claude') lostClaude = true
+        }
+        if (!scope.stable()) throw Error('index changed')
+        // O máximo de uma mensagem do Claude pode depender da cópia retirada.
+        // Recalcular só os arquivos restantes, agora com essa cópia fora da amostra.
+        const repeat = lostClaude && [...files.values()].some(f=>f.engine === 'claude')
+        for (const [path, {engine}] of files) {
+          if (repeat && engine === 'claude') continue
+          const item = results.get(engine)!
+          item.files++
+          item.copies = (item.copies ?? 0) + scope.copies(path)
+          item.delta = (item.delta ?? 0) + (store.fileTokens(path) ?? 0) - (scratch.fileTokens(path) ?? 0)
+          files.delete(path)
+        }
+      } finally { db.close() }
+    }
+    return [...results.values()]
+  }
+
   return {
+    audit(){return checking??=check().finally(()=>{checking=undefined})},
     runPass,
     start(intervalMs = 600_000): void {
       if (timer) return
@@ -422,6 +504,7 @@ export function createUsageIndexer(deps: UsageIndexerDeps): UsageIndexer {
       if (currentPass) currentPass.aborted = true
       await current.catch(() => {})
     },
+    lastComplete:()=>lastComplete,
     status(): IndexStatus {
       let pluginBackfill = { done: 0, total: 0 }
       let claudeDetail = { done: 0, total: 0 }

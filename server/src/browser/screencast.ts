@@ -1,5 +1,5 @@
-// O screencast da aba (CDP `Page.startScreencast`): JPEG qualidade 55, do tamanho
-// do viewport. Cada quadro vai ao `onFrame` na hora; o ack ao Chromium, que libera
+// O screencast da aba (CDP `Page.startScreencast`): JPEG qualidade 55, até o tamanho
+// do viewport. Cada quadro vai ao `onFrame` a até 10 quadros/s; o ack ao Chromium, que libera
 // o próximo quadro, sai no mínimo `minAckMs` (100 ms) depois do anterior: no
 // máximo 10 quadros por segundo, e nenhum com a página parada.
 //
@@ -18,6 +18,7 @@ export interface Screencast {
   stop(): Promise<void>
   /** Para e começa de novo, com o tamanho atual (ou na sessão CDP nova). Parado: nada. */
   restart(): Promise<void>
+  refreshScale?(): void
   running(): boolean
 }
 
@@ -29,6 +30,8 @@ export function createScreencast(o: {
   cdp: CdpLike
   size: () => { width: number; height: number }
   onFrame: (jpeg: Buffer, size: { width: number; height: number }) => void
+  scale?: (size: {width:number; height:number}) => number
+  blocked?: () => boolean
   minAckMs?: number /* 100 */
   now?: () => number
 }): Screencast {
@@ -42,7 +45,12 @@ export function createScreencast(o: {
   let gen = 0
   /** O tamanho com que a rodada atual começou (vai com cada quadro). */
   let started = { width: 0, height: 0 }
+  let scale = 1
   let handler: ((p: any) => void) | null = null
+  let latest: string | undefined
+  let lastFrame = -Infinity
+  let framesSent = 0
+  let flush: ReturnType<typeof setTimeout> | undefined
   let lastAck = -Infinity
   const ackTimers = new Set<ReturnType<typeof setTimeout>>()
   let chain: Promise<void> = Promise.resolve()
@@ -50,12 +58,28 @@ export function createScreencast(o: {
   function onCdpFrame(g: number, p: any): void {
     if (g !== gen || !active) return
     const sessionId = p?.sessionId
-    if (typeof p?.data === 'string') {
-      try { o.onFrame(Buffer.from(p.data, 'base64'), { ...started }) } catch { /* o ack sai mesmo assim */ }
-    }
-    // O ack do próximo quadro respeita o intervalo desde o anterior (já agendado ou enviado).
+    // Em rajada, envie só o quadro mais recente ao vencer o intervalo.
+    // Cada quadro continua recebendo seu próprio ack.
     const t = now()
-    const at = Math.max(t, lastAck + minAckMs)
+    // Confira antes de guardar o JPEG. A proteção pode acabar antes do envio agendado.
+    if (typeof p?.data === 'string' && !o.blocked?.()) {
+      latest = p.data
+      const deliver = () => {
+        flush = undefined
+        if (g !== gen || !active || latest === undefined) return
+        const data = latest
+        latest = undefined
+        lastFrame = now()
+        framesSent++
+        try { o.onFrame(Buffer.from(data, 'base64'), { ...started }) } catch { /* o ack sai mesmo assim */ }
+      }
+      if (!flush) {
+        const wait = framesSent < 2 ? 0 : Math.min(minAckMs, lastFrame + minAckMs - t)
+        if (wait <= 0) deliver()
+        else flush = setTimeout(deliver, wait)
+      }
+    }
+    const at = Math.min(t + minAckMs, Math.max(t, lastAck + minAckMs))
     lastAck = at
     const send = () => {
       if (g !== gen || !active) return
@@ -69,13 +93,16 @@ export function createScreencast(o: {
   async function doStart(): Promise<void> {
     if (active || !want) return
     const g = ++gen
+    lastAck = lastFrame = -Infinity
+    framesSent = 0
     started = { ...o.size() }
+    scale = o.scale?.(started) ?? 1
     handler = (p) => onCdpFrame(g, p)
     o.cdp.on(FRAME_EVENT, handler)
     active = true
     try {
       await o.cdp.send('Page.startScreencast', {
-        format: 'jpeg', quality: QUALITY, maxWidth: started.width, maxHeight: started.height, everyNthFrame: 1,
+        format: 'jpeg', quality: QUALITY, maxWidth: Math.ceil(started.width * scale), maxHeight: Math.ceil(started.height * scale), everyNthFrame: 1,
       })
     } catch {
       // Sessão fechada ou página travada: fica parado por dentro; o próximo
@@ -90,7 +117,10 @@ export function createScreencast(o: {
     gen++
     if (handler) { o.cdp.off(FRAME_EVENT, handler); handler = null }
     for (const t of ackTimers) clearTimeout(t)
+    latest = undefined
     ackTimers.clear()
+    clearTimeout(flush)
+    flush = undefined
   }
 
   async function doStop(): Promise<void> {
@@ -120,6 +150,9 @@ export function createScreencast(o: {
         await doStop()
         await doStart()
       })
+    },
+    refreshScale() {
+      if (active && want && o.scale && scale !== o.scale(started)) void this.restart()
     },
     running: () => want,
   }

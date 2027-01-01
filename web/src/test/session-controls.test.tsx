@@ -567,3 +567,29 @@ it('mostra o modelo configurado fora do catálogo sem oferecê-lo como alternati
   fireEvent.click(screen.getByTestId('session-controls-pill'))
   expect(screen.getByText(/removed-cli.*indisponível.*catálogo/i).closest('.sess-pop__item')).toBeNull()
 })
+
+it('mostra só os modelos ACP anunciados pela sessão e deixa trocar sem alterar a vizinha',async()=>{
+  useStore.setState({engines:[CLAUDE,{...CODEX,id:'copilot',acp:true,models:[''],efforts:[],contextManagement:false}]})
+  renderWithWs(sess({engine:'copilot',acpModels:['local','modelo-extra'],model:'local'}))
+  fireEvent.click(screen.getByTestId('session-controls-pill'))
+  fireEvent.click(screen.getByText('modelo-extra'))
+  expect(vi.mocked(fetch).mock.calls.some(([url,opts])=>String(url).includes('/s1/')&&String(opts?.body).includes('modelo-extra'))).toBe(true)
+  expect(screen.queryByTestId('compact-now')).toBeNull()
+})
+
+it('explica a fila e oculta o repouso quando o agente não sabe retomar',()=>{
+  useStore.setState({engines:[{...CLAUDE,id:'copilot',acp:true,chat:{rest:true,steerReceipt:false},label:'Copilot',midTurnInput:false}]})
+  const acpOptions={version:'1',commands:[],efforts:[],modes:[],extra:[],steer:false,image:false,resume:false}
+  renderWithWs(sess({engine:'copilot',acpOptions}))
+  fireEvent.click(screen.getByTestId('session-controls-pill'))
+  expect(screen.queryByRole('button',{name:/Colocar Copilot em repouso/})).toBeNull()
+  expect(screen.getByText(/mensagens vão para a fila/i)).toBeTruthy()
+  expect(screen.getByText(/não consegue retomar/i)).toBeTruthy()
+})
+
+it('explica a ausência de cartões interativos pelo recurso declarado',()=>{
+  useStore.setState({engines:[{...CODEX,id:'outro',chat:{rest:true,steerReceipt:true,interactive:false}}]})
+  renderWithWs(sess({engine:'outro'}))
+  fireEvent.click(screen.getByTestId('session-controls-pill'))
+  expect(screen.getByText(/responda na conversa/i)).toBeTruthy()
+})

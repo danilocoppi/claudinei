@@ -1,3 +1,4 @@
+import {QUEUE_ITEM_MAX_BYTES} from '../../../shared/prompt-size.js'
 import {guidanceQueue,type GuidanceLink,type CheckGuidance} from './guidance.js'
 import {fingerprint,operationReceipts,type Operation,type Receipt} from '../operation-receipts.js'
 import { transientSelection } from '../engine/selection.js'
@@ -32,7 +33,7 @@ export interface QueueDto { tabId?:string; projectId: number; engine: string; it
 
 export const QUEUE_MAX = 20
 /** O mesmo teto de mensagem do Kimi e do OpenCode (MAX_PROMPT_BYTES). */
-export const QUEUE_ITEM_MAX_BYTES = 120_000
+export {QUEUE_ITEM_MAX_BYTES}
 
 interface ItemRow { id: number; text: string; created_at: string; via: string }
 const toItem = (r: ItemRow): QueueItem =>
@@ -581,7 +582,7 @@ export function createOperatorQueueService(deps: {
       const localId = deps.liveLocalId(projectId, engine)
       if (!localId) throw new UserError('session_not_active', 'o terminal não tem sessão ativa')
       const status = manager.get(localId)?.status
-      if (isFree(localId) || (status === 'working' && !forceInterrupt && deps.acceptsMidTurn(engine))) {
+      if (isFree(localId) || (status === 'working' && !forceInterrupt && (deps.acceptsMidTurn(engine)||manager.get(localId)?.acpOptions?.steer))) {
         deliverById(projectId, engine, localId, id)
         return emit(projectId, engine)
       }

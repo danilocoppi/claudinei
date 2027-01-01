@@ -1,3 +1,4 @@
+import { agentEnv } from '../agent-env.js'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { spawn } from 'node:child_process'
 import { createReadStream, realpathSync, statSync } from 'node:fs'
@@ -48,7 +49,7 @@ const MEDIA_MIME: Record<string, string> = {
  * null, e a rota responde 200 com o arquivo inteiro, como a RFC 9110 permite.
  * 'unsatisfiable' é a faixa bem escrita que não cabe no arquivo (416).
  */
-function parseRange(header: string | undefined, size: number): { start: number; end: number } | 'unsatisfiable' | null {
+export function parseRange(header: string | undefined, size: number): { start: number; end: number } | 'unsatisfiable' | null {
   const m = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null
   if (!m || (m[1] === '' && m[2] === '')) return null
   if (m[1] === '') {
@@ -146,7 +147,7 @@ function previewRoot(real: string, project: { id: number; path: string } | null)
  */
 function defaultRevealInFolder(dir: string): void {
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open'
-  const child = spawn(cmd, [dir], { detached: true, stdio: 'ignore' })
+  const child = spawn(cmd, [dir], { env: agentEnv(), detached: true, stdio: 'ignore' })
   child.unref()
 }
 

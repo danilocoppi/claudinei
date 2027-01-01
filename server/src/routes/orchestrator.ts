@@ -61,7 +61,7 @@ export interface OrchestratorHooks {
    * Passa o pedido pelos freios, guarda-o na fila do alvo e o entrega na hora se
    * o alvo já estiver livre. O acesso aos dois projetos é de quem chama.
    */
-  enqueue(req: AgentRequest): EnqueueResult
+  enqueue(req: AgentRequest, link?: (id:number)=>void): EnqueueResult
 }
 
 export function registerOrchestratorRoutes(
@@ -75,6 +75,11 @@ export function registerOrchestratorRoutes(
      * operador. Ausente = todos podem.
      */
     originTurn?: (projectId: number, engine: string,tabId?:string) => number | undefined
+    structuredTask?:(task:number)=>boolean
+    budgetBlocked?:(project:number,engine?:string)=>boolean
+    flowLabel?:(task:number)=>string|undefined
+    canDelegate?: (root:number,project:number,tab?:string,from?:number)=>boolean
+    canDeliverTask?: (taskId:number)=>boolean
     canTake?: (projectId: number, engine: string, tabId?:string) => boolean
     /**
      * A tarefa terminou (concluída ou falha) e o resultado já está gravado: o
@@ -132,10 +137,14 @@ export function registerOrchestratorRoutes(
     return chainLimit(id)
   })
 
+  function origin(t:LinkedTask){
+    const label=t.fromProjectId==null && deps.flowLabel?.(t.id)
+    return label?{...t,fromProjectName:label}:t
+  }
   const broadcastTask = (id: number): void => {
     const task = tasks.get(id)
     // Uma falha da tela não desfaz o que já foi gravado, nem vira erro a quem pediu.
-    try { if (task) deps.broadcast?.({ type: 'task_update', task:links.attach([task])[0] }) } catch (err) { console.error('[orchestrator] publicar a tarefa falhou', err) }
+    try { if (task) deps.broadcast?.({ type: 'task_update', task:origin(links.attach([task])[0]) }) } catch (err) { console.error('[orchestrator] publicar a tarefa falhou', err) }
   }
 
   const taskEnded = (id: number): void => {
@@ -203,7 +212,12 @@ export function registerOrchestratorRoutes(
     const available = deps.manager.freeTaskTargets(projectId,{localId}).filter(s =>
       (s.engine !== 'codex' || !deps.manager.get(s.localId)?.codexWait) &&
       (!deps.canTake || deps.canTake(projectId,s.engine,s.extra ? s.tabId : undefined)))
-    const next = tasks.nextForTabs(projectId,available)
+    let next = tasks.nextForTabs(projectId,available)
+    // Uma autorização vencida cancela só a etapa vinculada. Não bloqueia a próxima.
+    while(next && deps.canDeliverTask && !deps.canDeliverTask(next.id)){
+      broadcastTask(next.id)
+      next = tasks.nextForTabs(projectId,available)
+    }
     if (!next) return false
     const chosen = available.find(s=>next.requestedTabId ? s.tabId===next.requestedTabId :
       !s.extra && (!next.requestedEngine || next.requestedEngine===s.engine))
@@ -212,9 +226,9 @@ export function registerOrchestratorRoutes(
     const target = { localId:chosen.localId, tabId:chosen.tabId }
     const release = markAnswering(next,chosen.localId)
     // O contrato vai só na mensagem entregue, e só na tarefa; o banco guarda a descrição como veio.
-    const text = next.kind === 'question' ? next.description : next.description + TASK_CONTRACT
+    const text = next.kind === 'question' || deps.structuredTask?.(next.id) ? next.description : next.description + TASK_CONTRACT
     const delivered = deps.manager.dispatchTask(next.toProjectId, next.fromProjectName ?? 'unknown', text, onTaskEnd(next, release, attempt), undefined,
-      { ...target, kind: next.kind, onStillborn: onStillborn(next, release, attempt),
+      { ...target, flowLabel:deps.flowLabel?.(next.id), kind: next.kind, onStillborn: onStillborn(next, release, attempt),
         onDeferred: reason => {
           if (attempt && links.get(next.id)?.attempt!==attempt.attempt) return
           release?.()
@@ -253,10 +267,18 @@ export function registerOrchestratorRoutes(
 
   const enqueue = ({ fromProjectId, fromEngine, target, requestedEngine, text, kind, askLevel, fromTabId,requestedTabId }: AgentRequest,
     link?: (id: number) => void): EnqueueResult => {
+    // A etapa de um fluxo já admitido usa link e origem nula. Um bloqueio novo
+    // só vale na entrada de outra delegação, nunca na retirada da fila.
+    if(kind==='task'&&!(fromProjectId===null&&link)&&
+      (deps.budgetBlocked?.(target.id,requestedEngine??target.engines[0])||
+       fromProjectId!=null&&deps.budgetBlocked?.(fromProjectId)))
+      return {refused:true,reason:'financeLimit',message:'Budget limit reached. Review the budget in Usage.'}
     // Os freios, antes de criar o pedido.
     const from = chainFrom(fromProjectId, fromEngine,fromTabId)
     const walkStart = ancestorWalkStart(from)
     const root = from.kind === 'child' ? from.mother.rootTaskId : from.kind === 'sibling' ? from.woken.rootTaskId : null
+    if(root!=null && deps.canDelegate && !deps.canDelegate(root,target.id,requestedTabId,from.kind==='child'?from.mother.id:from.kind==='sibling'?from.woken.id:root))
+      return {refused:true,reason:'workflow',message:'Workflow origin or destination is not available for delegation.'}
     const decision = decideDispatch({
       from,
       targetProjectId: target.id,
@@ -305,7 +327,7 @@ export function registerOrchestratorRoutes(
 
   app.get('/api/orchestrator/tasks', async (req) => {
     const { limit, id, view } = req.query as { limit?: string; id?: string; view?:string }
-    const project = (t:LinkedTask) => view==='evidence' || req.authUser?.kind==='user' ? publicTask(req.authUser,t,view==='evidence') : t
+    const project = (t:LinkedTask) => view==='evidence' || req.authUser?.kind==='user' ? publicTask(req.authUser,origin(t),view==='evidence') : origin(t)
     if (id !== undefined) {
       const task = Number.isSafeInteger(Number(id)) ? tasks.get(Number(id)) : undefined
       return task && visibleTask(req.authUser,task) ? links.attach([task]).map(project) : []

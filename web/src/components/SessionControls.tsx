@@ -1,3 +1,4 @@
+import { sessionAddress } from '../tabScope'
 import { ControlsTrigger } from './SessionButton'
 import {sendTracked} from '../chat/restoreSend'
 import { CompetitionButton } from './EnginePickerMenu'
@@ -38,12 +39,12 @@ function GlobalSetting({ label, hint, children }: { label: string; hint: string;
   </>
 }
 
-function CodexAutoRest() {
+function AutoRest({id,label}:{id:string;label:string}) {
   const { t } = useTranslation()
   const [minutes, setMinutes] = useState<number>()
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
-  const endpoint = '/api/codex-auto-rest'
+  const endpoint = '/api/'+id+'-auto-rest'
   useEffect(() => {
     let active = true
     void req<{ minutes: number }>(endpoint).then(value => {
@@ -52,7 +53,7 @@ function CodexAutoRest() {
     return () => { active = false }
   }, [])
   return <>
-    <GlobalSetting label={t('studio.autoRest')} hint={t('studio.autoRestHint')}>
+    <GlobalSetting label={t('studio.autoRest',{engine:label})} hint={t('studio.autoRestHint',{engine:label})}>
       <select className="sess-pop__select" disabled={saving || minutes === undefined}
         value={minutes ?? ''} onChange={async e => {
           const next = Number(e.target.value)
@@ -79,9 +80,9 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
   const addLocalUserText = useStore((st) => st.addLocalUserText)
   const effort = useStore((st) => st.sessionEffort[session.localId] ?? session.effort ?? 'auto')
   const engine = useEngineFor(session)
-  const models = engine?.models ?? []
-  const efforts = effortsForModel(engine, session.model)
-  const permissions = engine?.permissions ?? []
+  const models = session.acpModels?.length ? ["",...session.acpModels] : engine?.acp ? [] : engine?.models ?? []
+  const efforts = session.acpOptions?.efforts ?? effortsForModel(engine, session.model)
+  const permissions = session.acpOptions?.modes ?? engine?.permissions ?? []
   // Lista de slash da sessão (protocolo do Claude ou curada de outra engine) — decide
   // se o /effort é enviado como mensagem de chat, sem hardcode por engine.
   const slashCommands = useSessionSlashCommands(session)
@@ -246,21 +247,26 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
           <div className="sess-pop sess-pop--controls glass" style={{
             '--pill-bottom': `${pos.bottom}px`, '--pill-right': `${pos.right}px`,
           } as CSSProperties} onClick={(e) => e.stopPropagation()}>
-            {session.engine === 'codex' && session.engineSessionId && (
+            {session.acpOptions?.resume!==false && (engine?.chat?.rest ?? (session.engine === 'codex'||session.engine === 'opencode'||!!session.acpOptions)) && session.engineSessionId && (
               session.resting ? <p className="sess-pop__hint">{t('studio.resting')}</p> :
               <button className="sess-pop__item ghost" type="button" disabled={parking || session.status !== 'idle' || !!session.compactingSince}
                 title={t('studio.resting')} onClick={async () => {
                   park(true)
                   setError(null)
                   try {
-                    await req('/api/sessions/' + encodeURIComponent(session.localId) + '/rest', {method:'POST'})
+                    await req('/api/sessions/' + encodeURIComponent(session.localId) + '/rest', {method:'POST',body:JSON.stringify(sessionAddress(session.localId))})
                     setOpen(false)
                   } catch { setError(t('studio.restBusy')) } finally { park(false) }
-                }}>☾ {t('studio.rest')}</button>)}
+                }}>☾ {t('studio.rest',{engine:engine?.label ?? session.engine})}</button>)}
             {isAdmin && <CompetitionButton session={session} prepare={racePrompt}
               disabled={uploading} close={()=>setOpen(false)}/>}
-            {isAdmin && session.engine === 'codex' && <CodexAutoRest />}
-            {engine && <ExecutionProfiles key={session.localId} prompt={draft.trim() || phase} model={model} engine={engine} busy={busy || !!session.authExpired || engine.available===false} apply={async choice => {
+            {isAdmin && ['codex','kimi','opencode'].includes(session.engine) && session.acpOptions?.resume!==false && <AutoRest key={session.engine} id={session.engine} label={engine?.label??(session.engine==='codex'?'Codex':session.engine)} />}
+            {engine?.chat?.interactive===false&&<p className="sess-pop__hint">{t('chat.noCards')}</p>}
+            {session.acpOptions?.resume===false&&<p className="sess-pop__hint">{t('chat.noRest')}</p>}
+            {engine?.acp&&session.acpOptions&&!session.acpOptions.steer&&<p className="sess-pop__hint">{t('chat.noSteer')}</p>}
+            {session.engine==='kimi'&&session.acpOptions&&!session.acpOptions.steer&&<p className="sess-pop__hint">{t('chat.kimiQueue',{version:session.acpOptions.version})}</p>}
+            {engine?.acp && <p className="sess-pop__hint">{t('chat.acpMode')}</p>}
+            {engine && !engine.acp && <ExecutionProfiles key={session.localId} prompt={draft.trim() || phase} model={model} engine={engine} busy={busy || !!session.authExpired || engine.available===false} apply={async choice => {
               await setSessionOptions(session.localId, { ...choice, catalogRevision:engine.catalogRevision, ...(session.contextCap && choice.contextCap === undefined ? {contextCap:0} : {}) })
               if (slashCommands.includes('effort') && ws) {
                 const text = '/effort ' + choice.effort
@@ -275,7 +281,7 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
               {busy && <span className="sess-pop__hint"> · {t('controls.workingHint')}</span>}
             </div>
             {engine?.configuredIssue && <small style={{overflowWrap:'anywhere'}}>CLI · {engine.configuredIssue.model} · {t(engine.configuredIssue.reason === 'not_listed' ? 'studio.notListed' : 'studio.unconfirmed')}</small>}
-            {model && model !== engine?.configuredIssue?.model && !models.includes(model) && <small style={{overflowWrap:'anywhere'}}>
+            {!engine?.acp && model && model !== engine?.configuredIssue?.model && !models.includes(model) && <small style={{overflowWrap:'anywhere'}}>
               {model} · {t(engine?.catalogConfirmed ? 'studio.notListed' : 'studio.unconfirmed')}
             </small>}
             {proposal && proposal.id===session.localId && proposal.revision===engine?.catalogRevision && <div role="alert">
@@ -284,15 +290,21 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
                 {t('tabs.applyModel',{model:proposal.model || t('studio.default'),effort:proposal.effort})}
               </button>
             </div>}
+            {engine?.acp && !models.length && <small>{model || t('session.modelDefault')}</small>}
             {models.map((m) => (
               <div key={m || 'default'}
                    className={`sess-pop__item ${m === model ? 'active' : ''}${busy ? ' sess-pop__item--off' : ''}`}
                    title={busy ? t('controls.workingHint') : undefined}
                    onClick={() => { if (!busy) void apply({ model: m }) }}>
-                <span>{MODEL_KEY[m] ? t(MODEL_KEY[m] as any) : modelDisplayName(engine, m)}</span>{m === model && <span className="sess-pop__check">✓</span>}
+                <span>{engine?.acp && m ? m : MODEL_KEY[m] ? t(MODEL_KEY[m] as any) : modelDisplayName(engine, m)}</span>{m === model && <span className="sess-pop__check">✓</span>}
               </div>
             ))}
-            <div className="sess-pop__eyebrow">{t('controls.effort')}</div>
+            {session.acpOptions?.extra.map(opt=><label key={opt.id} className="sess-pop__item">{opt.name}
+              <select disabled={busy} value={opt.value} onChange={e=>void setSessionOptions(session.localId,{acp:{id:opt.id,value:e.target.value}}).catch(err=>setError(err.message))}>
+                {opt.options.map(item=><option key={item.value} value={item.value}>{item.name}</option>)}
+              </select>
+            </label>)}
+            {efforts.length>0 && <div className="sess-pop__eyebrow">{t('controls.effort')}</div>}
             {efforts.map((lvl) => (
               <div key={lvl} className={`sess-pop__item ${lvl === effort ? 'active' : ''}`} onClick={() => applyEffort(lvl)}>
                 <span style={{ flex: 1 }}>{lvl === 'auto' ? t('session.effortAuto') : lvl}</span>

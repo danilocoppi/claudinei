@@ -26,6 +26,8 @@ export interface ForkFrom {
 
 /** Opções genéricas para criar uma sessão de qualquer engine. */
 export interface EngineSessionOptions {
+  uploadsDir?:string
+  usageDb?:import('../db.js').Db
   projectPath: string
   /** Worktrees do Race herdam as restrições do projeto de origem. */
   sandboxSource?: string
@@ -71,6 +73,12 @@ export type SendReceipt = { onAuthRetry?: () => void; onWritten?:()=>void; onAcc
  * morre no meio, o pedido pode já ter tido efeito e não pode ser entregue de novo.
  */
 export interface EngineSession extends EventEmitter {
+  /** Descobertos na abertura da sessão ACP. Não compartilhar entre contas ou abas. */
+  readonly acpModels?: string[]
+  readonly acpOptions?: import("../../../shared/engine-options.js").AcpOptions
+  setConfig?(id:string,value:string): Promise<void>
+  listSessions?(cursor?:string): Promise<{nextCursor?:string;sessions:{id:string;title:string}[]}>
+  readonly acpModel?: string
   status: SessionStatus
   sessionId?: string
   readonly runningTool?: boolean
@@ -107,7 +115,9 @@ export interface EngineSession extends EventEmitter {
   /** Claude em stream-json: retirar ou restaurar a decisão automática da CLI. */
   setManagedCompaction?(managed: boolean): Promise<void>
   /** Responde a pergunta pendente (`answers` chaveado pelo texto da pergunta) / nega para responder em prosa. */
-  answerQuestion?(answers: Record<string, string>): void
+  /** Validação local opcional, sem consumir a pergunta ou escrever no transporte. */
+  validateQuestionAnswer?(answers:Record<string,string>, groups?:string[][]): void
+  answerQuestion?(answers: Record<string, string>, groups?:string[][]): void
   dismissQuestion?(): void
   /**
    * Pedidos de permissão (cartões) esperando o operador numa sessão fora do
@@ -135,6 +145,7 @@ export interface EngineSession extends EventEmitter {
 }
 
 export interface EngineCapabilities extends ModelCatalog {
+  acp?: boolean
   contextManagement?: boolean
   permissions: string[]
   slashSource: 'protocol' | 'curated' | 'none'
@@ -158,6 +169,8 @@ export interface EngineCapabilities extends ModelCatalog {
 
 /** Uma engine (registrada uma vez). */
 export interface Engine {
+  readonly chat?: import('../../../shared/engine-options.js').ChatCapabilities
+  acp?: boolean
   id: EngineId
   /** Binário da CLI desta engine (resolvido de env) — usado p/ sondar disponibilidade no PATH. */
   bin(): string

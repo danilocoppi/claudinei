@@ -1,7 +1,8 @@
+import {fakeProbes} from './fake-probes.js'
 import { DICTATION_NOTE } from '../../shared/speech.js'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { WebSocket } from 'ws'
-import { buildApp } from '../src/app.js'
+import { buildApp, WS_MAX_PAYLOAD } from '../src/app.js'
 import { openDb, type Db } from '../src/db.js'
 import { loadConfig } from '../src/config.js'
 import { createSessionManager, type SessionManager } from '../src/claude/manager.js'
@@ -12,10 +13,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+fakeProbes('models')
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-claude.mjs')
+import {numberSession} from './helpers/acp-number.js'
 const fakeFactory = (opts: SessionOptions) =>
-  new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: [FAKE] })
+  opts.projectPath.includes("ws-quantidade-")?numberSession(opts):new ClaudeSession({ ...opts, claudeBin: process.execPath, extraArgsOverride: [FAKE] })
 
 let app: Awaited<ReturnType<typeof buildApp>>
 let manager: SessionManager
@@ -207,6 +210,26 @@ describe('websocket hub', () => {
     return localId
   }
 
+  it('ACP no socket permite corrigir uma resposta fora do intervalo',async()=>{
+    const ws=new WebSocket(`ws://127.0.0.1:${port}/ws`)
+    const msgs:any[]=collect(ws)
+    try{
+      await waitUntil(()=>msgs.some(m=>m.type==='sessions_snapshot'))
+      const p=await app.inject({method:'POST',url:'/api/projects',payload:{name:'Teste',path:mkdtempSync(join(tmpdir(),'ws-quantidade-'))}})
+      const {localId}=(await app.inject({method:'POST',url:`/api/projects/${p.json().id}/sessions`})).json()
+      await waitUntil(()=>msgs.some(m=>m.localId===localId&&m.status==='idle'))
+      ws.send(JSON.stringify({type:'send_message',localId,text:'perguntar'}))
+      await waitUntil(()=>msgs.some(m=>m.pendingQuestion))
+      const q=msgs.find(m=>m.pendingQuestion).pendingQuestion
+      const answer=(text:string)=>ws.send(JSON.stringify({type:'answer_question',localId,toolUseId:q.toolUseId,answers:{[q.questions[0].question]:text}}))
+      answer('0')
+      await waitUntil(()=>msgs.some(m=>m.type==='error'))
+      expect(msgs.find(m=>m.type==='error').code).toBe('answer_range')
+      answer('2')
+      await waitUntil(()=>msgs.some(m=>m.status==='needs_attention'))
+    }finally{ws.close()}
+  })
+
   it('answer_question pelo socket responde a pergunta pendente e o turno continua', async () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
     const msgs: any[] = collect(ws)
@@ -344,4 +367,23 @@ it('reconexão recebe as pendências distintas de cada aba', async () => {
     expect(decisions).toContainEqual({projectId:project.id,engine:'claude',waiting:[second],done:[],tabId:second})
     expect(decisions).toContainEqual({projectId:project.id,engine:'claude',waiting:[first],done:[]})
   } finally { ws.close() }
+})
+
+it.each(['kimi','opencode'])('%s recusa excesso antes da entrega e não envia message_accepted',async engine=>{
+  const ws=new WebSocket('ws://127.0.0.1:'+port+'/ws')
+  try{
+    const msgs=collect(ws) as any[]
+    await waitUntil(()=>msgs.some(m=>m.type==='sessions_snapshot'))
+    const create=await app.inject({method:'POST',url:'/api/projects',payload:{
+      name:'Tamanho',path:mkdtempSync(join(tmpdir(),'frame-')),engines:[engine]}})
+    const launch=await app.inject({method:'POST',url:'/api/projects/'+create.json().id+'/sessions',payload:{engine}})
+    const {localId}=launch.json()
+    await waitUntil(()=>manager.get(localId)?.status==='idle')
+    const send=vi.spyOn(manager,'send')
+    const text='x'.repeat(engine==='kimi'?5*1024*1024:WS_MAX_PAYLOAD-1024)
+    ws.send(JSON.stringify({type:'send_message',localId,text,operationId:'excesso'}))
+    await waitUntil(()=>msgs.some(m=>m.operationId==='excesso'))
+    expect(msgs.filter(m=>m.operationId==='excesso')).toMatchObject([{type:'error',code:'message_too_long'}])
+    expect(send).not.toHaveBeenCalled()
+  }finally{ws.close()}
 })

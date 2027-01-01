@@ -1,7 +1,7 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react'
 
 // Só marcas de presença. Não copiar texto nem publicar mudanças a cada tecla.
-type Field = 'search' | 'side' | 'project' | 'phone' | 'dictionary'
+type Field = 'workflow' | 'search' | 'side' | 'project' | 'phone' | 'dictionary'
 const pending = new Map<object | string, {field: Field; owner?: number}>()
 const listeners = new Set<() => void>()
 let revision = 0

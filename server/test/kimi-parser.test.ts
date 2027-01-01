@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { classifyKimiLine, createKimiTurnParser, parseToolArgs } from '../src/engine/kimi/kimi-parser.js'
+import { classifyKimiLine, createKimiTurnParser, parseToolArgs } from './legacy/kimi-parser.js'
 import type { AgentEvent } from '../src/engine/types.js'
 
 describe('classifyKimiLine', () => {

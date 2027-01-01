@@ -1,5 +1,5 @@
 import { usageSources, type UsageOrigin, type UsageEngine } from '../../../shared/usage-tokens.js'
-import { contextLimit, gap, incompleteInput } from './quality.js'
+import { contextFlags, modeFlags, gap, incompleteInput } from './quality.js'
 import type { UsageRow } from './store.js'
 
 /**
@@ -42,7 +42,7 @@ function count(v: unknown): number {
 
 const valid = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 
-function counters(engine: UsageEngine, input: unknown, read: unknown, write: unknown, output: unknown, reasoning: unknown) {
+function counters(engine: keyof typeof usageSources, input: unknown, read: unknown, write: unknown, output: unknown, reasoning: unknown) {
   const source = usageSources[engine]
   let flags = (valid(input) ? 0 : gap.input) | (valid(read) ? 0 : gap.cacheRead) |
     (valid(write) ? 0 : gap.cacheWrite) | (valid(output) ? 0 : gap.output)
@@ -60,7 +60,7 @@ function counters(engine: UsageEngine, input: unknown, read: unknown, write: unk
   }
   if (!valid(reasoning) || !valid(output) || reasoning > output) flags |= gap.reasoning
   if (!(flags & incompleteInput)) {
-    flags |= fresh + cacheRead + cacheWrite <= contextLimit[engine] ? gap.short : gap.above
+    flags |= contextFlags(fresh + cacheRead + cacheWrite)
   }
   return { flags, input: fresh, cacheRead, cacheWrite, output: count(output),
     reasoning: flags & gap.reasoning ? 0 : count(reasoning) }
@@ -96,6 +96,9 @@ export function readClaudeLine(line: string): ClaudeHit | null {
   let w1h = count(split?.ephemeral_1h_input_tokens)
   let w5m = count(split?.ephemeral_5m_input_tokens)
   if (w1h + w5m > total) w1h = w5m = 0
+  const usage = counters('claude', u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens,
+    u.output_tokens_details?.thinking_tokens)
+  usage.flags |= modeFlags(u.speed ?? msg.speed ?? o.speed, u.inference_geo ?? msg.inference_geo ?? o.inference_geo)
   return {
     key,
     write5m: w5m,
@@ -108,13 +111,15 @@ export function readClaudeLine(line: string): ClaudeHit | null {
       model: typeof msg.model === 'string' && msg.model ? msg.model : UNKNOWN_MODEL,
       cwd: typeof o.cwd === 'string' ? o.cwd : '',
       origin: originOf(o),
-      ...counters('claude', u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens,
-        u.output_tokens_details?.thinking_tokens),
+      ...usage,
     },
   }
 }
 
 interface CodexState {
+  copiedParent?:boolean
+  tier?:string
+  forkAt?:number
   anchor?:string
   model: string
   cwd: string
@@ -135,6 +140,9 @@ function totalOf(v: unknown): Record<string, number> | null {
 function restore(saved: string | null | undefined): CodexState {
   const o = saved ? parse(saved) : null
   return {
+    copiedParent:o?.copiedParent===true,
+    tier:typeof o?.tier==='string'?o.tier:undefined,
+    forkAt:typeof o?.forkAt==='number'?o.forkAt:undefined,
     model: typeof o?.model === 'string' && o.model ? o.model : UNKNOWN_MODEL,
     cwd: typeof o?.cwd === 'string' ? o.cwd : '',
     anchor:typeof o?.anchor==='string'?o.anchor:undefined,
@@ -159,20 +167,45 @@ export function createCodexParser(saved?: string | null, fileIdentity?: string):
   let st = restore(saved)
   return {
     feed(line: string): UsageRow | null {
-      if (!line.includes('"turn_context"') && !line.includes('"token_count"') && !line.includes('"session_meta"')) return null
+      if (!line.includes('"turn_context"') && !line.includes('"token_count"') && !line.includes('"thread_settings_applied"') && !line.includes('"session_meta"')) return null
       const o = parse(line)
       if (!isObject(o) || !isObject(o.payload)) return null
       const p = o.payload
+      // 0.179 grava inclusive a session_meta do pai, com a hora do fork.
+      // A aplicação das configurações do filho fecha a cópia. No formato
+      // anterior, sem esse marco, recorrer ao intervalo da rajada (T3).
+      const at=Date.parse(o.timestamp)
+      if(st.forkAt!==undefined){
+        if(o.type==='session_meta' && p.id!==st.session && p.cli_version)st.copiedParent=true
+        if((p.type==='thread_settings_applied' && p.thread_id===st.session) ||
+           (!st.copiedParent && at-st.forkAt>=1000)){
+          st.forkAt=undefined
+          st.copiedParent=false
+        }else{
+          if(p.type==='token_count') {
+            st.lastTotal=totalOf(p.info?.total_token_usage)
+            if(Number.isFinite(at))st.forkAt=at
+          }
+          return null
+        }
+      }
       if (o.type === 'session_meta') {
+        const fork=p.forked_from_id??p.source?.subagent?.thread_spawn?.parent_thread_id
         const id = typeof p.id === 'string' ? p.id : ''
         if (id !== st.session) st = restore(null)
+        if(typeof fork==='string' && Number.isFinite(at))st.forkAt=at
         st.session = id
         st.anchor = undefined
         st.origin = sessionOrigin(p)
         if (typeof p.cwd === 'string') st.cwd = p.cwd
         return null
       }
+      if(p.type==='thread_settings_applied' && p.thread_id===st.session && isObject(p.thread_settings)){
+        st.tier=p.thread_settings.service_tier
+        if(typeof p.thread_settings.model==='string')st.model=p.thread_settings.model
+      }
       if (o.type === 'turn_context') {
+        if ('service_tier' in p) st.tier=p.service_tier
         st.anchor=typeof p.turn_id==='string' && p.turn_id.length<=200?p.turn_id:undefined
         if (typeof p.model === 'string' && p.model) st.model = p.model
         if (typeof p.cwd === 'string') st.cwd = p.cwd
@@ -202,6 +235,7 @@ export function createCodexParser(saved?: string | null, fileIdentity?: string):
       const counts = counters('codex', last.input_tokens, last.cached_input_tokens,
         last.cache_write_input_tokens === undefined ? 0 : last.cache_write_input_tokens,
         last.output_tokens, last.reasoning_output_tokens)
+      counts.flags |= modeFlags(info.service_tier ?? p.service_tier ?? st.tier, 'global')
       if (!total || reset) counts.flags |= gap.estimated
       const explicit = originOf(p)
       const origin = explicit === 'unknown' ? st.origin : explicit

@@ -10,7 +10,9 @@ import { useBrowserStore } from './browserStore'
 import { useColumnStore, useEffectiveView } from './columnStore'
 import { columnWidth, tabsFor } from './columnModel'
 import { ColumnResizer } from './ColumnResizer'
-import { BrowserColumn } from './BrowserColumn'
+import { deferred } from '../deferred'
+
+const BrowserColumn = deferred(() => import('./BrowserColumn').then(m => m.BrowserColumn))
 
 type Props = { projectId: number; engine: string; localId: string; sessionStatus?: SessionStatus }
 

@@ -14,7 +14,7 @@ describe('priceFor', () => {
     for (const m of ['claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8', 'claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-2',
       'claude-sonnet-5', 'claude-sonnet-5-5', 'claude-haiku-4-5-20251001', 'claude-haiku-5-5']) expect(priceFor(m), m).not.toBeNull()
     expect(priceFor('claude-fable-5-2')).toEqual({ input: 8, output: 40, cacheRead: 0.2 })
-    expect(priceFor('claude-fable-5-1')).toEqual({ input: 10, output: 50, cacheRead: 1 })
+    expect(priceFor('claude-fable-5-1')).toEqual({ input: 10, output: 50, cacheRead: 0.25 })
     expect(priceFor('claude-sonnet-5-5')).toEqual({ input: 2, output: 10, cacheRead: 0.1 })
     expect(priceFor('claude-haiku-5-5')).toEqual({ input: 0.1, output: 0.5, cacheRead: 0.01 })
   })

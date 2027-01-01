@@ -2,8 +2,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { fetchUsageReport, type IndexStatus, type UsageCost, type UsagePeriod, type UsageReport, type UsageTotals } from '../api'
 import { isAdminMe, useStore } from '../store'
+import {EngineTotals} from './EngineTotals'
 import { UsageCard } from './UsageCard'
-import { PricingDetails, costText, dollars } from './UsagePricing'
+import { PricingDetails, costText, dollars, reportedAmount } from './UsagePricing'
+import {PriceCandidates} from './PriceCandidates'
+import {Finance} from './Finance'
 import { TariffEditor } from './TariffEditor'
 import './usage-pricing.css'
 import { byPriorityThenRecency, primarySessionOf } from '../engineSession'
@@ -289,6 +292,7 @@ function ReportPage() {
 
       {report && (
         <>
+          {!!report.engines?.used&&<EngineTotals key={'engines-'+report.period} data={report.engines} label={engineLabel}/>}
           <section className="usage-page__block usage-page__totals">
             {cost ? (
               <div className="usage-page__stat usage-page__stat--main" title={t('usagePage.costNote')}>
@@ -340,8 +344,17 @@ function ReportPage() {
             )}
           </section>
 
+           {!!report.reported?.length && <section>
+            <h3 className="eyebrow">{t('billing.reportedSeparately')}</h3>
+            {report.reported.map(c=><div key={c.engine+c.source+c.unit} className="usage-page__row-head">
+              {engineLabel(c.engine)} · {c.source==='provider'?t('billing.provider'):t('billing.engineSource')}
+              <strong>{reportedAmount(c.value,c.unit,i18n.language,t)}</strong>
+            </div>)}
+          </section>}
           {pricing ? <>
+            {pricing.revision&&<Finance key={'finance-'+period} period={period} refresh={()=>reload(n=>n+1)}/>}
             <PricingDetails data={pricing}/>
+            {pricing.revision && <PriceCandidates refresh={()=>reload(n=>n+1)}/>}
             {pricing.revision && <TariffEditor key={period} period={period} refresh={() => reload(n=>n+1)}/>}
           </> : <p className="usage-page__dim">{t('billing.legacy')}</p>}
           {report.cacheDrops && report.cacheDrops.length > 0 && (
@@ -432,8 +445,8 @@ function ReportPage() {
             <section className="usage-page__block">
               <h3 className="eyebrow">{t(hourly ? 'usagePage.seriesHourly' : 'usagePage.seriesDaily')}</h3>
               <div className="usage-page__series">
-                {series.map((p) => (
-                  <span key={p.bucket} className="usage-page__col" style={{ height: `${pct(pointValue(p), maxPoint)}%` }}
+                {series.map((p,i) => (
+                  <span key={i+p.bucket} className="usage-page__col" style={{ height: `${pct(pointValue(p), maxPoint)}%` }}
                         title={`${bucketLabel(p.bucket, true)} · ${cost ? (p.coverage?.coverage === 0 ? t('usagePage.noPrice') : usd(pointValue(p))) : num.format(p.spent)}`} />
                 ))}
               </div>
@@ -450,7 +463,7 @@ function ReportPage() {
                       <th>{t('usagePage.cacheWrite')}</th><th>{t('usagePage.output')}</th>
                       {pricing && <th>{t('usagePage.costTitle')}</th>}
                     </tr></thead>
-                    <tbody>{series.map(p => <tr key={p.bucket}>
+                    <tbody>{series.map((p,i) => <tr key={i+p.bucket}>
                       <th scope="row">{bucketLabel(p.bucket, true)}</th>
                       {[p.input,p.cacheRead,p.cacheWrite,p.output].map((n,i) => <td key={i}>{num.format(n ?? 0)}</td>)}
                       {pricing && <td>{p.coverage ? costText(p.coverage,t,i18n.language) : '—'}</td>}

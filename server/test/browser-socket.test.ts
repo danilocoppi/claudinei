@@ -186,7 +186,7 @@ describe('revogação', () => {
     // Síncrono: a coluna sumiu e a presença do bastão já conta os 30 s.
     expect(tab.isVisible()).toBe(false)
     expect((await ana.closed).code).toBe(1008)
-    vi.advanceTimersByTime(30_000)
+    await vi.advanceTimersByTimeAsync(30_000)
     expect(tab.baton.state()).toEqual({ kind: 'free' })
   })
 
@@ -210,7 +210,7 @@ describe('revogação', () => {
     }
     vi.advanceTimersByTime(29_000)
     expect(tab.baton.state().kind).toBe('operator')
-    vi.advanceTimersByTime(1_000)
+    await vi.advanceTimersByTimeAsync(1_000)
     expect(tab.baton.state()).toEqual({ kind: 'free' })
     expect(tab.takeAgentNotices()).toContain('control returned to the agent')
   })
@@ -257,7 +257,7 @@ describe('tela', () => {
     const still = a.bins.find((x) => x.header.kind === 'still')!
     expect(still.header).toMatchObject({ kind: 'still', width: 1280, height: 800 })
     expect(still.image.toString()).toBe('png')
-    expect(page.screenshots).toContainEqual({ type: 'png' })
+    expect(page.screenshots).toContainEqual(expect.objectContaining({ type: 'png', scale:'css', mask: [expect.objectContaining({selector:expect.stringContaining('data-sensitive')})] }))
     await new Promise((r) => setTimeout(r, 50))
     expect(b.bins.filter((x) => x.header.kind === 'still')).toEqual([])
   })
@@ -400,4 +400,127 @@ describe('aba', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(c.ws.readyState).toBe(WebSocket.OPEN)
   })
+})
+
+it('fecha o socket sem keyup e solta o modificador e a composição', async () => {
+  const { tab, page } = await openTab()
+  const client = connect({ cookies:f.adminCookie })
+  await client.opened
+  client.send({type:'composition',active:true})
+  client.send({type:'key',key:'Shift',code:'ShiftLeft',phase:'down',shift:true,alt:false,ctrl:false,meta:false})
+  await until(()=>page.calls.some(c=>c.method==='down'))
+  expect(tab.busyInputs.size).toBe(1)
+  client.ws.close()
+  await until(()=>page.calls.some(c=>c.method==='up' && c.args[0]==='Shift'))
+  expect(tab.busyInputs.size).toBe(0)
+})
+
+it('solta a tecla mesmo se o socket cair antes da resposta ao keydown', async () => {
+  const { tab, page } = await openTab()
+  const client = connect({ cookies: f.adminCookie })
+  await client.opened
+  page.actHang = true
+  client.send({ type: 'key', phase: 'down', key: 'Control', ctrl: true })
+  await until(() => page.calls.some(c => c.method === 'down'))
+  client.ws.close()
+  await client.closed
+  await until(() => page.calls.some(c => c.method === 'up' && c.args[0] === 'Control'))
+  page.releaseActs()
+  await new Promise(resolve => setImmediate(resolve))
+  expect(tab.busyInputs.size).toBe(0)
+})
+
+it('ocultar a coluna solta as teclas mesmo com a fila de entrada cheia', async () => {
+  const { tab, page } = await openTab()
+  const client = connect({ cookies: f.adminCookie })
+  await client.opened
+  client.send({ type: 'visible', visible: true })
+  await until(() => tab.isVisible())
+  page.actHang = true
+  client.send({ type: 'key', phase: 'down', key: 'Alt', alt: true })
+  for (let i=0; i<70; i++) client.send({ type: 'text', text: 'a' })
+  client.send({ type: 'visible', visible: false })
+  await until(() => !tab.isVisible() && page.calls.some(c => c.method === 'down'))
+  page.actHang = false
+  page.releaseActs()
+  await until(() => page.calls.some(c => c.method === 'up' && c.args[0] === 'Alt'))
+  expect(tab.busyInputs.size).toBe(0)
+})
+
+it('congelado diferente na escolha devolve nova imagem e exige outra escolha', async()=>{
+  const {page}=await openTab()
+  const c=connect({cookies:f.adminCookie})
+  await c.opened
+  c.send({type:'freeze',on:true})
+  await until(()=>c.bins.length===1)
+  page.screenshot=async()=>Buffer.from('recycled')
+  c.send({type:'pick',x:2,y:2,id:1,select:true,up:0})
+  await until(()=>c.texts.some(r=>r.type==='picked'))
+  expect(c.texts.find(r=>r.type==='picked')).toEqual({type:'picked',id:1,changed:true})
+  expect(c.bins[1].image.toString()).toBe('recycled')
+})
+
+it('abertura pela pessoa segue só sua coluna, tamanho fixo resiste a espectadores, fechamento e retorno',async()=>{
+  const {tab}=await openTab()
+  const a=connect({cookies:f.adminCookie}), b=connect({cookies:f.anaCookie})
+  await Promise.all([a.opened,b.opened])
+  function show(c:Client,width:number){
+    c.send({type:'visible',visible:true})
+    c.send({type:'resize',width,height:650})
+  }
+  show(a,420)
+  await until(()=>tab.state().viewport.width===420)
+  show(b,340)
+  await until(()=>!!lastState(b))
+  expect(tab.state().viewport.width).toBe(420)
+  a.send({type:'screen',mode:'tablet'})
+  await until(()=>tab.state().viewport.width===768)
+  show(b,390)
+  a.ws.close()
+  b.ws.close()
+  await Promise.all([a.closed,b.closed])
+  const c=connect({cookies:f.adminCookie})
+  await c.opened
+  show(c,800)
+  await until(()=>!!lastState(c))
+  expect(tab.state().viewport.width).toBe(768)
+})
+
+it('recusa localizador repetido e detecta nó reciclado durante a escolha mesmo em PNG idêntico',async()=>{
+  const {page}=await openTab()
+  const c=connect({cookies:f.adminCookie})
+  await c.opened
+  c.send({type:'freeze',on:true})
+  await until(()=>c.bins.length===1)
+  const row={name:'Antes',role:'button',paths:['#row'],styles:{},rect:{x:2,y:3,w:10,h:20}}
+  page.evalResult=row
+  page.counts.set('#row',2)
+  const pick=async(id:number)=>{
+    c.send({type:'pick',x:5,y:6,id,select:true,up:0})
+    await until(()=>c.texts.some(r=>r.type==='picked' && r.id===id))
+    return c.texts.find(r=>r.type==='picked' && r.id===id)
+  }
+  expect(await pick(1)).toMatchObject({error:'multiple'})
+  page.counts.set('#row',1)
+  const capture=page.screenshot.bind(page)
+  page.screenshot=async opts=>{
+    page.evalResult={...row,name:'Depois'}
+    return capture(opts)
+  }
+  expect(await pick(2)).toEqual({type:'picked',id:2,changed:true})
+  expect(await pick(3)).toMatchObject({element:{name:'Depois',locator:'page.locator("#row")'}})
+})
+
+it('movimento fora do elemento não invalida o congelado', async()=>{
+  const {page}=await openTab()
+  const c=connect({cookies:f.adminCookie})
+  await c.opened
+  c.send({type:'freeze',on:true})
+  await until(()=>c.bins.length===1)
+  page.evalResult={name:'Salvar',role:'button',paths:['#save'],styles:{},rect:{x:2,y:3,w:10,h:20}}
+  page.counts.set('#save',1)
+  page.screenshot=async()=>Buffer.from('spinner')
+  c.send({type:'pick',x:5,y:6,id:1,select:true,up:0})
+  await until(()=>c.texts.some(r=>r.type==='picked'))
+  expect(c.texts.find(r=>r.type==='picked')).toMatchObject({element:{name:'Salvar'}})
 })

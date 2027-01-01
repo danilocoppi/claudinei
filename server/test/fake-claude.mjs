@@ -89,9 +89,10 @@
 // control_request { subtype: 'interrupt' } -> sempre responde success e emite
 // result error_during_execution (replica o comportamento real do claude: a
 // sessão segue viva, o turno é abortado com erro).
+import {failure,scenario} from './chat-fixture.mjs'
 import readline from 'node:readline'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 // --session-id <id> escolhe o id da conversa, como a CLI real (vale também com --fork-session).
@@ -99,7 +100,13 @@ const sessionIdArg = process.argv.indexOf('--session-id')
 // Projetos simultâneos não podem reivindicar a mesma conversa sintética.
 const project = process.env.CLAUDINEI_TERMINAL?.split(':')[1] ?? '1'
 const sid = (sessionIdArg !== -1 ? process.argv[sessionIdArg + 1] : undefined) ?? process.env.FAKE_SESSION_ID ?? 'fake-session-' + project.padStart(4, '0')
-const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
+let interruptedCost=0
+let transcript
+const out = (o) => {
+  const line = JSON.stringify(o) + '\n'
+  if(transcript && (o.type==='assistant'||o.type==='user'))appendFileSync(transcript,line)
+  return process.stdout.write(line)
+}
 
 // --resume-session-at recebe o `uuid` da entrada do transcript. Com o `msg_…` da
 // API a CLI real sai com código 1 antes do init, sem chamar a API (ensaio de 20/11/2026).
@@ -343,7 +350,7 @@ rl.on('line', (line) => {
         return
       }
       const resposta = { type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }
-      const fim = { type: 'result', subtype: 'error_during_execution', is_error: true, result: '', session_id: sid, num_turns: 1, total_cost_usd: 0 }
+      const fim = { type: 'result', subtype: 'error_during_execution', is_error: true, result: '', session_id: sid, num_turns: 1, total_cost_usd: interruptedCost }
       if (interruptJunto) {
         interruptJunto = false
         process.stdout.write(JSON.stringify(resposta) + '\n' + JSON.stringify(fim) + '\n')
@@ -400,6 +407,49 @@ rl.on('line', (line) => {
     return
   }
   const text = msg?.message?.content?.[0]?.text ?? ''
+  if(text.startsWith('__edit_')||text==='__contract_pede-bash'||text==='__contract_faz-pergunta'){
+    const dir=join(process.env.CLAUDE_CONFIG_DIR,'projects',process.cwd().replace(/[^a-zA-Z0-9]/g,'-'))
+    mkdirSync(dir,{recursive:true})
+    transcript=join(dir,sid+'.jsonl')
+    writeFileSync(transcript,JSON.stringify({type:'user',message:{role:'user',content:text}})+'\n')
+  }
+  if(text.startsWith('__edit_')){
+    const denied=text==='__edit_deny'
+    out({type:'assistant',message:{role:'assistant',content:[{type:'tool_use',name:'Edit',id:'e',input:{file_path:'nota.md',old_string:'A',new_string:'B'}}]}})
+    out({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:'e',is_error:denied,content:denied?'negada':'aplicada'}]}})
+    out({type:'result',session_id:sid,subtype:'success',is_error:false})
+    return
+  }
+  if(text.startsWith('__m2__')){
+    if(text.endsWith('morte'))process.exit(1)
+    const dir=join(process.env.CLAUDE_CONFIG_DIR,'projects',process.cwd().replace(/[^a-zA-Z0-9]/g,'-'))
+    mkdirSync(dir,{recursive:true})
+    const records=[{type:'user',message:{role:'user',content:text}}]
+    interruptedCost=text.endsWith('ferramenta') ? 0.03 : 0
+    if(!failure(text)&&!text.endsWith('antes'))records.push({type:'assistant',message:{role:'assistant',content:[text.endsWith('parcial')?
+      {type:'text',text:'Início'}:{type:'tool_use',name:'Read',id:'r',input:{file_path:'a'}}]}})
+    writeFileSync(join(dir,sid+'.jsonl'),records.map(r=>JSON.stringify(r)).join('\n'))
+    if(failure(text))return out({type:'result',is_error:true,subtype:'error_during_execution',result:failure(text),session_id:sid})
+    records.slice(1).forEach(out)
+    if(text.endsWith('parcial'))out({type:'result',is_error:true,subtype:'error_during_execution',result:'falhou',session_id:sid})
+    return
+  }
+  if(scenario(text)){
+    const {failed,command,output,thought,chunks}=scenario(text)
+    const row=(role,block)=>({type:role,session_id:sid,message:{role,content:[block]}})
+    const records=[row('user',{type:'text',text}),row('assistant',{type:'thinking',thinking:thought}),
+      row('assistant',{type:'tool_use',id:'cmd',name:'Bash',input:{command}}),
+      row('user',{type:'tool_result',tool_use_id:'cmd',content:output,is_error:failed}),
+      row('assistant',{type:'text',text:chunks.join('')})]
+    const dir=join(process.env.CLAUDE_CONFIG_DIR,'projects',process.cwd().replace(/[^a-zA-Z0-9]/g,'-'))
+    mkdirSync(dir,{recursive:true})
+    writeFileSync(join(dir,sid+'.jsonl'),records.map(r=>JSON.stringify(r)).join('\n'))
+    records.slice(1,-1).forEach(out)
+    for(const delta of chunks)out({type:'stream_event',event:{type:'content_block_delta',delta:{type:'text_delta',text:delta}}})
+    out(records.at(-1))
+    out({type:'result',subtype:'success',result:chunks.join(''),session_id:sid,total_cost_usd:0.02,usage:turnUsage()})
+    return
+  }
   if (text.includes('crash')) process.exit(1)
   const mudaModo = text.match(/muda-modo:(\S+)/)
   if (mudaModo) {

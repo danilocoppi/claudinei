@@ -1,11 +1,12 @@
+import { chatMedia } from '../../chat-media.js'
+import {kimiInput} from './input.js'
 // Histórico do Kimi lido do disco (sem subprocesso: o `kimi export` gera ZIP,
 // inútil para isto). Layout do data root (ver kimi-home.ts):
 //   session_index.jsonl        1 linha por sessão: {sessionId, sessionDir, workDir}
 //   sessions/<wd>/<id>/agents/main/wire.jsonl   o log do turno, evento por linha
 import { existsSync, readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parseFromTail, readLinesBefore, readPositionedTail, type PositionedLine } from '../../tail.js'
+import { parseFromTail, readPositionedTail, type PositionedLine } from '../../tail.js'
 import type { HistoryPage, HistoryPageOptions, PositionedEvent } from '../../history-page.js'
 import type { AgentEvent } from '../types.js'
 import { eventTime, withTime } from '../event-time.js'
@@ -41,8 +42,8 @@ export function latestSessionId(projectPath: string, exclude?: ReadonlySet<strin
   return null
 }
 
-export function sessionDirOf(projectPath: string, sessionId: string): string | null {
-  const entries = readIndex(kimiHomeFor(projectPath))
+export function sessionDirOf(projectPath: string, sessionId: string, home=kimiHomeFor(projectPath)): string | null {
+  const entries = readIndex(home)
   for (let i = entries.length - 1; i >= 0; i--) {
     if (entries[i].sessionId === sessionId) return entries[i].sessionDir
   }
@@ -79,7 +80,8 @@ export function parseWireLines(lines: PositionedLine[]): PositionedEvent[] {
 function parseWireLine(line: string, push: (e: AgentEvent) => void): void {
   const s = line.trim(); if (!s) return
   let o: any; try { o = JSON.parse(s) } catch { return }
-  const emit = (e: AgentEvent) => push(withTime(e, eventTime(o)))
+  if(!o)return
+  const emit = (e: AgentEvent) => push(withTime(chatMedia(e), eventTime(o)))
 
   // O texto do usuário vem do turn.prompt. O `context.append_message` que o
   // segue repete o mesmo conteúdo E carrega os system-reminders injetados
@@ -106,14 +108,14 @@ function parseWireLine(line: string, push: (e: AgentEvent) => void): void {
         type: 'tool_use',
         id: evt.toolCallId ?? evt.uuid ?? '',
         name: evt.name ?? 'tool',
-        input: evt.args ?? {},
+        input: kimiInput(evt.args) ?? {},
       }], o))
       break
     case 'tool.result':
       emit(user([{
         type: 'tool_result',
         tool_use_id: evt.toolCallId ?? evt.parentUuid ?? '',
-        content: typeof evt.result?.output === 'string' ? evt.result.output : JSON.stringify(evt.result?.output ?? ''),
+        content: typeof evt.result?.output === 'string' ? evt.result.output : JSON.stringify(chatMedia(evt.result?.output) ?? ''),
         is_error: !!evt.result?.isError,
       }], o))
       break
@@ -123,71 +125,10 @@ function parseWireLine(line: string, push: (e: AgentEvent) => void): void {
 
 export interface TurnTokens { input: number; cachedInput: number; output: number; reasoning: number; total: number }
 
-/**
- * Tokens do ÚLTIMO turno, somados dos `step.end` do wire (o stdout do `kimi -p`
- * não expõe usage — só o arquivo tem). Convenção de `total` igual à do Codex:
- * entrada + saída + raciocínio, sem contar o cache lido.
- */
-export async function readLastTurnTokens(projectPath: string, sessionId: string): Promise<TurnTokens | undefined> {
-  const dir = sessionDirOf(projectPath, sessionId)
-  if (!dir) return undefined
-  let text: string
-  try { text = await readFile(join(dir, 'agents', 'main', 'wire.jsonl'), 'utf8') } catch { return undefined }
-
-  const lines = text.split('\n')
-  // Só o turno atual: recomeça a contagem a cada turn.prompt.
-  let input = 0, cachedInput = 0, output = 0
-  let vistos = 0
-  for (const line of lines) {
-    const s = line.trim(); if (!s) continue
-    let o: any; try { o = JSON.parse(s) } catch { continue }
-    if (o.type === 'turn.prompt') { input = 0; cachedInput = 0; output = 0; vistos = 0; continue }
-    if (o.type !== 'context.append_loop_event' || o.event?.type !== 'step.end') continue
-    const u = o.event.usage
-    if (!u) continue
-    vistos++
-    input += (u.inputOther ?? 0) + (u.inputCacheCreation ?? 0)
-    cachedInput += u.inputCacheRead ?? 0
-    output += u.output ?? 0
-  }
-  if (vistos === 0) return undefined
-  return { input, cachedInput, output, reasoning: 0, total: input + output }
-}
-
 export function readHistory(projectPath: string, sessionId: string): Promise<AgentEvent[]> {
   const dir = sessionDirOf(projectPath, sessionId)
   if (!dir) return Promise.resolve([])
   return parseWire(join(dir, 'agents', 'main', 'wire.jsonl'))
-}
-
-/**
- * Antes do resume_hint a conversa mais recente pode ser de OUTRO terminal.
- * Sem identidade ou sem evidência legível, não autoriza repetir o pedido.
- * Examina a cauda uma vez e exige cobertura até o início da tentativa.
- */
-export async function toolCalledSince(
-  projectPath: string, sessionId: string | undefined, since: number, home = kimiHomeFor(projectPath),
-): Promise<boolean | 'unknown'> {
-  if (!sessionId) return 'unknown'
-  try {
-    const entry = readIndex(home).reverse().find((e) => e.sessionId === sessionId && e.workDir === projectPath)
-    if (!entry) return 'unknown'
-    const file = join(entry.sessionDir, 'agents', 'main', 'wire.jsonl')
-    const { lines, atStart } = await readLinesBefore(file, undefined, 4 * 1024 * 1024)
-    if (!lines.length) return 'unknown'
-    let covered = atStart
-    for (const { text } of lines) {
-      const raw = JSON.parse(text)
-      const at = eventTime(raw)
-      // Um timestamp em segundos inteiros pode ter perdido até 999 ms.
-      const last = at === undefined ? undefined : at + (Number.isInteger(raw.time) && raw.time < 1e12 ? 999 : 0)
-      if (last !== undefined && last < since) { covered = true; continue }
-      if (raw.type !== 'context.append_loop_event' || raw.event?.type !== 'tool.call') continue
-      if (last === undefined) return 'unknown'
-      return true
-    }
-    return covered ? false : 'unknown'
-  } catch { return 'unknown' }
 }
 
 /** Uma página do wire.jsonl: os eventos antes de `opts.before`, de trás para a frente. */

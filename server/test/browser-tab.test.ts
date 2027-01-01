@@ -409,15 +409,15 @@ describe('TerminalTab: viewport, avisos e estado', () => {
     page.emit('pageerror', new Error('boom'))
     const msgs = tab.consoleMessages()
     expect(msgs).toHaveLength(50)
-    expect(msgs[0]).toEqual({ type: 'log', text: 'm6' })
-    expect(msgs.at(-1)).toEqual({ type: 'pageerror', text: 'boom' })
+    expect(msgs[0]).toMatchObject({ type: 'log', text: 'm6' })
+    expect(msgs.at(-1)).toMatchObject({ type: 'pageerror', text: 'boom' })
     // A página travada é recriada: as mensagens da nova entram.
     page.emit('crash')
     await tab.history('reload')
     const fresh = context.pages.at(-1)!
     expect(fresh).not.toBe(page)
     fresh.emit('console', { type: () => 'warning', text: () => 'nova' })
-    expect(tab.consoleMessages().at(-1)).toEqual({ type: 'warning', text: 'nova' })
+    expect(tab.consoleMessages().at(-1)).toMatchObject({ type: 'warning', text: 'nova' })
   })
 
   it('cada mensagem do console guardada tem no máximo 2000 caracteres (corte com …)', async () => {
@@ -426,8 +426,8 @@ describe('TerminalTab: viewport, avisos e estado', () => {
     page.emit('pageerror', new Error('b'.repeat(2_001)))
     page.emit('console', { type: () => 'log', text: () => 'c'.repeat(2_000) })
     const [log, err, exact] = tab.consoleMessages()
-    expect(log).toEqual({ type: 'log', text: `${'a'.repeat(2_000)}…` })
-    expect(err).toEqual({ type: 'pageerror', text: `${'b'.repeat(2_000)}…` })
+    expect(log).toMatchObject({ type: 'log', text: `${'a'.repeat(2_000)}…` })
+    expect(err).toMatchObject({ type: 'pageerror', text: `${'b'.repeat(2_000)}…` })
     expect(exact.text).toBe('c'.repeat(2_000))
   })
 
@@ -438,4 +438,46 @@ describe('TerminalTab: viewport, avisos e estado', () => {
     tab.onClosed(fn)
     expect(fn).toHaveBeenCalledWith('idle')
   })
+})
+
+it.each(['senha','diálogo','composição'])('protege %s ao vencer a espera', async kind => {
+  vi.useFakeTimers()
+  const {tab,page} = await makeTab()
+  try {
+    const focus = vi.spyOn(page.mainFrame(), 'evaluate').mockResolvedValue(kind==='senha')
+    if(kind==='diálogo') page.emit('dialog',fakeDialog('prompt','nome'))
+    if(kind==='composição') tab.busyInputs.add({})
+    tab.baton.operatorAct({userId:1,name:'ana'})
+    expect(()=>tab.baton.beginAgent()).toThrow()
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(tab.baton.state().kind).toBe('operator')
+    focus.mockResolvedValue(false)
+    tab.answerDialog(false)
+    tab.busyInputs.clear()
+    await vi.advanceTimersByTimeAsync(16_000)
+    expect(tab.baton.state().kind).toBe('free')
+  } finally { await tab.close('shutdown'); vi.useRealTimers() }
+})
+
+it('não mostra a devolução anterior quando a pessoa assume outra vez', async () => {
+  const {tab} = await makeTab()
+  const person = {userId: 1, name:'A'}
+  tab.baton.operatorAct(person)
+  tab.baton.release()
+  expect(tab.state().notices).toContain('control returned to the agent')
+  tab.baton.operatorAct(person)
+  expect(tab.state().notices).not.toContain('control returned to the agent')
+  expect(tab.takeAgentNotices()).not.toContain('control returned to the agent')
+})
+
+it('compara o título já normalizado antes de publicar', async () => {
+  const {page,tab} = await makeTab()
+  page.titleText='Um\nDois'
+  await tab.navigate('https://example.test')
+  await flush()
+  const listener = vi.fn()
+  tab.onState(listener)
+  page.emit('load')
+  await flush()
+  expect(listener).toHaveBeenCalledTimes(1)
 })

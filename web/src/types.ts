@@ -52,6 +52,8 @@ export interface Project {
 export type ProjectProfile = { claudeModel: string | null; claudeEffort: string | null; subagentModel: string | null }
 
 export interface SessionInfo {
+  acpModels?: string[]
+  acpOptions?:import("../../shared/engine-options").AcpOptions
   tabId?: string
   extraTab?: boolean
   generation?: string
@@ -114,6 +116,9 @@ export interface SessionInfo {
 
 /** Metadados + capabilities de uma engine, devolvidos por GET /api/engines. */
 export interface EngineMeta extends ModelCatalog {
+  version?:string
+  chat?: import('../../shared/engine-options').ChatCapabilities
+  acp?: boolean
   catalogRevision?: string
   allowUnlisted?: boolean
   contextManagement?: boolean
@@ -138,6 +143,7 @@ export interface ContentBlock {
   type: string; text?: string; thinking?: string
   id?: string; name?: string; input?: unknown
   tool_use_id?: string; content?: unknown
+  sessionGrant?: boolean
   is_error?: boolean
 }
 
@@ -148,6 +154,7 @@ export interface PermissionRule { toolName: string; ruleContent?: string }
 export type PermissionDecision = 'once' | 'session' | 'always' | 'deny'
 /** Pedido de licença do agente para usar uma ferramenta; datas em epoch ms. */
 export interface PendingPermission {
+  sessionOnly?: boolean
   requestId: string
   toolUseId: string
   toolName: string
@@ -244,7 +251,7 @@ type ChatItemBody =
   // assistant ("API Error: …") — vira callout de erro, não resposta normal.
   | { kind: 'assistant_text'; text: string; fromSubagent?: boolean; parentId?: string; isApiError?: boolean }
   | { kind: 'thinking'; text: string; fromSubagent?: boolean; parentId?: string }
-  | { kind: 'tool_call'; id: string; name: string; input: unknown; result?: string; isError?: boolean; fromSubagent?: boolean; parentId?: string }
+  | { kind: 'tool_call'; sessionGrant?:boolean; id: string; name: string; input: unknown; result?: string; isError?: boolean; fromSubagent?: boolean; parentId?: string }
   /** Slash command digitado no terminal (ex.: /exit), registrado no transcript. */
   | { kind: 'local_command'; command: string; args?: string; fromSubagent?: boolean; parentId?: string }
   /** Saída (stdout/stderr) de um slash command local. */

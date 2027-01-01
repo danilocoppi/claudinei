@@ -106,7 +106,7 @@ export function RemoteActions({ id, controls: c, disabled, perform, channel,deci
         </>}
         {panel === 'pending' && identity === displayed.current && (question ?
           <fieldset disabled={disabled}><QuestionPanel advance={!!decide && question.transport} decide={decide} localId={id} pending={question} channel={channel}
-            respond={answers => run({ action: 'question', toolUseId: question.toolUseId, draftId:question.draftId, answers })} /></fieldset>
+            respond={(answers,groups) => run({ action: 'question', ...(groups&&{groups}), toolUseId: question.toolUseId, draftId:question.draftId, answers })} /></fieldset>
           : permission && <>
             {decide && <label className="advance-toggle"><input type="checkbox" checked={after}
               onChange={e=>setAfter(e.target.checked)}/>{t('advance.after')}</label>}

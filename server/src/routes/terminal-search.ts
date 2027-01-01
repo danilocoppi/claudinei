@@ -10,9 +10,10 @@ import { createUsersService } from '../auth/users.js'
 import { canAccessProject } from '../auth/guards.js'
 import { getEngine } from '../engine/index.js'
 import { claudeConfigDir } from '../engine/claude-engine.js'
+import { acpHistoryRoot } from '../engine/acp/history.js'
 import { kimiHomeFor } from '../engine/kimi/kimi-home.js'
 import { searchRollout } from '../engine/codex/search-rollout.js'
-import { readRolloutPage, rolloutWindowParser } from '../engine/codex/rollout.js'
+import { readRolloutPage, parseRolloutLines } from '../engine/codex/rollout.js'
 import { codexMetadata } from '../engine/codex/codex-metadata.js'
 import { codexInstallation } from '../engine/codex/codex-app-server.js'
 import { readPage } from '../history-page.js'
@@ -87,16 +88,17 @@ function sources(db:Db,q:Query,allowed:number[]|null){
 }
 
 async function sourceOf(s:Source,signal:AbortSignal,tools:boolean):Promise<LogSource|null>{
-  if(!/^[\w-]{1,200}$/.test(s.thread))throw Error('thread')
+  if(!/^[\w-]{1,256}$/.test(s.thread))throw Error('thread')
   const engine=getEngine(s.engine)
+  if(!engine.acp && s.thread.length>200)throw Error('thread')
   if(s.engine==='opencode')return null
   if(s.engine==='codex'){
     const file=await searchRollout(s.thread)
-    if(file)return {engine:'codex',file,parse:rolloutWindowParser(tools)}
-  }else if((s.engine==='claude'||s.engine==='kimi')&&typeof engine.historyWindow==='function'){
+    if(file)return {engine:'codex',file,parse:parseRolloutLines}
+  }else if((s.engine==='claude'||s.engine==='kimi'||engine.acp)&&typeof engine.historyWindow==='function'){
     const source=await engine.historyWindow(s.path,s.thread,signal,'cached')
     if(source){
-      const root=s.engine==='claude'?claudeConfigDir():kimiHomeFor(s.path)
+      const root=engine.acp?acpHistoryRoot():s.engine==='claude'?claudeConfigDir():kimiHomeFor(s.path)
       if((await realpath(source.file)).startsWith(await realpath(root)+sep))return source
     }
   }
@@ -166,7 +168,7 @@ async function readMatch(v:Visit,signal:AbortSignal,edge?:Edge){
   const window={...page,engineSessionId:s.thread,direct:!!src,unit:src?'byte':'index'}
   if(edge)return {status:'ok',page:window}
   if(!page.target)return {status:'unavailable'}
-  const event=page.events.filter(e=>e.pos===q.pos)[page.target.eventIndex]
+  const event=page.events.filter(e=>e.pos===page.target!.pos)[page.target.eventIndex]
   const block=event&&searchableBlocks(event,true).find(b=>b.blockIndex===q.blockIndex&&b.field===q.field&&b.toolUseId===q.toolUseId)
   if(!block||searchKey(block.text)!==digest)return {status:'changed'}
   const text=block.text

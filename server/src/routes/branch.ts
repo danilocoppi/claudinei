@@ -125,7 +125,7 @@ export function registerBranchRoutes(app: FastifyInstance, deps: { db: Db; branc
     if (!t) return
     if (b.name !== undefined && typeof b.name !== 'string') return reply.code(400).send({ error: 'name deve ser texto' })
     try {
-      const r = await deps.branch.fork({ projectId: t.projectId, engine: t.engine, name: b.name as string | undefined, user: req.authUser })
+      const r = await deps.branch.fork({ projectId: t.projectId, engine: t.engine, tabId:(req.query as {tabId?:string}).tabId, name: b.name as string | undefined, user: req.authUser })
       return reply.code(201).send(r)
     } catch (err) {
       return reply.code(statusOf(err)).send(errorBody(err))

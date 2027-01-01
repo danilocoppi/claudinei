@@ -1,3 +1,4 @@
+import { agentEnv } from '../../agent-env.js'
 import { spawn } from 'node:child_process'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { statSync } from 'node:fs'
@@ -77,7 +78,7 @@ export function readCodexMetadata(opts: {
     const proc = spawn(opts.bin ?? process.env.CLAUDINEI_CODEX_BIN ?? 'codex', opts.args ?? ['app-server'], {
       cwd: homedir(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
       // Consulta de metadados, fora de terminal: nunca herda o marcador do serviço.
-      env: withMarker({ ...process.env, PKG_EXECPATH: '' }, undefined),
+      env: withMarker({ ...agentEnv(), PKG_EXECPATH: '' }, undefined),
     })
     let snapshot: CodexMetadataSnapshot = {}
     let retried = false

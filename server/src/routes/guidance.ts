@@ -21,11 +21,11 @@ const source=z.union([
   z.object({localId:id,generation:id,childId:id,parentMessage:z.literal(true).optional(),tabId:id.optional(),conversation:id.optional()}).strict(),
 ])
 const address={source,target:z.enum(['executor','manager']),operationId:z.string().uuid()}
-const request=z.discriminatedUnion('action',[
+const request=z.lazy(() => z.discriminatedUnion('action',[
   z.object({action:z.literal('resolve'),source}).strict(),
   z.object({action:z.literal('receipt'),...address}).strict(),
   z.object({action:z.literal('send'),...address,binding:z.string().length(64),text:z.string().max(16000).refine(s=>!!s.trim())}).strict(),
-])
+]))
 
 type Deps={db:Db;auth?:AuthService;manager:SessionManager}
 type Resolution={choice:GuidanceChoice;session?:SessionInfo;child?:string;initialBinding?:string}
@@ -66,7 +66,7 @@ export function registerGuidance(app:FastifyInstance,{db,auth,manager}:Deps,queu
     if(user && (user.kind!=='user'||!canAccessProject(user,s.projectId)))return view('permission')
     if(!['idle','working','needs_attention','starting'].includes(s.status))return offline
     if(to==='executor'&&s.status!=='working')return view('finished')
-    if(to==='executor' && s.status==='working' && !getEngine(s.engine).capabilities().midTurnInput)return view('unsupported')
+    if(to==='executor' && s.status==='working' && !s.acpOptions?.steer && !getEngine(s.engine).capabilities().midTurnInput)return view('unsupported')
     const parent='parentMessage' in origin && origin.parentMessage && origin.tabId && origin.conversation
     const identity=[parent?origin.childId:origin,to,execution,s.projectId,s.engine,s.localId,s.tabId,parent?null:s.generation]
     const binding=fingerprint([...identity,s.engineSessionId,to==='executor'?manager.turnStartedAt(s.localId):null])
@@ -105,7 +105,7 @@ export function registerGuidance(app:FastifyInstance,{db,auth,manager}:Deps,queu
     if(s.pendingQuestion || s.pendingPermissions?.length || s.compactingSince ||
        manager.contextState?.(s.localId)?.compacting)return 'wait'
     if(link.target==='manager')
-      return s.status==='working'&&!getEngine(s.engine).capabilities().midTurnInput?'wait':'ready'
+      return s.status==='working'&&!s.acpOptions?.steer && !getEngine(s.engine).capabilities().midTurnInput?'wait':'ready'
     if(link.generation===s.generation && link.turn!=null && manager.turnStartedAt(s.localId)!==link.turn)return 'finished'
     if(s.status!=='working')return 'finished'
     return 'ready'

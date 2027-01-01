@@ -121,6 +121,9 @@ export function readStat(procRoot: string, pid: number): ProcStat | null {
 export function readMarker(procRoot: string, pid: number): string | null {
   const text = readText(join(procRoot, String(pid), 'environ'))
   if (text === null) return null
+  // O canal privado não entra nem pela pasta. Filhos das ferramentas
+  // herdam o ambiente, mas não a linha de comando do servidor.
+  if (text.includes('CLAUDINEI_OC_OWNER=') && isPrivateServe(readCmdline(procRoot,pid))) return ''
   const prefix = `${TERMINAL_MARKER_VAR}=`
   // O getenv devolve a primeira ocorrência.
   const entry = text.split('\0').find((e) => e.startsWith(prefix))
@@ -162,4 +165,8 @@ export function processLabel(cmdline: string[], comm: string): string {
     }
   }
   return argv0
+}
+
+export function isPrivateServe(args:string[]){
+  return args.slice(-5,-1).join(' ')==='serve --hostname 127.0.0.1 --port' && /^\d{1,5}$/.test(args.at(-1)??'')
 }

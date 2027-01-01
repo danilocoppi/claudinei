@@ -186,7 +186,7 @@ function Setup({
   const { t } = useTranslation()
   const modelLabel = useModelLabel()
   const projects = useStore((s) => s.projects)
-  const engines = useStore((s) => s.engines).filter((e) => e.available !== false)
+  const engines = useStore((s) => s.engines).filter((e) => !e.acp && e.available !== false)
   const [project, pick] = useState(again?.projectId ?? projectId ?? 0)
   const [prompt, write] = useState(again?.prompt ?? seed?.prompt ?? '')
   const [choices, set] = useState<Racer[] | undefined>(() =>
@@ -454,14 +454,23 @@ function Question({
 }) {
   const { t } = useTranslation()
   const [answers, set] = useState<Record<string, string>>({})
+  const [selected,pick]=useState<Record<number,string[]>>({})
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        answer('answer', { requestId: question.toolUseId, answers })
+        const groups=question.questions.map((q,i)=>selected[i]??[answers[q.question]])
+        answer('answer', { requestId: question.toolUseId, answers,...(question.questions.some(q=>q.multiSelect)&&{groups}) })
       }}
     >
-      {question.questions.map((q, n) => (
+      {question.questions.map((q, n) => q.multiSelect&&q.options.length?
+        <fieldset key={n}><legend>{q.question}</legend>{q.options.map(({label})=>
+          <label key={label}><input type="checkbox" checked={!!selected[n]?.includes(label)} onChange={e=>{
+            const old=selected[n]??[]
+            const values=e.target.checked?[...old,label]:old.filter(v=>v!==label)
+            pick({...selected,[n]:values})
+            set({...answers,[q.question]:values.join(', ')})
+          }}/>{label}</label>)}</fieldset> : (
         <label key={q.question}>
           {q.question}
           <small>{q.options.map((o) => o.label).join(' · ')}</small>
@@ -472,7 +481,7 @@ function Question({
           />
         </label>
       ))}
-      <button disabled={busy}>{t('common.send')}</button>
+      <button disabled={busy||question.questions.some((q,i)=>q.multiSelect&&q.options.length&&!selected[i]?.length)}>{t('common.send')}</button>
     </form>
   )
 }
@@ -641,7 +650,7 @@ export default function RaceView({ projectId }: { projectId?: number }) {
   const [epoch, reload] = useState(0)
   const reviewPanel = useRef<HTMLDivElement>(null)
   const rev = useRef(0)
-  const retryId = useRef<string>()
+  const retryId = useRef(useStore.getState().raceTargetId)
   useEffect(() => {
     let active = true
     void req<RaceSummary[]>(api)
@@ -649,14 +658,20 @@ export default function RaceView({ projectId }: { projectId?: number }) {
         if (!active) return
         list(rows)
         page(rows[49]?.id)
-        const current = retryId.current
-          ? rows.find((r) => r.id === retryId.current)
-          : rows.find(
-              (r) => (!projectId || r.projectId === projectId) && !['applied', 'discarded'].includes(r.status),
-            )
-        if (current) {
-          const run = await req<Race>(api + '/' + current.id)
-          if (active) set(run)
+        // O destino do relatório pode estar além da primeira página de histórico.
+        const target = retryId.current ?? rows.find(
+          (r) => (!projectId || r.projectId === projectId) && !['applied', 'discarded'].includes(r.status),
+        )?.id
+        if (target) {
+          const version=rev.current
+          const run = await req<Race>(api + '/' + encodeURIComponent(target))
+          if (!active||rev.current!==version)return
+          if(run.id!==target)throw Error(t('raceComparison.readError'))
+          if(!rows.some(r=>r.id===target)){
+            const {id,projectId,project,created,status,prompt}=run
+            list([{id,projectId,project,created,status,prompt:prompt.slice(0,120)},...rows])
+          }
+          set(run)
         }
       })
       .catch((e) => {
@@ -1076,7 +1091,7 @@ export default function RaceView({ projectId }: { projectId?: number }) {
               className="ghost"
               onClick={() => {
                 clear()
-                retryId.current = id
+                retryId.current = id ?? retryId.current
                 reload((n) => n + 1)
               }}
             >

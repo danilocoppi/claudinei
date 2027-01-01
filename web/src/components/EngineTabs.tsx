@@ -1,3 +1,4 @@
+import { usePrivatePending } from '../privateState'
 import { deferred } from '../deferred'
 import {sameAccess} from '../sameAccess'
 import { useResumeModel } from './ResumeModel'
@@ -85,6 +86,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   const [transfer,setTransfer]=useState<{source:SessionInfo;button:HTMLElement|null}>()
   const resumeModel=useResumeModel()
   const directory=useStore(s=>s.tabs[projectId])
+  const privatePending=usePrivatePending()
   const admin=useStore(s=>s.me?.isAdmin!==false)
   const create=useStore(s=>s.extraTabs) && admin
   const managed=!!(create || directory?.some(t=>t.extra || t.name!==t.engine))
@@ -324,6 +326,8 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
                       onClick={() => { if (live && tabSession) switchTo(tabSession); else void handleStartEngine(e.id,tab?.tabId) }}>
                 <span className="engine-tab__name">
                   <EngineIcon className="engine-tab__icon" icon={e.icon} />
+                  {admin && tabSession?.generation && privatePending[tabSession.localId]===tabSession.generation &&
+                    <strong title={t('privateCard.title')} aria-label={t('privateCard.title')}>1</strong>}
                   <span className="engine-tab__label">{e.label}</span>
                 </span>
                 <span className="engine-tab__info">

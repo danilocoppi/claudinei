@@ -59,6 +59,12 @@ it('repouso automático começa desligado, respeita inatividade contínua e para
   const app = Fastify()
   registerSessionRoutes(app, { manager, db, config: loadConfig({}) })
   const url = '/api/codex-auto-rest'
+  for(const engine of ["kimi","opencode"]){
+    const endpoint="/api/"+engine+"-auto-rest"
+    expect((await app.inject(endpoint)).json()).toEqual({minutes:15})
+    expect((await app.inject({method:"PUT",url:endpoint,payload:{minutes:0}})).statusCode).toBe(200)
+    expect((await app.inject(endpoint)).json()).toEqual({minutes:0})
+  }
   const put = (minutes: number) => app.inject({ method: 'PUT', url, payload: { minutes } })
   try {
     expect((await app.inject(url)).json()).toEqual({ minutes: 0 })

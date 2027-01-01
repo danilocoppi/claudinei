@@ -5,7 +5,7 @@ import {
   validateVocabulary, type VocabularyEntry, type VocabularyRead, type VocabularySave,
   type VocabularyScope, type VocabularySnapshot,
 } from '../../shared/dictation-vocabulary'
-import type { ContextAlertLimits, EngineMeta, PluginAnalysis, HistoryPage, OperatorQueue, QueueVia, SearchSlice, PermissionMode, Progress, Project, ProjectProfile, SessionInfo, TerminalState, TriageItem } from './types'
+import type { ContextAlertLimits, EngineMeta, PluginAnalysis, HistoryPage, OperatorQueue, QueueItem, QueueVia, SearchSlice, PermissionMode, Progress, Project, ProjectProfile, SessionInfo, TerminalState, TriageItem } from './types'
 import type { IconBody } from './icons'
 import type { AccessHours, AccessStatus } from '../../shared/access-hours'
 import { localizeServerError } from './serverErrors'
@@ -144,7 +144,7 @@ export const fetchPermissionTimeout = () => req<{ minutes: number }>('/api/permi
 export const putPermissionTimeout = (minutes: number) =>
   req<{ minutes: number }>('/api/permission-timeout', { method: 'PUT', body: JSON.stringify({ minutes }) })
 
-export const setSessionOptions = (localId: string, opts: { catalogRevision?:string; contextCap?:number; model?: string; permissionMode?: PermissionMode; effort?: string }) =>
+export const setSessionOptions = (localId: string, opts: { acp?:{id:string;value:string}; catalogRevision?:string; contextCap?:number; model?: string; permissionMode?: PermissionMode; effort?: string }) =>
   req<SessionInfo>(`/api/sessions/${localId}/options`, { method: 'PATCH', body: JSON.stringify({ ...opts, ...sessionAddress(localId) }) })
 /** Sessão que impede excluir um terminal — o servidor manda a lista ao recusar (409). */
 export interface OpenSession { localId: string; engine: string; status: SessionInfo['status'] }
@@ -226,6 +226,8 @@ export const editQueueItem = (projectId: number, engine: string, itemId: number,
 /** `ids` é a fila inteira na ordem nova. */
 export const reorderQueue = (projectId: number, engine: string, ids: number[], tabId?:string) =>
   req<OperatorQueue>(queueUrl(projectId, engine,tabId,`/order`), { method: 'PUT', body: JSON.stringify({ ids }) })
+export const stashQueueItem = (projectId: number, engine: string, { id, text, dictated }: QueueItem, tabId?: string) =>
+  req<OperatorQueue>(queueUrl(projectId, engine, tabId, `/${id}/stash`), { method: 'POST', body: JSON.stringify({ text, dictated }) })
 export const removeQueueItem = (projectId: number, engine: string, itemId: number, tabId?:string) =>
   req<OperatorQueue>(queueUrl(projectId, engine,tabId,`/${itemId}`), { method: 'DELETE' })
 /** Manda este item já (ou assim que o turno atual parar), mesmo com a fila pausada, sem tirar a pausa. */
@@ -392,7 +394,7 @@ export interface EngineUsage { total: EngineTokens; today: EngineTokens }
  * plano acima de 0%). Ausente = servidor antigo, o cartão mostra todos.
  */
 export const fetchUsage = () =>
-  req<{ limits: UsageLimit[]; codexLimitsUnavailable?: boolean; codexCredits?: import('../../shared/codex-credits').CodexCredits; tokens?: Record<string, EngineUsage>; active?: string[] }>('/api/usage')
+  req<{ limits: UsageLimit[]; codexLimitsUnavailable?: boolean; codexCredits?: import('../../shared/codex-credits').CodexCredits; tokens?: Record<string, EngineUsage>; active?: string[] }>('/api/usage',{headers:{'x-time-zone':Intl.DateTimeFormat().resolvedOptions().timeZone}})
 
 /** Espelho de `server/src/usage-index/report.ts` e `indexer.ts` (relatório de uso por período). */
 export type UsagePeriod = '24h' | '7d' | '30d' | '90d'
@@ -406,7 +408,10 @@ export interface IndexStatus {
 }
 /** Custo equivalente em US$ pelo preço de API; `cold` = só a gravação dos pedidos regravados após pausa. */
 export interface UsageCost { total: number; main: number; sub: number; cold: number; unassigned?: number }
+export const auditUsage=()=>req<import('../../shared/usage-engines').UsageAudit[]>('/api/usage/audit')
 export interface UsageReport {
+  engines?:import('../../shared/usage-engines').EngineBreakdown
+  reported?:import('../../shared/usage-pricing.js').EngineCharge[]
   byTab?: import('../../shared/usage-tabs').TabConsumption[]
   agents?: import('../../shared/agent-usage').AgentUsage[]
   topAgents?: Array<{ file: number; spent: number; cacheWrite: number; models: string; cwd: string }>
@@ -441,7 +446,7 @@ export interface UsageReport {
 export const fetchUsageReport = (period: UsagePeriod, tz: number, signal?: AbortSignal) =>
   req<UsageReport & { index: IndexStatus }>(
     `/api/usage/report?period=${encodeURIComponent(period)}&tz=${encodeURIComponent(String(tz))}`,
-    signal ? { signal } : undefined,
+    {signal,headers:{'x-time-zone':Intl.DateTimeFormat().resolvedOptions().timeZone}},
   )
 
 /**

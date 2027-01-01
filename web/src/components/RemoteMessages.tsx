@@ -1,3 +1,4 @@
+import {Evidence,evidence} from '../browser/Evidence'
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
@@ -16,7 +17,7 @@ export const RemoteMessage = memo(function RemoteMessage({ role, text, dictated,
   const { t } = useTranslation()
   // Operator text and pasted commands should retain their literal formatting.
   if (role === 'user') return <article className="rc-user">
-    {dictated && <small>{t('mic.dictated')}</small>}{text}
+    {dictated && <small>{t('mic.dictated')}</small>}{evidence(text).plain}<Evidence text={text}/>
   </article>
   const citations = text.includes(':codex-') ? fileCitations(text).ranges : undefined
   function link(value: string, label: React.ReactNode, local = false) {

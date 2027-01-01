@@ -28,6 +28,7 @@ import { VpsSetup } from './VpsSetup'
 import './remote.css'
 import { deferred } from '../deferred'
 
+const FlowAnswerCard=deferred(()=>import('./WorkflowDecision').then(m=>m.FlowAnswerCard))
 const RemotePopup = deferred(() => import('./RemotePopup').then(m => m.RemotePopup))
 
 async function request(body: object, token?: string, signal?: AbortSignal) {
@@ -72,6 +73,7 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
   const initial = options.filter(s => s.projectId === projectId)
   const [selected, select] = useState<string[]>(localId ? [localId] : initial.length === 1 ? [initial[0].localId] : [])
   const [hours, duration] = useState(4)
+  const [automations,allowFlows]=useState(false)
   const [decisions, allowDecisions] = useState(false)
   const [state, set] = useState<RemoteAdmin>()
   const [setup, configure] = useState(false)
@@ -88,7 +90,7 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
     openingTunnel(tunnel)
     if (action !== 'status') showTunnelError('')
     try {
-      const next = await post<RemoteAdmin>({ action, id, hours, ids, tunnel, decisions })
+      const next = await post<RemoteAdmin>({ action, id, hours, ids, tunnel, decisions,...(automations&&{automations}) })
       if (seq.current !== n) return
       if (state?.tunnelActive && !next.tunnelActive && action === 'status') showTunnelError('tunnelError')
       if (action === 'start' || !next.expires) allowDecisions(false)
@@ -136,6 +138,7 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
         if (changed) { edit(undefined); showTunnelError(''); set(undefined); void update('status') }
       }} /> : state?.expires ? <>
         {state.tunnelActive && <strong className="rc-online">{t('remote.tunnelOn')}</strong>}
+        {state.automations&&<small>{t('flows.allowPhone')}</small>}
         {state.decisions && <small>{t('remote.decisions')}</small>}
         <p>{t(state.paired ? 'remote.connected' : 'remote.scan', { time: time(state.expires) })}</p>
         {link && <div className="rc-code">
@@ -175,6 +178,9 @@ export function RemoteDialog({ projectId, localId, close }: { projectId: number;
         <label className="rc-decisions"><input type="checkbox" role="switch" checked={decisions}
           onChange={e => allowDecisions(e.target.checked)} />{t('remote.decisions')}</label>
         <small>{t('remote.decisionHint')}</small>
+        <label className="rc-decisions"><input type="checkbox" role="switch" checked={automations}
+          onChange={e=>allowFlows(e.target.checked)}/>{t('flows.allowPhone')}</label>
+        <small>{t('flows.phoneWarning')}</small>
         <small>{t('remote.resume')}</small>
         <strong>{t('remote.tunnelOff')}</strong>
         {state.tunnelAvailable ? <>
@@ -316,7 +322,7 @@ export function RemotePhone() {
       // Não mostrar o histórico ou as decisões de outro terminal.
       const id=wanted.current
       if(last && last.targets.some(t=>t.localId===id)){
-        set(id===last.selected?last:{...last,selected:id,lines:[],controls:undefined})
+        set(id===last.selected?last:{...last,selected:id,lines:[],controls:undefined,automations:undefined})
         switchTo(false)
         open(undefined)
       }
@@ -566,7 +572,7 @@ export function RemotePhone() {
         wanted.current = e.target.value
         if(offline){
           const selected=wanted.current
-          set({...state,selected,lines:[],controls:undefined})
+          set({...state,selected,lines:[],controls:undefined,automations:undefined})
           switchTo(false)
           open(undefined)
         }
@@ -585,6 +591,18 @@ export function RemotePhone() {
       </div>
       {away && <button className="rc-bottom" aria-label={t('remote.latest')} onClick={() => { stick.current = true; bottom(); setAway(false) }}>↓</button>}
       {notice && <p role="status">{t(`advance.${notice}`,{count:decisions.length})}</p>}
+      {!!state.automations?.length&&<details className="rc-flow" key={'flows/'+id}>
+        <summary>{t('flows.title')} · {t('dashboard.decisions',{count:state.automations.length})}</summary>
+        {state.automations.map(item=><details key={JSON.stringify([item.run,item.name])}>
+          <summary>{item.label} · {item.title}</summary>
+          <FlowAnswerCard decision={item} disabled={disabled} send={async body=>{
+            if(!token.current||id!==wanted.current||latest.current?.selected!==id)throw 409
+            const key=token.current
+            try{await post({action:'workflow',id,...body},key)}
+            finally{if(token.current===key)void refresh.current()}
+          }}/>
+        </details>)}
+      </details>}
       {state.controls && <RemoteActions decide={decision?decide:undefined} activate={!!decision && decision.id===auto && !switching}
         onActivated={()=>openNext(undefined)} key={'actions:' + id} id={id} controls={state.controls} disabled={disabled} perform={perform}
         channel={createQuestionChannel({token:token.current,refresh:()=>void refresh.current(),

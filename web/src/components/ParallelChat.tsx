@@ -1,6 +1,6 @@
 import { useTemporaryText } from '../temporaryText'
 import { isBackgroundOnly } from '../../../shared/background-tasks'
-import { RawButton, useVisibleItems, LIST_COMPONENTS, useChatRenderer, useVisibleRead, type ListContext } from './ChatView'
+import { PrivateCards, RawButton, useVisibleItems, LIST_COMPONENTS, useChatRenderer, useVisibleRead, type ListContext } from './ChatView'
 import { useChatRows } from '../chat/useChatRows'
 import { PermissionCard } from './PermissionCard'
 import { QuestionPanel } from './QuestionPanel'
@@ -293,6 +293,7 @@ export default function ParallelChat({id}:{id:string}) {
         <ReauthBanner localId={id} expired={session.authExpired}/>
         <UsageLimitNotice projectId={session.projectId} engine={session.engine} localId={id}/>
         <GoalNotice projectId={session.projectId} engine={session.engine} localId={id} sessionStatus={session.status}/>
+        <PanelCard id={id}/>
         <QueuePanel projectId={session.projectId} engine={session.engine} tabId={session.tabId} extraTab={session.extraTab}/>
         {['dead','stopped'].includes(session.status)&&<Resume id={id} detail={session.detail}/>}
       </div>
@@ -300,4 +301,10 @@ export default function ParallelChat({id}:{id:string}) {
         <ChatInput parallel onSent={()=>jump.current()} localId={id} disabled={chatInputDisabled(session.status)}/>}
     </section>}
   </>
+}
+
+function PanelCard({id}:{id:string}){
+  const owner=useStore(s=>s.me?.isAdmin&&s.me.id)
+  const session=useStore(s=>s.sessions[id])
+  return owner && session?.generation?<PrivateCards key={JSON.stringify([owner,id,session.generation])} session={session}/>:null
 }

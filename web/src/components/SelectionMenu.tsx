@@ -1,3 +1,4 @@
+import {hasOriginal,originalText} from '../chat/original'
 import { extraId } from '../tabScope'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -165,7 +166,8 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
   const opt = optionLabel(text)
   const groups: SelectionAction[][] = [
     [
-      { key: 'copy', label: t('selection.menu.copy'), off: null, run: local(() => { void copyText(text) }) },
+      { key: 'copy', label: t('selection.menu.copy'), off: null, run: () => { if(!hasOriginal(text)){ onDone(); void copyText(text); return }
+        void originalText(text,localId).then(copyText).then(onDone,()=>setError(t('toolcall.unavailable'))) } },
       { key: 'quote', label: t('selection.menu.quote'), off: null,
         run: local(() => useStore.getState().requestField(localId, { kind: 'quote', text })) },
       { key: 'talk', label: t('selection.menu.talk'), off: null,

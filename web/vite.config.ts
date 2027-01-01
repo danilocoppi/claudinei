@@ -35,6 +35,13 @@ export default defineConfig({
       }
     },
   }],
+  // Agrupa módulos pequenos para reduzir pedidos na abertura.
+  build: { rollupOptions: { output: {
+    experimentalMinChunkSize: 6000,
+    // Um link do celular só precisa do visualizador quando a pessoa o abre.
+    manualChunks(id) { if (id.endsWith('/components/RemotePopup.tsx')) return 'RemotePopup' },
+    onlyExplicitManualChunks: true,
+  } } },
   customLogger: logger,
   server: {
     port: 9100,

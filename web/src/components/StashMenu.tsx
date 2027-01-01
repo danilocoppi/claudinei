@@ -1,3 +1,4 @@
+import {evidence} from '../browser/Evidence'
 import { useEffect, useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { StashEntry } from '../stash'
@@ -54,8 +55,8 @@ export function StashMenu({ entries, onPick, onClose, anchorRef }: {
       <div className="stash-menu__title">{t('stash.menu')}</div>
       {visiveis.map(({ e, i }) => (
         <button key={`${e.savedAt}-${i}`} type="button" role="menuitem" className="stash-item"
-                data-testid="stash-item" title={e.text} onClick={() => onPick(i)}>
-          <span className="stash-item__text">{e.text.trim().split('\n')[0]}</span>
+                data-testid="stash-item" title={evidence(e.text).plain} onClick={() => onPick(i)}>
+          <span className="stash-item__text">{evidence(e.text).plain.trim().split('\n')[0]||t('browser.annotate.element')}</span>
           <span className="stash-item__meta">
             {e.attachments.length > 0 && <>{t('stash.attachments', { count: e.attachments.length })} · </>}
             {hora(e.savedAt)}

@@ -1,8 +1,11 @@
+import { chatMedia } from '../../chat-media.js'
 import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { parseFromTail, readPositionedTail, type PositionedLine } from '../../tail.js'
+import { codexItemEvents,outputText,rolloutItem } from "./codex-items.js"
+import { turnLookup,turnModes } from "./rollout-turns.js"
+import { parseFromTail,readLinesBefore, readPositionedTail, type PositionedLine } from '../../tail.js'
 import type { HistoryPage, HistoryPageOptions, PositionedEvent } from '../../history-page.js'
 import type { AgentEvent } from '../types.js'
 import { eventTime, withTime } from '../event-time.js'
@@ -109,15 +112,14 @@ export function forgetRollout(root: string, threadId: string): void {
  * `readFile` recusa acima de 2 GiB — o histórico da tela vinha vazio, sem aviso.
  * Ver src/tail.ts.
  */
-export function parseRollout(file: string): Promise<AgentEvent[]> {
-  return parseFromTail(file, parseRolloutText)
+type Tools = boolean | 'chat'
+export function parseRollout(file: string, tools: Tools = false): Promise<AgentEvent[]> {
+  return parseFromTail(file, text => parseRolloutText(text, tools))
 }
 
-export function parseRolloutText(text: string): AgentEvent[] {
-  const events: AgentEvent[] = []
-  const estado: EstadoRollout = {}
-  for (const line of text.split('\n')) parseRolloutLine(line, estado, (e) => events.push(e))
-  return events
+export function parseRolloutText(text: string, tools: Tools = false): AgentEvent[] {
+  const lines=text.split('\n').map((text,pos)=>({text,pos}))
+  return rolloutWindowParser(tools)(lines).map(({pos,...event})=>event)
 }
 
 /**
@@ -126,30 +128,42 @@ export function parseRolloutText(text: string): AgentEvent[] {
  * precede um `compacted` costuma estar algumas linhas antes dele.
  */
 export function parseRolloutLines(lines: PositionedLine[]): PositionedEvent[] {
-  const events: PositionedEvent[] = []
-  const estado: EstadoRollout = {}
-  for (const { text, pos } of lines) parseRolloutLine(text, estado, (e) => events.push({ ...e, pos }))
-  return events
+  return rolloutWindowParser()(lines)
 }
 
 /** Uma página do rollout: os eventos antes de `opts.before`, de trás para a frente. */
-export async function readRolloutPage(file: string, opts: HistoryPageOptions, tools=false): Promise<HistoryPage> {
-  const r = await readPositionedTail(file, rolloutWindowParser(tools), { ...opts, firstChunkBytes: opts.firstChunkBytes ?? 768 * 1024 })
-  return { events: r.items, start: r.start, atStart: r.atStart }
+export async function readRolloutPage(file: string, opts: HistoryPageOptions, tools: Tools = false): Promise<HistoryPage> {
+  const lookup=await turnLookup(file,opts.signal).catch(()=>null)
+  if(!lookup)return {events:[],start:0,atStart:true}
+  let modes:ReturnType<typeof turnModes>
+  const parse=rolloutWindowParser(tools)
+  try{
+    const r=await readPositionedTail(file,lines=>parse(lines,true,modes),{
+      ...opts, firstChunkBytes:opts.firstChunkBytes??768*1024,
+      async readLines(path,end,size,remaining){
+        const r=await readLinesBefore(path,end,size,0,remaining)
+        modes=await lookup.modes(r.lines,!r.atStart,end!==undefined)
+        return r
+      }
+    })
+    return {events:r.items,start:r.start,atStart:r.atStart}
+  }finally{await lookup.close()}
 }
 
-export function rolloutWindowParser(tools=false) {
+export function rolloutWindowParser(tools: Tools = false) {
   // Apenas a primeira compactação de um bloco pode depender de um
   // token_count do bloco anterior. Um token_count inválido também encerra
   // a busca. O estado é privado de cada leitura, inclusive sob concorrência.
   let pending: { pre_tokens?: number } | undefined
   const forward: EstadoRollout = {}
-  const parse = (lines: PositionedLine[], backwards = true) => {
+  const parse = (lines: PositionedLine[], backwards = true, modes=turnModes(lines)) => {
     const events: PositionedEvent[] = []
     const state: EstadoRollout = backwards ? {} : forward
     let first: typeof pending
-    for (const { text, pos } of lines) {
-      parseRolloutLine(text, state, e => {
+    for (let i=0;i<lines.length;i++) {
+      const pos=lines[i].pos
+      if(modes.hidden.has(pos))continue
+      parseRolloutLine(modes.rows[i], state, e => {
         if (e.kind === 'system' && e.subtype === 'compact_boundary' && !('preTokens' in state)) {
           first = (e.raw as { compact_metadata: { pre_tokens?: number } }).compact_metadata
         }
@@ -170,11 +184,10 @@ export function rolloutWindowParser(tools=false) {
 /** Estado que passa de uma linha para a outra: os tokens antes da compactação. */
 interface EstadoRollout { preTokens?: number }
 
-function parseRolloutLine(line: string, estado: EstadoRollout, push: (e: AgentEvent) => void, tools=false): void {
-  const s = line.trim(); if (!s) return
-  let o: any; try { o = JSON.parse(s) } catch { return }
+function parseRolloutLine(o: any, estado: EstadoRollout, push: (e: AgentEvent) => void, tools: Tools = false): void {
+  if (!o || typeof o !== 'object') return
   // A hora é da linha: o `raw` da compactação, montado aqui, não a tem.
-  const emit = (e: AgentEvent) => push(withTime(e, eventTime(o)))
+  const emit = (e: AgentEvent) => push(withTime(tools ? chatMedia(e) : e, eventTime(o)))
   if (o.type === 'event_msg' && o.payload?.type === 'token_count') {
     const n = o.payload.info?.last_token_usage?.total_tokens
     estado.preTokens = typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : undefined
@@ -183,11 +196,19 @@ function parseRolloutLine(line: string, estado: EstadoRollout, push: (e: AgentEv
     emit({ kind: 'system', subtype: 'compact_boundary', raw: { compact_metadata: { pre_tokens: estado.preTokens } } })
     estado.preTokens = undefined
   }
+  if (o.type==='event_msg' && o.payload?.type==='item_completed') {
+    const i=o.payload.item
+    if(typeof i?.type==='string' && (tools || ['AgentMessage','Reasoning'].includes(i.type))){
+      const item=rolloutItem(i)
+      for(const e of codexItemEvents(item,{}))emit(e)
+    }
+    return
+  }
   if (o.type !== 'response_item') return
   const p = o.payload
   if (p?.type === 'message') {
     const role = p.role ?? 'user'
-    const text = (Array.isArray(p.content) ? p.content : []).map((c: any) => c.text ?? '').join('')
+    const text = (Array.isArray(p.content) ? p.content : []).map((c: any) => c?.text ?? '').join('')
     // O rollout também guarda instruções internas (skills, permissões etc.).
     // Preserva o papel original e sinaliza a autoria sem adulterar o raw.
     const kinds: unknown = p.internal_chat_message_metadata_passthrough?.content_item_kinds
@@ -197,19 +218,54 @@ function parseRolloutLine(line: string, estado: EstadoRollout, push: (e: AgentEv
     if (text) emit({
       kind: role === 'assistant' ? 'assistant' : 'user',
       message: { role, content: [{ type: 'text', text }] },
-      ...(fromEngine ? { fromEngine: true } : {}), raw: o,
+      ...(fromEngine ? { fromEngine: true } : {}), raw: tools && (text.length>8192 || p.content.some((b:any)=>!b?.text))?{}:o,
     })
   } else if (p?.type === 'reasoning') {
-    const text = p.summary?.map?.((s: any) => s.text ?? '').join('') ?? p.text ?? ''
-    if (text) emit({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: text }] } as never, raw: o })
+    const text = Array.isArray(p.summary) ? p.summary.map((s: any) => s?.text ?? '').join('\n') : p.text ?? ''
+    if (text) emit({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: text }] } as never, raw: tools?{}:o })
   }
-  // A busca ampla pode incluir ferramentas. A prévia e o Ctrl+F permanecem iguais.
-  if(tools && typeof p?.call_id==='string'){
-    if(p.type==='function_call'||p.type==='custom_tool_call')
-      emit({kind:'assistant',message:{role:'assistant',content:[{type:'tool_use',id:p.call_id,input:p.arguments??p.input}]},raw:o})
-    if(p.type==='function_call_output'||p.type==='custom_tool_call_output')
-      emit({kind:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:p.call_id,content:p.output}]},raw:o})
+  // A busca ampla conserva o conteúdo original. No chat, leia também o
+  // resultado isolado: a chamada pode estar em outra página do histórico.
+  if (tools && typeof p?.call_id === 'string') {
+    if (p.type === 'function_call' || p.type === 'custom_tool_call') {
+      let name = p.name ?? 'tool'
+      let input = p.arguments ?? p.input
+      if (typeof input === 'string') {
+        try { input = JSON.parse(input) } catch { input = { text: input } }
+      }
+      if(name==='exec' && typeof p.input==='string'){name='script';input={code:p.input}}
+      if (name === 'exec_command' || name === 'shell_command') {
+        name = 'shell'
+        input = { command: input?.cmd ?? input?.command ?? input?.text }
+      }
+      emit({kind:'assistant',message:{role:'assistant',content:[{type:'tool_use',id:p.call_id,name,input}]},raw:{}})
+    } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
+      let content = outputText(p.output)
+      const boundary = content.match(/(?:^|\n)Output:\r?\n/)
+      const header = boundary ? content.slice(0, boundary.index) : ''
+      const exit = header.match(/^Process exited with code (-?\d+)\r?$/m)
+      let failed = false, exitCode:number|undefined
+      if (exit && boundary) {
+        content = content.slice(boundary.index! + boundary[0].length)
+        exitCode=Number(exit[1])
+        failed = exitCode !== 0
+      } else if (content.startsWith('{')) {
+        // Formato anterior ao cabeçalho de texto. Sem código de saída,
+        // um JSON qualquer continua sendo a própria saída da ferramenta.
+        try {
+          const old = JSON.parse(content)
+          if (typeof old.output === 'string' && Number.isInteger(old.metadata?.exit_code)) {
+            content = old.output
+            exitCode=old.metadata.exit_code
+            failed = exitCode !== 0
+          }
+        } catch { /* texto comum */ }
+      }
+      emit({kind:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:p.call_id,content,is_error:failed,...(exitCode!==undefined?{exitCode}:{})}]},raw:{}})
+    }
+    return
   }
+
 }
 
 // Lê só o início do arquivo: o session_meta é a 1ª linha e o rollout inteiro

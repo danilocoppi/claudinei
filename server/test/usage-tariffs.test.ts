@@ -191,7 +191,7 @@ it('classifica cada solicitação, inclusive a leitura de cache, antes de acumul
   const parser = createCodexParser()
   const model = 'gpt-5.6-sol'
   const timestamp = '2026-12-30T10:00:00Z'
-  parser.feed(JSON.stringify({ type: 'turn_context', payload: { model } }))
+  parser.feed(JSON.stringify({ type: 'turn_context', payload: { model, service_tier:'default' } }))
   const hits = Array.from({ length: 101 }, (_, i) => ({ row: parser.feed(JSON.stringify({
     type: 'event_msg', timestamp, payload: { type: 'token_count', info: {
       last_token_usage: { input_tokens: i === 100 ? 272001 : 245000, cached_input_tokens: 200000, output_tokens: 100 },
@@ -209,7 +209,7 @@ it('classifica cada solicitação, inclusive a leitura de cache, antes de acumul
 it('Haiku considera criação e leitura no limite de cada pedido', () => {
   for (const input_tokens of [10000, 10000, 10001]) {
     const hit = readClaudeLine(JSON.stringify({ type: 'assistant', timestamp: '2026-12-30T10:00:00Z',
-      message: { id: 'x', model: 'claude-haiku-5-5', usage: { input_tokens, cache_read_input_tokens: 80000,
+      message: { id: 'x', model: 'claude-haiku-5-5', usage: { speed:'standard', inference_geo:'global', input_tokens, cache_read_input_tokens: 80000,
         cache_creation_input_tokens: 10000, cache_creation: { ephemeral_5m_input_tokens: 10000 }, output_tokens: 1 } } }))!
     add(hit.row)
   }
@@ -250,7 +250,7 @@ const updated = () => buildUsageReport(db,{...options, now:new Date(today+':30:0
 it('separa faixas Standard na mesma hora e calcula a diferença pelo preço usado no pedido',()=>{
   const model='gpt-5.6-sol'
   const parser=createCodexParser()
-  parser.feed(JSON.stringify({type:'turn_context',payload:{model}}))
+  parser.feed(JSON.stringify({type:'turn_context',payload:{model,service_tier:'default'}}))
   for(const input_tokens of [272000,272000,272001]) {
     const row=parser.feed(JSON.stringify({type:'event_msg',timestamp:today+':00:00Z',payload:{
       type:'token_count',info:{last_token_usage:{input_tokens,cached_input_tokens:200000,output_tokens:100},
@@ -267,7 +267,7 @@ it('separa faixas Standard na mesma hora e calcula a diferença pelo preço usad
 
 it('Haiku longo inclui leitura e gravação e usa a faixa longa também na saída',()=>{
   const hit=readClaudeLine(JSON.stringify({type:'assistant',timestamp:today+':00:00Z',
-    message:{id:'x',model:'claude-haiku-5-5',usage:{input_tokens:10001,cache_read_input_tokens:80000,
+    message:{id:'x',model:'claude-haiku-5-5',usage:{speed:'standard',inference_geo:'global',input_tokens:10001,cache_read_input_tokens:80000,
       cache_creation_input_tokens:10000,cache_creation:{ephemeral_1h_input_tokens:10000},output_tokens:1}}}))!
   createUsageIndexStore(db).commitSlice({path:'h',engine:'claude',offset:1,size:1,mtimeMs:1,parser:null},
     [{row:hit.row}],[],[{...hit.row,key:hit.key,kind:'main',cold:false,write5m:hit.write5m,write1h:hit.write1h}])
@@ -296,4 +296,60 @@ it('confere as duas faixas por modelo, sem promover um pedido sem contagem de en
   }
   expect(updated().estimatedTokens).toBe(6000000)
   expect(updated().parts.every(p=>p.band==='short' && p.reason==='contextUnknown')).toBe(true)
+})
+
+it('retifica as quatro linhas antigas sem apagar os registros anteriores',()=>{
+  db.exec(`UPDATE usage_tariffs SET data=json_set(data,'$.revision','antiga','$.prices.cacheRead',1)
+    WHERE json_extract(data,'$.model') in ('claude-fable-5-1','claude-mythos-5-1','claude-opus-4','claude-opus-4-1')`)
+  ensureTariffs(db)
+  for(const model of ['claude-fable-5-1','claude-mythos-5-1','claude-opus-4','claude-opus-4-1'])add({model,cacheRead:1e6})
+  expect(report().pricing.knownUsd).toBe(3.5)
+  expect(readTariffs(db).rates.filter(r=>r.revision==='antiga')).toHaveLength(4)
+})
+it('separa velocidade e região sem promover ausência à tarifa conhecida',()=>{
+  for(const [i,mode] of [{speed:'fast',inference_geo:'us'},{speed:'standard',inference_geo:'global'},{}].entries()){
+    const hit=readClaudeLine(JSON.stringify({type:'assistant',timestamp:today+':00:00Z',
+      message:{id:'m'+i,model:'claude-opus-5-6',usage:{...mode,input_tokens:1e6,cache_read_input_tokens:0,cache_creation_input_tokens:0,output_tokens:0}}}))!
+    add(hit.row)
+  }
+  expect(updated().knownUsd).toBeCloseTo(12.8)
+  expect(updated().estimatedUsd).toBe(4)
+  expect(updated().parts).toHaveLength(3)
+})
+it('resolve o provedor qualificado e a faixa por tarifa mesmo em outro motor',()=>{
+  add({engine:'opencode',model:'openai/gpt-6-sol',hour:today,input:300000,flags:gap.above})
+  expect(updated().knownUsd).toBe(1.2)
+})
+it('distingue as duas horas locais iguais no fim do horário de verão',()=>{
+  for(const hour of ['2026-11-01T05','2026-11-01T06'])add({hour,input:1})
+  const series=buildUsageReport(db,{...options,now:new Date('2026-11-01T09:15Z'),period:'24h',tzOffsetMin:300,timeZone:'America/New_York'}).series
+  expect(series.filter(s=>s.bucket==='2026-11-01T01').map(s=>s.input)).toEqual([1,1])
+})
+it('mantém o valor do motor separado do equivalente sem misturar unidades',async()=>{
+  const {recordReported}=await import('../src/usage-index/reported.js')
+  const at=new Date('2026-12-30T10:30Z')
+  for(const unit of ['USD','credits','requests'] as const)
+    recordReported(db,'opencode',{value:2,unit,source:'engine'},at)
+  expect(report().reported?.map(x=>[x.unit,x.value])).toEqual([['USD',2],['credits',2],['requests',2]])
+  expect(report().cost.total).toBe(0)
+})
+
+it('preserva a prioridade Codex entre fatias e aplica o custo de saída rápido',()=>{
+  const first=createCodexParser()
+  first.feed(JSON.stringify({type:'turn_context',payload:{model:'gpt-6-sol',service_tier:'priority'}}))
+  const next=createCodexParser(first.state())
+  add(next.feed(JSON.stringify({type:'event_msg',timestamp:today+':00:00Z',payload:{
+    type:'token_count',info:{last_token_usage:{input_tokens:0,cached_input_tokens:0,output_tokens:1e6},
+      total_token_usage:{total_tokens:1e6}}}}))!)
+  expect(updated().parts).toMatchObject([{speed:'fast',usd:20,status:'known'}])
+})
+
+it('uma tarifa com limite de 200 mil escolhe a faixa antes de somar',()=>{
+  publish({maxInput:200000,longPrices:{input:6}})
+  for(const input of [200000,200001]){
+    const hit=readClaudeLine(JSON.stringify({type:'assistant',timestamp:'2026-12-30T10:00Z',
+      message:{id:'x',model:'synthetic',usage:{input_tokens:input,cache_creation_input_tokens:0,cache_read_input_tokens:0,output_tokens:0,speed:'standard',inference_geo:'global'}}}))!
+    add(hit.row)
+  }
+  expect(report().pricing.knownUsd).toBeCloseTo(1.600006,8)
 })

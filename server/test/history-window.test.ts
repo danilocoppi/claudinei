@@ -463,3 +463,163 @@ it('distingue a linha que cabe exatamente da que excede por um byte nos dois sen
     expect(pages.flatMap(p => p.events.map(e => e.pos))).toEqual([0, 1025])
   }
 })
+
+it('visita Codex mantém o comando e a saída ao redor do texto encontrado',async()=>{
+  const file=log([
+    {type:'message',role:'user',content:[{text:'pergunta'}]},
+    {type:'function_call',call_id:'a',name:'exec_command',arguments:'{"cmd":"pwd"}'},
+    {type:'function_call_output',call_id:'a',output:'Process exited with code 1\nOutput:\nerro'}
+  ].map(payload=>JSON.stringify({type:'response_item',payload})).join('\n'))
+  const page=await read({file,engine:'codex',parse:parseRolloutLines},query(0))
+  expect(page.events).toMatchObject([{kind:'user'},
+    {message:{content:[{type:'tool_use',name:'shell',input:{command:'pwd'}}]}},
+    {message:{content:[{type:'tool_result',content:'erro',is_error:true}]}}])
+})
+
+it('fork do Codex mistura script antigo e duas ações modernas, até em páginas de uma linha',async()=>{
+  const {readRolloutPage}=await import('../src/engine/codex/rollout.js')
+  const item=(item:object)=>({type:'event_msg',payload:{type:'item_completed',item}})
+  const event=(type:string)=>({type:'event_msg',payload:{type}})
+  const call={type:'response_item',payload:{type:'custom_tool_call',name:'exec',input:'await run()',call_id:'js'}}
+  const output={type:'response_item',payload:{type:'custom_tool_call_output',call_id:'js',output:[
+    {type:'input_text',text:'texto'},{type:'input_image',image_url:'data:image/png;base64,'+'B'.repeat(900000)}]}}
+  const rows=[{type:'session_meta',payload:{forked_from_id:'old'}},event('task_started'),call,output,event('task_complete'),
+    event('task_started'),call,item({type:'CommandExecution',id:'a',command:['sh','-c','ls'],exit_code:2,aggregated_output:'agulha'}),
+    item({type:'ImageView',id:'b',path:'foto.png'}),output,event('task_complete')]
+  const file=log(rows.map(x=>JSON.stringify(x)).join('\n'))
+  const all:PositionedEvent[]=[]
+  let before:number|undefined
+  for(let i=0;i<rows.length;i++){
+    const page=await readRolloutPage(file,{before,minItems:1,firstChunkBytes:1},'chat')
+    all.unshift(...page.events)
+    if(page.atStart)break
+    before=page.start
+  }
+  expect(all).toHaveLength(6)
+  expect(all[3]).toMatchObject({message:{content:[{exitCode:2,is_error:true}]}})
+  expect(JSON.stringify(all)).toContain('1 imagem')
+  expect(JSON.stringify(all)).not.toContain('base64')
+  const [hit]=searchEvents(all,'agulha',true,10)
+  const visit=await read({file,engine:'codex',parse:parseRolloutLines},{...query(hit.pos),...hit})
+  expect(visit.status).toBe('ok')
+  expect(visit.events).toEqual(all)
+})
+
+import {readRolloutPage,parseRolloutText} from '../src/engine/codex/rollout.js'
+import {searchableBlocks} from '../src/history-search.js'
+const eventRow=(type:string,item?:object)=>({type:'event_msg',payload:{type,item,turn_id:'t'}})
+const rawRow=(text:string,role='assistant')=>({type:'response_item',payload:{type:'message',role,content:[{text}]}})
+const completed=(text:string)=>eventRow('item_completed',{type:'AgentMessage',content:[{type:'Text',text}]})
+const jsonl=(rows:object[])=>rows.map(x=>JSON.stringify(x)+'\n').join('')
+const messages=(events:PositionedEvent[])=>events.flatMap(e=>searchableBlocks(e,true).map(b=>b.text))
+it.each(['cortado','interrompido','íntegro'])('Codex associa respostas por ocorrência e conserva o fim do turno %s',async mode=>{
+  const rows=[eventRow('task_started'),rawRow('Olá','user'),rawRow('igual'),completed('igual'),rawRow('igual'),completed('igual'),rawRow('última')]
+  const legacy=Buffer.byteLength(jsonl(rows.slice(0,-1)))
+  const pair=Buffer.byteLength(jsonl(rows))
+  const full=mode==='íntegro'
+  if(full)rows.push(completed('última'),completed('extra'),eventRow('task_complete'))
+  if(mode==='interrompido')rows.push(eventRow('turn_aborted'))
+  const body=jsonl(rows)+(mode==='cortado'?JSON.stringify(completed('última')).slice(0,-5):'')
+  const file=log(body),source:LogSource={file,engine:'codex',parse:parseRolloutLines}
+  const expected=['Olá','igual','igual','última',...full?['extra']:[]]
+  const page=await readRolloutPage(file,{minItems:100},'chat')
+  expect(messages(page.events)).toEqual(expected)
+  expect(messages(parseRolloutText(body) as PositionedEvent[])).toEqual(expected)
+  const w=await read(source,query(legacy))
+  expect(w.status).toBe('ok')
+  expect(w.target?.pos).toBe(full?pair:legacy)
+  expect(messages(w.events)).toEqual(expected)
+  for(const direction of ['before','after'] as const){
+    let pos:number|null=direction==='before'?Buffer.byteLength(body):0
+    let seen:PositionedEvent[]=[]
+    for(let i=0;pos!==null&&i<20;i++){
+      const part=await read(source,{direction,pos,limit:1})
+      expect(part.status).toBe('ok')
+      seen=direction==='before'?[...part.events,...seen]:[...seen,...part.events]
+      pos=direction==='before'?part.previous:part.next
+    }
+    expect(messages(seen)).toEqual(expected)
+  }
+  const tiny:PositionedEvent[]=[]
+  let before:number|undefined
+  for(let i=0;i<20;i++){
+    const part=await readRolloutPage(file,{before,minItems:1,firstChunkBytes:1,maxBytes:1},'chat')
+    tiny.unshift(...part.events)
+    if(part.atStart)break
+    before=part.start
+  }
+  expect(messages(tiny)).toEqual(expected)
+})
+it('Codex distingue textos gigantes com o mesmo prefixo e não casa com outro turno',async()=>{
+  const huge='á'.repeat(550000)
+  const body=jsonl([eventRow('task_started'),rawRow(huge+'1'),completed(huge+'1'),rawRow(huge+'2'),eventRow('turn_aborted'),eventRow('task_started'),completed(huge+'2')])
+  const page=await readRolloutPage(log(body),{minItems:100,firstChunkBytes:1},'chat')
+  expect(messages(page.events).map(x=>x.at(-1))).toEqual(['1','2','2'])
+})
+it('Codex busca e janela usam o mesmo texto para cada bloco antigo e novo',async()=>{
+  const rows=[eventRow('task_started'),rawRow('oi','user'),rawRow('antigo'),
+    {type:'response_item',payload:{type:'reasoning',summary:[{text:'um'},{text:'dois'}]}},
+    {type:'response_item',payload:{type:'function_call',name:'exec_command',arguments:'{"cmd":"pwd"}',call_id:'cmd'}},
+    {type:'response_item',payload:{type:'function_call_output',call_id:'cmd',output:'resultado'}},
+    eventRow('task_complete'),eventRow('task_started'),rawRow('olá','user'),completed('novo'),
+    eventRow('item_completed',{type:'Reasoning',summary_text:['três','quatro']}),
+    eventRow('item_completed',{type:'CommandExecution',id:'c',command:'pwd',aggregated_output:'out',exit_code:0})]
+  const file=log(jsonl(rows))
+  const page=await readRolloutPage(file,{minItems:100},true)
+  expect(page.events).toHaveLength(10)
+  for(const event of page.events){
+    const eventIndex=page.events.filter(e=>e.pos===event.pos).indexOf(event)
+    for(const block of searchableBlocks(event,true)){
+      const w=await read({file,engine:'codex',parse:parseRolloutLines},{...query(event.pos),...block,eventIndex})
+      expect(w.status).toBe('ok')
+      expect(searchableBlocks(w.events.filter(e=>e.pos===event.pos)[eventIndex],true)).toContainEqual(block)
+    }
+  }
+})
+
+it('Codex encontra a posição antiga mesmo quando o papel vem depois do texto longo',async()=>{
+  const text='resposta '.repeat(2000)
+  const raw={type:'response_item',payload:{type:'message',content:[{text}],role:'assistant'}}
+  const file=log(jsonl([raw,completed(text)]))
+  const visit=await read({file,engine:'codex',parse:parseRolloutLines},query(0))
+  expect(visit.status).toBe('ok')
+  expect(visit.target?.pos).toBe(Buffer.byteLength(jsonl([raw])))
+  expect(messages(visit.events)).toEqual([text])
+})
+
+it('Codex não varre novamente o turno fechado nas páginas anteriores',async()=>{
+  const {open}=await import('node:fs/promises')
+  const rows=Array.from({length:400},(_,i)=>[rawRow(String(i)),completed(String(i))]).flat()
+  const file=log(jsonl([eventRow('task_started'),{type:'compacted',payload:'x'.repeat(2*1024*1024)},...rows,eventRow('task_complete')]))
+  const opts={minItems:100,firstChunkBytes:32768}
+  const first=await readRolloutPage(file,opts,'chat')
+  const fh=await open(file)
+  const prototype=Object.getPrototypeOf(fh)
+  await fh.close()
+  const spy=vi.spyOn(prototype,'read')
+  const second=await readRolloutPage(file,{...opts,before:first.start},'chat')
+  expect(messages([...second.events,...first.events])).toEqual(
+    Array.from({length:first.events.length+second.events.length},(_,i)=>String(400-first.events.length-second.events.length+i)))
+  expect(spy.mock.calls.reduce((n,args)=>n+Number(args[2]),0)).toBeLessThan(65536)
+})
+
+it('Codex invalida pares ao crescer, trocar, reescrever ou truncar o arquivo',async()=>{
+  const {turnLookup}=await import('../src/engine/codex/rollout-turns.js')
+  const prefix=jsonl([eventRow('task_started')])
+  const raw=prefix+jsonl([rawRow('A')])
+  const file=log(raw)
+  const pair=async()=>{
+    const lookup=await turnLookup(file)
+    try{return (await lookup.at(Buffer.byteLength(prefix))).pairs.get(Buffer.byteLength(prefix))}
+    finally{await lookup.close()}
+  }
+  expect(await pair()).toBeUndefined()
+  appendFileSync(file,jsonl([completed('A'),eventRow('task_complete')]))
+  expect(await pair()).toBe(Buffer.byteLength(raw))
+  writeFileSync(file,raw+jsonl([completed('B'),eventRow('task_complete')]))
+  expect(await pair()).toBeUndefined()
+  renameSync(log(raw+jsonl([completed('A'),eventRow('task_complete')])),file)
+  expect(await pair()).toBe(Buffer.byteLength(raw))
+  writeFileSync(file,raw)
+  expect(await pair()).toBeUndefined()
+})

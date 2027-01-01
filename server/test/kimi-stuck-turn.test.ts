@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { KimiSession } from '../src/engine/kimi/kimi-session.js'
+import { KimiSession } from './legacy-kimi.js'
 import type { AgentEvent } from '../src/engine/types.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))

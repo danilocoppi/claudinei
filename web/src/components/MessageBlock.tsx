@@ -1,3 +1,6 @@
+import {OriginalSession,hasOriginal,originalText} from '../chat/original'
+import {CopyButton} from './CopyButton'
+import {Evidence,evidence} from '../browser/Evidence'
 import {sendTracked} from '../chat/restoreSend'
 import { localProtocol, isWebHref, normalizeHref, linkHrefCandidates } from '../../../shared/file-references'
 import type { Root, Parents } from 'hast'
@@ -58,7 +61,12 @@ export const MessageBlock = memo(function MessageBlock({ item, currentLocalId, e
   took?: number
 }) {
   const { i18n } = useTranslation()
-  const edit = editable && onEdit && item.kind === 'user_text' ? () => onEdit(item.text, item.key) : undefined
+  const [unavailable,setUnavailable]=useState(false)
+  const original=currentLocalId && (item.kind==='user_text'||item.kind==='assistant_text') && hasOriginal(item.text)
+  const edit = editable && onEdit && item.kind === 'user_text' ? () => {
+    if(!original)return onEdit(item.text,item.key)
+    void originalText(item.text,currentLocalId!).then(text=>onEdit(text,item.key),()=>setUnavailable(true))
+  } : undefined
   // Ocorrência atual da busca (Ctrl+F): seletor estreito, só este booleano —
   // ir a outra ocorrência re-renderiza o bloco que perde e o que ganha a marca.
   const hit = useStore((s) => !!item.key && s.find?.currentKey === item.key && (!currentLocalId || s.find.localId === currentLocalId))
@@ -68,10 +76,12 @@ export const MessageBlock = memo(function MessageBlock({ item, currentLocalId, e
   // O invólucro existe sempre (sem padding nem borda: as margens do bloco
   // passam por ele como antes), para a marca não remontar o conteúdo.
   return (
-    <div data-message-key={item.key} className={hit ? 'chat-hit' : undefined}
+    <OriginalSession.Provider value={currentLocalId}><div data-message-key={item.key} className={hit ? 'chat-hit' : undefined}
          title={isTime(item.at) && TIME_ON_HOVER.has(item.kind) ? fullLabel(item.at, i18n.language) : undefined}>
       {item.fromSubagent ? <SubagentWrapper>{content}</SubagentWrapper> : content}
-    </div>
+      {original && 'text' in item && <div className="copy-wrap" style={{minHeight:32}}><CopyButton text={item.text}/></div>}
+      {unavailable && <span role="alert">{i18n.t('toolcall.unavailable')}</span>}
+    </div></OriginalSession.Provider>
   )
 })
 
@@ -264,12 +274,13 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
 
   const hidden = instruction && !details
   const displayText = useMemo(() => hidden ? '' : item.fromEngine ? formatEngineMessage(item.text) : item.text, [hidden, item.text, item.fromEngine])
-  const lines = displayText.split('\n')
+  const body=evidence(displayText)
+  const lines = body.plain.split('\n')
   const overflow = lines.length - COLLAPSE_LINES
   const collapsed = overflow > 0 && !expanded
   const shown = collapsed
     ? (item.fromEngine || item.fromSubagent ? collapseMarkdown(lines, COLLAPSE_LINES) : lines.slice(0, COLLAPSE_LINES).join('\n') + '\n…')
-    : displayText
+    : body.plain
 
   const engineLabel = item.fromEngine
     ? (engines.find((e) => e.id === sessionEngine)?.label ?? 'engine')
@@ -308,7 +319,7 @@ function UserTextBubble({ item, currentLocalId, onEdit }: {
             ? <div className="markdown" data-msg-text="" style={{ lineHeight: 1.6 }}>
                 <AssistantMarkdown text={shown} currentLocalId={currentLocalId} />
               </div>
-            : <TextWithFileLinks text={shown} projectId={sessionProjectId} localId={currentLocalId} />}
+            : <><TextWithFileLinks text={shown} projectId={sessionProjectId} localId={currentLocalId} /><Evidence text={displayText} projectId={sessionProjectId}/></>}
           {overflow > 0 && (
             <button type="button" className="msg-expand" onClick={() => setExpanded(!expanded)}>
               {collapsed ? `▾ ${t('chat.showAll', { n: overflow })}` : `▴ ${t('chat.collapse')}`}
@@ -676,6 +687,16 @@ function MessageContent({ item, currentLocalId, onEdit, took }: { item: ChatItem
           <div style={{ fontFamily: 'monospace', fontSize: 12, whiteSpace: 'pre-wrap', maxWidth: '70%',
                         color: item.isError ? 'var(--err)' : 'var(--text-dim)', fontStyle: 'italic' }}>
             {commandOutputText(item)}
+            {item.i18n?.key==='chat.kimiFailed' && currentLocalId && <button type="button" className="ghost" onClick={()=>{
+              const list=useStore.getState().chat[currentLocalId]??[]
+              const end=list.findIndex(row=>row===item||!!item.key&&row.key===item.key)
+              if(end<0)return
+              for(let n=end-1;n>=0;n--){
+                const row=list[n]
+                if(row.kind==='user_text'&&!row.fromSubagent&&!row.fromEngine){reviewDraft(currentLocalId,row.text);break}
+                if(row.kind==='task_message'||row.kind==='command_output')break
+              }
+            }}>{t('chat.kimiRetry')}</button>}
           </div>
         </div>
       )

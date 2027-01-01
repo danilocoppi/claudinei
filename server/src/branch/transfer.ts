@@ -98,7 +98,7 @@ export function createTransfer(deps:Dependencies, switching:Set<string>) {
     const previous=!dest ? db.prepare(`SELECT model,effort,permission_mode AS permissionMode FROM sessions
       WHERE project_id=? AND engine=? AND tab_id=? ORDER BY updated_at DESC,rowid DESC LIMIT 1`)
       .get(p,q.to,b.tabId) as Pick<typeof source,'model'|'effort'|'permissionMode'>|undefined : undefined
-    const permissionMode:PermissionMode=dest?.permissionMode ?? previous?.permissionMode ?? DEFAULT_PERMISSION_MODE
+    const permissionMode:PermissionMode=getEngine(q.to).acp ? 'default' : dest?.permissionMode ?? previous?.permissionMode ?? DEFAULT_PERMISSION_MODE
     const prefs=dest ?? previous ?? profile
     const model=q.model ?? prefs?.model ?? ''
     const effort=q.effort ?? prefs?.effort ?? 'auto'
@@ -248,7 +248,7 @@ export function createTransfer(deps:Dependencies, switching:Set<string>) {
         if(raw?.parent_tool_use_id || raw?.agent_id || raw?.isSidechain || raw?.isApiErrorMessage)return
         if(e.kind==='result'){
           // O Codex também sintetiza um result quando perde a conexão RPC.
-          if(q.to==='codex' && proof!=='answered')return
+          if((q.to==='codex'||getEngine(q.to).acp) && proof!=='answered')return
           else note(e.isError?'turn_failed':'sent',true)
         }else if(q.to==='codex'){
           if(e.kind==='system' && e.subtype==='turn_started')note('sent')

@@ -318,6 +318,7 @@ interface State {
   /** Aparência do usuário. O servidor é a verdade; aqui fica o que está aplicado. */
   appearance: Appearance
   raceProjectId?: number
+  raceTargetId?: string
   schedulesProjectId?: number
   view: 'dashboard' | 'chat' | 'board' | 'tasks' | 'race' | 'terminal' | 'schedules' | 'usage'
   board: BoardPost[]
@@ -499,7 +500,7 @@ interface State {
   openBoard(): void
   setTasks(tasks: Task[]): void
   openTasks(): void
-  openRace(projectId?: number): void
+  openRace(projectId?: number, targetId?: string): void
   /** Página de uso (tokens por terminal, modelo e período). Só administrador chega aqui. */
   openUsage(): void
   openFile(path: string, kind: FileKind, projectId?: number): void
@@ -1083,6 +1084,8 @@ export const useStore = create<State>((set, get) => ({
               ? [] : msg.backgroundTasks ?? previous?.backgroundTasks ?? [],
             backgroundOnly: msg.backgroundOnly,
             codexWait: msg.codexWait,
+            acpModels: msg.acpModels,
+            acpOptions:msg.acpOptions,
             authExpired: msg.authExpired ?? s.sessions[msg.localId]?.authExpired ?? false,
             // Janela do modelo: chega no init (e a cada troca de modelo).
             contextTokens: msg.contextTokens,
@@ -1252,7 +1255,7 @@ export const useStore = create<State>((set, get) => ({
   setTasks: (tasks) => set({ tasks }),
 
   openTasks: () => set({ view: 'tasks', activeLocalId: undefined }),
-  openRace: (raceProjectId) => set({ view: 'race', raceProjectId, activeLocalId: undefined }),
+  openRace: (raceProjectId, raceTargetId) => set({ view: 'race', raceProjectId, raceTargetId, activeLocalId: undefined }),
 
   openUsage: () => set({ view: 'usage', activeLocalId: undefined }),
 
@@ -1402,7 +1405,7 @@ export function useSessionSlashCommands(session: SessionInfo | undefined): strin
   const engine = useEngineFor(session)
   const protocolCommands = useStore((s) => s.slashCommands)
   const source = engine?.slashSource ?? 'protocol'
-  const base = source === 'none' ? EMPTY_COMMANDS : source === 'curated' ? engine?.slashCommands ?? EMPTY_COMMANDS : protocolCommands
+  const base = session?.acpOptions?.commands.length ? session.acpOptions.commands : source === 'none' ? EMPTY_COMMANDS : source === 'curated' ? engine?.slashCommands ?? EMPTY_COMMANDS : protocolCommands
   // Os do Claudinei (`/goal`) valem em todo motor; filterCommands tira o repetido.
   return useMemo(() => [...base, ...CLAUDINEI_COMMANDS], [base])
 }

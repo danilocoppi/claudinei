@@ -1,3 +1,4 @@
+import {UserError} from '../user-error.js'
 import type {FastifyInstance,FastifyRequest} from 'fastify'
 import {allowPhoneUpload} from '../phone-deadline.js'
 import {exceedsAnswerLimit} from '../remote-controls.js'
@@ -11,18 +12,18 @@ import {canAccessProject} from '../auth/guards.js'
 import {questionFiles,maxFile,type QuestionFile} from '../question-files.js'
 import {operationReceipts,fingerprint,type Receipt} from '../operation-receipts.js'
 
-const binding=z.object({id:z.string().min(1),toolUseId:z.string().min(1),draftId:z.string().optional(),
+const binding = z.lazy(() => z.object({id:z.string().min(1),toolUseId:z.string().min(1),draftId:z.string().optional(),
   user:z.number().optional(),project:z.number().optional(),tab:z.string().optional(),
-  generation:z.string().optional(),conversation:z.string().nullable().optional()}).strict()
+  generation:z.string().optional(),conversation:z.string().nullable().optional()}).strict())
 type Binding=z.infer<typeof binding>
-const file=z.object({binding,index:z.number().int().min(0),name:z.string().max(1024)}).strict()
-const answer=z.object({picked:z.array(z.number().int().min(-1)),text:z.string(),dictated:z.boolean(),files:z.array(z.string().uuid()).max(4)}).strict()
-const request=z.discriminatedUnion('action',[
+const file = z.lazy(() => z.object({binding,index:z.number().int().min(0),name:z.string().max(1024)}).strict())
+const answer = z.lazy(() => z.object({picked:z.array(z.number().int().min(-1)),text:z.string(),dictated:z.boolean(),files:z.array(z.string().uuid()).max(4)}).strict())
+const request = z.lazy(() => z.discriminatedUnion('action',[
   z.object({action:z.literal('remove'),binding,id:z.string().uuid()}).strict(),
   z.object({action:z.literal('receipt'),binding,operationId:z.string().uuid()}).strict(),
   z.object({action:z.literal('answer'),binding,operationId:z.string().uuid(),answers:z.array(answer)}).strict(),
   z.object({action:z.literal('dismiss'),binding,operationId:z.string().uuid()}).strict(),
-])
+]))
 type Command=z.infer<typeof request>
 type Principal={user:number;grant?:string;draftId?:string}
 type Identity=Pick<FastifyRequest,'authUser'|'accessAllowed'|'headers'>
@@ -70,6 +71,7 @@ export function registerQuestions(app:FastifyInstance,manager:SessionManager,dir
         const {id,toolUseId}=cmd.binding
         const taken=claims.get(live)??new Set<string>()
         if(taken.has(toolUseId)) return
+        const groups:string[][]=[]
         let map:Record<string,string>|undefined
         const selected:QuestionFile[]=[]
         if(cmd.action==='answer'){
@@ -78,6 +80,7 @@ export function registerQuestions(app:FastifyInstance,manager:SessionManager,dir
           let marked=false
           for(const [index,a] of cmd.answers.entries()){
             const q=pending.questions[index]
+            if(q.optional && !a.picked.length && !a.text && !a.files.length){groups.push([]);parts.push("");continue}
             const cap=answerCapabilities(engine,pending,q)
             const writing=a.picked.includes(-1)||!q.options.length
             if(new Set(a.picked).size!==a.picked.length || (!q.multiSelect && a.picked.length>1) ||
@@ -103,10 +106,19 @@ export function registerQuestions(app:FastifyInstance,manager:SessionManager,dir
               marked ||= a.dictated
             }
             if(!labels.length) return
+            groups.push(labels)
             parts.push(labels.join(', '))
           }
           map=questionAnswers(pending.questions,parts).answers
           if(phone?exceedsAnswerLimit(map):JSON.stringify(map).length>64000){receipt.reason='length';return}
+        }
+        // Reservar o pedido ou mover anexos antes de validar impediria a correção.
+        if(map&&live.validateQuestionAnswer){
+          try{live.validateQuestionAnswer(map,pending.questions.some(q=>q.multiSelect)?groups:undefined)}
+          catch(err){
+            if(err instanceof UserError)receipt.reason=err.code
+            return
+          }
         }
         if(!valid()) return
         files.commit(selected)
@@ -125,7 +137,8 @@ export function registerQuestions(app:FastifyInstance,manager:SessionManager,dir
         timer.unref()
         live.on('questionWrite',written)
         try {
-          if(map) manager.answerQuestion(id,map)
+          if(map&&pending.questions.some(q=>q.multiSelect)) manager.answerQuestion(id,map,groups)
+          else if(map) manager.answerQuestion(id,map)
           else manager.dismissQuestion(id)
         }catch{written(toolUseId,false)}
       }

@@ -1,3 +1,6 @@
+import { registerFinance } from './finance.js'
+import { registerWorkflows } from './workflows.js'
+import { registerCards } from './private-card.js'
 import { registerQuestions } from './routes/questions.js'
 import { registerTerminalSearch } from './routes/terminal-search.js'
 import { checkSelection, installedEngine } from './engine/selection.js'
@@ -97,7 +100,7 @@ export interface AppDeps {
    * Indexador dos históricos locais (Claude e Codex): a rota do relatório só lê o `status()`
    * dele. Ausente (testes) → a rota continua lá, com o índice dado como parado.
    */
-  usageIndexer?: Pick<UsageIndexer, 'status'>
+  usageIndexer?: Pick<UsageIndexer, 'status'> & Partial<Pick<UsageIndexer, 'audit'|'lastComplete'>>
   /** Navegador do 16 (o Chromium do serviço); o 15 usa `withIsolatedPage`. */
   browserHost?: BrowserHost
   /** Recebe o navegador embutido montado (com `browserHost`): index.ts o chama na revogação. */
@@ -259,9 +262,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       deps.config.remoteTunnel, deps.webDist, deps.config.dbPath, deps.config.remoteOwner, createSettingsService(deps.db),
       deps.speech && { speech: deps.speech, uploadsDir: deps.config.uploadsDir }, deps.onRemoteReady,
       registerQuestions(app,deps.manager,deps.config.uploadsDir,deps.auth),
-      tab=>tab && isExtra(deps.db,tab)?extra(tab).queue:queue)
+      tab=>tab && isExtra(deps.db,tab)?extra(tab).queue:queue,()=>workflows)
   }
 
+  const isAdmin=(id:number)=>!!deps.auth?.users.get(id)?.isAdmin
+  const cardVault=registerCards(app,{db:deps.db,projectPaths:()=>createProjectsService(deps.db).list().map(p=>p.path),lookup:id=>deps.manager.get(id),auth:()=>!!deps.auth?.users.count(),projectPath:id=>createProjectsService(deps.db).get(id)?.path,sessions:()=>deps.manager.list(),secure:seguro,isAdmin,broadcast:deps.wsHub?.broadcast})
   if (!deps.auth) registerQuestions(app,deps.manager,deps.config.uploadsDir)
   app.get('/api/health', async () => ({ ok: true }))
   const triage = createTriageStore(deps.db)
@@ -287,7 +292,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     triage, broadcast: deps.wsHub?.broadcast,
     onRemoving: (projectId) => pages?.removeProject(projectId),
     // Todos: o que o terminal excluído pediu ou devia a outros também sai do cartão deles.
-    onRemoved: () => wakeOffline?.refresh(),
+    onRemoved: id => { deps.browserHost?.profiles?.remove(id); wakeOffline?.refresh() },
   })
   registerTriageRoutes(app, { store: triage, db: deps.db, broadcast: deps.wsHub?.broadcast })
   const triageWaker = createTriageWaker({ store: triage, broadcast: (m) => deps.wsHub?.broadcast(m) })
@@ -383,7 +388,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   }
   registerProgressRoutes(app, { db: deps.db, store: progressStore, marks, broadcast: deps.wsHub?.broadcast })
   registerOperatorMarksRoutes(app, { db: deps.db, progress:progressStore, broadcast: deps.wsHub?.broadcast })
+  let workflows:ReturnType<typeof registerWorkflows>|undefined
+  const finance=registerFinance(app,deps.db,deps.usageIndexer?.lastComplete)
   const orchestrator = registerOrchestratorRoutes(app, {
+    budgetBlocked:finance.blocked,
+    structuredTask: id=>workflows?.structured(id)??false,
+    flowLabel: id=>workflows?.label(id),
+    canDelegate: (...args)=>workflows?.canDelegate(...args)??true,
+    canDeliverTask: id=>workflows?.accepts(id)??true,
     db: deps.db, manager: deps.manager, broadcast: deps.wsHub?.broadcast, answering,
     canTake: (projectId, engine, tabId?:string) => !holds(projectId, engine,tabId),
     originTurn: (projectId, engine, tabId) => {
@@ -396,6 +408,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     hasCard: (taskId) => wakeOffline?.hasCard(taskId) ?? false,
     // O aviso nasce depois: a cadeia do terminal acordado é lida pela referência.
     wakeChainOf: (projectId, engine,tabId) => taskWake?.wakeChainOf(projectId, engine,isExtra(deps.db,tabId)?tabId:undefined),
+  })
+  workflows=registerWorkflows(app,deps.db,{
+    budgetBlocked:finance.blocked,
+    vault:cardVault.read,localVault:cardVault.local,
+    authenticated:()=>!!deps.auth?.users.count(),
+    sessions:()=>deps.manager.list(),secure:seguro,enqueue:orchestrator.enqueue,
+    allowed:id=>isAdmin(id) && !!deps.auth?.users.access(id).allowed,
   })
   deps.onOrchestratorReady?.(orchestrator)
   // A fila do operador e o árbitro do próximo envio: depois do orchestrator (o
@@ -668,7 +687,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.speech) await registerTranscribeRoutes(app, { speech: deps.speech, uploadsDir: deps.config.uploadsDir })
   if (deps.usage) await registerUsageRoutes(app, { usage: deps.usage, extraUsage: deps.extraUsage, engineUsage: deps.engineUsage })
   // Fora do `if (deps.usage)`: o relatório lê só o banco, que todo app tem.
-  registerUsageReportRoutes(app, { db: deps.db, usageIndexer: deps.usageIndexer })
+  registerUsageReportRoutes(app, { db: deps.db, reader:finance.reader, usageIndexer: deps.usageIndexer })
   registerPluginRoutes(app, { db: deps.db, claudeBin: deps.config.claudeBin, claudeConfigDir: deps.config.claudeConfigDir })
   if (deps.terminalManager) registerTerminalRoutes(app, { db:deps.db, manager: deps.manager, terminalManager: deps.terminalManager })
   if (deps.wsHub) deps.wsHub.register(app, { extraTabs:deps.config.extraTabs,
@@ -687,7 +706,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerLocalServerRoutes(app, { db: deps.db, servicePort: deps.config.port })
   // O navegador embutido (16): rotas do hermes e do operador; o `browser_tab` passa pelo hub.
   if (deps.browserHost) {
-    const browser = createBrowserFeature({ host: deps.browserHost, db: deps.db, uploadsDir: deps.config.uploadsDir, broadcast: (m) => deps.wsHub?.broadcast(m) })
+    const browser = createBrowserFeature({ login:{local:cardVault.local,secure:seguro,isAdmin,sessions:()=>deps.manager.list()}, host: deps.browserHost, db: deps.db, uploadsDir: deps.config.uploadsDir, broadcast: (m) => deps.wsHub?.broadcast(m) })
     browser.register(app); deps.onBrowserReady?.(browser)
   }
 

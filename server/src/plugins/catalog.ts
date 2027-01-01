@@ -1,3 +1,4 @@
+import { agentEnv } from '../agent-env.js'
 import { execFile } from 'node:child_process'
 import { promises as fsp } from 'node:fs'
 import { join } from 'node:path'
@@ -39,7 +40,7 @@ export interface CatalogDeps {
 
 const defaultRun: RunFn = (bin, args, cwd) =>
   new Promise((resolve, reject) => {
-    execFile(bin, args, { cwd, timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
+    execFile(bin, args, { cwd, env: agentEnv(), timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
   })
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

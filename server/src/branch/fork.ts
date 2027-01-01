@@ -1,3 +1,4 @@
+import { resolveStored } from '../tabs/store.js'
 import { lastClosed, recordLink } from './lineage.js'
 import { randomUUID } from 'node:crypto'
 import type { Db } from '../db.js'
@@ -95,11 +96,11 @@ export interface Origin {
  */
 export function originOf(
   deps: { db: Db; manager: Pick<SessionManager, 'list' | 'turnStartedAt' | 'rewindPending'>; rewinding?: ForkDeps['rewinding'] },
-  projectId: number, engine: string,
+  projectId: number, engine: string, tabId?:string,
 ): Origin | null {
   // Antes de procurar a sessão: no relançamento ela pode não estar de pé.
   if (deps.rewinding?.(projectId, engine)) throw rewindInProgress()
-  const live = deps.manager.list().find((s) => s.projectId === projectId && s.engine === engine && ACTIVE.has(s.status))
+  const live = deps.manager.list().find((s) => s.projectId === projectId && s.engine === engine && (!tabId||s.tabId===tabId) && ACTIVE.has(s.status))
   if (live && deps.manager.rewindPending(live.localId)) throw rewindPending()
   const working = live?.status === 'working'
   const turnStartedAt = live && working ? deps.manager.turnStartedAt(live.localId) : undefined
@@ -112,9 +113,9 @@ export function originOf(
   }
   const row = deps.db.prepare(
     `SELECT local_id, claude_session_id, model, effort, permission_mode FROM sessions
-      WHERE project_id=? AND engine=? AND claude_session_id IS NOT NULL
+      WHERE project_id=? AND engine=? AND claude_session_id IS NOT NULL ${tabId?"AND tab_id=?":""}
       ORDER BY updated_at DESC, rowid DESC LIMIT 1`,
-  ).get(projectId, engine) as { local_id:string; claude_session_id: string; model: string | null; effort: string | null; permission_mode: string | null } | undefined
+  ).get(projectId, engine,...(tabId?[tabId]:[])) as { local_id:string; claude_session_id: string; model: string | null; effort: string | null; permission_mode: string | null } | undefined
   if (!row) return null
   // Com "continuar conversa" já trabalhando no primeiro turno, o corte respeita o turno aberto.
   return { localId:row.local_id, sourceId: row.claude_session_id, model: row.model, effort: row.effort, permissionMode: row.permission_mode, working, turnStartedAt }
@@ -160,8 +161,8 @@ async function planOf(deps: ForkDeps, engine: string, projectPath: string, o: Or
       }
     }
     case 'opencode': {
-      // Ocioso: `--fork` se o original não andar até a primeira mensagem, senão o
-      // pacote junto dela. Trabalhando: só o pacote (o OpenCode não tem corte).
+      // Ocioso: fixar a última mensagem incluída. Trabalhando: usar somente
+      // o pacote dos turnos fechados, sem copiar a resposta parcial.
       const c = await cut()
       if (!o.working && !c?.cut) throw noConversation()
       const p = await pack()
@@ -177,6 +178,10 @@ async function planOf(deps: ForkDeps, engine: string, projectPath: string, o: Or
         cutAt: c?.at ?? null,
       }
     }
+    case 'kimi':
+      if(!o.working && getEngine(engine).transcriptRef?.(projectPath,o.sourceId))
+        return {forkSource:{...base,cut:null,cutAt:null,previewBefore:null},cutAt:null}
+      // Durante o turno a CLI não oferece corte por mensagem.
     default: {
       // Kimi (e motor sem cópia nativa): conversa nova e o pacote como mensagem do Claudinei.
       const p = await pack()
@@ -223,18 +228,19 @@ function createBranchProject(db: Db, projectId: number, engine: string, name: st
  * - Claude e Codex: cópia nativa até o corte, guardada em `fork_source` até o
  *   primeiro turno gravar a cópia. No Claude, o id da cópia é escolhido aqui.
  * - OpenCode: `fork_source` com o corte (nulo trabalhando) e o pacote.
- * - Kimi: conversa nova, e o pacote sai na hora como mensagem do Claudinei (o
+ * - Kimi ocioso copia a conversa inteira. Durante o turno abre conversa nova, e o pacote sai na hora como mensagem do Claudinei (o
  *   lugar 2: a fila do terminal só anda depois desse turno). Com o desfazer
  *   escrevendo na pasta (a mesma do original), ele espera a soltura; se não
  *   sai, vai ao chat do ramo (ver deliver.ts).
  */
-export async function forkTerminal(deps: ForkDeps, req: { projectId: number; engine: string; name?: string; user?: AuthUser }):
+export async function forkTerminal(deps: ForkDeps, req: { projectId: number; engine: string; tabId?:string; name?: string; user?: AuthUser }):
   Promise<{ project: Project; session: SessionInfo }> {
   if (!canFork(req.user)) throw new UserError('fork_admin_only', 'Só um administrador pode criar terminais')
   const projects = createProjectsService(deps.db)
   const original = projects.get(req.projectId)
   if (!original) throw new UserError('project_not_found', 'projeto não existe')
-  const origin = originOf(deps, req.projectId, req.engine)
+  const tab=resolveStored(deps.db,req.projectId,req.engine,req.tabId)
+  const origin = originOf(deps, req.projectId, req.engine,req.tabId?tab?.tabId:undefined)
   if (!origin || !SAFE_ID.test(origin.sourceId)) throw noConversation()
   const sourceTurn = lastClosed(deps.db, origin.localId, req.projectId)
   const plan = await planOf(deps, req.engine, original.path, origin)

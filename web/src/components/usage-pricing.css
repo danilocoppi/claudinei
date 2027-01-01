@@ -22,3 +22,78 @@
   .usage-page .usage-page__grid { grid-template-columns: minmax(0,1fr); }
   .usage-page .usage-page__row-head { flex-wrap: wrap; }
 }
+
+/* Decisões financeiras */
+.finance-actions,.finance-form-actions,.finance-form fieldset,.finance-notice { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.finance-actions { margin-block:12px; }
+.finance-summary,.finance-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:12px; margin-block:12px; }
+.finance-summary section,.finance-form label { display:grid; gap:6px; min-width:0; align-content:start; }
+.finance-summary section,.finance-form { padding:14px; border:1px solid var(--border); border-radius:var(--radius); }
+.finance-summary section strong { font-size:17px; }
+.finance-summary :is(small,progress) { color:var(--text-dim); max-width:100%; }
+.finance-form { align-items:end; }
+.finance-form :is(input:not([type=checkbox]),select) { min-width:0; max-width:100%; width:100%; }
+.finance-form fieldset { grid-column:1/-1; padding:0; min-width:0; border:0; }
+.finance-summary button,.finance-form button { justify-self:start; }
+.finance-form fieldset label,.finance-form .finance-check { display:flex; align-items:center; min-height:40px; }
+.finance-form input[type=checkbox] { width:auto; }
+.finance-table { overflow-x:auto; max-width:100%; container-type:inline-size; }
+.finance table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+.finance :is(th,td) { text-align:start; min-width:7em; padding:9px; border-bottom:1px solid var(--border); }
+.finance table i { display:block; height:4px; margin-top:4px; background:var(--accent); border-radius:4px; }
+.finance tr[data-total=true] { background:var(--surface-strong); }
+.finance-notice button { min-height:40px; }
+.tariff-editor .candidate-switch { display:flex; align-items:center; gap:8px; min-height:40px; }
+.tariff-editor .finance-risk { color:var(--warn); }
+.tariff-editor section[data-warning=true] { border-left:3px solid var(--warn); }
+
+/* Cobertura e conferência por motor */
+.engine-totals { min-width:0; font-variant-numeric:tabular-nums; }
+.engine-totals table { width:100%; table-layout:fixed; border-collapse:collapse; margin:8px 0; }
+.engine-totals :is(th,td) { padding:6px 4px; border-bottom:1px solid var(--border); text-align:right; overflow-wrap:anywhere; }
+.engine-totals th:first-child,.engine-totals caption { text-align:left; }
+.engine-totals th:first-child { width:37%; }
+.engine-totals th button { padding-inline:4px; }
+.engine-totals .engine-target {
+  display:inline-flex; align-items:center; gap:6px; color:var(--text); min-height:40px; overflow-wrap:anywhere;
+}
+.engine-target span { font-size:1.2em; }
+.engine-breakdown th:first-child { width:65%; }
+@media (max-width:540px) {
+  .engine-totals [role=status] table { font-size:13px; }
+  .engine-totals [role=status] th:first-child { width:28%; }
+}
+.engine-totals button { white-space:normal; max-width:100%; text-align:left; }
+.engine-breakdown { max-height:45vh; overflow:auto; }
+
+.finance-actions small { margin-inline-start:auto; color:var(--text-dim); }
+.finance-heading { min-height:40px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.finance-heading b { min-width:0; }
+.finance-menu { position:relative; flex:none; }
+.finance-menu summary { display:grid; place-items:center; list-style:none; width:40px; min-height:40px; border-radius:var(--radius); }
+.finance-menu summary::-webkit-details-marker { display:none; }
+.finance-menu summary:hover,.finance-menu[open] summary { background:var(--surface-strong); }
+.finance-menu > div { position:absolute; z-index:3; inset-inline-end:0; background:var(--surface-solid); border:1px solid var(--border); padding:5px; display:grid; min-width:148px; gap:3px; border-radius:var(--radius); }
+.finance-menu button.ghost { justify-self:stretch; text-align:start; min-height:40px; border:0; }
+.finance-menu button:last-child { color:var(--err); }
+.finance-form > b,.finance-form-actions { grid-column:1/-1; }
+.finance-form label { min-width:0; }
+.finance-summary section[data-over=true] { border-color:var(--err); }
+.finance-summary [data-over=true] .finance-ratio { color:var(--err); }
+.finance .finance-price { white-space:nowrap; width:1%; }
+.finance td { vertical-align:middle; }
+.finance td button.ghost { min-height:32px; padding-block:4px; }
+/* A primeira tela da tabela contém o motor, o valor e a ação completos.
+   As quatro colunas de comparação continuam acessíveis por rolagem. */
+@container (max-width: 640px) {
+  .finance-table table { table-layout:fixed; width:calc(100% + 32rem); }
+  .finance-table :is(th,td) { min-width:0; padding-inline:5px; overflow-wrap:anywhere; }
+  .finance-table thead th:first-child { width:35cqi; }
+  .finance-table thead th:nth-child(2) { width:30cqi; }
+  .finance-table thead th:nth-child(3) { width:35cqi; }
+  .finance .finance-price button.ghost { max-width:100%; white-space:normal; padding-inline:7px; }
+}
+@media (max-width:640px) {
+  .finance td button.ghost,.finance-form-actions button { min-height:40px; }
+  .finance-actions small { margin-inline-start:0; }
+}

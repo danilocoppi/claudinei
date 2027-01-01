@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { classifyOpenCodeLine, createOpenCodeTurnParser } from '../src/engine/opencode/opencode-parser.js'
+import { classifyOpenCodeLine, createOpenCodeTurnParser } from './legacy/opencode-parser.js'
 import type { AgentEvent } from '../src/engine/types.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))

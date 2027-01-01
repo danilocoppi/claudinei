@@ -242,6 +242,7 @@ export function createScheduler(deps: SchedulerDeps) {
     notify('schedule_run', { scheduleId: s.id, projectId: s.projectId })
   }
 
+  const failed=new Map<number,{at:number;attempt:number}>()
   const scheduler = {
     /**
      * Uma passada: dispara o que venceu e reagenda. Execuções perdidas enquanto o
@@ -249,23 +250,35 @@ export function createScheduler(deps: SchedulerDeps) {
      * vez (marcadas como atrasadas) e o reagendamento salta para a próxima futura.
      */
     async tick(now = new Date()): Promise<void> {
-      for (const s of store.due(now)) {
-        // Outro tick pode ter consumido este vencimento durante o await da agenda anterior.
-        if (store.get(s.id)?.nextRunAt !== s.nextRunAt) continue
-        if (s.engine === 'codex' || !s.engine) {
-          const live = manager.list().filter(x => x.projectId === s.projectId &&
-            (s.tabId ? x.tabId === s.tabId || (!x.tabId && !hasExtra(db,s.projectId,x.engine)) : !x.extraTab) &&
-            (READY.has(x.status) || BUSY.has(x.status)))
-          const useCodex = s.engine === 'codex' || (!s.engine && !live.some(x => x.engine !== 'codex') &&
-            (live.length > 0 || enginesOf(db,s.projectId)[0] === 'codex'))
-          const wait = useCodex && (live.find(x => x.codexWait)?.codexWait ?? codexMetadata.automaticWait())
-          if (wait) { wakeAt(wait.until); continue }
+      for (const due of store.dueIds(now)) {
+        if((failed.get(due.id)?.at??0)>now.getTime())continue
+        try{
+          // Outro tick pode ter consumido este vencimento durante o await da agenda anterior.
+          const s=store.get(due.id)
+          if (!s || s.nextRunAt !== due.nextRunAt) continue
+          if (s.engine === 'codex' || !s.engine) {
+            const live = manager.list().filter(x => x.projectId === s.projectId &&
+              (s.tabId ? x.tabId === s.tabId || (!x.tabId && !hasExtra(db,s.projectId,x.engine)) : !x.extraTab) &&
+              (READY.has(x.status) || BUSY.has(x.status)))
+            const useCodex = s.engine === 'codex' || (!s.engine && !live.some(x => x.engine !== 'codex') &&
+              (live.length > 0 || enginesOf(db,s.projectId)[0] === 'codex'))
+            const wait = useCodex && (live.find(x => x.codexWait)?.codexWait ?? codexMetadata.automaticWait())
+            if (wait) { wakeAt(wait.until); continue }
+          }
+          const late = now.getTime() - new Date(s.nextRunAt!).getTime() > LATE_AFTER_MS
+          // Reagenda ANTES de executar: uma execução longa não pode fazer o próximo
+          // tick disparar a mesma coisa de novo.
+          store.reschedule(s.id, now)
+          await fire(s, { late })
+          failed.delete(s.id)
+        }catch{
+          const attempt=Math.min(7,(failed.get(due.id)?.attempt??0)+1)
+          failed.set(due.id,{at:now.getTime()+30000*2**attempt,attempt})
+          try{
+            const run=store.startRun(due.id,{})
+            store.finishRun(run.id,{status:'error',error:'Falha ao conferir a agenda.'})
+          }catch{console.warn('[scheduler] falha ao registrar a execução',due.id)}
         }
-        const late = now.getTime() - new Date(s.nextRunAt!).getTime() > LATE_AFTER_MS
-        // Reagenda ANTES de executar: uma execução longa não pode fazer o próximo
-        // tick disparar a mesma coisa de novo.
-        store.reschedule(s.id, now)
-        await fire(s, { late })
       }
     },
 

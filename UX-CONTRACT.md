@@ -374,7 +374,7 @@ Verificação: `web/src/test/chat-find.test.tsx` (fatias até o começo, teto de
 
 ### Hermes no Codex
 
-O catálogo compacto foi verificado com o Codex CLI 0.179.0. Preserva as 19 ferramentas, mantém as regras de projeto e progresso na mensagem de desenvolvedor e reúne orientações do navegador na descrição do grupo. Outras versões mantêm as descrições completas.
+O catálogo compacto foi verificado com o Codex CLI 0.179.0. Preserva as ferramentas, mantém as regras de projeto e progresso na mensagem de desenvolvedor e reúne orientações do navegador na descrição do grupo. Outras versões mantêm as descrições completas.
 
 No pacote Linux com configuração padrão do Hermes, cada cliente Codex usa uma ponte local autenticada por socket Unix. Cada conexão recebe sua própria instância MCP no servidor. O cliente só começa a ler a entrada depois de autenticar a ponte. Se a conexão inicial falhar, carrega o Hermes independente. Uma falha após a conexão encerra aquele cliente sem repetir operações. A variável de ambiente `CLAUDINEI_HERMES_BRIDGE=0` seleciona o processo independente na próxima inicialização.
 
@@ -391,6 +391,10 @@ O nome é livre e não muda permissões. A lista explica por que a padrão fica.
 Ao iniciar uma sessão ou criar uma aba, se o acesso ao Codex mudou enquanto a janela estava aberta, a tela pede que o operador confira a conta e confirme de novo. A escolha continua visível. Um esforço incompatível exige outra escolha explícita, inclusive para voltar ao automático. A sessão, o perfil e o celular oferecem aplicar o esforço compatível junto com o modelo. Se o modelo salvo desapareceu, Retomar permite escolher outro sem trocar a conversa. Atualizar a lista de modelos não interrompe um turno. A renovação das credenciais da mesma conta preserva a sessão. Uma indisponibilidade passageira pula o disparo e mantém a agenda ligada e os pedidos na fila.
 
 Se o Codex recusar o modelo, a conversa indica onde escolher outro. Uma recusa identificada pelo envio devolve a mensagem ao remetente para revisão, separada do rascunho atual. Nunca repetir a mensagem por conta própria. Uma agenda com configuração inválida fica desativada, mostra a causa e mantém a ação de editar. A fila do operador conserva o item e pausa até a correção.
+
+### Salvar mensagens da fila
+
+O marcador “Salvar para depois” ao lado do lápis guarda uma mensagem comum na lista do Ctrl+S da mesma aba, neste navegador. Mantém o ditado e os caminhos de anexos, sem enviar ou alterar o rascunho. A lista guarda as dez mais recentes. Só após gravar o texto a tela pede para retirar aquela versão da fila. Se outra janela a editou ou se o turno já começou, a cópia fica guardada e a tela pede para conferir a fila e a conversa antes de reutilizá-la.
 
 ### Espera do Codex
 
@@ -471,3 +475,14 @@ Perguntas e permissões usam os cartões do executor. A orientação tem recibo 
 - Só a recusa antes da escrita permite corrigir e confirmar diretamente. Após escrever, a entrega pode ser incerta, confirmada, recebida com erro no turno ou recebida com a conversa encerrada. Morte e retomada não apagam a evidência de recebimento.
 - **Começar outra troca** abre um formulário limpo sem reenviar a operação anterior. Depois da consulta, se não houver destino nem aba identificados, **Conferi a conversa** permite preparar outra prévia.
 - A consulta do recibo nunca repete o envio. Nos desfechos com dúvida ou falha após a escrita, mostre o destino e ofereça abrir a conversa. Repetir exige ação separada com aviso de possível duplicação. Se a transferência encerrou a sessão anterior, ofereça retomá-la e peça confirmação antes de parar a nova.
+
+## Navegador integrado
+
+- Ao abrir uma página sem agente, ela acompanha a primeira coluna. Se o agente já está usando a página, abrir uma coluna não muda o tamanho. A imagem se ajusta ao espaço de cada espectador e o clique considera a escala e as margens.
+- A medida da aba é compartilhada. **Ajustar à coluna** segue a coluna que escolheu o ajuste. Celular e Tablet usam toque e escala 2×. Há também Computador, largura e altura livres e **Girar**, dentro de 320 × 240 a 1920 × 1200. Fechar as colunas preserva a última medida. O agente pode usar `browser_resize` enquanto o controle estiver livre.
+- Em **Anotar → Elemento**, toque, clique ou procure pelo nome na imagem congelada. É possível subir ao elemento que contém o atual e voltar. Uma mudança na página exige conferir a imagem nova. Ao mandar ao campo, a tela marcada e até seis recortes entram como anexos junto dos comentários e dados delimitados. A pessoa pode editar antes de enviar. Campos de senha e marcados como sensíveis ficam cobertos.
+- Se o agente tentar agir enquanto a pessoa usa a página, a coluna mostra há quanto tempo ele espera. A pessoa pode devolver o controle a qualquer momento. Com a coluna visível, a devolução automática exige 60 segundos sem interação e há um aviso nos últimos 10. Assim há tempo para ler e preencher um formulário sem deixar o agente parado por uma pausa longa. Novas tentativas do agente não reiniciam a espera.
+- Sem coluna visível do operador, continua valendo a espera de 30 segundos. Nenhuma devolução automática interrompe uma composição, uma tecla ou um botão pressionado, um diálogo ou o foco em senha. Perder o foco ou a conexão solta as teclas.
+- A página não pode acrescentar linhas de controle na resposta ao agente. O texto dela aparece delimitado como `Page data`. O console mostra o documento atual, com horário e URL. Mudar só a rota ou a âncora mantém as mensagens. `previous: true` inclui as anteriores entre as últimas 50 entradas.
+- O navegador bloqueia service workers porque requisições feitas por eles podem escapar da política de endereços. A primeira tentativa de registro em cada navegação gera um aviso.
+- A captura de página inteira tem teto de 1920 × 8192 pixels. As cópias das capturas do agente têm orçamento de 512 MiB e 5 mil arquivos. Se não houver espaço sem remover uma cópia recente, a ferramenta devolve a imagem com um aviso. O prazo de 30 dias se renova quando o caminho aparece nas mensagens do chat.

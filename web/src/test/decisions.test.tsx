@@ -136,3 +136,22 @@ it('a troca de conta não preserva as sessões e marcas do usuário anterior', (
   expect(useStore.getState().marks).toEqual({})
   expect(useStore.getState().decisions).toEqual({})
 })
+
+it('a pendência privada mostra só o estado ao administrador da execução atual',async()=>{
+  const {usePrivatePending}=await import('../privateState')
+  const original=useStore.getState().me
+  try {
+    useStore.setState({me:{setupRequired:false,id:1,isAdmin:true,username:'admin',projectIds:[1]}})
+    snapshot([{...session,generation:'one'}])
+    usePrivatePending.setState({a:'other'},true)
+    render(<Decisions/>)
+    expect(screen.queryByText('Cartão privado')).toBeNull()
+    act(()=>usePrivatePending.setState({a:'one'},true))
+    expect(screen.getByText('Cartão privado')).toBeTruthy()
+    expect(screen.queryByText('Responder aqui')).toBeNull()
+    act(()=>useStore.setState({me:{setupRequired:false,id:2,isAdmin:false,username:'other',projectIds:[1]}}))
+    expect(screen.queryByText('Cartão privado')).toBeNull()
+  } finally {
+    act(()=>{usePrivatePending.setState({},true);useStore.setState({me:original})})
+  }
+})

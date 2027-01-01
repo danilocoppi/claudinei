@@ -37,7 +37,7 @@ type Props = {
   pending: PendingQuestion & { draftId?:string }
   channel?:QuestionChannel
   onChat?: () => void
-  respond?: (answers?: Record<string, string>) => void | Promise<boolean>
+  respond?: (answers?: Record<string, string>,groups?:string[][]) => void | Promise<boolean>
 }
 
 export function QuestionNotice({owner}:{owner?:string}={}) {
@@ -101,7 +101,7 @@ function Answers({localId,pending,onChat,respond,o,decide,advance,engine,channel
   })
   const {answers:map,duplicates} = questionAnswers(qs,answers)
   const done = answers.filter(Boolean).length
-  const complete = done === qs.length
+  const complete = qs.every((question,i)=>question.optional || !!answers[i])
   const last = idx === qs.length - 1
   const title = qs.length === 1 ? t('question.titleOne') : t('question.titleMany', { count: qs.length })
   const capturing = Object.values(sheet?.answers ?? {}).find(busyCapture)
@@ -173,11 +173,17 @@ function Answers({localId,pending,onChat,respond,o,decide,advance,engine,channel
         },fail)
         return
       }
+      const groups=!dismiss&&qs.some(q=>q.multiSelect)?qs.map((q,i)=>{
+        if(!q.multiSelect)return [answers[i]]
+        const item=sheet?.answers[i]??emptyAnswer
+        return [...item.picked.flatMap(n=>n<0?[]:[q.options[n].label]),
+          ...(item.picked.includes(-1)&&item.text.trim()?[item.text.trim()]:[])]
+      }):undefined
       if (respond) {
-        const result = respond(dismiss ? undefined : map)
+        const result = groups?respond(map,groups):respond(dismiss ? undefined : map)
         if (result) void result.then(ok=>{if (!ok) fail();else finish?.(dismiss?'dismissed':'confirmed')},fail)
       } else if (ws) {
-        const msg={type:dismiss?'dismiss_question':'answer_question',localId,toolUseId:pending.toolUseId,...(!dismiss && {answers:map})}
+        const msg={type:dismiss?'dismiss_question':'answer_question',localId,toolUseId:pending.toolUseId,...(!dismiss && {answers:map}),...(groups&&{groups})}
         if(finish && ws.sendDecision) ws.sendDecision(msg,Object.assign(fail,{accepted:()=>finish(dismiss?'dismissed':'confirmed')}))
         else {ws.send(msg);if (finish) finish('uncertain')}
       } else { fail(); return }
@@ -210,6 +216,8 @@ function Answers({localId,pending,onChat,respond,o,decide,advance,engine,channel
         )}
         <div className="qpanel__q">
           <div className="qpanel__question">{q.question}</div>
+          {q.optional && <small>{t("chat.acpOptional")}</small>}
+          {pending.url && <a target="_blank" rel="noopener noreferrer" href={pending.url}>{new URL(pending.url).host}</a>}
           {q.options.length>0 && <div className="qpanel__hint">{q.multiSelect ? t('question.pickMany') : t('question.pickOne')}</div>}
         </div>
         <ul className="qpanel__opts">
@@ -220,7 +228,7 @@ function Answers({localId,pending,onChat,respond,o,decide,advance,engine,channel
               <label className="qpanel__opt">
                 <input type={kind} name={group} disabled={sending || busyCapture(d)} checked={d.picked.includes(i)} onChange={() => toggle(i)} />
                 <span>
-                  <span className="qpanel__opt-label">{o.label}</span>
+                  <span className="qpanel__opt-label">{q.booleanChoice?t(i===0?'question.yes':'question.no'):o.label}</span>
                   {o.description && <div className="qpanel__opt-desc">{o.description}</div>}
                 </span>
               </label>
@@ -242,7 +250,7 @@ function Answers({localId,pending,onChat,respond,o,decide,advance,engine,channel
         </div>}
       </div>
       {unsaved && <div role="alert">{t('answerDraft.storage')}</div>}
-      {sheet?.delivery==='error' && <div role="alert">{t(sheet.reason==='length'?'answerMedia.length':sheet.reason==='rejected'?'answerMedia.refused':'answerDraft.error')}</div>}
+      {sheet?.delivery==='error' && <div role="alert">{t(sheet.reason==='answer_range'?'serverErrors.answer_range':sheet.reason==='answer_format'?'serverErrors.answer_format':sheet.reason==='length'?'answerMedia.length':sheet.reason==='rejected'?'answerMedia.refused':'answerDraft.error')}</div>}
       {d.capture==='error' && <div role="alert">{t('answerDraft.interrupted')}</div>}
       {busy && <div role="status">{t(sheet?.delivery==='confirmed'?'answerMedia.confirmed':`answerDraft.${capturing?.capture ?? 'sending'}`)}</div>}
       <div className="qpanel__foot">
@@ -257,7 +265,7 @@ function Answers({localId,pending,onChat,respond,o,decide,advance,engine,channel
           </div>
         )}
         <div className="qpanel__actions">
-          <button type="button" className="ghost" disabled={busy} onClick={dismiss}>{t('question.answerInChat')}</button>
+          <button type="button" className="ghost" disabled={busy} onClick={dismiss}>{t(pending.elicitation?'question.decline':'question.answerInChat')}</button>
           {advance && decide && !respond && <button type="button" className="ghost"
             disabled={busy} onClick={()=>deliver(true,true)}>{t('advance.dismiss')}</button>}
           {advance && decide && <button type="button" className="ghost advance-action"

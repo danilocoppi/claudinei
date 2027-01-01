@@ -1,3 +1,5 @@
+import {wrapEvidence} from './Evidence'
+import {usePick, type PickProps} from './usePick'
 import { ReviewedInput } from '../components/ReviewedField'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,9 +10,9 @@ import {
 } from './annotate'
 
 type Viewport = { width: number; height: number }
-type Tool = 'rect' | 'arrow' | 'text' | 'crop'
+type Tool = 'element' | 'rect' | 'arrow' | 'text' | 'crop'
 
-type Props = {
+type Props = PickProps & {
   /** O PNG do congelado; null enquanto ele não chega. */
   still: Blob | null
   viewport: Viewport
@@ -21,7 +23,7 @@ type Props = {
   onExit(error?: string): void
 }
 
-const TOOLS: Tool[] = ['rect', 'arrow', 'text', 'crop']
+const TOOLS: Tool[] = ['element', 'rect', 'arrow', 'text', 'crop']
 /** O escurecido fora do recorte. */
 const SHADE = 'rgba(0, 0, 0, 0.45)'
 
@@ -34,7 +36,7 @@ const SHADE = 'rgba(0, 0, 0, 0.45)'
  *
  * O bitmap do congelado é fechado ao desmontar (qualquer saída).
  */
-export function Annotator({ still, viewport: vp, url, localId, onExit }: Props) {
+export function Annotator({ still, viewport: vp, url, localId, onExit, ...pickProps }: Props) {
   const { t } = useTranslation()
   const rootRef = useRef<HTMLDivElement>(null)
   const areaRef = useRef<HTMLDivElement>(null)
@@ -44,6 +46,7 @@ export function Annotator({ still, viewport: vp, url, localId, onExit }: Props) 
   const [ready, setReady] = useState(false)
   const [s, setS] = useState<AnnotationState>({ marks: [], crop: null })
   const [tool, setTool] = useState<Tool>('rect')
+  const pick=usePick(pickProps,tool==='element',still)
   const [textAt, setTextAt] = useState<{ x: number; y: number } | null>(null)
   /**
    * O campo de texto aberto: a posição (o mesmo objeto de `textAt`) e o que já
@@ -70,6 +73,7 @@ export function Annotator({ still, viewport: vp, url, localId, onExit }: Props) 
   // O congelado vira bitmap uma vez; fechado ao sair.
   useEffect(() => {
     if (!still) return
+    setReady(false)
     let live = true
     let bmp: ImageBitmap | null = null
     createImageBitmap(still).then((b) => {
@@ -140,6 +144,7 @@ export function Annotator({ still, viewport: vp, url, localId, onExit }: Props) 
     if (!ready || e.button !== 0 || sending) return
     e.preventDefault()
     const p = pos(e)
+    if (tool === 'element') return pick.choose(p)
     if (tool === 'text') {
       saveField()
       field.current = { at: p, text: '' }
@@ -150,6 +155,7 @@ export function Annotator({ still, viewport: vp, url, localId, onExit }: Props) 
     try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch { /* ponteiro já solto */ }
   }
   const onPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if(tool==='element' && ready && !sending) return pick.move(pos(e))
     const d = drag.current
     if (!d) return
     const p = pos(e)
@@ -207,8 +213,8 @@ export function Annotator({ still, viewport: vp, url, localId, onExit }: Props) 
     try {
       // Cancelado no meio do upload: nada vai ao campo (o anexo órfão some na rotação dos uploads).
       await sendAnnotation({
-        localId, still: bmp, s, url, viewport: vp, color: colorRef.current,
-        append: (...args) => { if (alive.current) requestAppend(...args) },
+        picks:pick.picks,comment:pick.comment,localId, still: bmp, s, url, viewport: vp, color: colorRef.current,
+        append: (id,text,files) => { if (alive.current) requestAppend(id,pick.picks.length?wrapEvidence(text):text,files) },
       })
       if (alive.current) onExitRef.current()
     } catch (err) {
@@ -249,11 +255,12 @@ export function Annotator({ still, viewport: vp, url, localId, onExit }: Props) 
         <button type="button" className="ghost browser-annot__btn" onClick={() => onExitRef.current()}>
           {t('browser.annotate.cancel')}
         </button>
-        <button type="button" className="browser-annot__btn browser-annot__send" disabled={!ready || !localId || sending}
+        <button type="button" className="browser-annot__btn browser-annot__send" disabled={!ready || !localId || sending || pick.busy || (tool==='element' && !pick.picks.length)}
                 onClick={() => { void send() }}>
           {t('browser.annotate.send')}
         </button>
       </div>
+      {pick.controls}
       {error && <div className="browser-annot__error" role="alert">{error}</div>}
       <div ref={areaRef} className="browser-annot__area">
         {!ready && <p className="browser-annot__waiting">{t('browser.annotate.waiting')}</p>}
@@ -262,7 +269,8 @@ export function Annotator({ still, viewport: vp, url, localId, onExit }: Props) 
           <canvas ref={canvasRef} className={`browser-annot__canvas browser-annot__canvas--${tool}`} data-testid="annotate-canvas"
                   width={vp.width} height={vp.height}
                   onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
-                  onPointerCancel={onPointerCancel} />
+                  onPointerCancel={onPointerCancel} onPointerLeave={pick.invalidate} />
+          {pick.overlay(vp)}
           {/* Um campo novo a cada ponto (a `key`): o texto de um não passa ao outro. */}
           {textAt && (
             <TextField key={`${textAt.x},${textAt.y}`} at={textAt} vp={vp} label={t('browser.annotate.textField')}

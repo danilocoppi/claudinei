@@ -1,3 +1,4 @@
+import { agentEnv } from '../../agent-env.js'
 import { rememberRollout } from './search-rollout.js'
 import { action, brief, emptyProgress, planSteps, recordAction, type AgentProgress } from '../../../../shared/subagent-progress.js'
 import { execFile } from 'node:child_process'
@@ -32,7 +33,7 @@ function hermesToken(h: HermesOptions): string | undefined {
 // versão desconhecida ou antiga conservam as descrições autossuficientes.
 function supportsCompactCatalog(bin: string): Promise<boolean> {
   return new Promise(resolve => {
-    execFile(bin, ['--version'], {timeout: 2000, maxBuffer: 4096, env: {...process.env, PKG_EXECPATH: ''}},
+    execFile(bin, ['--version'], {timeout: 2000, maxBuffer: 4096, env: {...agentEnv(), PKG_EXECPATH: ''}},
       (err, out) => resolve(!err && out.trim() === 'codex-cli 0.179.0'))
   })
 }
@@ -47,6 +48,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
   private stopping = false
   private parking?: Promise<void>
   private asleep = false
+  private finishedItems = new Set<string>()
   private openItems = new Set<string>()
   private children = new Set<string>()
   // Only expose threads explicitly linked by this parent's collaboration events.
@@ -186,7 +188,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
         bin, args: this.opts.extraArgsOverride ?? buildAppServerArgs({ compactCatalog, hermes: this.opts.hermes, terminalMarker: this.opts.terminalMarker }),
         cwd: this.opts.projectPath,
         // O marcador vai no env do app-server e, por garantia, no -c acima.
-        env: withMarker({ ...process.env, PKG_EXECPATH: '' }, this.opts.terminalMarker),
+        env: withMarker({ ...agentEnv(), PKG_EXECPATH: '' }, this.opts.terminalMarker),
         notification: (method, p) => this.notification(method, p),
         failure: (err) => this.fail(err),
         stderr: (text) => { this.stderrTail = (this.stderrTail + text).slice(-16_384) },
@@ -296,6 +298,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
   }
   private reserve(operation: 'message' | 'compact'): void {
     if (!['idle', 'needs_attention', 'starting'].includes(this.status) || this.operation) throw new Error(`sessão não aceita operação no status ${this.status}`)
+    this.finishedItems.clear()
     this.operation = operation; this.turnId = undefined; this.interrupting = false
     this.acted = false; this.lastText = ''; this.turnBaseline = this.total
     this.setStatus('working')
@@ -428,6 +431,15 @@ export class CodexSession extends EventEmitter implements EngineSession {
       else this.childActivity(method, p)
       return
     }
+    if (method.startsWith('item/') && p.turnId &&
+        (this.completedTurns.has(p.turnId) || (this.turnId && p.turnId !== this.turnId))) return
+    if (method === 'turn/started' && p.turn?.id && this.completedTurns.has(p.turn.id)) return
+    if (method === 'turn/started' && p.turn?.id !== this.turnId) this.finishedItems.clear()
+    const key = p.item?.id
+    if (typeof key === 'string' && (method === 'item/started' || method === 'item/completed')) {
+      if (this.finishedItems.has(key)) return
+      if (method === 'item/completed') this.remember(this.finishedItems, key)
+    }
     if (method === 'item/completed' && p.item?.type === 'collabAgentToolCall') {
       const { tool, receiverThreadIds, agentsStates } = p.item
       if (Array.isArray(receiverThreadIds)) for (const id of receiverThreadIds) {
@@ -465,11 +477,12 @@ export class CodexSession extends EventEmitter implements EngineSession {
         && !(method==='item/started' && p.item?.type==='agentMessage')) this.acted = true
     if (method.startsWith('item/') || method.startsWith('turn/')) this.emit('activity')
     if (method === 'item/started' && p.item?.id && !['agentMessage','reasoning','userMessage','plan'].includes(p.item.type)) {
-      this.openItems.add(p.item.id)
-      // O 'event' da ferramenta só sai no item/completed. A compactação não é ação do agente.
+      if (this.openItems.has(key)) return
+      this.openItems.add(key)
+      if (p.item.type === 'commandExecution') this.event(codexItemEvents(p.item, p)[0])
       if (p.item.type !== 'contextCompaction') this.emit('agentWork')
     }
-    if (method === 'item/completed' && p.item?.id) this.openItems.delete(p.item.id)
+    const started = method === 'item/completed' && key && this.openItems.delete(key)
     if (method === 'thread/tokenUsage/updated') {
       const usage = p.tokenUsage
       const total = usageTotals(usage?.total)
@@ -505,7 +518,10 @@ export class CodexSession extends EventEmitter implements EngineSession {
       this.flushInputs()
     } else if (method === 'item/completed') {
       if (p.item?.type === 'agentMessage') this.lastText = p.item.text ?? this.lastText
-      for (const event of codexItemEvents(p.item, p)) this.event(event)
+      for (const event of codexItemEvents(p.item, p)) {
+        if (started && p.item?.type === 'commandExecution' && event.kind === 'assistant') continue
+        this.event(event)
+      }
     } else if (method === 'turn/completed') {
       const id = p.turn?.id
       if (!this.operation || (id && this.completedTurns.has(id))) return
@@ -526,6 +542,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
     const operation = this.operation
     this.operation = undefined; this.turnId = undefined; this.compactingSince = undefined
     if (!operation) return
+    this.openItems.clear()
     const refused = !!error && /model_not_found|model_not_in_accessible_catalog|model is not supported when using Codex with a ChatGPT account/i.test([error, details].join(' '))
     let authRetry = false
     if (!compact && !interrupted && !this.stopping) {
@@ -553,6 +570,7 @@ export class CodexSession extends EventEmitter implements EngineSession {
     this.event({
       kind: 'result', subtype: error ? 'error' : compact ? 'compact' : interrupted ? 'interrupted' : 'success',
       isError: !!error, ...(authRetry && {authRetry}), resultText: error ?? this.lastText, costUsd: 0, raw: {},
+      inputExcludesRead: false,
       tokens: this.total ? { input: delta('inputTokens'), cachedInput: delta('cachedInputTokens'), output: delta('outputTokens'), reasoning: delta('reasoningOutputTokens'), total: delta('totalTokens') } : undefined,
     })
     this.setStatus(interrupted ? 'idle' : 'needs_attention')

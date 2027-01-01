@@ -1,3 +1,12 @@
+import {documentGuard,markTerminalContext} from './document-guard.js'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {privatePrefix,reapTransfers} from './temporary.js'
+import {downloadDirs} from './files.js'
+import {profileBeforeLock} from './login-privacy.js'
+import type {BrowserProfiles} from './project-policy.js'
+import { markClosedRoots } from './pick.js'
+import { pageText } from './page-data.js'
+import { agentEnv } from '../agent-env.js'
 // O processo do Chromium do Claudinei (contrato com o projeto 15). Criado uma vez
 // em index.ts: abre o Chromium sob demanda (headless, controle pelo pipe, sandbox
 // ligada), conta o uso (abas + páginas isoladas abertas) e fecha o processo
@@ -28,6 +37,7 @@ export interface PreviewPage {
 }
 export interface IsolatedPageOpts { viewport: { width: number; height: number }; offline?: boolean; timeoutMs?: number; queueTimeoutMs?: number }
 export interface BrowserHost {
+  profiles?:BrowserProfiles
   withIsolatedPage<T>(opts: IsolatedPageOpts, fn: (page: PreviewPage) => Promise<T>): Promise<T>
   tab(key: TerminalKey): Promise<TerminalTab>
   existingTab(key: TerminalKey): TerminalTab | undefined
@@ -96,7 +106,11 @@ function loadPlaywright(): typeof import('playwright-core') {
 /** O launch de verdade: carrega o playwright-core só aqui, depois do desvio do inspector. */
 const defaultLaunch: LaunchFn = async ({ executablePath, chromiumSandbox, env }) => {
   const { chromium } = loadPlaywright()
-  const browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox, env, timeout: LAUNCH_TIMEOUT_MS })
+  const downloadsPath=mkdtempSync(privatePrefix('private'))
+  const cleanup=()=>rmSync(downloadsPath,{recursive:true,force:true})
+  const browser = await chromium.launch({ downloadsPath,executablePath, headless: true, chromiumSandbox, env, timeout: LAUNCH_TIMEOUT_MS }).catch(e=>{cleanup();throw e})
+  downloadDirs.set(browser,downloadsPath)
+  browser.once('disconnected',cleanup)
   // Fora da folha do servidor: o Chromium e o que ele abrir vão para `navegador`.
   placeChromium()
   return browser
@@ -105,7 +119,7 @@ const defaultLaunch: LaunchFn = async ({ executablePath, chromiumSandbox, env })
 function previewOf(page: Page): PreviewPage {
   const messages: ConsoleEntry[] = []
   const push = (e: ConsoleEntry) => {
-    messages.push(e)
+    messages.push({ type: pageText(e.type, 32), text: pageText(e.text, 2000) })
     if (messages.length > MAX_CONSOLE) messages.shift()
   }
   page.on('console', (m) => push({ type: m.type(), text: m.text() }))
@@ -126,7 +140,7 @@ function previewOf(page: Page): PreviewPage {
       if (!allowedUrl(url)) throw new Error(TEXTS.SCHEME_REFUSED)
       return untilLoad((timeout) => page.goto(url, { waitUntil: 'load', timeout }), o?.loadTimeoutMs)
     },
-    screenshot: ({ fullPage }) => page.screenshot({ type: 'png', fullPage }),
+    screenshot: ({ fullPage }) => page.screenshot({ type: 'png', fullPage, ...(fullPage && { clip: { x: 0, y: 0, width: 1920, height: 2000 } }) }),
     // A medida do script de altura do cartão: o scrollHeight do <html> nunca fica abaixo do viewport.
     contentHeight: async () => Number(await page.evaluate(CONTENT_HEIGHT_EXPR)) || 0,
     consoleMessages: () => messages.slice(),
@@ -134,6 +148,7 @@ function previewOf(page: Page): PreviewPage {
 }
 
 export function createBrowserHost(deps: BrowserHostDeps): BrowserHost {
+  reapTransfers()
   const log = deps.log
   const idleMs = deps.idleMs ?? IDLE_MS
   const now = deps.now ?? Date.now
@@ -149,8 +164,10 @@ export function createBrowserHost(deps: BrowserHostDeps): BrowserHost {
   let idleTimer: ReturnType<typeof setTimeout> | undefined
   let sweepTimer: ReturnType<typeof setInterval> | undefined
 
+  const shared=new Map<number,{browser:Browser;ready:Promise<BrowserContext>;users:number}>()
+  let profiles:BrowserProfiles|undefined
   const tabs = new Map<string, TerminalTab>()
-  /** O viewport da última coluna visível de qualquer aba: o inicial das abas novas. */
+  /** Último tamanho usado numa aba visível. Assistir não altera o layout. */
   let lastColumnViewport: { width: number; height: number } = { ...DEFAULT_VIEWPORT }
   const creating = new Map<string, Promise<TerminalTab>>()
   /** Abas em criação que já passaram da conferência do limite. */
@@ -220,7 +237,7 @@ export function createBrowserHost(deps: BrowserHostDeps): BrowserHost {
     state = 'starting'
     reason = undefined
     // O Chromium nunca carrega o marcador de terminal: não é servidor de ninguém.
-    const env = withMarker(process.env, undefined)
+    const env = withMarker(agentEnv(), undefined)
     const exe = found.path
     // A mensagem é a do Chromium; a dica diz qual executável foi tentado.
     const fail = (err: unknown): never => {
@@ -300,22 +317,69 @@ export function createBrowserHost(deps: BrowserHostDeps): BrowserHost {
       await victim.close('evicted')
     }
     reserved++
+    let releaseContext:(()=>Promise<void>)|undefined
     let context: BrowserContext | undefined
     try {
-      // O viewport inicial: o da última coluna visível (a coluna que vai abrir
-      // esta aba provavelmente tem o mesmo tamanho); sem nenhuma, 1280×800.
+      // Usa a última medida da página visível, ou 1280×800.
       const viewport = { ...lastColumnViewport }
-      context = await b.newContext({ viewport, deviceScaleFactor: 1, acceptDownloads: false, serviceWorkers: 'block' })
+      const id=key.projectId
+      const revision=profiles?.revision(id)
+      const state=profiles?.snapshot(id)
+      const generation=profiles?.generation(id)
+      const save=()=>profiles?.generation(id)===generation?profiles?.save(id,context!):undefined
+      const create=async()=>{
+        const ctx=await b.newContext({ ...(state&&{storageState:state}),viewport, deviceScaleFactor: 1, acceptDownloads: true, serviceWorkers: 'block' })
+        markTerminalContext(ctx)
+        await ctx.addInitScript(markClosedRoots)
+        return ctx
+      }
+      if(revision?.save){
+        const old=shared.get(id)
+        const pool=old?.browser===b?old:{browser:b,ready:create(),users:0}
+        shared.set(id,pool)
+        pool.users++
+        let released=false
+        releaseContext=async()=>{
+          if(released)return
+          released=true
+          if(--pool.users)return
+          if(shared.get(id)===pool)shared.delete(id)
+          await pool.ready.then(ctx=>ctx.close()).catch(()=>{})
+        }
+        context=await pool.ready
+      }else context=await create()
       const page = await context.newPage()
+      if(releaseContext)await page.setViewportSize(viewport)
       // O processo caiu ou foi fechado enquanto a aba abria: a aba nasceria órfã
       // (o fechamento das abas desse processo já passou). Fecha e falha.
       if (browser !== b) throw new BrowserRestartingError()
-      const tab = createTerminalTab({ key, context, page, now, viewport, sandbox: !noSandbox })
+      const tab = createTerminalTab({ key, context, page, save, releaseContext, now, viewport, sandbox: !noSandbox })
+      if(profiles){
+        const policy=profiles, ctx=context
+        const r=policy.describe(id)
+        if(ctx.browser?.()){
+          const guard=await documentGuard(b,policy)
+          await guard(page,tab)
+          tab.onPage(p=>void guard(p,tab).catch(()=>{}))
+        }
+        if(r.save){
+          profileBeforeLock(ctx,()=>save()??Promise.resolve())
+          const timer=setInterval(()=>{
+            if([...tabs.values()].find(t=>t.context===context)===tab)void save()?.catch(()=>{})
+          },15000)
+          timer.unref()
+          tab.onClosed(()=>clearInterval(timer))
+        }
+      }
+      if(profiles?.revision(id)!==revision){
+        await tab.close('closed_by_user')
+        throw new BrowserRestartingError()
+      }
       const k = keyOf(key)
       tabs.set(k, tab)
-      // Com a coluna à vista, o viewport da aba é o da coluna (viewers.ts).
+      // Ajustar à coluna é uma ação explícita de quem tem o controle.
       tab.onState(() => {
-        if (tab.isVisible()) lastColumnViewport = tab.state().viewport
+        if (tab.isVisible() && !tab.touch) lastColumnViewport = tab.state().viewport
       })
       tab.onClosed(() => {
         if (tabs.get(k) === tab) tabs.delete(k)
@@ -323,7 +387,8 @@ export function createBrowserHost(deps: BrowserHostDeps): BrowserHost {
       })
       return tab
     } catch (err) {
-      await context?.close().catch(() => {})
+      if(releaseContext)await releaseContext()
+      else await context?.close().catch(() => {})
       throw err
     } finally {
       reserved--
@@ -332,6 +397,8 @@ export function createBrowserHost(deps: BrowserHostDeps): BrowserHost {
   }
 
   return {
+    set profiles(value){profiles=value},
+    get profiles(){return profiles},
     async withIsolatedPage(opts, fn) {
       await acquire(opts.queueTimeoutMs ?? QUEUE_TIMEOUT_MS)
       isolated++

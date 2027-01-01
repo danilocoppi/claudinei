@@ -377,3 +377,14 @@ it('O1 recibo incerto em resposta WS preserva a dúvida',()=>{
   expect(restore.mock.calls).toEqual([['uncertain']])
   ws.close()
 })
+
+it('mensagem que excede o quadro volta sem cair a conexão nem esperar confirmação',()=>{
+ const restore=vi.fn()
+ const c=connectWs(vi.fn())
+ const ws=FakeWS.instances[0]
+ ws.readyState=1
+ c.sendText({type:'send_message',localId:'r',text:'🎯'.repeat(2097152)},restore)
+ expect(restore).toHaveBeenCalledWith('unsent')
+ expect(ws.send).not.toHaveBeenCalled()
+ c.close()
+})

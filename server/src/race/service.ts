@@ -58,6 +58,7 @@ function validate(value: unknown, testing: boolean): Racer {
   if (typeof engine !== 'string' || !hasEngine(engine) || typeof model !== 'string' || typeof effort !== 'string')
     throw invalid()
   const e = getEngine(engine)
+  if (e.acp) throw invalid()
   checkSelection(engine, { model, effort, catalogRevision })
   const catalog = e.capabilities()
   if (
@@ -162,7 +163,7 @@ export function createRaces(deps: RaceDeps) {
       validate(lane, !!deps.makeSession)
       const session = deps.makeSession
         ? deps.makeSession(lane.engine, opts)
-        : getEngine(lane.engine).createSession(opts)
+        : getEngine(lane.engine).createSession(lane.engine==='claude'?{...opts,usageDb:deps.db}:opts)
       sessions.set(i, session)
       lane.started ??= Date.now()
       lane.status = 'running'
@@ -686,14 +687,22 @@ export function createRaces(deps: RaceDeps) {
       const item = live.get(id)
       const session = item?.sessions.get(i)
       if (!session || !item) throw new Error('Participante indisponível.')
-      const { requestId, decision, answers } = (body ?? {}) as {
+      const { requestId, decision, answers,groups } = (body ?? {}) as {
         requestId?: string
         decision?: unknown
         answers?: Record<string, string>
+        groups?:string[][]
       }
       if (!requestId) throw invalid()
       if (session.pendingQuestion?.toolUseId === requestId && session.answerQuestion && answers)
-        session.answerQuestion(answers)
+        {
+          if(!groups)session.answerQuestion(answers)
+          else{
+            if(!Array.isArray(groups)||groups.length!==session.pendingQuestion.questions.length||
+              groups.some(g=>!Array.isArray(g)||g.some(v=>typeof v!=='string')))throw invalid()
+            session.answerQuestion(answers,groups)
+          }
+        }
       else if (
         session.pendingPermissions?.[0]?.requestId === requestId &&
         session.answerPermission &&

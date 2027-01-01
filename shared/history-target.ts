@@ -4,7 +4,7 @@ export type HistorySource = {
   engineSessionId: string
   generation: string
 } & (
-  | { engine: 'claude' | 'codex' | 'kimi'; unit: 'byte' }
+  | { engine: 'claude' | 'codex' | 'kimi' | 'acp'; unit: 'byte' }
   | { engine: 'opencode'; unit: 'index' }
 )
 

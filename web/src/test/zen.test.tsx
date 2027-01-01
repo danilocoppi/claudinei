@@ -41,6 +41,8 @@ beforeEach(() => {
   localStorage.clear()
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = String(input)
+    if (url === '/api/local-apps/terminals') return json({options:[],chosen:null})
+    if (url.endsWith('/history')) return json({events:[],atStart:true})
     if (url.includes('/api/me')) return json({ setupRequired: false, id: 1, username: 'u', isAdmin: true })
     return json([])
   })
@@ -194,10 +196,10 @@ describe('modo Zen', () => {
    * no Alt+Z pulava o "cancelar" deles: a prévia de aparência ficava aplicada e
    * gravada no cache, e o que se digitou no modal sumia.
    */
-  it('Alt+Z com o painel de Aparência aberto não o desmonta (o cancelar dele segue possível)', () => {
+  it('Alt+Z com o painel de Aparência aberto não o desmonta (o cancelar dele segue possível)', async () => {
     render(<App />)
     fireEvent.click(screen.getByRole('button', { name: /aparência/i }))
-    expect(screen.getByTestId('appearance-panel')).toBeTruthy()
+    expect(await screen.findByTestId('appearance-panel')).toBeTruthy()
     altZ()
     expect(useStore.getState().zen).toBe(true)
     expect(screen.getByTestId('appearance-panel')).toBeTruthy()

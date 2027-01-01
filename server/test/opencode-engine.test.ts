@@ -29,10 +29,12 @@ describe('openCodeEngine', () => {
     expect(openCodeEngine.terminalCommand({ projectPath: '/tmp', bin: 'opencode' }))
       .toEqual({ file: 'opencode', args: ['--auto'] })
   })
-  it('capabilities: efforts=variants, sem permissions, slash curated, label/icon, models é array', () => {
+  it('capabilities: efforts=variants, com permissions, slash curated, label/icon, models é array', () => {
     const c = openCodeEngine.capabilities()
     expect(c.efforts).toEqual(['minimal', 'low', 'medium', 'high', 'max'])
-    expect(c.permissions).toEqual([])
+    expect(c.permissions).toEqual(['bypassPermissions','default'])
+    expect(c.slashCommands).toEqual(['compact'])
+    expect(c.midTurnInput).toBe(true)
     expect(c.slashSource).toBe('curated')
     expect(c.label).toBe('OpenCode')
     expect(c.icon).toBeTruthy()

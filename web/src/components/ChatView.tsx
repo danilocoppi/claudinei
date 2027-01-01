@@ -63,7 +63,7 @@ import { ProgressButton } from './ProgressColumn'
 import { hhmm } from './SideColumn'
 import { useSideRead } from '../branch/sideStore'
 import { RightColumn } from '../browser/RightColumn'
-import { BrowserButton } from '../browser/BrowserButton'
+import { BrowserButton, ChatLogin } from '../browser/BrowserButton'
 import { useChatLayoutClass } from '../browser/columnStore'
 import { useUndoStore } from '../undo/undoStore'
 import { followupPreview } from '../chat/fileCitations'
@@ -75,6 +75,7 @@ import { useChatPages } from '../pages/useChatPages'
 import { PageFullscreenHost } from './PageFullscreen'
 import type { RewindTarget, TurnDto } from '../../../shared/undo'
 
+export const PrivateCards = deferred(() => import('./PrivateCards').then(m=>m.PrivateCards))
 const UndoDialog = deferred(() => import('./undo/UndoDialog').then(m => m.UndoDialog))
 const ChangesPanel = deferred(() => import('./undo/ChangesPanel').then(m => m.ChangesPanel))
 const EditFromHereDialog = deferred(() => import('./undo/EditFromHereDialog').then(m => m.EditFromHereDialog))
@@ -229,6 +230,7 @@ const tabPositions=new Map<string,NonNullable<ReturnType<typeof anchor>>>()
 export function RawButton({session,parallel=false}:{session:SessionInfo;parallel?:boolean}){
   const { t } = useTranslation()
   const ws = useContext(WsContext)
+  const acp=useStore(s=>s.engines.find(e=>e.id===session.engine)?.acp)
   const openTerminal=useStore(s=>s.openTerminal)
   function current(){
     const s=useStore.getState()
@@ -252,6 +254,7 @@ export function RawButton({session,parallel=false}:{session:SessionInfo;parallel
       openTerminal(session.localId)
   }, [pending,session.status,session.localId])
 
+  if (acp) return null
   // A aba pode estar aguardando a primeira mensagem, ainda sem conversa nativa.
   const canOpenTerminal =
     session?.status === 'idle' || session?.status === 'needs_attention' ||
@@ -299,6 +302,7 @@ export function useVisibleItems(id?:string){
 }
 
 export function ChatView() {
+  const cardOwner=useStore(s=>s.me?.isAdmin && s.view==='chat' ? s.me.id : undefined)
   const { t } = useTranslation()
   const activeLocalId = useStore((s) => s.activeLocalId)
   const session = useStore((s) => activeLocalId ? s.sessions[activeLocalId] : undefined)
@@ -819,7 +823,7 @@ export function ChatView() {
           <span style={{ color: 'var(--err)' }}>{session.detail.slice(0, 140)}</span>
         )}
         <ProgressButton projectId={session.projectId} engine={engine} sessionStatus={session.status} />
-        <BrowserButton projectId={session.projectId} engine={engine} />
+        <BrowserButton projectId={session.projectId} engine={engine} tabId={session.extraTab ? session.tabId : undefined} />
         <RawButton key={JSON.stringify([session.localId,session.generation,session.engineSessionId])} session={session}/>
       </div>
       {menuAt && <TerminalMenu project={project} localId={session.localId} x={menuAt.x} y={menuAt.y} onDone={() => setMenuAt(null)}
@@ -912,6 +916,9 @@ export function ChatView() {
       {/* Conversa cara de manter: passou de um limite de contexto em tokens. */}
       <ContextAlertBanner session={session} />
       {/* Fila do operador do terminal: logo acima do campo, à vista também no Zen. */}
+      {cardOwner && <ChatLogin projectId={session.projectId} engine={engine} tabId={session.extraTab ? session.tabId : undefined} />}
+      {cardOwner && session.generation && <PrivateCards
+        key={JSON.stringify([cardOwner,session.localId,session.generation])} session={session}/>}
       <QueuePanel projectId={session.projectId} engine={engine} tabId={session.tabId} extraTab={session.extraTab} />
       {session.status === 'in_terminal' ? (
         <div className="notice-info">

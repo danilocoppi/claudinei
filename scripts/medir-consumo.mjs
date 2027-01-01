@@ -1,4 +1,4 @@
-// node --import tsx scripts/medir-consumo.mjs [semente] [--volume]
+// node --import tsx scripts/medir-consumo.mjs [semente] [--volume] [--f1]
 // Só bancos sintéticos. A referência usa o código extraído do Git, sem checkout.
 import { execFileSync } from 'node:child_process'
 import { writeFileSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
@@ -9,7 +9,7 @@ import { openDb } from '../server/src/db.ts'
 import { tabsFor, createExtraTab } from '../server/src/tabs/store.ts'
 import { recordThread } from '../server/src/project-threads.ts'
 import { recordSideThread, removeSideThread } from '../server/src/branch/side-threads.ts'
-import { readTariffs } from '../server/src/usage-index/prices.ts'
+import { ensureTariffs, readTariffs } from '../server/src/usage-index/prices.ts'
 
 const root = join(import.meta.dirname,'..')
 const dir = mkdtempSync(join(tmpdir(),'consumo-'))
@@ -19,7 +19,9 @@ const seed = Number(process.argv.slice(2).find(x=>/^\d+$/.test(x)) ?? 4171)
 const volume = process.argv.includes('--volume')
 const hour = i => new Date(+now - i*3600000).toISOString().slice(0,13)
 const size = db => db.prepare("SELECT sum(pgsize) FROM dbstat WHERE name LIKE '%portion%'").pluck().get()
-const refs = ['f23c014','atual']
+const f1=process.argv.includes('--f1')
+const refs = [f1?'cbaa98e':'f23c014','atual']
+const bytes=db=>db.pragma('page_count',{simple:true})*db.pragma('page_size',{simple:true})
 async function load(base) {
   const path = base + '/server/src/usage-index/'
   return {...await import(path+'../db.ts'),...await import(path+'report.ts'), ...await import(path+'store.ts'), ...await import(path+'attribution.ts')}
@@ -55,7 +57,10 @@ function fill(db, impl, big, initial, original=false) {
   const tasks=[]
   let state=initial
   const rnd=n=>Math.floor(((state=Math.imul(state,1664525)+1013904223>>>0)/2**32)*n)
+  const catalog=db.prepare("SELECT 1 FROM sqlite_master WHERE name='usage_tariffs'").get() && readTariffs(db)
   impl.ensureUsageSchema(db)
+  // A versão de referência pode acrescentar as quatro linhas antigas.
+  if(catalog) db.prepare('DELETE FROM usage_tariffs WHERE id>?').run(catalog.rates.length)
   impl.attemptWriter(db)
   const write=impl.portionWriter(db)
   const rates=readTariffs(db).rates
@@ -163,9 +168,36 @@ try {
     assert.ok(size(db)<=25e6,'mais de 25 MB no formato original')
     db.close()
   }
+  if(volume && f1){
+    // Inclui escrita, chaves e porções reais do índice, ausentes no gerador
+    // direto de agregados. Mesmo corpus e mesmas fatias nos dois lados.
+    for(const [i,code] of impl.entries()){
+      const db=code.openDb(':memory:')
+      const store=code.createUsageIndexStore(db)
+      const start=performance.now()
+      for(let n=0;n<427;n++){
+        const hits=[],details=[]
+        for(let j=0;j<1000;j++){
+          const anchor='msg_'+String(n*1000+j).padStart(24,'0')
+          const key=anchor+':req_'+n+'_'+j
+          const row={hour:hour(n*5+j%5),native:conversation('claude',n),anchor,model:'claude-opus-5-5',
+            flags:i?16384:128,cwd:'/p/'+n,input:100+j,cacheRead:j*15,output:j*4,reasoning:5,engine:'claude',cacheWrite:j}
+          hits.push({key,row})
+          const {engine,...detail}=row
+          details.push({...detail,key,kind:'main',cold:false,afterFirst:j>0,write5m:j,write1h:0})
+        }
+        store.commitSlice({path:'f'+n,engine:'claude',offset:1,size:1,mtimeMs:1,parser:null},hits,[],details)
+      }
+      console.log({ref:refs[i],indexacaoMs:Math.round(performance.now()-start),bytesBanco:bytes(db)})
+      db.close()
+    }
+  }
   let checks=0
   for(let round=0;round<(volume?1:10);round++){
     const {db,tabs,projects}=prepare(volume)
+    // O ensaio de paridade mede a conta com o mesmo catálogo nos dois
+    // lados. O efeito das quatro retificações é testado em usage-tariffs.
+    ensureTariffs(db)
     const image=db.serialize()
     db.close()
     const dbs=impl.map((code,i)=>{
@@ -188,17 +220,26 @@ try {
           assert.equal(count('usage_portions'),19267)
           assert.equal(count('usage_portion_blocks'),38392)
           const warm=performance.now()
+          if(f1)impl[0].buildUsageReport(dbs[0],{period:'90d',projects,now,tzOffsetMin:180})
           impl[1].buildUsageReport(d,{period:'90d',projects,now,tzOffsetMin:180})
+          console.log({bytesBancos:dbs.map(bytes)})
           console.log({stage,preparoMs:Math.round(performance.now()-warm),groups:count('usage_portions'),blocks:count('usage_portion_blocks'),bytes:size(d),anchors:count('usage_anchors')})
         }
         for(const period of periods){
-          const reports=dbs.map((d,i)=>{
-            const start=performance.now()
-            const result=impl[i].buildUsageReport(d,{period,projects,now,tzOffsetMin:180})
-            times[i][period]=+(performance.now()-start).toFixed(1)
-            return result
+          const samples=[[],[]]
+          const pairs=volume && f1 && period==='90d'?5:1
+          for(let pair=0;pair<pairs;pair++){
+            const reports=[]
+            for(const i of pair%2?[1,0]:[0,1]){
+              const start=performance.now()
+              reports[i]=impl[i].buildUsageReport(dbs[i],{period,projects,now,tzOffsetMin:180})
+              samples[i].push(performance.now()-start)
+            }
+            compare(...reports)
+          }
+          samples.forEach((list,i)=>{
+            times[i][period]=+list.sort((a,b)=>a-b)[Math.floor(pairs/2)].toFixed(1)
           })
-          compare(...reports)
           checks++
         }
         if(volume){

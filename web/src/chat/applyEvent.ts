@@ -391,7 +391,7 @@ export function applyEventInto(list: ChatItem[], evt: ClaudeEvent, onOrphan?: On
           const isError = b.is_error === true
           const i = findLastCall(list, b.tool_use_id)
           if (i < 0) { onOrphan?.(b.tool_use_id, result, isError); continue }
-          list[i] = { ...list[i], result, isError, ...(fromSubagent ? { fromSubagent } : {}) } as ChatItem
+          list[i] = { ...list[i], result, isError, ...(b.sessionGrant?{sessionGrant:true}:{}), ...(fromSubagent ? { fromSubagent } : {}) } as ChatItem
           changed = true
         } else if (b.type === 'text' && b.text) {
           for (const it of classifyUserText(b.text)) push({ ...it, ...marks })

@@ -13,7 +13,7 @@ import { validSpoken, type Spoken } from './speech/dictation'
 export const STASH_KEY = 'claudinei:stash'
 export const STASH_MAX = 10
 
-export interface StashEntry { text: string; spoken?: Spoken; attachments: Array<[token: string, path: string]>; savedAt: number }
+export interface StashEntry { queueId?: number; text: string; spoken?: Spoken; attachments: Array<[token: string, path: string]>; savedAt: number }
 
 /** Mais novo no fim da lista. */
 type Stash = Record<string, StashEntry[]>
@@ -51,7 +51,20 @@ function readAll(): Stash {
 }
 
 const write = (s: Stash): boolean => {
-  try { localStorage.setItem(STASH_KEY, JSON.stringify(s)); return true } catch { return false }
+  try { localStorage.setItem(STASH_KEY, JSON.stringify(s)) } catch { return false }
+  window.dispatchEvent(new Event(STASH_KEY))
+  return true
+}
+
+/** O evento storage só chega às outras janelas. A fila também atualiza o campo da própria janela. */
+export function subscribeStash(refresh: () => void) {
+  const storage = (e: StorageEvent) => { if (e.key === STASH_KEY || e.key === null) refresh() }
+  window.addEventListener(STASH_KEY, refresh)
+  window.addEventListener('storage', storage)
+  return () => {
+    window.removeEventListener(STASH_KEY, refresh)
+    window.removeEventListener('storage', storage)
+  }
 }
 
 /**
@@ -85,9 +98,13 @@ export function readStash(key: string): StashEntry[] {
  */
 export function pushStash(key: string, entry: StashEntry): boolean {
   const s = readAll()
+  // Uma nova tentativa após falha de rede não duplica o mesmo item.
+  if (entry.queueId !== undefined && s[key]?.some(e => e.queueId === entry.queueId &&
+      e.text === entry.text && !!e.spoken === !!entry.spoken)) return true
   // passando do teto, o mais antigo (o do começo) sai
   setList(s, key, [...(s[key] ?? []), entry].slice(-STASH_MAX))
-  return save(s, key)
+  // Se faltar espaço ao salvar da fila, o servidor ainda tem o original.
+  return entry.queueId !== undefined ? write(s) : save(s, key)
 }
 
 /** Tira e devolve o mais novo. */

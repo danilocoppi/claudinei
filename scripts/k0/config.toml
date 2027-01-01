@@ -1,0 +1,24 @@
+telemetry = false
+default_model = "alpha"
+default_permission_mode = "manual"
+[providers.fake]
+type = "openai"
+base_url = "http://127.0.0.1:9198/v1"
+api_key = "synthetic"
+[models.alpha]
+provider = "fake"
+model = "alpha"
+max_context_size = 65536
+capabilities = ["tool_use","thinking"]
+support_efforts = ["low","high"]
+default_effort = "low"
+[models.beta]
+provider = "fake"
+model = "beta"
+max_context_size = 65536
+capabilities = ["tool_use","thinking"]
+support_efforts = ["low","high"]
+default_effort = "low"
+
+[loop_control]
+max_attempts_per_step = 2

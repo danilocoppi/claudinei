@@ -7,7 +7,9 @@ export interface ContentBlock {
   input?: unknown
   tool_use_id?: string
   content?: unknown
+  sessionGrant?: boolean
   is_error?: boolean
+  exitCode?: number
 }
 
 export interface ApiMessage {
@@ -31,7 +33,7 @@ export type ClaudeEvent =
   | { kind: 'assistant'; message: ApiMessage; raw: unknown; contextTokens?: number; at?: number }
   | { kind: 'user'; message: ApiMessage; fromEngine?: boolean; midTurn?: true; raw: unknown; at?: number }
   | { kind: 'system'; subtype: string; raw: unknown; at?: number }
-  | { kind: 'result'; subtype: string; authRetry?: boolean; isError: boolean; resultText: string; costUsd: number; raw: unknown; tokens?: { input: number; cachedInput: number; output: number; reasoning: number; total: number } }
+  | { kind: 'result'; subtype: string; authRetry?: boolean; isError: boolean; resultText: string; costUsd: number; costUnknown?:boolean; reported?:import('../../../shared/usage-pricing.js').ReportedCharge; inputExcludesRead?:boolean; extraSpent?:number; raw: unknown; tokens?: { input: number; cachedInput: number; output: number; reasoning: number; total: number } }
   | { kind: 'raw'; raw: unknown }
   | { kind: 'parse_error'; line: string }
   | { kind: 'stream'; text: string; raw: unknown }

@@ -126,7 +126,7 @@ it('OpenCode usa o índice, anuncia o custo e só exporta uma vez por pedido', a
   const body = JSON.stringify({ messages })
   writeFileSync(exportFile, body)
   const cli = join(root, 'opencode')
-  writeFileSync(cli, '#!/bin/sh\necho "$1" >> "' + root + '/calls"\ncat "' + exportFile + '"\n', { mode: 0o700 })
+  writeFileSync(cli, '#!/bin/sh\nif [ "$1" = --version ]; then echo 1.0.0; exit; fi\necho "$1" >> "' + root + '/calls"\ncat "' + exportFile + '"\n', { mode: 0o700 })
   const slice = (await app.inject(search + '%205000')).json()
   expect(slice).toMatchObject({ direct: false, unit: 'index', hits: [{ pos: 5000 }] })
   const url = base + 'field=text&pos=5000&generation=' + slice.generation

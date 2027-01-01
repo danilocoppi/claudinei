@@ -24,6 +24,8 @@ import { WsContext } from '../wsContext'
 import { applyTriage, type TriagePatch } from '../triageActions'
 import { snoozeUntil, triageStateOf } from '../triageSections'
 
+const PrivateHistory = deferred(() => import('./PrivateCards').then(m => m.PrivateHistory))
+const WorkflowsView = deferred(() => import('./WorkflowsView').then(m => m.WorkflowsView))
 const RemoteDialog = deferred(() => import('./RemoteControl').then(m => m.RemoteDialog))
 const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
 
@@ -65,7 +67,7 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
   onDelivery?: () => void
 }) {
   const { t, i18n } = useTranslation()
-  const [phase, setPhase] = useState<'menu' | 'edit' | 'delete' | 'action' | 'pages' | 'plugins' | 'remote' | 'tree'>('menu')
+  const [phase, setPhase] = useState<'menu' | 'edit' | 'delete' | 'action' | 'pages' | 'plugins' | 'remote' | 'workflows' | 'private' | 'tree'>('menu')
   const admin = useStore(s => s.me?.isAdmin)
   // Todas as páginas da conversa, inclusive as que já têm lugar nela.
   const pageCount = usePagesStore((s) => (localId ? s.byLocal[localId]?.length ?? 0 : 0))
@@ -166,6 +168,8 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
       />
     )
   }
+  if (admin && phase === 'private') return <PrivateHistory projectId={project.id} close={onDone}/>
+  if (admin && phase === 'workflows') return <WorkflowsView projectId={project.id} close={onDone} />
   if (admin && phase === 'tree') return <TreeDialog project={project} close={onDone} />
   if (admin && phase === 'remote') return <RemoteDialog projectId={project.id} localId={localId} close={onDone} />
   if (phase === 'edit') return <NewProjectModal editProject={project} onClose={onDone} />
@@ -256,7 +260,14 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
           </svg>
           <span>{t('schedules.open')}</span>
         </button>
+        {admin==null && <small className="sess-pop__item">{t('flows.login')}</small>}
+        {admin && <button type="button" className="ghost sess-pop__item terminal-menu-action" onClick={()=>setPhase('workflows')}>
+          <span aria-hidden="true">↳</span><span>{t('flows.title')}</span>
+        </button>}
 
+        {admin && <button type="button" className="ghost sess-pop__item terminal-menu-action" onClick={()=>setPhase('private')}>
+          <span aria-hidden="true">▣</span><span>{t('privateCard.history')}</span>
+        </button>}
         {/* NESTA MÁQUINA — o rótulo não é enfeite: estas ações somem quando se
             acessa de outro computador. Sem ele, o menu só encolheria, sem dizer
             por quê. */}

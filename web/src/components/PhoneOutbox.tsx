@@ -1,3 +1,4 @@
+import {Evidence,evidence} from '../browser/Evidence'
 import {useEffect,useRef,useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import type {RemoteTarget} from '../../../shared/remote'
@@ -93,12 +94,13 @@ export function PhoneOutbox({box,target,offline,pending,disabled,save,post,error
           {r.outcome==='rejected'&&<p>{t('outbox.rejected')}</p>}
           {feedback?.id===r.id&&r.state==='uncertain'&&<p role="status">{t(`outbox.${feedback.key}`)}</p>}
           {edit?.id===r.id && r.state==='editing'?<>
-            <ReviewedTextarea pasteField="remote" reviewKey={r.id} value={edit.text} aria-label={t('outbox.edit')}
-              autoFocus maxLength={8000} rows={3} onChange={e=>{box.editText(r.id,e.target.value);setEdit({...edit,text:e.target.value})}}/>
+            <Evidence text={edit.text} change={text=>{box.editText(r.id,text);setEdit({...edit,text})}}/>
+            <ReviewedTextarea pasteField="remote" reviewKey={r.id} value={evidence(edit.text).plain} aria-label={t('outbox.edit')}
+              autoFocus maxLength={8000} rows={3} onChange={e=>{const text=evidence(edit.text).join(e.target.value);box.editText(r.id,text);setEdit({...edit,text})}}/>
             <button type="button" onClick={()=>act(r,'edit',edit.text)}>{t('outbox.apply')}</button>
             <button type="button" onClick={()=>act(r,'discardEdit')}>{t('common.cancel')}</button>
           </>:<>
-            {r.text && <p className="rc-outbox-text">{r.text}</p>}
+            {r.text && <div className="rc-outbox-text">{evidence(r.text).plain}<Evidence text={r.text}/></div>}
             {r.state==='uncertain' && <>
               <p>{t(offline?'outbox.connect':'outbox.inspect')}</p>
               <button disabled={offline||!!checking} onClick={()=>checkItem(r)}>{t('outbox.consult')}</button>

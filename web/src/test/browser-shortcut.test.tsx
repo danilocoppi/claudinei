@@ -200,3 +200,36 @@ it('com duas conversas, Alt+B sem destino ou no painel secundário não abre o n
   altB(document.querySelector('.chat-layout textarea')!)
   await waitFor(()=>expect(posts()).toHaveLength(1))
 })
+
+it('consulta sites e cartões uma vez ao abrir e reconcilia em todo novo instantâneo', () => {
+  const sockets: WebSocket[] = []
+  vi.stubGlobal('WebSocket', class {
+    constructor() { sockets.push(this as unknown as WebSocket) }
+    close() {}
+    send() {}
+  })
+  try {
+    render(<App />)
+    const snapshot = () => sockets.at(-1)!.onmessage?.call(sockets.at(-1)!, new MessageEvent('message', {
+      data: JSON.stringify({type: 'sessions_snapshot', sessions: [sess()]}),
+    }))
+    const counts = () => ['/api/browser-access', '/api/private?summary=1'].map(path =>
+      fetchSpy.mock.calls.filter(([url]) => url === path).length)
+    snapshot()
+    expect(counts()).toEqual([1, 1])
+    snapshot()
+    expect(counts()).toEqual([2, 2])
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('consulta as pendências mesmo quando o socket não envia o primeiro instantâneo', () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('WebSocket', class { close() {} })
+  try {
+    const {unmount} = render(<App />)
+    vi.advanceTimersByTime(1500)
+    for (const path of ['/api/browser-access', '/api/private?summary=1'])
+      expect(fetchSpy.mock.calls.filter(([url]) => url === path)).toHaveLength(1)
+    unmount()
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
+})

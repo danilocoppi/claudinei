@@ -185,3 +185,29 @@ describe('applyInput', () => {
     expect(tab.takeAgentNotices()).toContain('control returned to the agent')
   })
 })
+
+it.each([
+  { type: 'pointer', phase: 'down', button: 'left', x: 10, y: 20 },
+  { type: 'pointer', phase: 'move', button: 'left', x: 20, y: 21 },
+  { type: 'wheel', x: 1, y: 1, dx: 0, dy: 20 },
+  { type: 'key', phase: 'down', key: 'a', code: 'KeyA' },
+])('$type $phase sincroniza os quatro modificadores já apertados e solta no blur', async event => {
+  const { tab, page } = await makeTab()
+  tab.baton.operatorAct({ userId: 7, name: 'ana' })
+  await applyInput(tab, parseClientMessage(JSON.stringify({...event, ctrl:true, shift:true, alt:true, meta:true}))!, ANA, always)
+  const modifiers = ['Alt','Control','Meta','Shift']
+  const keys = (method: string) => page.calls.filter(c=>c.target==='keyboard' && c.method===method).map(c=>c.args[0])
+  expect(keys('down')).toEqual(expect.arrayContaining(modifiers))
+  await applyInput(tab, parseClientMessage('{"type":"blur"}')!, ANA, always)
+  expect(keys('up')).toEqual(expect.arrayContaining(modifiers))
+})
+it('soltar o mouse pode fechar o popup antes da confirmação, sem repetir o clique',async()=>{
+  const {tab,page}=await makeTab()
+  const click=()=>applyInput(tab,{type:'pointer',phase:'up',button:'left',x:1,y:1},ANA,always)
+  let closed=false
+  Object.assign(page,{isClosed:()=>closed})
+  Object.assign(page.mouse,{up:async()=>{throw Error('Target page, context or browser has been closed')}})
+  await expect(click()).rejects.toThrow('Target page')
+  closed=true
+  await expect(click()).resolves.toBeUndefined()
+})

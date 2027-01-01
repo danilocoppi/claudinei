@@ -477,3 +477,20 @@ it('O1 dois POST com o mesmo identificador enfileiram uma única vez',async()=>{
   expect((await req('POST',url(p1.id),op)).json().items).toHaveLength(1)
   expect((await req('POST',url(p1.id),{...op,text:'outro'})).statusCode).toBe(409)
 })
+
+it('salvar para depois remove só a versão guardada, preservando edições concorrentes e a ordem da fila', async () => {
+  await req('POST', url(p2.id, '/pause'))
+  await add(p2.id, 'primeira')
+  const text = 'segunda'
+  const [, item] = (await req('POST', url(p2.id), { text, dictated: true })).json().items
+  await add(p2.id, 'terceira')
+  const path = url(p2.id, `/${item.id}/stash`)
+  expect((await req('POST', path, { text, dictated: true }, anaCookie)).statusCode).toBe(403)
+  expect((await req('POST', path, { text })).statusCode).toBe(409)
+  await req('PATCH', url(p2.id, `/${item.id}`), { text: 'revisada' })
+  expect((await req('POST', path, { text, dictated: true })).statusCode).toBe(409)
+  const saved = await req('POST', path, { text: 'revisada' })
+  expect(saved.statusCode).toBe(200)
+  expect(saved.json()).toMatchObject({ paused: true, items: [{ text: 'primeira' }, { text: 'terceira' }] })
+  expect((await req('POST', path, { text: 'revisada' })).statusCode).toBe(404)
+})

@@ -1,5 +1,5 @@
-import type { AgentEvent } from '../types.js'
-import type { ApiMessage, ContentBlock } from '../../claude/events.js'
+import type { AgentEvent } from '../../src/engine/types.js'
+import type { ApiMessage, ContentBlock } from '../../src/claude/events.js'
 
 const assistant = (content: ContentBlock[], raw: unknown): AgentEvent =>
   ({ kind: 'assistant', message: { role: 'assistant', content } as ApiMessage, raw })
@@ -46,6 +46,7 @@ export function createOpenCodeTurnParser(onEvent: (e: AgentEvent) => void, model
   let sessionId: string | undefined
   let lastText = ''
   let tokens: Tokens | undefined
+  let costUsd=0, write=0
   let errorMsg: string | undefined
 
   const handleLine = (line: string): void => {
@@ -63,13 +64,16 @@ export function createOpenCodeTurnParser(onEvent: (e: AgentEvent) => void, model
     // step_finish carrega os tokens em part.tokens (não no topo do evento).
     const stepTokens = o.type === 'step_finish' ? (o.part?.tokens ?? o.tokens) : undefined
     if (stepTokens) {
-      tokens = {
-        input: stepTokens.input ?? 0,
-        cachedInput: stepTokens.cache?.read ?? 0,
-        output: stepTokens.output ?? 0,
-        reasoning: stepTokens.reasoning ?? 0,
-        total: stepTokens.total ?? 0,
-      }
+      // A soma no step_finish inclui o raciocínio à parte e os dois caches.
+      const n=(v:number)=>Number.isSafeInteger(v)&&v>=0?v:0
+      tokens??={input:0,cachedInput:0,output:0,reasoning:0,total:0}
+      tokens.input+=n(stepTokens.input)
+      tokens.cachedInput+=n(stepTokens.cache?.read)
+      tokens.output+=n(stepTokens.output)
+      tokens.reasoning+=n(stepTokens.reasoning)
+      write+=n(stepTokens.cache?.write)
+      tokens.total+=n(stepTokens.total)||n(stepTokens.input)+n(stepTokens.output)+n(stepTokens.reasoning)+n(stepTokens.cache?.read)+n(stepTokens.cache?.write)
+      if(Number.isFinite(o.part?.cost)&&o.part.cost>0)costUsd+=o.part.cost
     }
     if (o.type === 'error') { errorMsg = o.error?.data?.message ?? o.error?.message ?? 'opencode error' }
     if (o.type === 'text' && typeof o.part?.text === 'string') lastText = o.part.text
@@ -86,9 +90,10 @@ export function createOpenCodeTurnParser(onEvent: (e: AgentEvent) => void, model
     /** Chamado no close do processo (fim do turno). */
     finish(): AgentEvent {
       if (buf.trim()) { handleLine(buf); buf = '' }
+      const reported = costUsd>0 ? {reported:{value:costUsd,source:'engine' as const,unit:'USD'}} : {}
       return errorMsg
-        ? { kind: 'result', subtype: 'error', isError: true, resultText: errorMsg, costUsd: 0, tokens, raw: {} }
-        : { kind: 'result', subtype: 'success', isError: false, resultText: lastText, costUsd: 0, tokens, raw: {} }
+        ? { kind: 'result', subtype: 'error', isError: true, resultText: errorMsg, costUsd, ...reported, inputExcludesRead:true,extraSpent:write+(tokens?.reasoning??0), tokens, raw: {} }
+        : { kind: 'result', subtype: 'success', isError: false, resultText: lastText, costUsd, ...reported, inputExcludesRead:true,extraSpent:write+(tokens?.reasoning??0), tokens, raw: {} }
     },
   }
 }

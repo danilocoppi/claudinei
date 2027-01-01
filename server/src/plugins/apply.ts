@@ -1,3 +1,4 @@
+import { agentEnv } from '../agent-env.js'
 import { execFile } from 'node:child_process'
 import { promises as fsp } from 'node:fs'
 import { join } from 'node:path'
@@ -50,7 +51,7 @@ export async function applyPluginOverrides(
 
 const git = (cwd: string, args: string[]): Promise<number> =>
   new Promise((resolve) => {
-    execFile('git', args, { cwd, timeout: 10_000 }, (err) => resolve(err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : -1) : 0))
+    execFile('git', args, { cwd, env: agentEnv(), timeout: 10_000 }, (err) => resolve(err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : -1) : 0))
   })
 
 /** O projeto é git e não ignora o `.claude/settings.local.json`? (aí ele entraria num commit) */

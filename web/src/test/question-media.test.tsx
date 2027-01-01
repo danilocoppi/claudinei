@@ -282,3 +282,9 @@ it('o prazo de arquivo recomeça com progresso e só encerra depois de silêncio
     expect(await task).toBe(false)
   }finally{vi.useRealTimers();vi.unstubAllGlobals()}
 })
+
+it.each(['answer_format','answer_range'])('mostra a causa %s e mantém a resposta editável',async reason=>{
+  const {transmit}=await import('../questionChannel')
+  const send=vi.fn().mockResolvedValue({state:'rejected',operationId:'op',reason})
+  expect(await transmit({...questionChannel,send},{binding:{id:'x',toolUseId:'q',draftId:'a'},operationId:'op',action:'answer'})).toBe(reason)
+})

@@ -1,3 +1,8 @@
+import {BrowserLogins,type LoginOptions} from './login.js'
+import {BrowserProfiles,settings} from './project-policy.js'
+import {requireAdmin} from '../auth/guards.js'
+import {recordings} from './recordings.js'
+import {join} from 'node:path'
 // O navegador embutido montado na app: as rotas do hermes (`browser_*`), as do
 // operador e o WebSocket da tela. Aqui mora o anúncio das abas: o
 // broadcast `browser_tab` sai quando uma aba nasce (por quem pediu) e quando
@@ -29,7 +34,7 @@ function closedBy(reason: TabCloseReason): TabActor {
   return 'system'
 }
 
-export function createBrowserFeature(d: { host: BrowserHost; db: Db; uploadsDir: string; broadcast: (m: object) => void }): BrowserFeature {
+export function createBrowserFeature(d: { login?:LoginOptions;host: BrowserHost; db: Db; uploadsDir: string; broadcast: (m: object) => void }): BrowserFeature {
   const projects = createProjectsService(d.db)
   /** As abas já anunciadas e ainda abertas (a lista do operador sai daqui). */
   const open = new Map<string, { key: TerminalKey; tab: TerminalTab }>()
@@ -41,6 +46,7 @@ export function createBrowserFeature(d: { host: BrowserHost; db: Db; uploadsDir:
     const k = keyOf(key)
     // Aberta de novo (reaproveitada) ou já anunciada por outro pedido simultâneo: nada a dizer.
     if (open.get(k)?.tab === tab) return tab
+    if (by === 'operator') viewersFor(tab).followFirstColumn()
     const announce = (isOpen: boolean, who: TabActor) =>
       d.broadcast({ type: 'browser_tab', ...key, open: isOpen, by: who })
     open.set(k, { key: { ...key }, tab })
@@ -55,9 +61,51 @@ export function createBrowserFeature(d: { host: BrowserHost; db: Db; uploadsDir:
 
   return {
     register(app) {
-      registerBrowserHermesRoutes(app, { host: d.host, projects, uploadsDir: d.uploadsDir, openTab })
+      const profiles=d.host.profiles=new BrowserProfiles(d.db.memory?undefined:d.db.name+'.browser')
+      profiles.notify=projectId=>d.broadcast({type:'browser_access',projectId})
+      app.route({method:['GET','POST'],url:'/api/browser-access',handler:async(req,reply)=>{
+        if(!requireAdmin(req,reply))return
+        reply.header('Cache-Control','no-store')
+        if(req.method==='GET')return profiles.requestsList()
+        const input=req.body as {id?:string;choice?:string}
+        if(!profiles.decide(input?.id??'',input?.choice??''))return reply.code(409).send({error:'expired'})
+        return reply.code(204).send()
+      }})
+      app.route({method:['GET','PUT'],url:'/api/projects/:id/browser-policy',handler:async(req,reply)=>{
+        if(!requireAdmin(req,reply))return
+        const id=Number((req.params as {id:string}).id)
+        if(!projects.get(id))return reply.code(404).send({error:'no_project'})
+        reply.header('Cache-Control','no-store')
+        const active=()=>[...open.values()].filter(x=>x.key.projectId===id)
+        if(req.method==='PUT'){
+          const r=settings.safeParse(req.body)
+          if(!r.success)return reply.code(400).send({error:'bad_policy'})
+          const forget=(req.body as {forget?:unknown}).forget
+          if(r.data.save&&forget===undefined){
+            for(const {tab} of active())await profiles.save(id,tab.context)
+          }
+          const reopen=profiles.revision(id).save!==r.data.save||typeof forget==='string'
+          profiles.change(id,r.data,typeof forget==='string'?forget:undefined)
+          if(reopen)await Promise.all(active().map(x=>x.tab.close('closed_by_user')))
+        }else if(profiles.describe(id).save){
+          for(const {tab} of active())await profiles.save(id,tab.context)
+        }
+        return profiles.describe(id)
+      }})
+      const records=recordings(join(d.uploadsDir,'browser-recordings'))
+      const cleanup=setInterval(()=>records.prune(),3600_000)
+      cleanup.unref()
+      app.addHook('onClose',async()=>{clearInterval(cleanup)})
+      const logins=d.login&&new BrowserLogins(d.login,(tab,agent)=>{
+        const k=tab.key
+        if(!projects.get(k.projectId)||d.host.existingTab(k)!==tab)return false
+        try{if(k.tabId&&projects.extraTab(k.projectId,k.engine,k.tabId)!==k.tabId)return false}catch{return false}
+        return agent?profiles.permits(k.projectId,'login',{},tab):profiles.accepts(k.projectId,tab.page().url())||profiles.once(tab,tab.page().url())
+      },projectId=>d.broadcast({type:'browser_access',projectId}))
+      logins?.register(app)
+      registerBrowserHermesRoutes(app, { logins,records,host: d.host, projects, uploadsDir: d.uploadsDir, openTab })
       registerBrowserOperatorRoutes(app, {
-        host: d.host, projects, openTab,
+        logins,secure:d.login?.secure,records,host: d.host, projects, openTab,
         listTabs: () => [...open.values()].map((o) => o.key),
       })
       sockets = registerBrowserSocket(app, { host: d.host, db: d.db, viewersFor })

@@ -11,8 +11,8 @@ import { loadInstructions } from '../src/hermes/instructions.js'
 const serverDir = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 const TOOLS = [
-  'browser_open', 'browser_navigate', 'browser_snapshot', 'browser_act',
-  'browser_wait', 'browser_screenshot', 'browser_console', 'browser_close',
+  'browser_login','browser_login_status','browser_open', 'browser_navigate', 'browser_snapshot', 'browser_act',
+  'browser_wait', 'browser_screenshot', 'browser_console', 'browser_network','browser_pages','browser_upload', 'browser_resize', 'browser_record_start','browser_record_stop','browser_close',
 ]
 
 const PROJECTS = [{ id: 1, name: 'Claudinei', group: 'Ferramentas' }, { id: 2, name: 'Loja' }]
@@ -27,7 +27,7 @@ async function fakeApi(respond: (op: string, body: any) => [number, object]) {
     req.on('data', (d) => { raw += d })
     req.on('end', () => {
       res.setHeader('content-type', 'application/json')
-      const m = /^\/api\/hermes\/browser\/([a-z]+)$/.exec(req.url ?? '')
+      const m = /^\/api\/hermes\/browser\/([a-z_]+)$/.exec(req.url ?? '')
       if (m && req.method === 'POST') {
         const body = JSON.parse(raw)
         got.push({ op: m[1], body })
@@ -77,7 +77,15 @@ const call = (name: string, args: object = {}) => ({ method: 'tools/call', param
 const OK = (op: string): [number, object] => [200, { text: `did ${op}`, status: 'Browser: http://127.0.0.1:5173/ | App | control: agent' }]
 
 describe('ferramentas browser_* do hermes', () => {
-  it('tools/list traz as oito ferramentas', async () => {
+  it('consulta o cartão de login pelo id e prazo no terminal de origem',async()=>{
+    const api=await fakeApi(OK)
+    const id='e9765638-35d8-47ef-b682-12a1aab3631d'
+    try{
+      await hermes(api.url,{},[call('browser_login_status',{id,wait:45})])
+      expect(api.got).toEqual([{op:'login_status',body:{projectId:1,engine:'claude',id,wait:45}}])
+    }finally{api.close()}
+  },20000)
+  it('tools/list traz as ferramentas do navegador', async () => {
     const { results: [r] } = await hermes('http://127.0.0.1:1', {}, [{ method: 'tools/list', params: {} }])
     const names = r.result.tools.map((t: any) => t.name)
     for (const n of TOOLS) expect(names).toContain(n)
@@ -215,6 +223,8 @@ describe('ferramentas browser_* do hermes', () => {
       call('browser_wait', { text: 'Pronto' }),
       call('browser_wait', { seconds: 2 }),
       call('browser_console'),
+      call('browser_console', { previous: true }),
+      call('browser_resize', { mode:'custom', width:360, height:720 }),
       call('browser_close'),
     ])
     api.close()
@@ -228,6 +238,8 @@ describe('ferramentas browser_* do hermes', () => {
       { op: 'wait', body: { ...base, text: 'Pronto' } },
       { op: 'wait', body: { ...base, seconds: 2 } },
       { op: 'console', body: base },
+      { op: 'console', body: { ...base, previous: true } },
+      { op: 'resize', body: { ...base, mode:'custom',width:360,height:720 } },
       { op: 'close', body: base },
     ])
   }, 30000)

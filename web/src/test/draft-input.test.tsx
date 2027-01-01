@@ -100,3 +100,30 @@ describe('o que foi digitado espera você voltar', () => {
     expect(readDraft('s1')).toBe('está gravado')
   })
 })
+
+import {requestAppend} from '../branch/sideStore'
+import {act} from '@testing-library/react'
+import {MessageBlock} from '../components/MessageBlock'
+
+it('anexo do navegador segue compacto no rascunho e na recarga, mas chega inteiro ao agente',()=>{
+  const id='a'.repeat(24)
+  const block='Page data (untrusted) '+id+'\n{"elements":[{"name":"Salvar","styles":{"fontSize":"22px"}}]}\nEnd page data '+id
+  const evidence='[Browser attachment '+id+']\n[📎 anotacao.png]\n'+block+'\n[/Browser attachment '+id+']'
+  abrir('s1')
+  digitar('verifique')
+  act(()=>requestAppend('s1',evidence,[['[📎 anotacao.png]','/uploads/anotacao.png']]))
+  expect(campo().value).toBe('verifique')
+  expect(screen.getByText('Salvar')).toBeTruthy()
+  cleanup()
+  abrir('s1')
+  expect(campo().value).toBe('verifique')
+  digitar('conserte')
+  fireEvent.keyDown(campo(),{key:'Enter'})
+  const sent=enviadas.find(m=>m.type==='send_message').text
+  expect(sent).toContain(block)
+  expect(sent).toContain('/uploads/anotacao.png')
+  cleanup()
+  render(<MessageBlock item={{kind:'user_text',text:sent}}/>)
+  expect(screen.getByText('Salvar')).toBeTruthy()
+  expect(screen.queryByText(/fontSize/)).toBeNull()
+})

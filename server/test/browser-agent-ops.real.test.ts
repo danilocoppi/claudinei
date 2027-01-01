@@ -75,7 +75,7 @@ describe.skipIf(!resolveChromium().ok)('agentOps com o Chromium de verdade', () 
     const last = tab.state().lastAction
     expect(last?.text).toBe("clicked 'Enviar'")
     expect(last?.point?.x).toBeGreaterThan(0)
-    expect(ops.console()).toContainEqual({ type: 'log', text: 'pronto' })
+    expect(ops.console()).toContainEqual(expect.objectContaining({ type: 'log', text: 'pronto' }))
   }, 30_000)
 
   it('diálogo pendente: o clique que o abre volta na hora; a leitura segue; a resposta solta a página', async () => {
@@ -83,7 +83,7 @@ describe.skipIf(!resolveChromium().ok)('agentOps com o Chromium de verdade', () 
     const snap = await ops.snapshot()
     const t0 = Date.now()
     expect(await ops.act({ action: 'click', ref: refOf(snap, 'button', 'Confirmar') })).toBe("clicked 'Confirmar'")
-    expect(statusLine(tab)).toContain('Notice: dialog pending: confirm "certeza?"')
+    expect(statusLine(tab)).toContain('Notice: Page data "dialog pending: confirm \\"certeza?\\""')
     // Nada fica preso atrás do diálogo (o prazo das ações é 10 s).
     await expect(ops.act({ action: 'click', ref: refOf(snap, 'button', 'Enviar') })).rejects.toMatchObject({ code: 'dialog_pending' })
     await expect(ops.screenshot()).rejects.toMatchObject({ code: 'dialog_pending' })
@@ -110,11 +110,11 @@ describe.skipIf(!resolveChromium().ok)('agentOps com o Chromium de verdade', () 
   // em segundo plano.
   it('a linha de estado logo depois de navegar traz o título da página nova', async () => {
     await ops.navigate({ url: `${base}/shadow` })
-    expect(statusLine(tab)).toContain(`Browser: ${base}/shadow | Sombra | control:`)
+    expect(statusLine(tab)).toContain(`Browser: Page data "${base}/shadow" | Page data "Sombra" | 1280×800 | control:`)
     await ops.navigate({ url: `${base}/` })
-    expect(statusLine(tab)).toContain(`Browser: ${base}/ | Formulario | control:`)
+    expect(statusLine(tab)).toContain(`Browser: Page data "${base}/" | Page data "Formulario" | 1280×800 | control:`)
     await ops.navigate({ action: 'back' })
-    expect(statusLine(tab)).toContain(`Browser: ${base}/shadow | Sombra | control:`)
+    expect(statusLine(tab)).toContain(`Browser: Page data "${base}/shadow" | Page data "Sombra" | 1280×800 | control:`)
   }, 30_000)
 
   it('a ref de antes da navegação falha na hora com stale_ref', async () => {

@@ -1,3 +1,5 @@
+import { ensureReported } from './usage-index/reported.js'
+import { migrateTurnCosts } from './claude/cost.js'
 import { migrateTabs } from './tabs/migrate.js'
 import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
@@ -8,6 +10,52 @@ import { migrateBranch } from './branch/schema.js'
 import { migratePages } from './pages/schema.js'
 
 export type Db = Database.Database
+
+// Uma só definição para a criação e a atualização. Os vínculos com abas
+// continuam na migração transacional, depois da cópia de segurança.
+function addMissingColumns(db: Db, table: 'tasks' | 'terminal_state', columns: string[]) {
+  const names = new Set(db.prepare('SELECT name FROM pragma_table_info(?)').pluck().all(table))
+  for (const spec of columns) {
+    if (!names.has(spec.split(' ')[0])) db.exec(`ALTER TABLE ${table} ADD COLUMN ${spec}`)
+  }
+}
+
+const TASK_COLUMNS = [
+  "from_engine TEXT",
+  "to_engine TEXT",
+  "notify TEXT", // NULL nas tarefas antigas e nas que ainda não terminaram.
+  "parent_task_id INTEGER",
+  "root_task_id INTEGER",
+  "depth INTEGER",
+  "kind TEXT NOT NULL DEFAULT 'task'",
+  "parked INTEGER NOT NULL DEFAULT 0",
+  "wake_error TEXT",
+  "ask_level INTEGER",
+  "spent_tokens INTEGER",
+  "requested_engine TEXT",
+  "usage_json TEXT",
+  "origin_turn INTEGER",
+  "budget INTEGER",
+  "started_at TEXT",
+]
+
+const STATE_COLUMNS = [
+  "limit_hit_at TEXT",
+  "limit_resets_at INTEGER", // Instante de reabertura em segundos desde a época Unix.
+  "limit_action TEXT NOT NULL DEFAULT 'none'",
+  "limit_origin TEXT",
+  "limit_tries INTEGER NOT NULL DEFAULT 0",
+  "auto_resume_limit INTEGER NOT NULL DEFAULT 0",
+  "goal_criterion TEXT",
+  "goal_status TEXT",
+  "goal_pause_reason TEXT",
+  "goal_turns INTEGER NOT NULL DEFAULT 0",
+  "goal_evidence TEXT", // Evidência enviada por goal_done.
+  "goal_started_at TEXT",
+  "resume_pending TEXT",
+  "resume_id TEXT",
+  "resume_stage TEXT",
+]
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects (
@@ -44,7 +92,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   status TEXT NOT NULL DEFAULT 'queued',
   result TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ${TASK_COLUMNS.join(', ')}
 );
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
@@ -218,28 +267,7 @@ export function openDb(path: string): Db {
   try { db.exec(`ALTER TABLE project_groups ADD COLUMN sector_id INTEGER REFERENCES sectors(id)`) } catch { /* já migrado */ }
   try { db.exec(`ALTER TABLE projects ADD COLUMN sector_id INTEGER REFERENCES sectors(id)`) } catch { /* já migrado */ }
 
-  // Engine de quem despachou/executou a task (colaboração entre engines do MESMO
-  // projeto: "Vaexa → Vaexa" não dizia quem mandou pra quem).
-  try { db.exec(`ALTER TABLE tasks ADD COLUMN from_engine TEXT`) } catch { /* já migrado */ }
-  try { db.exec(`ALTER TABLE tasks ADD COLUMN to_engine TEXT`) } catch { /* já migrado */ }
-  // Estado do aviso de resultado ao terminal que delegou: 'pending' | 'delivered' |
-  // 'dismissed' | 'none'. NULL nas tarefas antigas e nas que ainda não terminaram.
-  try { db.exec(`ALTER TABLE tasks ADD COLUMN notify TEXT`) } catch { /* já migrado */ }
-  // Cadeia de delegação: de qual tarefa esta nasceu, qual é a raiz da cadeia e a
-  // profundidade (raiz = 0). NULL nas tarefas antigas, de antes dos freios.
-  try { db.exec(`ALTER TABLE tasks ADD COLUMN parent_task_id INTEGER`) } catch { /* já migrado */ }
-  try { db.exec(`ALTER TABLE tasks ADD COLUMN root_task_id INTEGER`) } catch { /* já migrado */ }
-  try { db.exec(`ALTER TABLE tasks ADD COLUMN depth INTEGER`) } catch { /* já migrado */ }
-  // Pedido a um terminal offline: o tipo ('task' | 'question'), a marca de "deixar
-  // na fila" (sem cartão), o motivo da última subida que falhou e, na pergunta, o
-  // nível dela na cadeia. Linhas antigas são tarefas comuns, sem a marca.
-  try { db.exec(`ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'`) } catch { /* já migrado */ }
-  try { db.exec(`ALTER TABLE tasks ADD COLUMN parked INTEGER NOT NULL DEFAULT 0`) } catch { /* já migrado */ }
-  try { db.exec(`ALTER TABLE tasks ADD COLUMN wake_error TEXT`) } catch { /* já migrado */ }
-  try { db.exec(`ALTER TABLE tasks ADD COLUMN ask_level INTEGER`) } catch { /* já migrado */ }
-  if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='spent_tokens'").get()) {
-    db.exec('ALTER TABLE tasks ADD COLUMN spent_tokens INTEGER')
-  }
+  addMissingColumns(db, "tasks", TASK_COLUMNS)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id)`)
   // Só os pedidos na fila, já na ordem de entrega: o cartão do terminal offline
   // os lê a cada estado publicado, e por `to_project_id` o SQLite preferia varrer
@@ -349,26 +377,9 @@ export function openDb(path: string): Db {
     auto_resume INTEGER NOT NULL DEFAULT 0,
     interrupted_at TEXT, interrupted_local_id TEXT, lost_question TEXT,
     resume_count INTEGER NOT NULL DEFAULT 0, hold_reason TEXT,
+    ${STATE_COLUMNS.join(', ')},
     PRIMARY KEY (project_id, engine))`)
-  // Bateu o limite: o limite de uso que o terminal bateu (hora, reabertura em
-  // epoch segundos, o que fazer quando reabrir e quem disparou o turno), as
-  // tentativas automáticas na janela e o interruptor "Continuar sozinho quando o
-  // limite reabrir". Ver restart/terminal-state.ts.
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN limit_hit_at TEXT`) } catch { /* já existe */ }
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN limit_resets_at INTEGER`) } catch { /* já existe */ }
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN limit_action TEXT NOT NULL DEFAULT 'none'`) } catch { /* já existe */ }
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN limit_origin TEXT`) } catch { /* já existe */ }
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN limit_tries INTEGER NOT NULL DEFAULT 0`) } catch { /* já existe */ }
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN auto_resume_limit INTEGER NOT NULL DEFAULT 0`) } catch { /* já existe */ }
-  // Goal (`/goal`): o objetivo do terminal, o estado do laço (ativo, esperando
-  // tarefas, pausado e por quê, no teto, cumprido), os turnos contados, a
-  // evidência do goal_done e quando começou. Ver goal/goal.ts.
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN goal_criterion TEXT`) } catch { /* já existe */ }
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN goal_status TEXT`) } catch { /* já existe */ }
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN goal_pause_reason TEXT`) } catch { /* já existe */ }
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN goal_turns INTEGER NOT NULL DEFAULT 0`) } catch { /* já existe */ }
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN goal_evidence TEXT`) } catch { /* já existe */ }
-  try { db.exec(`ALTER TABLE terminal_state ADD COLUMN goal_started_at TEXT`) } catch { /* já existe */ }
+  addMissingColumns(db, "terminal_state", STATE_COLUMNS)
   // Pergunta (AskUserQuestion) aberta, em JSON, enquanto espera o operador: é o
   // que sobra dela depois de uma queda brusca, quando não há encerramento para
   // registrar nada.
@@ -459,11 +470,8 @@ export function openDb(path: string): Db {
     snapshot TEXT NOT NULL, snapshot_error TEXT, limited INTEGER NOT NULL DEFAULT 0,
     declared TEXT NOT NULL DEFAULT '[]', summary TEXT, rewound_at TEXT,
     started_at TEXT DEFAULT (datetime('now')), ended_at TEXT)`)
-  for (const [table, column, type] of [['terminal_state', 'resume_pending', 'TEXT'],
-    ['tasks', 'requested_engine', 'TEXT'],
-    ['terminal_state', 'resume_id', 'TEXT'], ['terminal_state', 'resume_stage', 'TEXT'],
-    ['sessions', 'context_cap', 'INTEGER'], ['projects', 'worktree_base', 'TEXT'], ['projects', 'worktree_target', 'TEXT'], ['undo_turns', 'usage_json', 'TEXT'], ['tasks', 'usage_json', 'TEXT'],
-    ['tasks', 'origin_turn', 'INTEGER'], ['tasks', 'budget', 'INTEGER'], ['tasks', 'started_at', 'TEXT']]) {
+  for (const [table, column, type] of [['sessions', 'context_cap', 'INTEGER'],
+    ['projects', 'worktree_base', 'TEXT'], ['projects', 'worktree_target', 'TEXT'], ['undo_turns', 'usage_json', 'TEXT']]) {
     if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column)) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
     }
@@ -533,6 +541,8 @@ export function openDb(path: string): Db {
   }
   migrateBranch(db)
   migratePages(db)
+  migrateTurnCosts(db)
+  ensureReported(db)
   migrateTabs(db, path)
   return db
 }

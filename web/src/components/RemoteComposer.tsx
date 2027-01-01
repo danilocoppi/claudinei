@@ -1,3 +1,4 @@
+import {Evidence,evidence} from '../browser/Evidence'
 import {PhoneMedia,type MediaChannel} from './PhoneMedia'
 import { ReviewedTextarea } from './ReviewedField'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -133,6 +134,7 @@ export function RemoteComposer({ origin = 'phone', draft, media, change, outbox,
         : t(phase === 'opening' ? 'common.loading' : 'mic.transcribing')}
       <button type="button" onClick={() => { clear(); setPhase(undefined) }}>{t('common.cancel')}</button>
     </div>}
+    <Evidence text={draft.text} change={phase?undefined:v=>change(editDraft(draft,v))}/>
     <form onSubmit={e => { e.preventDefault(); if (!held && !phase && !over && !disabled) send() }}>
       <button type="button" className={recording ? 'rc-danger' : ''} aria-label={micTitle} title={micTitle}
         disabled={held||!!phase && !recording || (!recording && disabled)}
@@ -143,7 +145,7 @@ export function RemoteComposer({ origin = 'phone', draft, media, change, outbox,
         </svg>
       </button>
       <ReviewedTextarea pasteField="remote" reviewKey="remote" ref={field} rows={1} maxLength={8000} aria-label={t('remote.message')} placeholder={t('remote.message')}
-        value={draft.text} readOnly={!!phase} onChange={e => { fail(''); change(editDraft(draft, e.target.value, e.target.selectionStart)) }}/>
+        value={evidence(draft.text).plain} readOnly={!!phase} onChange={e => { fail(''); change(editDraft(draft, evidence(draft.text).join(e.target.value), e.target.selectionStart)) }}/>
       <button className="rc-primary" aria-label={t('common.send')} disabled={held||disabled || !!phase || over || !draft.text.trim()}>
         <svg viewBox="0 0 24 24" aria-hidden="true" width="23" height="23" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinecap="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
       </button>

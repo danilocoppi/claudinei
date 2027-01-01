@@ -1,6 +1,6 @@
-# Como desligar os recursos do plano ampliado
+# Como desligar os recursos do Claudinei
 
-Por padrão, as dez chaves abaixo ficam sem valor definido e permitem os recursos quando há suporte e permissão. Só o valor escrito na tabela desliga cada um. Defina as duas chaves com prefixo `VITE_` ao gerar a interface. As outras oito valem no servidor a partir da próxima inicialização autorizada. Para reativar, retire a chave e repita a etapa correspondente. O banco mantém a versão atual.
+Por padrão, as chaves de desligamento abaixo ficam sem valor definido e permitem os recursos quando há suporte e permissão. Só o valor escrito na tabela desliga cada um. Defina as duas chaves com prefixo `VITE_` ao gerar a interface. As demais valem no servidor a partir da próxima inicialização autorizada. Para reativar, retire a chave e repita a etapa correspondente. O banco mantém a versão atual.
 
 “Sem chave” indica que não há variável de ambiente para desligar o recurso. Alguns controles da tela valem só para a janela ou para o item escolhido.
 
@@ -15,7 +15,9 @@ Por padrão, as dez chaves abaixo ficam sem valor definido e permitem os recurso
 | C3 e C4a · Custos, tarifas e cache de tokens | Sem chave | O relatório por conta e os registros de consumo continuam. |
 | C4b · Consumo por aba | `CLAUDINEI_TAB_COST=0` | Para de registrar novas parcelas por aba e vínculos de tentativas. Oculta a divisão no relatório. Mantém as parcelas anteriores e o total geral. Ao religar, pode haver consumo sem atribuição. |
 | B1 e B2 · Dicionário | Sem chave geral. Em Voz, desative cada regra pessoal ou do projeto | As regras ficam salvas e deixam de corrigir ou sugerir nos próximos ditados. |
-| P · Cartão privado | Pendente, sem chave | Não há operação com chave ou senha neste lote. |
+| S1 · Cartão privado | `CLAUDINEI_PRIVATE_CARDS=0` | Bloqueia pedidos, aprovações e consultas ao histórico do cartão. Também impede usar credenciais em automações e aprovar o preenchimento no navegador. Os registros de auditoria permanecem no banco. A reinicialização limpa as permissões temporárias. Sem login configurado também não há pedidos. |
+| S2 · 1Password | `CLAUDINEI_OP_DISABLED=1` | Desliga a configuração, a seleção e a leitura pelo 1Password. Os nomes e as referências já cadastrados permanecem no banco. A entrada manual continua disponível. |
+| E · Automações | `CLAUDINEI_WORKFLOWS=0` | Bloqueia criação e início. Suspende os prazos e pausa as execuções. Trabalho já entregue pode terminar. Ao reativar, as execuções continuam do diário, exceto as pausadas pela pessoa. Um horário vencido pode disparar uma vez. |
 | B3 a B5 · Respostas com anexos e voz | Sem chave geral | A resposta em texto continua disponível. Os anexos já enviados seguem a retenção normal. |
 | B6 e B7 · Avançar depois de responder | Sem chave geral. Em Precisa de mim, desmarque **Mostrar opções de avanço** | A opção vem marcada e a escolha vale nesta janela. As ações simples e as pendências continuam disponíveis. |
 | D0 a D3 · Validação do Race | `RACE_D0_DISABLE=1` | Impede iniciar com receita de testes, validar ou repetir a validação. Nenhum teste passa a rodar fora do isolamento. Ainda é possível iniciar sem receita, consultar o relatório e aplicar uma solução. |
@@ -29,6 +31,18 @@ Por padrão, as dez chaves abaixo ficam sem valor definido e permitem os recurso
 | V · Duas conversas | Sem chave geral. Feche o painel ao lado | Some a divisão. Os agentes continuam trabalhando e os rascunhos ficam. |
 | X · Conflito de arquivos | Sem chave geral. Dispense o aviso específico | O aviso sai da conversa em que foi dispensado. Os arquivos, a proteção de desfazer e os próximos alertas permanecem. |
 | N · Aplicativo dedicado | Futuro, sem chave | O acesso atual continua pelo navegador. |
+
+## Motores, acesso, automações e despesas
+
+| Recurso | Como desligar | Efeito |
+|---|---|---|
+| Motores adicionais | `CLAUDINEI_ACP=0` | Retira do catálogo os perfis ACP genéricos, inclusive os personalizados. Mantém Claude, Codex, Kimi e OpenCode e os arquivos de conversa. Ocultar um motor em **Motores** só muda a seleção na tela. |
+| Cofre local | `CLAUDINEI_VAULT=0` | Impede abrir e usar o cofre sem excluir o arquivo. A entrada manual no cartão e a configuração do 1Password continuam independentes. |
+| Credenciais de automações | `CLAUDINEI_WORKFLOW_SECRETS=0` | Suspende o uso de credenciais pelos planos. Mantém os registros e as etapas que dispensam credencial. |
+| Gatilhos | `CLAUDINEI_WORKFLOW_TRIGGERS=0` | Suspende a entrada e o processamento de eventos. Conserva a posição da leitura e as entregas já aceitas. O início manual continua disponível. |
+| Orçamentos | `CLAUDINEI_FINANCE=0` | Suspende alertas e bloqueios. Preserva assinaturas, orçamentos e histórico de consumo. |
+| Consulta de tarifas externas | `CLAUDINEI_PRICE_SOURCES=0` | Impede ativar a consulta e aceitar propostas. As consultas são opcionais e vêm desativadas. As tarifas já publicadas continuam valendo. |
+| Navegador integrado | Sem chave geral. Em **Acesso a sites**, escolha **Sem acesso** para o agente | A pessoa continua com o controle. **Guardar dados** vem desligado. Use a opção de esquecer para apagar dados de sites. Trancar o cofre não encerra sessões abertas no site. |
 
 ## Conferência local
 

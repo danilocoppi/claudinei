@@ -83,19 +83,24 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
 
-const montar = () => render(<div className="chat-layout"><RightColumn projectId={1} engine="claude" localId="a" /></div>)
+const montar = async () => {
+  const view = render(<div className="chat-layout"><RightColumn projectId={1} engine="claude" localId="a" /></div>)
+  // A coluna só busca o módulo ao abrir. Espere também com relógio simulado.
+  await act(async () => { await import('../browser/BrowserColumn') })
+  return view
+}
 
 describe('vista Navegador', () => {
-  it('conecta ao terminal e manda visible:true', () => {
-    montar()
+  it('conecta ao terminal e manda visible:true', async () => {
+    await montar()
     expect(sock.conns).toHaveLength(1)
     expect(conn().projectId).toBe(1)
     expect(conn().engine).toBe('claude')
     expect(sent('visible')).toEqual([{ type: 'visible', visible: true }])
   })
 
-  it('selo nos quatro estados', () => {
-    montar()
+  it('selo nos quatro estados', async () => {
+    await montar()
     emitir(estado({ baton: { kind: 'agent' } }))
     expect(screen.getByTestId('browser-baton').textContent).toBe('Agente no comando')
     emitir(estado({ baton: { kind: 'operator', name: 'ana', you: true } }))
@@ -108,16 +113,16 @@ describe('vista Navegador', () => {
     expect(screen.getByTestId('browser-baton').textContent).toBe('Livre')
   })
 
-  it('Devolver ao agente manda release', () => {
+  it('Devolver ao agente manda release', async () => {
     localStorage.setItem('claudinei:browserPasswordWarned', '1')
-    montar()
+    await montar()
     emitir(estado({ baton: { kind: 'operator', name: 'ana', you: true } }))
     fireEvent.click(screen.getByRole('button', { name: 'Devolver ao agente' }))
     expect(sent('release')).toEqual([{ type: 'release' }])
   })
 
-  it('Enter na barra manda navigate; a barra mostra a URL da aba', () => {
-    montar()
+  it('Enter na barra manda navigate; a barra mostra a URL da aba', async () => {
+    await montar()
     emitir(estado())
     const barra = screen.getByRole('textbox', { name: 'Endereço' }) as HTMLInputElement
     expect(barra.value).toBe('http://127.0.0.1:5173/')
@@ -130,8 +135,8 @@ describe('vista Navegador', () => {
     expect(sent('history').map((m) => (m as { action: string }).action)).toEqual(['back', 'forward', 'reload'])
   })
 
-  it('visible:false ao trocar de aba da coluna e ao document.hidden', () => {
-    montar()
+  it('visible:false ao trocar de aba da coluna e ao document.hidden', async () => {
+    await montar()
     emitir(estado())
     oculto = true
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
@@ -145,14 +150,14 @@ describe('vista Navegador', () => {
     expect(c.closed).toBe(true)
   })
 
-  it('tela fora da vista (IntersectionObserver) manda visible:false', () => {
+  it('tela fora da vista (IntersectionObserver) manda visible:false', async () => {
     const obs: Array<(e: Array<{ isIntersecting: boolean }>) => void> = []
     vi.stubGlobal('IntersectionObserver', class {
       constructor(cb: (e: Array<{ isIntersecting: boolean }>) => void) { obs.push(cb) }
       observe() {} unobserve() {} disconnect() {}
     })
     try {
-      montar()
+      await montar()
       expect(obs.length).toBeGreaterThan(0)
       act(() => { for (const cb of obs) cb([{ isIntersecting: false }]) })
       expect(sent('visible').at(-1)).toEqual({ type: 'visible', visible: false })
@@ -163,7 +168,7 @@ describe('vista Navegador', () => {
     }
   })
 
-  it('resize sai uma vez depois de 250 ms', () => {
+  it('resize sai uma vez depois de 250 ms', async () => {
     vi.useFakeTimers()
     const obs: Array<(e: Array<{ contentRect: { width: number; height: number } }>) => void> = []
     vi.stubGlobal('ResizeObserver', class {
@@ -171,7 +176,7 @@ describe('vista Navegador', () => {
       observe() {} unobserve() {} disconnect() {}
     })
     try {
-      montar()
+      await montar()
       const mede = (width: number, height: number) => act(() => { for (const cb of obs) cb([{ contentRect: { width, height } }]) })
       mede(500, 300)
       act(() => { vi.advanceTimersByTime(100) })
@@ -207,11 +212,11 @@ describe('vista Navegador', () => {
     return { width: st.width, height: st.height }
   }
 
-  it('sem faixa nenhuma: o resize é o tamanho da tela e a escala fica 1', () => {
+  it('sem faixa nenhuma: o resize é o tamanho da tela e a escala fica 1', async () => {
     vi.useFakeTimers()
     const { mede, medidas } = observarCaixas()
     try {
-      montar()
+      await montar()
       emitir(estado())
       const tela = document.querySelector('.browser-screen')!
       // Uma caixa só, a tela: a escala e o resize leem o mesmo content-box (sem a borda de cima
@@ -233,11 +238,11 @@ describe('vista Navegador', () => {
     }
   })
 
-  it('o aviso de senha aparecer e sumir não manda resize: é uma camada sobre a tela', () => {
+  it('o aviso de senha aparecer e sumir não manda resize: é uma camada sobre a tela', async () => {
     vi.useFakeTimers()
     const { mede, medidas } = observarCaixas()
     try {
-      montar()
+      await montar()
       emitir(estado({ viewport: { width: 600, height: 400 } }))
       const tela = document.querySelector('.browser-screen')!
       mede(tela, 600, 400)
@@ -270,7 +275,7 @@ describe('vista Navegador', () => {
     vi.useFakeTimers()
     const { mede, medidas } = observarCaixas()
     try {
-      montar()
+      await montar()
       emitir(estado({ viewport: { width: 600, height: 400 } }))
       const tela = document.querySelector('.browser-screen')!
       mede(tela, 600, 400)
@@ -311,7 +316,7 @@ describe('vista Navegador', () => {
     ]
     let solta: (r: Response) => void = () => {}
     stopReply = () => new Promise<Response>((r) => { solta = r })
-    montar()
+    await montar()
     const vite = await screen.findByTestId('server-5173')
     expect(vite.textContent).toContain(':5173')
     expect(vite.textContent).toContain('vite')
@@ -340,7 +345,7 @@ describe('vista Navegador', () => {
 
   it('servidor só em ::1: Abrir vai por http://[::1]:<porta>', async () => {
     servers = [{ pid: 250, port: 4321, host: '::1', label: 'astro', startTime: '7777', marker: 'exact' }]
-    montar()
+    await montar()
     const el = await screen.findByTestId('server-4321')
     fireEvent.click(within(el).getByRole('button', { name: 'Abrir' }))
     expect(sent('navigate')).toEqual([{ type: 'navigate', url: 'http://[::1]:4321' }])
@@ -359,7 +364,7 @@ describe('vista Navegador', () => {
   it('servidores só são lidos com a vista visível, a cada 5 s', async () => {
     vi.useFakeTimers()
     const lidas = () => fetchSpy.mock.calls.filter(([u]) => String(u) === SERVERS).length
-    montar()
+    await montar()
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(lidas()).toBe(1)
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
@@ -374,8 +379,8 @@ describe('vista Navegador', () => {
     expect(lidas()).toBe(3)
   })
 
-  it('aviso de senha aparece na primeira tomada e some com Entendi (lembrado)', () => {
-    const { unmount } = montar()
+  it('aviso de senha aparece na primeira tomada e some com Entendi (lembrado)', async () => {
+    const { unmount } = await montar()
     emitir(estado({ baton: { kind: 'agent' } }))
     expect(screen.queryByText(/inclusive senhas/)).toBeNull()
     emitir(estado({ baton: { kind: 'operator', name: 'ana', you: true } }))
@@ -384,13 +389,13 @@ describe('vista Navegador', () => {
     expect(screen.queryByText(/inclusive senhas/)).toBeNull()
     expect(localStorage.getItem('claudinei:browserPasswordWarned')).toBeTruthy()
     unmount()
-    montar()
+    await montar()
     emitir(estado({ baton: { kind: 'operator', name: 'ana', you: true } }))
     expect(screen.queryByText(/inclusive senhas/)).toBeNull()
   })
 
-  it('indisponível mostra o comando', () => {
-    montar()
+  it('indisponível mostra o comando', async () => {
+    await montar()
     const hint = 'npx -y playwright-core@1.65.1 install --no-remove chromium-headless-shell'
     emitir(estado({ unavailable: { code: 'browser_not_installed', hint, message: 'Browser not installed' } }))
     const alerta = screen.getByRole('alert')
@@ -405,7 +410,7 @@ describe('vista Navegador', () => {
   })
 
   it('browser_closed mostra Reabrir, mesmo depois do browser_tab fechado', async () => {
-    montar()
+    await montar()
     emitir(estado({ closed: 'browser_closed' }))
     act(() => { conn().h.onClose(1000, false) })
     act(() => { applyBrowserMessage({ type: 'browser_tab', projectId: 1, engine: 'claude', open: false, by: 'system' }) })
@@ -418,8 +423,8 @@ describe('vista Navegador', () => {
     expect(screen.queryByText('O navegador fechou')).toBeNull()
   })
 
-  it('browser_closed e o agente reabre (browser_tab aberto): a tela conecta de novo', () => {
-    montar()
+  it('browser_closed e o agente reabre (browser_tab aberto): a tela conecta de novo', async () => {
+    await montar()
     emitir(estado())
     emitir(estado({ closed: 'browser_closed' }))
     act(() => { conn().h.onClose(1000, false) })
@@ -436,15 +441,15 @@ describe('vista Navegador', () => {
     expect((screen.getByRole('textbox', { name: 'Endereço' }) as HTMLInputElement).value).toBe('http://127.0.0.1:3000/')
   })
 
-  it('a aba aberta com o socket vivo não reconecta', () => {
-    montar()
+  it('a aba aberta com o socket vivo não reconecta', async () => {
+    await montar()
     emitir(estado())
     act(() => { applyBrowserMessage({ type: 'browser_tab', projectId: 1, engine: 'claude', open: true, by: 'agent' }) })
     expect(sock.conns).toHaveLength(1)
   })
 
-  it('o browser_tab do sistema chegando antes do último state: a vista espera o motivo', () => {
-    montar()
+  it('o browser_tab do sistema chegando antes do último state: a vista espera o motivo', async () => {
+    await montar()
     emitir(estado())
     act(() => { applyBrowserMessage({ type: 'browser_tab', projectId: 1, engine: 'claude', open: false, by: 'system' }) })
     expect(coluna()?.dataset.view).toBe('browser')
@@ -453,23 +458,23 @@ describe('vista Navegador', () => {
     expect(coluna()?.dataset.view).toBe('progress')
   })
 
-  it('aba fechada pelo operador ou pelo agente: a vista sai', () => {
-    montar()
+  it('aba fechada pelo operador ou pelo agente: a vista sai', async () => {
+    await montar()
     emitir(estado())
     act(() => { applyBrowserMessage({ type: 'browser_tab', projectId: 1, engine: 'claude', open: false, by: 'agent' }) })
     expect(coluna()?.dataset.view).toBe('progress')
   })
 
-  it('página travada mostra Recarregar, que manda history reload', () => {
-    montar()
+  it('página travada mostra Recarregar, que manda history reload', async () => {
+    await montar()
     emitir(estado({ crashed: true }))
     expect(screen.getByText('A página travou')).toBeTruthy()
     fireEvent.click(within(screen.getByTestId('browser-crashed')).getByRole('button', { name: 'Recarregar' }))
     expect(sent('history')).toEqual([{ type: 'history', action: 'reload' }])
   })
 
-  it('diálogo confirm: OK manda dialog accept true; prompt manda o texto', () => {
-    montar()
+  it('diálogo confirm: OK manda dialog accept true; prompt manda o texto', async () => {
+    await montar()
     emitir(estado({ dialog: { id: 1, type: 'confirm', message: 'Apagar tudo?' } }))
     expect(screen.getByText('Apagar tudo?')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'OK' }))
@@ -488,8 +493,8 @@ describe('vista Navegador', () => {
     ])
   })
 
-  it('diálogo da página com o foco na tela: o foco vai ao OK (ou ao campo do prompt) e volta à tela depois', () => {
-    montar()
+  it('diálogo da página com o foco na tela: o foco vai ao OK (ou ao campo do prompt) e volta à tela depois', async () => {
+    await montar()
     emitir(estado())
     act(() => { screen.getByTestId('browser-keys').focus() })
     emitir(estado({ dialog: { id: 1, type: 'confirm', message: 'Apagar?' } }))
@@ -500,8 +505,8 @@ describe('vista Navegador', () => {
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Nome?' }))
   })
 
-  it('diálogo da página com o foco fora da vista: o foco fica onde estava', () => {
-    montar()
+  it('diálogo da página com o foco fora da vista: o foco fica onde estava', async () => {
+    await montar()
     emitir(estado())
     const fora = document.createElement('input')
     document.body.append(fora)
@@ -514,8 +519,8 @@ describe('vista Navegador', () => {
     }
   })
 
-  it('avisos, sem sandbox e a última ação do agente', () => {
-    montar()
+  it('avisos, sem sandbox e a última ação do agente', async () => {
+    await montar()
     emitir(estado({
       sandbox: false,
       notices: ['only http:, https: and about:blank URLs are allowed', 'download blocked: a.zip'],
@@ -530,8 +535,8 @@ describe('vista Navegador', () => {
     expect(marca.style.top).toBe('50%')
   })
 
-  it('Anotar fica desabilitado com diálogo pendente', () => {
-    montar()
+  it('Anotar fica desabilitado com diálogo pendente', async () => {
+    await montar()
     emitir(estado())
     const anotar = () => screen.getByRole('button', { name: 'Anotar' }) as HTMLButtonElement
     expect(anotar().disabled).toBe(false)
@@ -543,8 +548,8 @@ describe('vista Navegador', () => {
     expect(anotar().disabled).toBe(false)
   })
 
-  it('os avisos do servidor aparecem no idioma da tela; o desconhecido, como veio', () => {
-    montar()
+  it('os avisos do servidor aparecem no idioma da tela; o desconhecido, como veio', async () => {
+    await montar()
     emitir(estado({
       notices: ['control returned to the agent', 'alert accepted: "Salvo!"', 'aviso que ninguém conhece'],
     }))
@@ -555,7 +560,7 @@ describe('vista Navegador', () => {
   })
 
   it('fechar a aba chama o DELETE', async () => {
-    montar()
+    await montar()
     emitir(estado())
     fireEvent.click(screen.getByRole('button', { name: 'Fechar o navegador' }))
     await waitFor(() => expect(fetchSpy.mock.calls.some(([u, i]) => String(u) === BROWSER && i?.method === 'DELETE')).toBe(true))
@@ -624,7 +629,7 @@ describe('tela', () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
   it('quadro com a vista oculta não é decodificado; ao voltar, o último guardado é desenhado', async () => {
-    montar()
+    await montar()
     emitir(estado())
     await act(async () => { conn().h.onFrame({ header: header(1), image: new Blob(['a']) }) })
     expect(decode).toHaveBeenCalledTimes(1)
@@ -649,7 +654,7 @@ describe('tela', () => {
   }
 
   it('depois do Reabrir, o quadro com seq 1 da aba nova é desenhado (uma conexão só)', async () => {
-    montar()
+    await montar()
     emitir(estado())
     await act(async () => { conn().h.onFrame({ header: header(30), image: new Blob(['a']) }) })
     await waitFor(() => expect(ctx.drawImage).toHaveBeenCalledTimes(1))
@@ -664,7 +669,7 @@ describe('tela', () => {
   })
 
   it('o agente reabre depois de browser_closed: o seq 1 da aba nova é desenhado', async () => {
-    montar()
+    await montar()
     emitir(estado())
     await act(async () => { conn().h.onFrame({ header: header(30), image: new Blob(['a']) }) })
     await waitFor(() => expect(ctx.drawImage).toHaveBeenCalledTimes(1))
@@ -677,7 +682,7 @@ describe('tela', () => {
   })
 
   it('a reconexão do próprio socket (onOpen) também recomeça a contagem', async () => {
-    montar()
+    await montar()
     emitir(estado())
     await act(async () => { conn().h.onFrame({ header: header(30), image: new Blob(['a']) }) })
     await waitFor(() => expect(ctx.drawImage).toHaveBeenCalledTimes(1))
@@ -687,7 +692,7 @@ describe('tela', () => {
   })
 
   it('a marca da ação some no primeiro quadro depois de 1,5 s', async () => {
-    montar()
+    await montar()
     const at = Date.now()
     emitir(estado({ lastAction: { text: 'clique', at, point: { x: 10, y: 10 } } }))
     const agora = vi.spyOn(Date, 'now').mockReturnValue(at + 1000)
@@ -698,9 +703,9 @@ describe('tela', () => {
     expect(screen.queryByTestId('browser-action-mark')).toBeNull()
   })
 
-  it('clique vira pointer em px do viewport; move só com o bastão, no máximo 20 por segundo', () => {
+  it('clique vira pointer em px do viewport; move só com o bastão, no máximo 20 por segundo', async () => {
     vi.useFakeTimers()
-    montar()
+    await montar()
     emitir(estado())
     const canvas = document.querySelector('canvas')!
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 640, height: 400, right: 640, bottom: 400, x: 0, y: 0, toJSON() {} })
@@ -735,8 +740,8 @@ describe('tela', () => {
     return e
   }
 
-  it('cinco cliques rápidos: o clickCount volta a 1 depois do 3 (o servidor recusa acima de 4)', () => {
-    montar()
+  it('cinco cliques rápidos: o clickCount volta a 1 depois do 3 (o servidor recusa acima de 4)', async () => {
+    await montar()
     emitir(estado())
     const canvas = document.querySelector('canvas')!
     for (let i = 0; i < 5; i++) {
@@ -749,8 +754,8 @@ describe('tela', () => {
     expect(ups.map((m) => (m as { clickCount: number }).clickCount)).toEqual([1, 2, 3, 1, 2])
   })
 
-  it('os botões laterais do mouse (3 e 4) não viram clique nem voltam o Claudinei', () => {
-    montar()
+  it('os botões laterais do mouse (3 e 4) não viram clique nem voltam o Claudinei', async () => {
+    await montar()
     emitir(estado())
     const canvas = document.querySelector('canvas')!
     for (const b of [3, 4]) {
@@ -760,4 +765,136 @@ describe('tela', () => {
     }
     expect(sent('pointer')).toEqual([])
   })
+})
+
+it.each([360, 1280])('clique em %i px preserva posição e modificadores, mostra espera e permite ajustar', async width => {
+  await montar()
+  emitir(estado({baton:{kind:'operator',name:'ana',you:true}, waiting:{elapsedSeconds:55,warning:true}}))
+  const canvas = document.querySelector('canvas')!
+  vi.spyOn(canvas,'getBoundingClientRect').mockReturnValue(new DOMRect(0,0,width,width*800/1280))
+  const event = {clientX:width/2,clientY:width*400/1280,ctrlKey:true,metaKey:true,altKey:true,shiftKey:true}
+  canvas.dispatchEvent(new MouseEvent('pointerdown',event))
+  canvas.dispatchEvent(new MouseEvent('pointermove',event))
+  canvas.dispatchEvent(new MouseEvent('pointerup',event))
+  canvas.dispatchEvent(new WheelEvent('wheel',{...event,deltaY:10}))
+  expect(sent('pointer')).toHaveLength(3)
+  expect(sent('wheel')).toHaveLength(1)
+  for (const m of [...sent('pointer'),...sent('wheel')]) expect(m).toMatchObject({x:640,y:400,alt:true,shift:true,ctrl:true,meta:true})
+  expect(screen.getByText(/55 s/)).toBeTruthy()
+  expect(screen.getByText(/em breve/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:/1280 × 800/}))
+  fireEvent.click(screen.getByText('Ajustar à coluna'))
+  expect(sent('fit')).toHaveLength(1)
+})
+
+it('mostra a medida compartilhada e pede uma medida livre ou girada',async ()=>{
+  await montar()
+  emitir(estado())
+  fireEvent.click(screen.getByRole('button',{name:/1280 × 800/}))
+  fireEvent.click(screen.getByRole('button',{name:/Celular/}))
+  expect(sent('screen').at(-1)).toMatchObject({mode:'phone'})
+  fireEvent.click(screen.getByRole('button',{name:/1280 × 800/}))
+  fireEvent.click(screen.getByRole('button',{name:'Girar'}))
+  expect(sent('screen').at(-1)).toMatchObject({mode:'rotate'})
+  fireEvent.click(screen.getByRole('button',{name:/1280 × 800/}))
+  fireEvent.change(screen.getByLabelText('Largura'),{target:{value:'300'}})
+  expect(screen.getByText('Aplicar').hasAttribute('disabled')).toBe(true)
+  fireEvent.change(screen.getByLabelText('Largura'),{target:{value:'370'}})
+  fireEvent.click(screen.getByText('Aplicar'))
+  expect(sent('screen').at(-1)).toMatchObject({mode:'custom',width:370,height:800})
+})
+
+it('avisa antes da gravação e mantém o tempo e o controle de parada na coluna',async()=>{
+  await montar()
+  emitir(estado())
+  fireEvent.click(screen.getByRole('button',{name:'Gravar'}))
+  expect(screen.getByText(/campos em movimento/i)).toBeTruthy()
+  expect(fetchSpy.mock.calls.some(([url])=>String(url).endsWith('/records/start'))).toBe(false)
+  fireEvent.click(screen.getByRole('button',{name:'Iniciar gravação'}))
+  await waitFor(()=>expect(fetchSpy.mock.calls.some(([url])=>String(url).endsWith('/records/start'))).toBe(true))
+  emitir(estado({recordingSince:Date.now()-62000}))
+  expect(screen.getByRole('button',{name:/Parar gravação/}).textContent).toContain('1:02')
+})
+it('só abre a faixa de páginas com duas, permite fechar cada uma e separa rede e console',async ()=>{
+  await montar()
+  const pages=[{id:1,active:true,title:'Home',origin:'https://example.org'}]
+  emitir(estado({pages}))
+  expect(screen.queryByText('Home')).toBeNull()
+  emitir(estado({pages:[...pages,{...pages[0],active:false,id:2,title:'Relatório'}]}))
+  fireEvent.click(screen.getByText('Relatório'))
+  expect(sent('page')).toContainEqual({type:'page',action:'select',id:2})
+  expect(screen.getAllByLabelText(new RegExp(i18n.t('browser.closePage')))).toHaveLength(2)
+  fireEvent.click(screen.getByText(i18n.t('browser.network')))
+  expect(screen.getByRole('table')).toBeTruthy()
+  expect(screen.getByText('Console')).toBeTruthy()
+})
+it('rede mostra unidades, separa o detalhe e volta à tabela',async()=>{
+  await montar()
+  emitir(estado({notices:['download pending approval','file selection pending operator approval']}))
+  const row={id:8,url:'https://example.org/teste',method:'POST',status:401,bytes:2048,ms:18}
+  fetchSpy.mockImplementation(async(_,init)=>json({rows:String(init?.body).includes('"detail"')?
+    {...row,request:{},response:{},requestBody:'{"a":1}',body:'{"b":2}'}:[row],console:[]}))
+  fireEvent.click(screen.getByText(i18n.t('browser.network')))
+  fireEvent.click(await screen.findByText('/teste'))
+  expect(screen.getByText('18 ms')).toBeTruthy()
+  expect(screen.getByText('2 KiB')).toBeTruthy()
+  expect(await screen.findByText('Pedido')).toBeTruthy()
+  expect(screen.getByText('Resposta')).toBeTruthy()
+  expect(screen.getByText(/"b": 2/).tagName).toBe('PRE')
+  fireEvent.click(screen.getByText('Voltar'))
+  expect(screen.queryByText('Pedido')).toBeNull()
+})
+it('deixa os avisos de aprovação de arquivo só para o agente',async ()=>{
+  await montar()
+  emitir(estado({notices:['download pending approval','file selection pending operator approval']}))
+  expect(screen.queryAllByText(i18n.t('browser.inspect.pending'))).toHaveLength(0)
+})
+it('mantém o foco na rede pelo teclado e devolve ao botão ao fechar',async ()=>{
+  await montar()
+  emitir(estado({}))
+  const opener=screen.getByText(i18n.t('browser.network'))
+  opener.focus()
+  fireEvent.click(opener)
+  expect(document.activeElement).toBe(screen.getByRole('searchbox'))
+  fireEvent.click(screen.getByRole('button',{name:i18n.t('browser.inspect.close')}))
+  expect(document.activeElement).toBe(screen.getByText(i18n.t('browser.network')))
+})
+
+it('a lista de gravações dá lugar ao endereço e ao envio que a repetição pede para aprovar',async()=>{
+  const {useLogins}=await import('../browser/LoginRequests')
+  await montar()
+  emitir(estado())
+  fireEvent.click(screen.getByRole('button',{name:'Gravar'}))
+  expect(screen.getByText(/campos em movimento/i)).toBeTruthy()
+  try{
+    act(()=>useLogins.setState([{id:'r',projectId:1,engine:'claude',origin:'https://example.org',display:'https://example.org',
+      fields:['password'],submit:true,source:'replay',vault:'off',choices:[]}],true))
+    expect(screen.queryByText(/campos em movimento/i)).toBeNull()
+    expect(screen.getByText('https://example.org')).toBeTruthy()
+    expect(screen.getByText(/preencher e enviar o formulário/i)).toBeTruthy()
+  }finally{act(()=>useLogins.setState([],true))}
+})
+
+it('com a coluna fechada, a chave pede login para a aba extra sem ligar a transmissão', async()=>{
+  const {useLogins}=await import('../browser/loginState')
+  const { BrowserButton, ChatLogin }=await import('../browser/BrowserButton')
+  const { me,sessions }=useStore.getState()
+  useStore.setState({progressOpen:false,me:{setupRequired:false,id:1,username:'u',isAdmin:true},
+    sessions:{a:{...sessions.a,extraTab:true,tabId:'extra'}}})
+  const {chatKey}=await import('../tabScope')
+  useBrowserStore.setState({tabs:{[chatKey(1,'claude')]:true}})
+  try{
+    render(<><BrowserButton projectId={1} engine="claude" tabId="extra"/><ChatLogin projectId={1} engine="claude" tabId="extra"/></>)
+    fireEvent.click(await screen.findByRole('button',{name:'Entrar no site'}))
+    await waitFor(()=>expect(fetchSpy).toHaveBeenCalledWith(BROWSER+'/login',expect.objectContaining({
+      method:'POST',body:JSON.stringify({tabId:'extra'})
+    })))
+    const card={id:'r',projectId:1,engine:'claude',origin:'https://example.org',display:'https://example.org',
+      fields:['password'],submit:false,source:'operator',vault:'off',choices:[]} satisfies import('../../../shared/browser-login').LoginCard
+    act(()=>useLogins.setState([card],true))
+    expect(screen.queryByText(card.origin)).toBeNull()
+    act(()=>useLogins.setState([{...card,tabId:'extra'}],true))
+    expect(await screen.findByText(card.origin)).toBeTruthy()
+    expect(sock.conns).toHaveLength(0)
+  }finally{act(()=>{useLogins.setState([],true);useStore.setState({me,sessions})})}
 })

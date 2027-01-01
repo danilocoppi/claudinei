@@ -1,11 +1,15 @@
+import {useLoginSync} from './browser/loginState'
+import {useSiteSync} from './browser/SiteRequests'
 import { lazy, Loading } from './deferred'
 import { QuestionNotice } from './components/QuestionPanel'
-import {initialProjects} from './initialProjects'
+import {initialProjects, initialPanel} from './initialProjects'
 import { reconcileQuestions } from './questionDrafts'
+import {useWorkflowSync} from './workflowInbox'
+import { usePrivateSync } from './privateState'
 import { Suspense, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { closeSplit, useStore } from './store'
-import { fetchGroups, fetchMe, fetchProjects, fetchSchedules, fetchSectors, fetchSlashCommands, fetchContextAlert } from './api'
+import { fetchMe } from './api'
 import { syncPrefs } from './prefsSync'
 import { applyUndoWsMessage } from './undo/undoStore'
 import { applyPagesWsMessage } from './pages/pagesStore'
@@ -19,9 +23,9 @@ import { SidebarResizer } from './components/SidebarResizer'
 import { observeAway } from './away'
 import { Dashboard } from './components/Dashboard'
 import { ChatView } from './components/ChatView'
-import { BoardPanel } from './components/BoardPanel'
+const BoardPanel = lazy(() => import('./components/BoardPanel').then(m => ({default:m.BoardPanel})))
 import { ExecutorReturn, useExecutorVisit } from './components/ExecutorLink'
-import { TasksPanel } from './components/TasksPanel'
+const TasksPanel = lazy(() => import('./components/TasksPanel').then(m => ({default:m.TasksPanel})))
 import { AuthScreen } from './components/AuthScreen'
 import { OrphanActions } from './components/OrphanActions'
 import { FileOpenMenu } from './components/FileOpenMenu'
@@ -102,6 +106,10 @@ export default function App({initialAuth}: { initialAuth?: Promise<Awaited<Retur
   // do acompanhamento); a conversa, os avisos e o campo ficam.
   const zen = useStore((s) => s.zen)
   const setAuth = useStore((s) => s.setAuth)
+  usePrivateSync(true)
+  useWorkflowSync()
+  useSiteSync()
+  useLoginSync()
   const awayUser = useStore(s => s.me?.id ?? 0)
   useEffect(() => { if (authStatus === 'ready') return observeAway(awayUser) }, [authStatus, awayUser])
   useAccessHours()
@@ -156,6 +164,11 @@ export default function App({initialAuth}: { initialAuth?: Promise<Awaited<Retur
       // têm store próprio: o que é deles não segue.
       (msg) => {
         if (!live || applyBrowserMessage(msg) || applySideMessage(msg)) return
+        if(msg.type==='browser_access'||msg.type==='sessions_snapshot')window.dispatchEvent(new Event('browser_access'))
+        if(msg.type==='browser_access')return
+        if (msg.type === 'private_changed' || msg.type === 'sessions_snapshot')
+          window.dispatchEvent(new Event('claudinei:private'))
+        if(msg.type === 'private_changed') return
         useStore.getState().applyWsMessage(msg)
         if (msg.type === 'sessions_snapshot') reconcileQuestions(true)
         applyUndoWsMessage(msg)
@@ -178,20 +191,21 @@ export default function App({initialAuth}: { initialAuth?: Promise<Awaited<Retur
   useEffect(() => {
     if (authStatus !== 'ready') return
     let live = true
-    initialProjects(fetchProjects(),()=>live).catch(() => {})
-    fetchGroups().then((groups) => { if (live) useStore.getState().setGroups(groups) }).catch(() => {})
-    fetchSectors().then((sectors) => { if (live) useStore.getState().setSectors(sectors) }).catch(() => {})
+    const read = initialPanel(useStore.getState().me?.isAdmin === true)
+    initialProjects(read('projects'),()=>live).catch(() => {})
+    read('groups').then((groups) => { if (live) useStore.getState().setGroups(groups) }).catch(() => {})
+    read('sectors').then((sectors) => { if (live) useStore.getState().setSectors(sectors) }).catch(() => {})
     // Lista enxuta de agendamentos: é ela que acende o ⏱ nos cartões da sidebar.
-    fetchSchedules().then((s) => { if (live) useStore.getState().setSchedules(s) }).catch(() => {})
+    read('schedules').then((s) => { if (live) useStore.getState().setSchedules(s) }).catch(() => {})
     // Reconcilia aparência e atalhos com o servidor: se ele discordar do cache, ele vence.
     // Rede fora já é tratada lá dentro; o que chega aqui é defeito (resposta 200 mal
     // formada, erro ao aplicar) — vai para o console em vez de virar rejeição solta.
     syncPrefs().catch((err) => console.error('[prefs] falha ao aplicar as preferências do servidor', err))
     // Pré-carrega a lista de slash commands (persistida no backend) para o
     // autocomplete do chat mostrar tudo já no primeiro `/`, sem esperar a 1ª msg.
-    fetchSlashCommands().then((cmds) => { if (live) useStore.getState().setSlashCommands(cmds) }).catch(() => {})
+    read('slash-commands').then((cmds) => { if (live) useStore.getState().setSlashCommands(cmds) }).catch(() => {})
     // Faixas do aviso de contexto; sem rede (ou resposta sem `steps`), o padrão do store passa a valer.
-    fetchContextAlert()
+    read('context-alert')
       .then((l) => { if (live) useStore.getState().setContextAlert(Array.isArray(l?.steps) ? l : useStore.getState().contextAlert) })
       .catch(() => { if (live) useStore.getState().setContextAlert(useStore.getState().contextAlert) })
     return () => { live = false }
@@ -278,8 +292,8 @@ export default function App({initialAuth}: { initialAuth?: Promise<Awaited<Retur
           <ExecutorReturn/>
           {view === 'chat' && <ChatView />}
           {view === 'chat' && beside && <Suspense fallback={<Loading />}><ParallelChat closeLoad={closeSplit} key={beside} id={beside} /></Suspense>}
-          {view === 'board' && <BoardPanel />}
-          {(view==='tasks'||visiting) && <div style={{display:view==='tasks'?'contents':'none'}}><TasksPanel /></div>}
+          {view === 'board' && <Suspense fallback={<Loading />}><BoardPanel /></Suspense>}
+          {(view==='tasks'||visiting) && <div style={{display:view==='tasks'?'contents':'none'}}><Suspense fallback={<Loading />}><TasksPanel /></Suspense></div>}
           {view === 'race' && <Suspense fallback={<Loading />}><RaceView key={raceProjectId} projectId={raceProjectId} /></Suspense>}
           {view === 'schedules' && <Suspense fallback={<Loading />}><SchedulesView key={schedulesProjectId} /></Suspense>}
           {view === 'terminal' && <Suspense fallback={<Loading />}><TerminalView /></Suspense>}

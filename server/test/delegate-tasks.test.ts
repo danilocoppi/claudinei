@@ -20,6 +20,7 @@ import '../src/engine/index.js'
 import type { EngineSessionOptions } from '../src/engine/index.js'
 import { CodexSession } from '../src/engine/codex/codex-session.js'
 import { OpenCodeSession } from '../src/engine/opencode/opencode-session.js'
+import { KimiSession as PrintSession } from './legacy-kimi.js'
 import { KimiSession } from '../src/engine/kimi/kimi-session.js'
 import { kimiHomeFor } from '../src/engine/kimi/kimi-home.js'
 
@@ -380,7 +381,7 @@ describe('destino que morre antes de responder', () => {
     for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
     if (conversa) conversaAntiga()
     const resumeSessionId = conversa === 'session_velha' ? conversa : undefined
-    const t = await morreNoMotor('kimi', (o) => new KimiSession({ ...o, ...fake('fake-kimi.mjs'), resumeSessionId }), 'trabalho')
+    const t = await morreNoMotor('kimi', (o) => new PrintSession({ ...o, ...fake('fake-kimi.mjs'), resumeSessionId }), 'trabalho')
     expect(t.status).toBe(status)
     if (!resumeSessionId) expect(t.result).toContain('Confira os efeitos')
     expect(ended).toEqual(status === 'failed' ? [t.id] : [])

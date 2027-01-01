@@ -1,6 +1,7 @@
 // Hook global de autenticação: com usuários cadastrados, TODA rota /api|/ws
 // exige JWT (cookie do navegador ou bearer do hermes) — rota nova nasce
 // fechada. Com 0 usuários (pré-setup) só loopback entra, sem credenciais.
+import {isWorkflowHook} from '../workflows/hook-path.js'
 import cookie from '@fastify/cookie'
 import type { FastifyInstance } from 'fastify'
 import type { AuthService } from './index.js'
@@ -272,6 +273,8 @@ export async function registerAuth(app: FastifyInstance, deps: { auth: AuthServi
       }
       return
     }
+
+    if(isWorkflowHook(req))return
 
     // Resolve o token mesmo em rota pública (o /me usa req.authUser se houver).
     const authz = req.headers.authorization

@@ -147,6 +147,8 @@ if (process.argv.includes('--hermes')) {
   // qualquer sessão: o manager e as rotas leem o marcador daqui.
   const { markerInstanceId, setMarkerInstance } = await import('./local-servers/marker.js')
   setMarkerInstance(markerInstanceId(config.dbPath))
+  const {reapOpenCode}=await import('./engine/opencode/serve.js')
+  reapOpenCode()
   // Memória por terminal: com a unit delegando o cgroup (CLAUDINEI_CGROUPS=1,
   // Delegate=yes), cada terminal roda na sua folha e o OOM mata só ela. Antes de
   // qualquer sessão, voz ou navegador. Sem /proc (fora do Linux), fica desligado.
@@ -206,12 +208,15 @@ if (process.argv.includes('--hermes')) {
   const { createCreditHistory } = await import('./engine/codex/credits.js')
   codexMetadata.setHistory(createCreditHistory(db))
   const engineUsage = createEngineUsageService(db)
-  // Índice de uso dos históricos locais (Claude e Codex) para a página de uso. Só liga
+  // Índice de uso dos históricos locais para a página de uso. Só liga
   // depois do listen; as passadas cedem o laço entre fatias e nunca seguram a subida.
   const usageIndexer = createUsageIndexer({
     store: createUsageIndexStore(db),
     claudeProjectsDir: join(config.claudeConfigDir, 'projects'),
     codexSessionsDir: sessionsRoot(),
+    kimiRoots:[process.env.CLAUDINEI_KIMI_HOMES??join(homedir(),'.claudinei','kimi-homes'),
+      process.env.KIMI_CODE_HOME??join(homedir(),'.kimi-code')],
+    openCodeDb:join(process.env.XDG_DATA_HOME||join(homedir(),'.local','share'),'opencode','opencode.db'),
   })
   // drain nasce do orchestrator, que só existe depois do buildApp — mas o
   // manager (criado agora, antes) precisa poder chamá-lo assim que uma sessão
@@ -265,6 +270,7 @@ if (process.argv.includes('--hermes')) {
   }
   const { installedEngine } = await import('./engine/selection.js')
   const manager = createSessionManager({
+    uploadsDir: config.uploadsDir,
     installed: installedEngine,
     db,
     broadcast: (m) => wsHub.broadcast(m),

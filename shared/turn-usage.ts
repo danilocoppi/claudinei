@@ -4,6 +4,8 @@ export interface TurnUsage {
   output: number
   cache?: number
   costUsd?: number
+  costUnknown?:boolean
+  legacyCumulativeUsd?:number
   model?: string
   effort?: string
 }

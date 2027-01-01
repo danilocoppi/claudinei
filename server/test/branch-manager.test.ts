@@ -273,6 +273,7 @@ describe('fork-source', () => {
     expect(forkPlanOf({ ...SRC, cut: null }, '/p')).toEqual({ forkFrom: { sourceId: SRC.sourceId }, sessionId: SRC.sessionId })
     expect(forkPlanOf({ ...SRC, engine: 'codex', sessionId: undefined, cut: 't2' }, '/p')).toEqual({ forkFrom: { sourceId: SRC.sourceId, cut: 't2' } })
     expect(forkPlanOf({ ...SRC, engine: 'kimi' }, '/p')).toEqual({})
+    expect(forkPlanOf({ ...SRC, engine: 'kimi', cut:null }, '/p')).toEqual({forkFrom:{sourceId:SRC.sourceId}})
     const oc = forkPlanOf({ engine: 'opencode', sourceId: 'ses_ABC', cut: null, cutAt: null, previewBefore: null, seed: 'pacote' }, '/p')
     expect(oc.forkFrom?.sourceId).toBe('ses_ABC')
     expect(oc.forkFrom?.seed).toBe('pacote')
@@ -288,7 +289,7 @@ describe('fork-source', () => {
       tmp = mkdtempSync(join(tmpdir(), 'branch-mgr-oc-'))
       binAntes = process.env.CLAUDINEI_OPENCODE_BIN
       const bin = join(tmp, 'opencode')
-      writeFileSync(bin, `#!/bin/sh\necho '{"messages":[{"info":{"id":"msg_1"}},{"info":{"id":"msg_LAST"}}]}'\n`)
+      writeFileSync(bin, `#!/bin/sh\nif [ "$1" = --version ]; then echo 1.0.0; exit; fi\necho '{"messages":[{"info":{"id":"msg_1"}},{"info":{"id":"msg_LAST"}}]}'\n`)
       chmodSync(bin, 0o755)
       process.env.CLAUDINEI_OPENCODE_BIN = bin
     })

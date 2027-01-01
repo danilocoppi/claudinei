@@ -1,3 +1,4 @@
+import {useEngineOrder} from '../engineOrder'
 import { lazy, Loading } from '../deferred'
 import { Suspense, useState } from 'react'
 import { useStore, isAdminMe } from '../store'
@@ -25,11 +26,14 @@ export function EnginePickerMenu({ session, engines, x, y, onPick, onClose }: {
   onClose: () => void
 }) {
   const { t } = useTranslation()
+  const {order,hidden,more,expand}=useEngineOrder()
+  const list=order(engines).filter(e=>more||!hidden.includes(e.id))
   return createPortal(
     <div className="sess-pop__overlay" onClick={onClose}>
       <ViewportPopover x={x} y={y} minWidth={170}>
         <div className="sess-pop__eyebrow">{t('session.engine')}</div>
-        {engines.map((e) => {
+        {list.length<engines.length&&<button className="ghost" onClick={()=>expand(true)}>{t('motors.more')}</button>}
+        {list.map((e) => {
           const missing = e.available === false
           return (
             <div
@@ -38,7 +42,7 @@ export function EnginePickerMenu({ session, engines, x, y, onPick, onClose }: {
               title={missing ? `${t('chat.engineNotInstalledHint')}${e.installHint ? ` — ${e.installHint}` : ''}` : undefined}
               onClick={missing ? undefined : () => onPick(e.id)}
             >
-              <EngineIcon icon={e.icon} /><span>{e.label}</span>
+              <EngineIcon icon={e.icon} /><span>{e.label}{e.acp && ' · '+t('motors.unverified')}</span>
               {missing && <span className="engine-picker__missing">{t('chat.engineNotInstalled')}</span>}
             </div>
           )
@@ -57,7 +61,8 @@ export function CompetitionButton({session,close,prepare,disabled}:{
   const {t}=useTranslation()
   const me=useStore(s=>s.me)
   const [preview,set]=useState<{text:string;user?:number;localId:string}>()
-  if(!isAdminMe(me)) return null
+  const acp=useStore(s=>s.engines.find(e=>e.id===session.engine)?.acp)
+  if(!isAdminMe(me)||acp) return null
   const cancel=()=>{set(undefined);close()}
   return <>
     <button type="button" className="ghost sess-pop__item race-prepare" disabled={disabled}

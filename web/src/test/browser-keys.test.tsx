@@ -95,6 +95,7 @@ const coluna = () => document.querySelector<HTMLElement>('aside.right-column')
 async function preparar() {
   montar()
   await waitFor(() => expect(coluna()?.dataset.view).toBe('browser'))
+  await screen.findByTestId('browser-keys')
   // Um rascunho no campo do chat: o Mod+Enter, se escapasse, o enviaria.
   const campo = document.querySelector<HTMLTextAreaElement>('.chat-compose__area')!
   fireEvent.change(campo, { target: { value: 'rascunho' } })
@@ -226,4 +227,20 @@ describe('teclas com o foco na tela do navegador', () => {
     expect(textos()).toEqual([{ type: 'text', text: ' ' }, { type: 'text', text: ',' }, { type: 'text', text: 'olá' }])
     expect(keys().map((k) => [k.phase, k.key])).toEqual([['down', 'a']])
   })
+})
+
+it('teclado virtual: apaga uma vez e não apaga durante a composição', async () => {
+  await preparar()
+  const input = (isComposing:boolean) => fireEvent(tecla(),new InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'deleteContentBackward',isComposing}))
+  input(true)
+  expect(keys()).toEqual([])
+  input(false)
+  expect(keys().map(k=>[k.phase,k.key])).toEqual([['down','Backspace'],['up','Backspace']])
+})
+
+it('solta a mesma tecla mesmo se o operador soltar Shift primeiro', async () => {
+  await preparar()
+  fireEvent.keyDown(tecla(), {key:'A',code:'KeyA',shiftKey:true})
+  fireEvent.keyUp(tecla(), {key:'a',code:'KeyA'})
+  expect(keys().map(k=>[k.phase,k.key])).toEqual([['down','A'],['up','A']])
 })

@@ -36,6 +36,6 @@ export async function registerUsageRoutes(app: FastifyInstance, deps: UsageRoute
     const codexCredits = deps.extraUsage?.find(s => s.getCodexCredits)?.getCodexCredits?.()
     const codexLimitsUnavailable = deps.extraUsage?.some(s => s.limitsUnavailable?.()) || undefined
     if (codexCredits?.blocked || codexLimitsUnavailable) active.add('codex')
-    return { limits, codexCredits, codexLimitsUnavailable, tokens: deps.engineUsage?.all() ?? {}, active: [...active].sort() }
+    return { limits, codexCredits, codexLimitsUnavailable, tokens: deps.engineUsage?.all(typeof req.headers['x-time-zone']==='string'?req.headers['x-time-zone']:undefined) ?? {}, active: [...active].sort() }
   })
 }

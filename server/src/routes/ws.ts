@@ -1,3 +1,5 @@
+import { chatMedia } from '../chat-media.js'
+import {checkPrompt} from '../engine/prompt-size.js'
 import { publicBackground, chatReports, publicSession, publicTask, visibleTask } from './execution-evidence.js'
 import type { Task } from '../tasks.js'
 import type { AgentProgress } from '../../../shared/subagent-progress.js'
@@ -53,9 +55,9 @@ export function serializeBroadcast(msg: object): string {
     const { parent_tool_use_id, agent_id, isMeta, isCompactSummary, isSynthetic, isApiErrorMessage } =
       event.raw as Record<string, unknown>
     const raw = { parent_tool_use_id, agent_id, isMeta, isCompactSummary, isSynthetic, isApiErrorMessage }
-    return JSON.stringify({ ...msg, event: { ...event, raw } })
+    return JSON.stringify({ ...msg, event: chatMedia({ ...event, raw },true) })
   }
-  return JSON.stringify(msg)
+  return JSON.stringify(type==='session_event'?chatMedia(msg,true):msg)
 }
 
 export function createWsHub() {
@@ -73,6 +75,7 @@ export function createWsHub() {
     // armazenamento das rotas (sem auth → 0; serviço não tem triagem). O dono
     // que perdeu o acesso ao projeto também não recebe (o despertar alcança toda
     // linha do projeto, inclusive a de quem saiu dele).
+    if (msg.type === 'private_changed') return user?.kind === 'user' && user.isAdmin
     if (msg.type === 'triage') {
       const id = !user ? 0 : user.kind === 'user' ? user.id : null
       if (id === null || id !== msg.userId) return false
@@ -251,6 +254,8 @@ export function createWsHub() {
             if (msg.type === 'send_message') {
               const watch = receipt && msg.text?.trim() !== '/compact' && deps.manager.get(msg.localId)?.engine === 'codex'
               const text = withDictation(msg.text, msg.dictated)
+              const engine=deps.manager.get(msg.localId)?.engine
+              if(engine==='opencode'||engine==='kimi')checkPrompt(text,engine)
               const op=operations && receipt && /^[0-9a-f-]{36}$/i.test(receipt.operationId)
                 ? operations.begin({owner:'ws:'+ (u?.kind==='user'?u.id:0)+':'+msg.localId,
                     operationId:receipt.operationId,command:[msg.tabId,text]}) : undefined
@@ -280,7 +285,11 @@ export function createWsHub() {
                   (current.expiresAt != null && current.expiresAt <= Date.now())) {
                 throw new UserError('question_changed', 'Pergunta pendente mudou. Atualize a página antes de responder.')
               }
-              if (msg.type === 'answer_question') deps.manager.answerQuestion(msg.localId, msg.answers)
+              if(msg.type==='answer_question'&&msg.groups!==undefined){
+                if(!Array.isArray(msg.groups)||msg.groups.length!==current.questions.length||
+                  msg.groups.some((g:unknown)=>!Array.isArray(g)||g.some(v=>typeof v!=='string')))throw new UserError('question_changed','Resposta inválida.')
+                deps.manager.answerQuestion(msg.localId,msg.answers,msg.groups)
+              }else if (msg.type === 'answer_question') deps.manager.answerQuestion(msg.localId, msg.answers)
               else deps.manager.dismissQuestion(msg.localId)
               if (receipt) access.send(JSON.stringify({ type:'message_accepted', localId:msg.localId, ...receipt }))
             }

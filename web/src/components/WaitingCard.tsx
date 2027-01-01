@@ -1,3 +1,4 @@
+import {useHasPrivate} from '../privateState'
 import {useJourney,waitingDecision,type Finish} from '../decisionFlow'
 import { refreshChoices } from '../tabDirectory'
 import { useChatKey } from '../tabScope'
@@ -155,7 +156,8 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
     if (dialog && !open.some(e => e.kind === 'agent' && e.text === dialog.item)) setDialog(null)
   }, [ask, dialog, open])
 
-  if (!open.length && !done.length && !resolved.length) return null
+  const privatePending=useHasPrivate(localId)
+  if (!privatePending && !open.length && !done.length && !resolved.length) return null
 
   /**
    * Uma mudança por vez: o cartão fica ocupado da ida ao servidor até o store
@@ -379,6 +381,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   return (
     <section className="progress__card progress__waiting">
       <h3>{t('progress.waiting')}</h3>
+      {privatePending && <p>{t('privateCard.title')} · {t('privateCard.awaiting')}</p>}
       {open.length > 0 && <ul>{open.map(row)}</ul>}
       {openAgent.length >= 2 && (
         <button type="button" className="ghost waiting__approve-all" disabled={busy}

@@ -28,7 +28,8 @@ it('waits for explicit VPS activation and does not restart after stop or remount
   ])
   fireEvent.change(picker, { target: { value: '168' } })
   expect(picker.selectedOptions[0].text).toBe('7 dias')
-  const decisions = screen.getByRole('switch') as HTMLInputElement
+  expect((screen.getByRole('switch',{name:/Decidir automações/}) as HTMLInputElement).checked).toBe(false)
+  const decisions = screen.getByRole('switch',{name:'Revisar permissões no celular'}) as HTMLInputElement
   expect(decisions.checked).toBe(false)
   fireEvent.click(decisions)
   fireEvent.click(start)

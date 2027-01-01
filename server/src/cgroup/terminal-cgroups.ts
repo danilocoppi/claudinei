@@ -1,3 +1,4 @@
+import { agentEnv } from '../agent-env.js'
 // Memória por terminal: cada terminal (projeto + motor) roda no seu próprio
 // cgroup folha, dentro do cgroup delegado do serviço. O systemd-oomd só mata
 // folhas inteiras; com o serviço numa folha só, um job que inchava num terminal
@@ -105,7 +106,7 @@ export interface SystemdProps { delegate: string; oomPolicy: string }
 function systemdPropsDaUnit(unit: string): SystemdProps {
   let saida: string
   try {
-    saida = execFileSync('systemctl', ['--user', 'show', unit, '-p', 'Delegate', '-p', 'OOMPolicy'], {
+    saida = execFileSync('systemctl', ['--user', 'show', unit, '-p', 'Delegate', '-p', 'OOMPolicy'], { env: agentEnv(),
       encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'pipe'],
     })
   } catch (e) {

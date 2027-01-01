@@ -2,18 +2,25 @@ import type { HermesOptions } from '../../claude/session.js'
 
 export const OPENCODE_EFFORTS = ['minimal', 'low', 'medium', 'high', 'max']
 
-interface TurnArgs { model?: string; effort?: string; prompt: string; title?: string }
-
-const FIXED = ['run', '--format', 'json', '--auto']
-
-// O `opencode run` não tem flag inline de MCP (como o `-c` do Codex). A config é lida
+// O `opencode serve` não tem flag inline de MCP (como o `-c` do Codex). A config é lida
 // de arquivo OU da env `OPENCODE_CONFIG_CONTENT`, que o OpenCode MESCLA com a config do
 // usuário (não substitui — confirmado no de-risk). Injetamos só o bloco `mcp.hermes`,
 // preservando providers/models/settings do usuário.
 export function hermesConfigEnv(hermes?: HermesOptions): Record<string, string> {
   if (!hermes) return {}
+  // JSONC aceita comentários, vírgula final e referências como {env:PORT}.
+  // Não resolver substituições aqui nem perder campos de outros plugins.
+  let original:any={}
+  try{
+    const content=process.env.OPENCODE_CONFIG_CONTENT
+    if(content)original=JSON.parse(content.replace(/"(?:[^"\\]|\\.)*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+      m=>m.startsWith('"')?m:' ').replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g,m=>m===','?'':m))
+    if(!original||typeof original!=='object'||Array.isArray(original))throw Error()
+  }catch{throw Error('OPENCODE_CONFIG_CONTENT inválido. Confira o JSON com comentários.')}
   const config = {
+    ...original,
     mcp: {
+      ...original.mcp,
       hermes: {
         type: 'local',
         command: [hermes.command, ...hermes.args],
@@ -31,22 +38,4 @@ export function hermesConfigEnv(hermes?: HermesOptions): Record<string, string> 
     },
   }
   return { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }
-}
-
-function optionArgs(opts: TurnArgs): string[] {
-  const args: string[] = []
-  if (opts.model) args.push('-m', opts.model)
-  if (opts.effort && OPENCODE_EFFORTS.includes(opts.effort)) args.push('--variant', opts.effort)
-  return args
-}
-
-// Prompt vai como ÚLTIMO argv (posicional message), após '--' para não ser lido
-// como flag. spawn não usa shell → sem escaping.
-export function buildRunArgs(opts: TurnArgs): string[] {
-  const title = opts.title ? ['--title', opts.title] : []
-  return [...FIXED, ...title, ...optionArgs(opts), '--', opts.prompt]
-}
-
-export function buildResumeArgs(sessionId: string, opts: TurnArgs): string[] {
-  return [...FIXED, '-s', sessionId, ...optionArgs(opts), '--', opts.prompt]
 }

@@ -1,3 +1,4 @@
+import { agentEnv } from '../agent-env.js'
 import { spawn } from 'node:child_process'
 
 /**
@@ -87,7 +88,7 @@ const FIXED_ENV = {
 
 function gitEnv(indexFile?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
-  for (const [name, value] of Object.entries(process.env)) {
+  for (const [name, value] of Object.entries(agentEnv())) {
     if (SCRUBBED.has(name) || /^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(name)) continue
     env[name] = value
   }

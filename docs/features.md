@@ -15,6 +15,17 @@ the four things it adds over an agent in a plain terminal:
 
 To install it, see [Installation](install.md).
 
+## Guides by topic
+
+Guias em português, por tarefa.
+
+- **Automatizar trabalho** · [Começar com um modelo ou montar etapas](automacoes.md) · [Programar em TypeScript](automacoes-typescript.md) · [Iniciar por evento](gatilhos-automacoes.md) · [Entender o diário e a retomada](diario-automacoes.md)
+- **Autorizar acessos** · [Cofre local](cofre.md) · [Cartão privado e 1Password](automacoes-e-credenciais.md) · [Credenciais nas automações](credenciais-nas-automacoes.md)
+- **Acompanhar gastos** · [Assinaturas e orçamentos](uso-e-orcamentos.md) · [Como o consumo é calculado](consumo-financeiro.md)
+- **Trabalhar no navegador** · [Entrar em sites, transferir arquivos e gravar passos](navegador-uso-diario.md)
+- **Escolher motores** · [Kimi e OpenCode no chat](revisao-chats-kimi-opencode.md) · [Contrato para acrescentar um motor](contrato-dos-chats.md) · [Motores por ACP](motores-acp.md) · [Canais do Kimi e OpenCode](canais-kimi-opencode.md)
+- **Administrar o servidor** · [Desligar recursos](desligar-recursos.md) · [Desempenho sem GPU](desempenho-sem-gpu.md) · [Ensaiar a migração](ensaio-migracao.md)
+
 ## See more
 
 ### The conversation
@@ -51,8 +62,10 @@ To install it, see [Installation](install.md).
 - **Built-in browser.** One browser per terminal and engine, in the side column, that
   the agent of any of the four engines drives through tools (`browser_open`,
   `browser_snapshot`, `browser_act`, `browser_screenshot`…) while you watch it live.
-  Click into it to take control; annotate the screen (rectangle, arrow, text, crop) and
-  send the capture to the message field. Nothing is downloaded on its own: install its
+  Click to take control. Annotate the screen or pick elements by touch, mouse or name.
+  Review the marked image, crops, comments and element details in your draft.
+  The size menu and `browser_resize` set the viewport for everyone watching the tab.
+  Nothing is downloaded on its own. Install its
   Chromium once on the server, see
   [Built-in browser](install.md#built-in-browser-optional).
 - **This terminal's servers.** Dev servers an agent left running are listed per
@@ -161,9 +174,10 @@ account can draw from the same quota.
 
 - **Approval cards (Claude Code).** Outside bypass mode, the agent asks permission in
   the chat: Allow once, Allow for this session, Always in this project, or deny.
-  Unanswered requests are denied after a timeout you set. Codex, Kimi and OpenCode run
-  with their own approvals turned off (Codex also without its sandbox), so they edit
-  files and run commands without asking; see
+  Unanswered requests are denied after a timeout you set. Kimi and OpenCode
+  default to automatic approval. Select a prompting mode to review requests.
+  OpenCode remembers an approval for the current session only. Codex keeps
+  its existing full-access default. See
   [Agent permissions](security.md#agent-permissions).
 - **Questions in the chat.** When the agent needs decisions (`AskUserQuestion`), they
   appear as a panel with options and free text, instead of prose you answer in prose.
@@ -184,6 +198,13 @@ account can draw from the same quota.
 - **The real TUI.** Open the session in an embedded terminal (node-pty and xterm.js) to
   use the engine's own interface for anything the chat does not cover, then go back to
   the chat with the conversation intact.
+
+- **Persistent Kimi and OpenCode chats.** Resume an existing conversation by
+  ID, including ones started with the older command-line channel. Idle
+  sessions can release their process. Kimi 0.38 queues the next request.
+  OpenCode can take a follow-up during a turn, after the first
+  request has been sent. Each OpenCode tab has its own private server.
+  See the [channel comparison](canais-kimi-opencode.md).
 
 ## Everything built in
 

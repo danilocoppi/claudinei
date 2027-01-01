@@ -176,10 +176,10 @@ describe('migração', () => {
     const dbPath = novoBanco()
     const db = openDb(dbPath)
     const p = createProjectsService(db).create({ name: 'A', path: pasta() })
-    db.prepare(`INSERT INTO sessions (local_id, project_id, engine, status) VALUES ('s1', ?, 'gemini', 'stopped')`).run(p.id)
+    db.prepare(`INSERT INTO sessions (local_id, project_id, engine, status) VALUES ('s1', ?, 'motor-futuro', 'stopped')`).run(p.id)
     db.close()
     const migrado = reabrirSemAColuna(dbPath)
-    expect(enginesOf(migrado, p.id)).toEqual(['claude', 'gemini'])
+    expect(enginesOf(migrado, p.id)).toEqual(['claude', 'motor-futuro'])
     migrado.close()
   })
 

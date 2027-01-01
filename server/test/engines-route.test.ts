@@ -24,6 +24,10 @@ describe('GET /api/engines', () => {
     const engines = res.json() as any[]
     const byId = Object.fromEntries(engines.map((e) => [e.id, e]))
     expect(byId.claude.label).toBeTruthy()
+    expect(byId.claude.chat).toEqual({rest:false,steerReceipt:false})
+    expect(byId.codex.chat).toEqual({rest:true,steerReceipt:true,interactive:false})
+    expect(byId.opencode.chat).toEqual({rest:true,steerReceipt:true})
+    for(const id of ['kimi','copilot'])expect(byId[id].chat).toEqual({rest:true,steerReceipt:false})
     expect(byId.claude.icon).toBeTruthy()
     expect(byId.claude.models).toContain('fable')
     expect(byId.claude.slashSource).toBe('protocol')
@@ -61,7 +65,9 @@ describe('GET /api/engines — ordem de exibição', () => {
   it('sem nenhuma ausente, vale a ordem do registry', async () => {
     const engines = (await app.inject({ method: 'GET', url: '/api/engines' })).json() as any[]
     const ids = engines.map((e) => e.id)
-    const canonica = ['claude', 'codex', 'kimi', 'opencode']
+    const canonica = ['claude', 'codex', 'kimi', 'opencode', 'copilot', 'antigravity', 'grok', 'kiro',
+      'pi', 'muse', 'fx', 'cursor', 'gemini', 'qwen', 'cline', 'goose', 'vibe']
+    expect(engines.filter(e=>e.acp).map(e=>e.id).sort()).toEqual(canonica.slice(4).sort())
     // compara só as que estão no mesmo grupo de disponibilidade do claude
     const instaladas = engines.filter((e) => e.available !== false).map((e) => e.id)
     expect(instaladas).toEqual(canonica.filter((id) => instaladas.includes(id)))
@@ -112,5 +118,27 @@ it('reavalia a origem dentro do cache de versões e não expõe a identidade da 
   })
   const diag = (await app.inject('/api/engine-diagnostics')).json().find((e: any) => e.id === 'codex')
   expect(diag).toMatchObject({ source: 'cache', ageMs: 20, account: true })
-  expect(Object.keys(diag).sort()).toEqual(['account','ageMs','checked','id','liveCatalog','readAt','source','unknown','validUntil','version'])
+  expect(Object.keys(diag).sort()).toEqual(['account','ageMs','checked','id','liveCatalog','ptraceScope','readAt','source','unknown','validUntil','version'])
+})
+
+it('S5 diagnóstico distingue Yama desligado, restrito e desconhecido',async()=>{
+  const {ptraceScope}=await import('../src/routes/engines.js')
+  for(const mode of [0,1,2,3])expect(ptraceScope(()=>mode+'\n')).toBe(mode)
+  expect(ptraceScope(()=>'')).toBeNull()
+  expect(ptraceScope(()=>{throw Error()})).toBeNull()
+  const reply=(await app.inject('/api/engine-diagnostics')).json()
+  expect(reply[0]).toHaveProperty('ptraceScope',ptraceScope())
+})
+
+it('mostra a versão do pacote instalado antes de executar qualquer verificação',async()=>{
+  const {mkdtempSync,writeFileSync,rmSync}=await import('node:fs')
+  const {tmpdir}=await import('node:os')
+  const dir=mkdtempSync(tmpdir()+'/cli-')
+  try{
+    writeFileSync(dir+'/package.json',JSON.stringify({name:'@anthropic-ai/claude-code',version:'3.4.5'}))
+    writeFileSync(dir+'/claude','#!/bin/sh\nexit 1',{mode:0o700})
+    vi.stubEnv('CLAUDINEI_CLAUDE_BIN',dir+'/claude')
+    const list=(await app.inject('/api/engines')).json()
+    expect(list.find((e:any)=>e.id==='claude').version).toBe('3.4.5')
+  }finally{rmSync(dir,{recursive:true,force:true})}
 })

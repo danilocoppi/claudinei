@@ -16,6 +16,7 @@ export class OperatorInControlError extends Error {
 }
 
 export interface Baton {
+  waiting(): { elapsedSeconds: number; warning: boolean } | undefined
   state(): BatonState
   /** Avança a cada ação do operador: referência de snapshot anterior fica velha. */
   epoch(): number
@@ -40,7 +41,7 @@ export interface Baton {
 const GRACE_MS = 30_000
 const RETURNED = 'control returned to the agent'
 
-export function createBaton(o: { onNotice: (agentText: string) => void; graceMs?: number }): Baton {
+export function createBaton(o: { onNotice: (agentText: string) => void; graceMs?: number; protectedInput?: () => Promise<boolean> }): Baton {
   const graceMs = o.graceMs ?? GRACE_MS
   const listeners = new Set<() => void>()
   let operator: { userId: number | null; name: string } | null = null
@@ -69,22 +70,70 @@ export function createBaton(o: { onNotice: (agentText: string) => void; graceMs?
     if (graceTimer) { clearTimeout(graceTimer); graceTimer = undefined }
   }
 
+  // O primeiro pedido dá um minuto inteiro para a pessoa terminar.
+  // Novas tentativas do agente não prolongam a espera.
+  let since: number | undefined
+  let idleFrom = 0
+  let tick: ReturnType<typeof setInterval> | undefined
+  let checking = false
+  const waiting = () => since === undefined ? undefined : {
+    elapsedSeconds: Math.floor((Date.now() - since) / 1000),
+    warning: Date.now() - idleFrom >= 50_000,
+  }
+
+  function clearWait() {
+    clearInterval(tick)
+    tick = undefined
+    since = undefined
+  }
+
+  async function tryReturn(hidden: boolean) {
+    if (checking || disposed || !operator) return
+    const before = epoch
+    if (o.protectedInput) {
+      checking = true
+      const busy = await o.protectedInput().catch(() => true)
+      checking = false
+      if (disposed || before !== epoch || !operator) return
+      if (hidden && presenceOf.get(operator.userId) !== false) return
+      if (busy) {
+        if (hidden) startGrace()
+        else { idleFrom = Date.now() - 45_000; emit() }
+        return
+      }
+    }
+    release()
+  }
+
+  function waitForOperator() {
+    if (disposed || tick) return
+    since = idleFrom = Date.now()
+    tick = setInterval(() => {
+      emit()
+      if (Date.now() - idleFrom >= 60_000) void tryReturn(false)
+    }, 1000)
+    tick.unref?.()
+    emit()
+  }
+
   /** Liga o relógio do dono; já contando, não reinicia. */
   function startGrace(): void {
     if (graceTimer || disposed) return
-    graceTimer = setTimeout(() => { graceTimer = undefined; release() }, graceMs)
+    graceTimer = setTimeout(() => { graceTimer = undefined; void tryReturn(true) }, graceMs)
     graceTimer.unref?.()
   }
 
   function release(): void {
     if (!operator) return
     stopGrace()
+    clearWait()
     operator = null
     o.onNotice(RETURNED)
     emit()
   }
 
   return {
+    waiting,
     state: (): BatonState => (operator
       ? { kind: 'operator', userId: operator.userId, name: operator.name }
       : agentActive > 0 ? { kind: 'agent' } : { kind: 'free' }),
@@ -92,7 +141,7 @@ export function createBaton(o: { onNotice: (agentText: string) => void; graceMs?
     epoch: () => epoch,
 
     beginAgent() {
-      if (operator) throw new OperatorInControlError()
+      if (operator) { waitForOperator(); throw new OperatorInControlError() }
       agentActive++
       if (agentActive === 1) emit()
     },
@@ -106,6 +155,7 @@ export function createBaton(o: { onNotice: (agentText: string) => void; graceMs?
 
     operatorAct(user) {
       epoch++
+      idleFrom = Date.now()
       const ownerChanged = !operator || operator.userId !== user.userId
       const changed = ownerChanged || operator!.name !== user.name
       // Outro dono: o relógio do antigo para.
@@ -136,6 +186,7 @@ export function createBaton(o: { onNotice: (agentText: string) => void; graceMs?
 
     dispose() {
       disposed = true
+      clearWait()
       stopGrace()
       listeners.clear()
       presenceOf.clear()

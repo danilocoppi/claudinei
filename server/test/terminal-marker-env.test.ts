@@ -86,7 +86,7 @@ afterEach(async () => {
 })
 
 /** Sobe a sessão do motor e devolve o env do spawn. */
-function spawnDe(engine: string, marker: string | undefined) {
+async function spawnDe(engine: string, marker: string | undefined) {
   const base = { projectPath: tmp, ...(marker !== undefined ? { terminalMarker: marker } : {}) }
   switch (engine) {
     case 'claude': {
@@ -107,25 +107,25 @@ function spawnDe(engine: string, marker: string | undefined) {
       vivas.push(s); s.start(); s.send('oi'); break
     }
   }
-  expect(spawns).toHaveLength(1)
+  await vi.waitFor(()=>expect(spawns).toHaveLength(1))
   return spawns[0]
 }
 
 describe('marcador CLAUDINEI_TERMINAL no spawn dos motores', () => {
-  it.each(['claude', 'codex', 'kimi', 'opencode'])('%s: com o marcador, o env leva o do terminal', (engine) => {
-    const { env } = spawnDe(engine, `7:${engine}`)
+  it.each(['claude', 'codex', 'kimi', 'opencode'])('%s: com o marcador, o env leva o do terminal', async (engine) => {
+    const { env } = await spawnDe(engine, `7:${engine}`)
     expect(env.CLAUDINEI_TERMINAL).toBe(`7:${engine}`)
     // O resto do env de cada motor não muda.
     expect(env.PKG_EXECPATH).toBe('')
   })
 
-  it.each(['claude', 'codex', 'kimi', 'opencode'])('%s: sem o marcador, o do serviço não vaza', (engine) => {
-    const { env } = spawnDe(engine, undefined)
+  it.each(['claude', 'codex', 'kimi', 'opencode'])('%s: sem o marcador, o do serviço não vaza', async (engine) => {
+    const { env } = await spawnDe(engine, undefined)
     expect('CLAUDINEI_TERMINAL' in env).toBe(false)
   })
 
-  it('codex: o marcador também vai no shell_environment_policy do app-server', () => {
-    const { args } = spawnDe('codex', '7:codex')
+  it('codex: o marcador também vai no shell_environment_policy do app-server', async () => {
+    const { args } = await spawnDe('codex', '7:codex')
     expect(args).toContain('shell_environment_policy.set.CLAUDINEI_TERMINAL="7:codex"')
   })
 

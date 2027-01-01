@@ -1,3 +1,4 @@
+import { agentEnv } from '../../agent-env.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 
 /** Rejeição explícita: difere de timeout/desconexão, quando a entrega é incerta. */
@@ -26,7 +27,7 @@ export class CodexRpc {
   }) {
     const p = this.proc = spawn(opts.bin, opts.args, {
       cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
-      env: opts.env ?? { ...process.env, PKG_EXECPATH: '' },
+      env: opts.env ? agentEnv(opts.env) : { ...agentEnv(), PKG_EXECPATH: '' },
     })
     this.exited = new Promise((resolve) => p.once('close', resolve))
     const fail = (err: Error) => {
@@ -43,13 +44,13 @@ export class CodexRpc {
     p.stderr.on('data', (d) => opts.stderr(d.toString()))
     let buffer = ''
     p.stdout.setEncoding('utf8')
-    p.stdout.on('data', (chunk: string) => {
+    const read = (chunk: string) => {
       if (this.closed) return
       buffer += chunk
       let end: number
       while ((end = buffer.indexOf('\n')) !== -1) {
         const line = buffer.slice(0, end); buffer = buffer.slice(end + 1)
-        if (line.length > 16 * 1024 * 1024) { fail(new Error('codex: frame excede 16 MB')); return }
+        if (Buffer.byteLength(line) > 16 * 1024 * 1024) { fail(new Error('codex: frame excede 16 MB')); return }
         let msg: any
         try { msg = JSON.parse(line) } catch { continue }
         if (!msg || typeof msg !== 'object') continue
@@ -72,7 +73,9 @@ export class CodexRpc {
         }
       }
       if (buffer.length > 16 * 1024 * 1024) fail(new Error('codex: frame incompleto excede 16 MB'))
-    })
+    }
+    p.stdout.on('data', read)
+    p.stdout.on('end', () => { if (buffer) read('\n') })
   }
 
   private write(msg: object): void {

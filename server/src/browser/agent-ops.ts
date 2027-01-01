@@ -1,3 +1,11 @@
+import {loginText} from './login-privacy.js'
+import {protectFields,protectFrame,responsive} from './privacy.js'
+import {recording,agentStep,navigation} from './steps.js'
+import type {ScreenChoice} from '../../../shared/browser.js'
+import {viewersFor} from './viewers.js'
+import {hidden,imageProtection} from './pick.js'
+import { pageData, pageText } from './page-data.js'
+import type { PageConsoleEntry } from './terminal-tab.js'
 // As operações do agente sobre a aba do terminal: snapshot com referências e
 // máscara de senha, act, wait, screenshot, console, close e a linha de estado.
 // São criadas a cada chamada; o que precisa durar entre chamadas (a última
@@ -21,7 +29,7 @@
 // No código do Claudinei, `evaluate` só com string (o pkg perde o texto das funções).
 import type { Locator, Page } from 'playwright-core'
 import type { PendingDialog, TerminalTab } from './terminal-tab.js'
-import { TEXTS, type ConsoleEntry, type TabCloseReason } from './types.js'
+import { TEXTS, type TabCloseReason } from './types.js'
 
 export type ActAction = 'click' | 'type' | 'fill' | 'press' | 'hover' | 'select' | 'scroll' | 'dialog'
 export interface ActArgs { action: ActAction; ref?: string; text?: string; key?: string; dx?: number; dy?: number; accept?: boolean }
@@ -75,13 +83,14 @@ export interface AgentOps {
   /** Sem url: leitura. Com url: muda a página (bastão). */
   open(url?: string): Promise<string>
   navigate(a: { url: string } | { action: 'back' | 'forward' | 'reload' }): Promise<string>
+  resize(choice:ScreenChoice):Promise<string>
   snapshot(depth?: number): Promise<string>
   /** Devolve a descrição: "clicked 'Send'". */
   act(a: ActArgs): Promise<string>
   wait(w: WaitArgs): Promise<string>
   screenshot(fullPage?: boolean): Promise<Buffer>
   /** As últimas 50 mensagens. */
-  console(): ConsoleEntry[]
+  console(previous?: boolean): PageConsoleEntry[]
   close(): Promise<void>
 }
 
@@ -109,7 +118,21 @@ export const PAGE_BUSY = 'the page is not responding (busy?); call browser_close
  * Desce pelas shadow roots abertas, que a snapshot ARIA também mostra (as
  * fechadas ficam fora das duas).
  */
-const PASSWORD_VALUES = "(() => { const out = []; const walk = (r) => { for (const e of r.querySelectorAll('*')) { if (e.matches('input[type=password]')) out.push(e.value); if (e.shadowRoot) walk(e.shadowRoot) } }; walk(document); return out })()"
+const PASSWORD_VALUES = `(() => {
+  const out = []
+  const walk = (root) => {
+    for (const e of root.querySelectorAll('*')) {
+      if (e.matches('input[type=password]')) out.push(e.value)
+      else if (e.matches('${hidden}')) {
+        if (e.matches('input[data-claudinei-username]:not([type=password i])')) out.push({user:true})
+        else out.push(e.value || e.textContent)
+      }
+      if (e.shadowRoot) walk(e.shadowRoot)
+    }
+  }
+  walk(document)
+  return out
+})()`
 /** A referência da snapshot (`e6`, `f1e3` num iframe): nada além disso entra no seletor. */
 const REF = /^[A-Za-z0-9]+$/
 
@@ -162,8 +185,10 @@ export function maskPasswords(snapshot: string, values: string[]): string {
 export function statusLine(tab: TerminalTab): string {
   const s = tab.state()
   const b = tab.baton.state()
-  const control = b.kind === 'operator' ? `operator (${b.name})` : b.kind
-  return [`Browser: ${s.url} | ${s.title} | control: ${control}`, ...tab.takeAgentNotices().map((n) => `Notice: ${n}`)].join('\n')
+  const control = b.kind === 'operator' ? `operator (${pageText(b.name, 80)})` : b.kind
+  const pages=tab.pages?.list()
+  const active=pages&&pages.length>1?" | page #"+pages.find(p=>p.active)?.id:""
+  return [`Browser: ${pageData(s.url, 2049)} | ${pageData(s.title)} | ${s.viewport.width}×${s.viewport.height} | control: ${control}${active}`, ...tab.takeAgentNotices().map((n) => `Notice: ${n === 'control returned to the agent' || n === 'service workers disabled by browser policy' ? n : pageData(n, 2049)}`)].join('\n')
 }
 
 /** O nome acessível da linha `[ref=eN]` da snapshot; sem nome, o papel; sem linha, a ref. */
@@ -244,20 +269,32 @@ function withDeadline<T>(p: Promise<T>, ms: number, onTimeout: () => Error): Pro
  * filho que sumiu ou falhou não impede os outros; o quadro principal que não
  * responde recusa a snapshot (falha fechada: seguir sem os valores vazaria a senha).
  */
-async function passwordValues(page: Page): Promise<string[]> {
-  const main = page.mainFrame()
-  const all = await Promise.all(page.frames().map((f) => {
-    const read = withDeadline(f.evaluate(PASSWORD_VALUES), PASSWORD_READ_TIMEOUT_MS, () => new Error(PAGE_BUSY))
-      .then((v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []))
-    return f === main ? read : read.catch(() => [] as string[])
-  }))
-  return all.flat()
+async function passwordValues(page: Page) {
+  const {values,missing}=await responsive(page,f=>
+    withDeadline(protectFrame(f).then(()=>f.evaluate(PASSWORD_VALUES)),PASSWORD_READ_TIMEOUT_MS,()=>new Error(PAGE_BUSY))
+    .then(v=>Array.isArray(v)?v:[]))
+  const entries=values.flatMap(v=>v??[])
+  return {missing,username:entries.some(e=>e?.user),values:entries.filter((x):x is string=>typeof x==='string')}
+}
+
+// Só a linha do controle. O mesmo nome no restante do documento é público.
+async function hideUsername(page:Page,text:string){
+  const lines=text.split('\n')
+  for(let i=0;i<lines.length;i++){
+    const match=/^(.*?\b(?:textbox|combobox|searchbox)\b.*? \[ref=((?:f\d+)?e\d+)\](?: \[[^\]]+\])*): /.exec(lines[i])
+    if(!match)continue
+    if(await page.locator('aria-ref='+match[2]).and(page.locator('[data-claudinei-username]')).count())
+      lines[i]=match[1]+': ••••'
+  }
+  return lines.join('\n')
 }
 
 export function agentOps(
   tab: TerminalTab,
   o: {
     /** Fecha a aba pelo host (que a tira do mapa); a `close` passa sempre 'closed_by_agent'. */
+    restricted?:()=>boolean
+    frameAllowed?:(url:string)=>boolean
     closeTab: (reason: 'closed_by_agent') => Promise<void>
     /** O relógio do `lastAgentAt` (o do host; padrão Date.now). */
     now?: () => number
@@ -326,6 +363,10 @@ export function agentOps(
     }
   }
 
+  function visible(url:string){
+    return o.frameAllowed?.(url)??new URL(url).origin===new URL(tab.page().url()).origin
+  }
+
   /** A referência vale contra a última snapshot e o epoch do bastão de quando foi tirada. */
   async function resolveRef(ref: string, run: Run): Promise<{ locator: Locator; name: string }> {
     const snap = tab.agentSnapshot
@@ -340,6 +381,14 @@ export function agentOps(
     })
     run.check()
     if (found === 0) throw new StaleRefError()
+    if(o.restricted?.()){
+      if(!snap.text.includes('[ref='+ref+']'))throw new StaleRefError()
+      const handle=await locator.elementHandle({timeout:500})
+      try{
+        const frame=await handle.ownerFrame()
+        if(!frame||!visible(frame.url()))throw new StaleRefError()
+      }finally{await handle.dispose()}
+    }
     return { locator, name: nameOf(snap.text, ref) }
   }
 
@@ -352,13 +401,13 @@ export function agentOps(
         return `browser open at ${tab.state().url}`
       }
       const text = navText('opened')
-      return mutate(async () => { await tab.navigate(url); return text() }, text)
+      return mutate(async () => { await navigation(tab,'agent',()=>tab.navigate(url)); return text() }, text)
     },
 
     async navigate(a) {
       if (a && 'url' in a && typeof a.url === 'string') {
         const text = navText('navigated to')
-        return mutate(async () => { await tab.navigate(a.url); return text() }, text)
+        return mutate(async () => { await navigation(tab,'agent',()=>tab.navigate(a.url)); return text() }, text)
       }
       const action = a && 'action' in a ? a.action : undefined
       const verbs = { back: 'went back to', forward: 'went forward to', reload: 'reloaded' } as const
@@ -366,7 +415,15 @@ export function agentOps(
         throw new BadArgsError("navigate needs url or action ('back' | 'forward' | 'reload')")
       }
       const text = navText(verbs[action])
-      return mutate(async () => { await tab.history(action); return text() }, text)
+      return mutate(async () => { await navigation(tab,'agent',()=>tab.history(action)); return text() }, text)
+    },
+
+    resize(choice) {
+      return mutate(async () => {
+        assertAlive()
+        await viewersFor(tab).choose(choice)
+        return 'viewport: '+choice.mode
+      })
     },
 
     async snapshot(depth) {
@@ -382,13 +439,53 @@ export function agentOps(
         // Os valores antes e depois: o campo editado no meio também sai mascarado.
         const before = await passwordValues(page)
         run.check()
-        const raw = await page.ariaSnapshot({ mode: 'ai', ...(depth !== undefined ? { depth } : {}), timeout: SNAPSHOT_TIMEOUT_MS })
+        const raw = await page.ariaSnapshot({ mode: 'ai', ...(depth !== undefined ? { depth } : {}), timeout: before.missing.length ? 550 : SNAPSHOT_TIMEOUT_MS })
         run.check()
         const after = await passwordValues(page)
         // Abandonada (diálogo, prazo): o agente não viu esta snapshot, e as refs dele são da anterior.
         run.check()
-        let text = maskPasswords(raw, [...before, ...after])
+        const omitted=new Set([...before.missing,...after.missing])
+        let text = raw
+        if(before.username||after.username)text=await hideUsername(page,text)
+        if(loginText(page,text)!==text){
+          // Suprimir a mensagem inteira, inclusive rótulos, sem perder as
+          // referências da segunda tela quando o segredo é muito curto.
+          const rows=raw.split('\n')
+          text=text.split('\n').map((line,i)=>{
+            const safe=loginText(page,line)
+            if(safe!=='••••'||safe===line)return safe
+            const structural=/^( *)- (textbox|spinbutton|button|iframe)\b.*? \[ref=((?:f\d+)?e\d+)\]/.exec(rows[i]??'')
+            if(!structural)return safe
+            const [,space,role,ref]=structural
+            return space+'- '+role+' [ref='+ref+']'
+          }).join('\n')
+        }
+        text=maskPasswords(text,[...before.values,...after.values])
+        if(o.restricted?.()){
+          // O prefixo pertence ao documento, inclusive no quadro principal.
+          // Resolva a referência do iframe em vez de adivinhar pelo prefixo.
+          const lines=[]
+          let indent=Infinity
+          for(const line of text.split('\n')){
+            const depth=line.search(/\S/)
+            if(depth>indent)continue
+            indent=Infinity
+            lines.push(line)
+            if(!/^\s*- iframe\b/.test(line))continue
+            const ref=/\[ref=((?:f\d+)?e\d+)\]/.exec(line)?.[1]
+            const el=ref&&await page.locator('aria-ref='+ref).elementHandle({timeout:300}).catch(()=>null)
+            const frame=el?await el.contentFrame().catch(()=>null):null
+            if(el)await el.dispose()
+            if(!frame||!visible(frame.url())){
+              indent=depth
+              omitted.add(frame?page.frames().indexOf(frame):omitted.size+1)
+            }
+          }
+          text=lines.join('\n')
+        }
+        if(omitted.size)text='Omitted: '+Array.from(omitted,i=>'iframe '+i).join(', ')+'\n'+text
         if (text.length > SNAPSHOT_MAX) text = text.slice(0, SNAPSHOT_MAX) + TEXTS.SNAPSHOT_CUT
+        if(page!==tab.page())throw new StaleRefError()
         tab.agentSnapshot = { epoch, text }
         return text
       }, () => dialogText(tab.state().dialog!))
@@ -399,7 +496,9 @@ export function agentOps(
       if (a.action === 'dialog') {
         return mutate(async () => {
           if (!tab.state().dialog) throw new Error('no dialog is pending')
+          const finish=recording(tab)?await agentStep(tab,a):undefined
           tab.answerDialog(a.accept!, a.text)
+          finish?.(true)
           const text = describe(a, '')
           tab.setLastAction(text)
           return text
@@ -407,6 +506,7 @@ export function agentOps(
       }
       let text = ''
       let point: { x: number; y: number } | undefined
+      let finish:((ok:boolean)=>void)|undefined
       let reported = false
       // Ligada logo antes de chamar a ação do Playwright: só daí em diante um
       // diálogo pode ter sido aberto por ela.
@@ -418,6 +518,7 @@ export function agentOps(
       const done = () => {
         if (!reported) {
           reported = true
+          finish?.(true)
           tab.setLastAction(text, point)
         }
         return text
@@ -426,7 +527,9 @@ export function agentOps(
         assertAlive()
         const page = tab.page()
         let target: { locator: Locator; name: string } | undefined
+        if(o.restricted?.()&&!a.ref&&a.action==='press'&&await page.evaluate("['IFRAME','FRAME'].includes(document.activeElement?.tagName)"))throw new StaleRefError()
         if (a.ref) target = await resolveRef(a.ref, run)
+        if(recording(tab))finish=await agentStep(tab,a,target?.locator)
         text = describe(a, target?.name ?? '')
         const timeout = ACT_TIMEOUT_MS
         // Daqui em diante, nada de await antes da ação: `dispatched` vale a partir da chamada.
@@ -436,7 +539,12 @@ export function agentOps(
             const box = await target!.locator.boundingBox({ timeout })
             if (box) point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }
             go()
-            await target!.locator.click({ timeout })
+            try{await target!.locator.click({ timeout })}
+            catch(error){
+              // O clique no botão de volta pode fechar o popup antes da
+              // resposta do Playwright. Exija a volta a uma página viva.
+              if(!page.isClosed?.()||tab.page()===page||tab.closedReason()||tab.page().isClosed())throw error
+            }
             break
           }
           case 'type': go(); await target!.locator.pressSequentially(a.text!, { timeout }); break
@@ -456,7 +564,7 @@ export function agentOps(
         // não houve ação, e o resto dela é abandonado (o `run.check()` a para).
         if (!dispatched) throw new DialogPendingError()
         return done()
-      })
+      }).catch(e=>{if(!reported)finish?.(false);throw e})
     },
 
     async wait(w) {
@@ -502,14 +610,54 @@ export function agentOps(
       assertNoDialog()
       assertAlive()
       return guarded(
-        () => tab.page().screenshot({ type: 'png', fullPage: !!fullPage, timeout: SCREENSHOT_TIMEOUT_MS }),
+        async run => {
+          const page = tab.page()
+          // O Playwright intersecta o recorte com o documento ANTES do PNG.
+          // Mesmo que a página cresça entre medir e capturar, o teto vale.
+          const clip = { x: 0, y: 0, width: 1920, height: 8192 }
+          if (fullPage) {
+            const exceeds = await page.evaluate("Math.max(document.body?.scrollHeight || 0, document.documentElement.scrollHeight) > 8192 || document.documentElement.scrollWidth > 1920")
+            run.check()
+            if (exceeds) tab.pushNotice('screenshot cropped to 1920 × 8192 px', true)
+          }
+          const missing=await protectFields(page)
+          const protection=imageProtection(page,missing.length>0)
+          const frames=page.frames()
+          const urls=o.restricted?.()?frames.map(f=>f.url()):[]
+          if(o.restricted?.()&&!missing.length){
+            for(const [i,frame] of frames.entries()){
+              const parent=frame.parentFrame()
+              if(!parent||visible(frame.url()))continue
+              const embeds=parent.locator('iframe,frame')
+              const matches=await embeds.elementHandles()
+              try{
+                let found=false
+                for(const [index,handle] of matches.entries()){
+                  if(await handle.contentFrame()!==frame)continue
+                  protection.mask.push(embeds.nth(index))
+                  found=true
+                  break
+                }
+                if(!found)throw new StaleRefError()
+              }finally{await Promise.all(matches.map(h=>h.dispose()))}
+              missing.push(i)
+            }
+          }
+          if(missing.length)tab.pushNotice('Frames covered: '+missing.join(', '),true)
+          const png=await page.screenshot({ ...protection, scale:'css', type: 'png', fullPage: !!fullPage, ...(fullPage && { clip }), timeout: SCREENSHOT_TIMEOUT_MS })
+          if(o.restricted?.()){
+            const after=page.frames()
+            if(after.length!==frames.length||after.some((f,i)=>f!==frames[i]||f.url()!==urls[i]))throw new StaleRefError()
+          }
+          return png
+        },
         () => { throw new DialogPendingError() },
       )
     },
 
-    console() {
+    console(previous) {
       begin()
-      return tab.consoleMessages().slice(-CONSOLE_LIMIT)
+      return tab.consoleMessages(previous).slice(-CONSOLE_LIMIT)
     },
 
     async close() {

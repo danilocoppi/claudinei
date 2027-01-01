@@ -1,3 +1,5 @@
+import {Evidence,evidence,joinEvidenceDrafts} from '../browser/Evidence'
+import {exceedsPromptLimit,QUEUE_ITEM_MAX_BYTES} from '../../../shared/prompt-size'
 import { closeVisit, useVisit } from '../chat/historyVisit'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Overlap } from './WorkSignals'
@@ -17,7 +19,7 @@ import { GOAL_COMMAND, filterCommands, isSlashCommand } from '../slash'
 import { parseBranchCommand, runBranchCommand } from '../branch/commands'
 import { useSideStore } from '../branch/sideStore'
 import { readDraftState, saveDraft } from '../drafts'
-import { readStash, pushStash, takeStash, stashKey, type StashEntry } from '../stash'
+import { readStash, pushStash, takeStash, subscribeStash, stashKey, type StashEntry } from '../stash'
 import { StashMenu } from './StashMenu'
 import { SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
@@ -28,7 +30,7 @@ import { inShortcutScope, isSendKey, matchShortcut, useShortcutLabel } from '../
 import { modalOpen } from '../keyboard'
 import { usePasteReview } from './usePasteReview'
 import { useTranscript } from '../speech/useTranscript'
-import { editDraft, joinDrafts, useDictation } from '../speech/dictation'
+import { editDraft, useDictation } from '../speech/dictation'
 import { withDictation } from '../../../shared/speech'
 import { lastUserMessages, historyStep } from '../chat/history'
 import { coldCacheIdleMs } from '../coldCache'
@@ -68,7 +70,11 @@ const tokenName = (tok: string) => /^\[📎 (.*)\]$/u.exec(tok)?.[1] ?? tok
  * vai depois do que já está lá, separado por uma linha em branco; com o campo
  * vazio (ou só com espaços), o texto é o campo inteiro.
  */
-const acrescentar = (atual: string, novo: string) => (atual.trim() ? `${atual.replace(/\s+$/, '')}\n\n${novo}` : novo)
+const acrescentar = (atual: string, novo: string) => {
+  const a=evidence(atual),b=evidence(novo)
+  const plain=!b.plain?a.plain:a.plain.trim()?`${a.plain.trimEnd()}\n\n${b.plain}`:b.plain
+  return b.join(a.join(plain))
+}
 /** Teto do POST /api/uploads/check; um guardado tem bem menos anexos que isso. */
 const CHECK_MAX = 200
 const SEM_ETIQUETAS: RefChip[] = []
@@ -122,11 +128,14 @@ export function ChatInput({
   const [micError, setMicError] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const areaRef = useRef<HTMLTextAreaElement>(null)
-  const voice = useTranscript({ name: 'chat', localId, draft, change: setDraft, field: areaRef, disabled })
+  const cards=evidence(text)
+  const editVisible=(next:string,cursor?:number)=>setText(cards.join(next),cursor)
+  const voice = useTranscript({ name: 'chat', localId, draft:cards.cards.length?{...draft,text:cards.plain}:draft,
+    change:next=>setDraft({...next,text:cards.join(next.text)}), field: areaRef, disabled })
   useEffect(() => listenReview(localId, note => {
     // Não anexar uma sugestão a um comando de shell ou a um comando de barra.
     setText(old => {
-      const draft = old ? old + '\n\n' + note : note
+      const draft = acrescentar(old,note)
       return draft.startsWith('!') || isSlashCommand(draft) ? '> ' + draft : draft
     })
     requestAnimationFrame(() => areaRef.current?.focus())
@@ -143,7 +152,11 @@ export function ChatInput({
    */
   const termKey = session ? stashKey(session.projectId, session.engine,session.extraTab ? session.tabId : undefined) : null
   const [stash, setStash] = useState<StashEntry[]>(() => (termKey ? readStash(termKey) : []))
-  useEffect(() => { setStash(termKey ? readStash(termKey) : []) }, [termKey])
+  useEffect(() => {
+    const refresh = () => setStash(termKey ? readStash(termKey) : [])
+    refresh()
+    return subscribeStash(refresh)
+  }, [termKey])
   const [stashOpen, setStashOpen] = useState(false)
   const [stashError, setStashError] = useState<string | null>(null)
   // A fila recusou o texto (cheia, grande demais): o texto volta ao campo e o motivo aparece.
@@ -200,8 +213,12 @@ export function ChatInput({
     const req = useSideStore.getState().appendRequest
     if (!req || req.localId !== localId) return
     useSideStore.setState({ appendRequest: null })
-    for (const [tok, path] of req.attachments) attachments.current.set(tok, path)
-    setText((atual) => acrescentar(atual, req.text))
+    let next=req.text
+    for(const [tok,path] of req.attachments){
+      if(next.includes('[Browser attachment '))next=next.replaceAll(tok,path)
+      else attachments.current.set(tok,path)
+    }
+    setText(atual=>acrescentar(atual,next))
     histIdxRef.current = null
     focarNoFim()
   }, [appendSeq, localId])
@@ -248,7 +265,7 @@ export function ChatInput({
   const termQueue = useStore((s) => (termKey ? s.queues[termKey] : undefined))
   const [confirmInterrupt, confirm] = useState(false)
   useEffect(() => { if (session?.status !== 'working' || !text.trim()) confirm(false) }, [session?.status, text])
-  const enterQueues = session?.status === 'working' && !engine?.midTurnInput
+  const enterQueues = session?.status === 'working' && !engine?.midTurnInput && !session.acpOptions?.steer
   const [activeIndex, setActiveIndex] = useState(0)
   /** Aberta pelo `@@` ou `@#`: com quem este terminal vai falar. */
   const [mencaoAberta, setMencaoAberta] = useState<{ trigger: '@@' | '@#'; cursor: number } | null>(null)
@@ -269,12 +286,12 @@ export function ChatInput({
   const [slashDismissed, setSlashDismissed] = useState(false)
 
   const pasteReview = usePasteReview({
-    area: areaRef, localId, termKey, text, disabled,
+    area: areaRef, localId, termKey, text:cards.plain, disabled,
     attach: file => { void attachFiles([file]) },
     insert: (next, cursor) => {
       const edit = voice.manual(next, cursor)
       referenceSelection.current = edit.cursor
-      setText(edit.value, edit.cursor)
+      editVisible(edit.value, edit.cursor)
       setFileCursor(null); setMencaoAberta(null); histIdxRef.current = null
       setStashError(null); setQueueError(null)
     },
@@ -346,6 +363,12 @@ export function ChatInput({
   const enqueue = (out: string, via: QueueVia, fromField = true, refs: RefChip[] = SEM_ETIQUETAS, interrupt = false, receipt?:Receipt) => {
     if (!session) return
     const { projectId, engine: motor } = session
+    if ((motor==='opencode'||motor==='kimi') && out.length*3+256>QUEUE_ITEM_MAX_BYTES &&
+        new TextEncoder().encode(withDictation(out,fromField && dictated)).length>QUEUE_ITEM_MAX_BYTES) {
+      setQueueError(t('serverErrors.message_too_long'))
+      receipt?.('uncertain')
+      return
+    }
     const pending = fromField ? trackSend(localId, undefined, originalDraft(), refs) : undefined
     setQueueError(null)
     if (fromField) {
@@ -375,7 +398,8 @@ export function ChatInput({
 
   /** `modo`: de onde veio o envio (ver `Modo`). */
   const send = (modo: Modo) => {
-    let out = text
+    // Nunca executar dados da página no shell ou como comando de barra.
+    let out = cards.cards.length && /^[!/]/.test(text)?'> '+text:text
     for (const [tok, path] of attachments.current) out = out.split(tok).join(path)
     const trimmed = out.trim()
     // Com etiquetas, o campo vazio também envia: vão só as citações.
@@ -470,6 +494,12 @@ export function ChatInput({
       && !session.pendingQuestion && !session.pendingPermissions?.length && !GOAL_COMMAND.test(msg)
     if (enterQueues || enterNaFila) { enqueue(msg, 'enter-busy', fromField, refs,false,receipt); return }
     const voice = fromField && dictated && !barra
+    if ((session?.engine==='opencode'||session?.engine==='kimi') &&
+        exceedsPromptLimit(withDictation(msg,voice),session.engine)) {
+      setQueueError(t('serverErrors.message_too_long'))
+      receipt?.('uncertain')
+      return
+    }
     const request = { type: 'send_message' as const, localId, text: msg, ...(voice && { dictated: true }) }
     if (!ws) return
     const key = GOAL_COMMAND.test(msg) ? undefined : liveKey()
@@ -606,7 +636,6 @@ export function ChatInput({
     const i = atual.findIndex((e) => e.savedAt === entry.savedAt && e.text === entry.text)
     if (i < 0) return // outra aba já o tirou
     takeStash(termKey, i)
-    setStash(readStash(termKey))
 
     let out = entry.text
     for (const [tok, path] of entry.attachments) {
@@ -615,7 +644,7 @@ export function ChatInput({
     }
     // Campo com texto (escolha pelo menu, ou digitação durante a checagem): o
     // guardado entra depois, sem apagar o que já estava escrito.
-    setDraft(old => joinDrafts(old, editDraft({text: entry.text, spoken: entry.spoken}, out)))
+    setDraft(old => joinEvidenceDrafts(old, editDraft({text: entry.text, spoken: entry.spoken}, out)))
     histIdxRef.current = null
     requestAnimationFrame(() => {
       const el = areaRef.current
@@ -646,7 +675,6 @@ export function ChatInput({
       return
     }
     setStashError(null)
-    setStash(readStash(termKey))
     setText('')
     histIdxRef.current = null
     attachments.current.clear()
@@ -677,7 +705,7 @@ export function ChatInput({
     const list = Array.from(files)
     if (!list.length) return
     // posição do cursor no momento do gesto — os tokens entram ali
-    let pos = areaRef.current?.selectionStart ?? text.length
+    let pos = areaRef.current?.selectionStart ?? cards.plain.length
     for (const file of list) {
       setUploading((n) => n + 1)
       try {
@@ -690,18 +718,21 @@ export function ChatInput({
           const now=useStore.getState()
           if (now.sessions[localId]?.generation===session?.generation && now.sessions[localId] && !reviewDraft(localId,saved.path)) {
             const old=readDraftState(localId)
-            const next=old.text?old.text+'\n'+saved.path:saved.path
-            saveDraft(localId,/^[!\/]/.test(next)?'> '+next:next,old.spoken)
+            const parts=evidence(old.text)
+            const next=parts.plain?parts.plain+'\n'+saved.path:saved.path
+            const updated=editDraft(old,parts.join(/^[!\/]/.test(next)?'> '+next:next))
+            saveDraft(localId,updated.text,updated.spoken)
           }
           continue
         }
         const tok = token(saved.name)
         attachments.current.set(tok, saved.path)
-        setText((t) => {
-          const at = Math.min(pos, t.length)
-          const next = `${t.slice(0, at)}${tok}${t.slice(at)}`
-          pos = at + tok.length
-          return next
+        const cursor=pos
+        pos+=tok.length
+        setText(old=>{
+          const {plain,join}=evidence(old)
+          const at=Math.min(cursor,plain.length)
+          return join(plain.slice(0,at)+tok+plain.slice(at))
         })
         setUploadError(null)
       } catch (err) {
@@ -723,9 +754,9 @@ export function ChatInput({
 
   const escolheMencao = (nome: string, motor?: string, projectId?: number, tab?:import('../tabDirectory').TabLabel) => {
     if (!mencaoAberta) return
-    const next = applyMention(text, mencaoAberta.cursor, nome, motor, projectId, tab)
+    const next = applyMention(cards.plain, mencaoAberta.cursor, nome, motor, projectId, tab)
     referenceSelection.current = next.cursor
-    setText(next.text)
+    editVisible(next.text)
     setMencaoAberta(null)
   }
 
@@ -735,18 +766,18 @@ export function ChatInput({
   }
   const chooseFile = (path: string) => {
     if (fileCursor === null) return
-    const next = applyFileMention(text, fileCursor, path)
+    const next = applyFileMention(cards.plain, fileCursor, path)
     referenceSelection.current = next.cursor
-    setText(next.text)
+    editVisible(next.text)
     setFileCursor(null)
   }
   /** Abriu ou copiou o arquivo pelo seletor: nada foi referenciado, o `@!` sai. */
   const fileActionDone = (action: FileMenuAction) => {
     if (fileCursor === null) return
-    const next = dropFileMention(text, fileCursor)
+    const next = dropFileMention(cards.plain, fileCursor)
     // O popup leva o foco; nos outros casos o cursor volta para onde estava o `@!`.
     if (action !== 'popup') referenceSelection.current = next.cursor
-    setText(next.text)
+    editVisible(next.text)
     setFileCursor(null)
   }
   const openReference = (value: string, cursor: number) => {
@@ -759,11 +790,11 @@ export function ChatInput({
     }
   }
 
-  const slashQuery = /^\/\S*$/.test(text) ? text.slice(1) : null
+  const slashQuery = /^\/\S*$/.test(cards.plain) ? cards.plain.slice(1) : null
   const slashMatches = slashQuery !== null ? filterCommands(slashCommands, slashQuery) : []
   const slashOpen = !disabled && !slashDismissed && histIdxRef.current === null && slashMatches.length > 0
   const pickSlash = (cmd: string) => {
-    setText(`/${cmd} `)
+    editVisible(`/${cmd} `)
     setStashError(null)
     setSlashDismissed(true)
     areaRef.current?.focus()
@@ -800,6 +831,7 @@ export function ChatInput({
 
   return (
     <div ref={footRef} className="chat-foot">
+      <Evidence text={text} projectId={session?.projectId} change={next=>{histIdxRef.current=null;setText(next);areaRef.current?.focus()}}/>
       <Overlap localId={localId} />
       <ReturnedSends localId={localId} draft={draft} uploading={uploading > 0}
         restore={next => { histIdxRef.current = null; setDraft(next) }} focus={() => areaRef.current?.focus()} />
@@ -897,7 +929,7 @@ export function ChatInput({
           disabled={disabled}
           onChange={(e) => {
             const { value, cursor } = voice.manual(e.target.value, e.target.selectionStart)
-            setText(value, cursor)
+            editVisible(value, cursor)
             setSlashDismissed(false); setActiveIndex(0); histIdxRef.current = null
             setStashError(null); setQueueError(null)
             // `@@` abre terminais, `@#` motores locais e `@!` arquivos. A conferência é pela

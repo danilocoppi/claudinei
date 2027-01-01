@@ -1,7 +1,15 @@
+import {LoginKey,LoginRequests,useLogins} from './LoginRequests'
+import {useStore} from '../store'
+import {SiteRequests} from './SiteRequests'
+import {BrowserPolicy} from './BrowserPolicy'
+import {BrowserFiles} from './BrowserFiles'
+import {NetworkPanel} from './NetworkPanel'
+import { RecordControl } from './RecordControl'
 import { chatKey, useChatKey } from '../tabScope'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { BrowserClientMsg, BrowserStateMsg } from '../../../shared/browser'
+import { ScreenMenu } from './ScreenMenu'
+import type { BrowserClientMsg, BrowserStateMsg, PickReply } from '../../../shared/browser'
 import { closeBrowserTab, openBrowserTab, type BrowserApiError } from './api'
 import { connectBrowser } from './browserSocket'
 import {
@@ -114,9 +122,11 @@ export function BrowserFailureNote({ failure, onRetry }: { failure: BrowserFailu
 function BrowserLive({ projectId, engine, localId }: Props) {
   const { t } = useTranslation()
   const key = useChatKey(projectId, engine)
+  const loginTab=useStore(s=>{const info=s.sessions[localId??s.activeLocalId??""];return info?.extraTab?info.tabId:undefined})
   const failure = useBrowserStore((s) => s.failed[key])
   const tabOpen = useBrowserStore((s) => !!s.tabs[key])
   const active = useEffectiveView(projectId, engine) === 'browser'
+  const loginPending=useLogins(rows=>rows.some(r=>r.projectId===projectId&&r.engine===engine&&r.tabId===loginTab))
   const [st, setSt] = useState<BrowserStateMsg | null>(null)
   /** Muda para reconectar (Reabrir, Tentar de novo). */
   const [gen, setGen] = useState(0)
@@ -131,6 +141,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
   const [answered, setAnswered] = useState<number | null>(null)
   const [promptText, setPromptText] = useState('')
   const [busy, setBusy] = useState(false)
+  const notices=st?.notices.filter(n=>n!=="download pending approval"&&n!=="file selection pending operator approval")
   const [closeError, setCloseError] = useState<string | null>(null)
 
   const connRef = useRef<ReturnType<typeof connectBrowser> | null>(null)
@@ -149,6 +160,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
    * (o socket e o desmontar leem sem esperar o render). Toda saída passa por
    * `endAnnot`, que manda `freeze { on: false }`.
    */
+  const receivePick = useRef<((reply:PickReply)=>void)|null>(null)
   const [annot, setAnnot] = useState<Annot | null>(null)
   const [annotError, setAnnotError] = useState<string | null>(null)
   const annotRef = useRef(false)
@@ -181,7 +193,13 @@ function BrowserLive({ projectId, engine, localId }: Props) {
     resetRef.current?.()
     const c = connectBrowser(projectId, engine, {
       onOpen: () => resetRef.current?.(),
+      onPick: reply => receivePick.current?.(reply),
       onState: (s) => {
+        if(annotRef.current&&s.pages?.find(p=>p.active)?.id!==stRef.current?.pages?.find(p=>p.active)?.id){
+          annotRef.current=false
+          setAnnot(null)
+          send({type:'freeze',on:false})
+        }
         setSt(s)
         if (!s.closed) return
         closedReason.current = s.closed
@@ -200,7 +218,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
           if (stillTimer.current) clearTimeout(stillTimer.current)
           stillTimer.current = null
           const viewport = { width: f.header.width, height: f.header.height }
-          setAnnot((a) => (a && !a.still ? { still: f.image, url: stRef.current?.url ?? a.url, viewport } : a))
+          setAnnot((a) => (a ? { still: f.image, url: stRef.current?.url ?? a.url, viewport } : a))
           return
         }
         frameRef.current?.(f)
@@ -363,7 +381,16 @@ function BrowserLive({ projectId, engine, localId }: Props) {
 
   return (
     <div ref={rootRef} className="browser-col browser-col--live" data-testid="browser-live">
+      {st?.pages&&st.pages.length>1&&<nav className="browser-head browser-pages" aria-label={t('browser.pages')}>
+        {st.pages.map(p=><div key={p.id} data-current={p.active}>
+          <button type="button" className="ghost" title={p.origin} aria-current={p.active} disabled={!!annot||!!st.dialog}
+            onClick={()=>send({type:'page',action:'select',id:p.id})}>{p.title||p.origin}</button>
+          <button type="button" className="ghost" disabled={!!annot||!!st.dialog} aria-label={t('browser.closePage')+' '+(p.title||p.origin)}
+            onClick={()=>send({type:'page',action:'close',id:p.id})}>×</button>
+        </div>)}
+      </nav>}
       <div className="browser-head">
+        {st?.pages&&<button className="ghost browser-head__btn" type="button" disabled={!!annot||!!st.dialog||st.pages.length>=4} aria-label={t('browser.newPage')} onClick={()=>send({type:'page',action:'new'})}>＋</button>}
         <button type="button" className="ghost browser-head__btn" aria-label={t('browser.back')} title={t('browser.back')}
                 onClick={() => send({ type: 'history', action: 'back' })}>←</button>
         <button type="button" className="ghost browser-head__btn" aria-label={t('browser.forward')} title={t('browser.forward')}
@@ -395,6 +422,15 @@ function BrowserLive({ projectId, engine, localId }: Props) {
                 : baton.you ? t('browser.baton.you') : t('browser.baton.other', { name: baton.name })}
           </span>
         )}
+        {st?.waiting && <span>
+          {t('browser.waiting', {seconds: st.waiting.elapsedSeconds})}
+          {st.waiting.warning && <strong role="status"> {t('browser.returnSoon')}</strong>}
+        </span>}
+        {st?.loginAvailable&&!annot&&<LoginKey projectId={projectId} engine={engine} tabId={loginTab}/>}
+        {st && <RecordControl key={key} loginPending={loginPending} projectId={projectId} engine={engine} localId={localId} since={st.recordingSince} />}
+        {st && <ScreenMenu state={st} send={send} />}
+
+        {st&&<BrowserPolicy key={projectId} projectId={projectId}/>}
         {you && (
           <button type="button" className="ghost browser-meta__btn" onClick={() => send({ type: 'release' })}>
             {t('browser.baton.release')}
@@ -406,12 +442,15 @@ function BrowserLive({ projectId, engine, localId }: Props) {
       </div>
       {/* As faixas que ficam (servidores; a última ação, que não volta a null; os avisos, que
           o servidor não esvazia) vêm acima da tela, fora da área medida: quando uma aparece,
-          sai um único `resize` e a tela volta a 1:1. */}
+          o canvas se ajusta sem alterar a página. */}
+      <SiteRequests projectId={projectId}/>
+      <LoginRequests key={key} projectId={projectId} engine={engine} tabId={loginTab}/>
+      {st?.transfer&&<BrowserFiles key={st.transfer.id} item={st.transfer} projectId={projectId} engine={engine}/>}
       <ServersStrip projectId={projectId} engine={engine} visible={visible} onOpen={openUrl} />
       {la && <div className="browser-last" data-testid="browser-last-action">{t('browser.lastAction', { text: la.text })}</div>}
-      {(!!st?.notices.length || closeError) && (
+      {(!!notices?.length || closeError) && (
         <ul className="browser-notices" aria-label={t('browser.notices.label')}>
-          {st?.notices.slice(-3).map((n, i) => (
+          {notices?.slice(-3).map((n, i) => (
             <li key={`${i}:${n}`}>{noticeText(n, t)}</li>
           ))}
           {closeError && <li>{closeError}</li>}
@@ -466,9 +505,10 @@ function BrowserLive({ projectId, engine, localId }: Props) {
         ) : null}
         {/* A anotação cobre a tela (e o que a cobre): a tela fica montada, com a mesma medida. */}
         {annot && (
-          <Annotator still={annot.still} viewport={annot.viewport} url={annot.url} localId={localId} onExit={endAnnot} />
+          <Annotator sendRequest={send} receivePick={receivePick} still={annot.still} viewport={annot.viewport} url={annot.url} localId={localId} onExit={endAnnot} />
         )}
       </div>
+      {st && visible && <NetworkPanel key={"network-"+key+st.pages?.find(p=>p.active)?.id} projectId={projectId} engine={engine}/>}
     </div>
   )
 }

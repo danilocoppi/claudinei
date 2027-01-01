@@ -1,0 +1,31 @@
+.motor-card {
+  padding: 12px;
+  margin-block: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.motor-card summary, .motor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.motor-card summary { cursor: pointer; min-height: 40px; }
+.motor-card summary strong { flex: 1 1 145px; }
+.motor-card summary::after { content: '+'; margin-inline-start: auto; }
+.motor-card[open] summary::after { content: '−'; }
+.motor-card small { font-weight: normal; color: var(--text-dim); }
+.motor-card .motor-badge {
+  border-radius: var(--radius);
+  background: var(--surface-strong);
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.motor-card [data-used=true] { color: var(--ok); }
+.motor-card .engine-icon { font-size: 22px; }
+.motor-actions { margin-top: 12px; }
+.motor-card code { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .motor-card button { min-height: 44px; }
+}

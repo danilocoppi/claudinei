@@ -170,12 +170,12 @@ export function PermissionCard({ localId, pending, decide, now = Date.now }: { d
             : <button type="button" className="ghost" disabled={busy} onClick={() => setDenying(true)}>
                 {isPlan ? t('perm.keepPlanning') : t('perm.deny')}
               </button>}
-          {hasRules && (
+          {(hasRules || pending.sessionOnly) && (
             <>
-              <button type="button" className="ghost pcard__always" disabled={busy} onClick={() => answer('always')}>
+              {hasRules && <button type="button" className="ghost pcard__always" disabled={busy} onClick={() => answer('always')}>
                 {t('perm.always')}
                 <small className="pcard__rule">{pending.rules.map(ruleText).join(', ')}</small>
-              </button>
+              </button>}
               <button type="button" className="ghost" disabled={busy} onClick={() => answer('session')}>{t('perm.session')}</button>
             </>
           )}

@@ -1,6 +1,6 @@
 import type { CostCoverage, PricePart, UsagePricing, ChargeCategory } from '../../../shared/usage-pricing.js'
 import type { UsageEngine, UsageOrigin } from '../../../shared/usage-tokens.js'
-import { contextLimit, gap, incompleteInput } from './quality.js'
+import { contextBand, gap, incompleteInput } from './quality.js'
 import { tariffResolver, type Catalog } from './prices.js'
 
 type Quantities = Record<ChargeCategory, number>
@@ -54,19 +54,25 @@ export function createPricing(catalog: Catalog, collectParts = true) {
     if (row.flags & gap.cacheRead) readComplete = false
     if (row.flags & gap.cacheWrite) writeComplete = false
     const context = rate?.maxInput === undefined ? undefined :
-      rate.maxInput !== contextLimit[row.engine] ? 'contextUnknown' :
-      row.flags & gap.short ? undefined : row.flags & gap.above ? 'contextAbove' : 'contextUnknown'
+      contextBand(rate.maxInput,row.flags,rate.provider)
     // flags é parte da chave do agregado e foi medida antes da soma.
     const long = context === 'contextAbove' && rate?.longPrices &&
       utcHour >= longStart.get(rate)! ? rate.longPrices : undefined
     const prices = long ?? rate?.prices
+    const mode = row.flags & (gap.fast|gap.us|gap.noSpeed|gap.noRegion|gap.unsupported)
+    const fast = !!(mode & gap.fast), us = !!(mode & gap.us)
+    const unsupported = !!(mode & gap.unsupported) || (fast && (!rate?.fallback ||
+      !/^(?:claude-(?:(?:fable|mythos)-5-2|opus-5(?:-[56])?)|gpt-(?:6.*|5\.6-.*))$/.test(rate.model))) ||
+      (us && (rate?.provider!=='anthropic' || !rate.fallback || /^claude-.*-4(?:-[1-5])?$/.test(rate.model)))
+    const factor = (fast?2:1)*(us?1.1:1)
+    const inputPrice = prices?.input == null || unsupported ? undefined : prices.input*factor
     const band = rate?.maxInput == null ? undefined : long ? 'long' : 'short'
     if (rate) coverage.rateIds.push(rate.id)
     let prefix = ''
     if (collectParts) {
       let model = models.get(row.model)
       if (model === undefined) models.set(row.model, model = models.size)
-      prefix = `${row.engine}/${model}/${row.kind}/${row.cold}/${rate?.id}/${band}/`
+      prefix = `${row.engine}/${model}/${row.kind}/${row.cold}/${rate?.id}/${band}/${mode}/`
     }
     for (const category of categories) {
       const tokens = row[category]
@@ -74,13 +80,13 @@ export function createPricing(catalog: Catalog, collectParts = true) {
       const unknown = category === 'writeUnknown'
       const writing = category === 'write5m' || category === 'write1h' || unknown
       const key = unknown ? 'write5m' : category
-      const amount = unknown && row.engine !== 'claude'
-        ? undefined : prices?.[key]
+      const base = unsupported || (unknown && rate?.provider !== 'anthropic') ? undefined : prices?.[key]
+      const amount = base == null ? undefined : base*factor
       const missing = amount === undefined
       const why = reason ?? (
         missing ? (unknown ? 'unknownLifetime' : 'missingCategory') :
         unknown ? 'assumed5m' : context && !long ? context : rate?.legacyEstimates?.includes(key) ? 'legacyRate' :
-        row.flags & gap.estimated ? 'estimatedCount' : undefined)
+        row.flags & gap.estimated ? 'estimatedCount' : mode & (gap.noSpeed|gap.noRegion) ? 'modeUnknown' : undefined)
       const status = missing ? 'unpriced' : why ? 'estimated' : 'known'
       const usd = missing ? null : tokens * amount / 1e6
       if (collectParts) {
@@ -91,13 +97,14 @@ export function createPricing(catalog: Catalog, collectParts = true) {
           if (prior.usd !== null && usd !== null) prior.usd += usd
         } else {
           const part: PricePart = { engine: row.engine, model: row.model, origin: row.kind, cold: !!row.cold,
+            ...(mode ? {speed: fast?'fast' as const:mode&gap.noSpeed?'unknown' as const:'standard' as const,
+              region:us?'us' as const:mode&gap.noRegion?'unknown' as const:'global' as const}:{}),
             category, rateId: rate?.id ?? null, status, tokens, usd,
             ...(!missing && {usdPerMillion:amount, band}), ...(why && { reason: why }) }
           breakdown.set(index, part)
           parts.push(part)
         }
       }
-      const inputPrice = prices?.input
       if (category === 'cacheRead') {
         if (missing || inputPrice === undefined) readComplete = false
         else gross += tokens * (inputPrice - amount) / 1e6

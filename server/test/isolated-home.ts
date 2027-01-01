@@ -12,6 +12,7 @@ const bin = mkdtempSync(join(suite, 'b-'))
 const file = basename(expect.getState().testPath!).replace(/[^\w.-]/g, '_')
 const log = join(bin, 'calls')
 const env = process.env
+delete env.TEST_BROWSER_BIN
 // O executável portátil injeta bibliotecas no servidor. Restaurar o ambiente
 // do operador antes de remover o marcador junto das demais CLAUDINEI_*.
 if ('CLAUDINEI_ORIG_LD_LIBRARY_PATH' in env) {
@@ -31,6 +32,11 @@ Object.assign(env, {
   XDG_STATE_HOME: join(home, '.local/state'), GIT_CONFIG_NOSYSTEM: '1',
   PATH: bin + delimiter + env.PATH,
 })
+
+if (/^browser-(?:[\w-]+\.real|pick|record)\.test\.ts$/.test(file) && inject("testChromium")) {
+  env.CLAUDINEI_CHROMIUM = inject("testChromium")
+  env.TEST_BROWSER_BIN = env.CLAUDINEI_CHROMIUM
+}
 
 // Registra só o arquivo, o motor e o tipo de sonda. Argumentos podem ser privados.
 for (const name of ['claude','codex','opencode','kimi']) {

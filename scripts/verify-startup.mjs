@@ -30,8 +30,8 @@ assert(locales.every(Boolean), 'Faltou um idioma no build')
 const common = /\/(?:@codemirror|@lezer|highlight\.js|lowlight|rehype-highlight)\/|\/(?:CodeEditor|SessionControls|TransferDialog|ChangesPanel|NewProjectModal|UndoDialog)\.tsx$/
 const errors = []
 for (const [page, forbidden, ceiling] of [
-  ['App.tsx', /\/(?:RemoteControl|RemoteComposer|PhoneMedia|phoneMedia|phoneOutbox|PhoneOutbox)\.tsx?$/, 1_380_000],
-  ['components/RemoteControl.tsx', /\/(?:App|ChatView|Sidebar)\.tsx$/, 820_000],
+  ['App.tsx', /\/(?:AppearancePanel|UsagePage|Finance|LocalVault|WorkflowsView|LoginRequests|BrowserColumn|NetworkPanel|RecordControl|RemoteControl|RemoteComposer|PhoneMedia|phoneMedia|phoneOutbox|PhoneOutbox)\.tsx?$/, 1_380_000],
+  ['components/RemoteControl.tsx', /\/(?:App|ChatView|Sidebar|RemotePopup)\.tsx$/, 820_000],
 ]) {
   const roots = [entry, source(page)]
   const js = Math.max(...locales.map(l => bytes(closure(...roots, l))))

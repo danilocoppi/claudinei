@@ -1,3 +1,4 @@
+import { agentEnv } from '../agent-env.js'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -124,7 +125,7 @@ export async function askAgent(
   const cwd = mkdtempSync(join(tmpdir(), 'claudinei-plugins-'))
   try {
     const stdout = await new Promise<string>((resolve, reject) => {
-      const child = spawn(deps.claudeBin, [...(deps.prefixArgs ?? []), ...AGENT_ARGS], { cwd, stdio: ['pipe', 'pipe', 'ignore'] })
+      const child = spawn(deps.claudeBin, [...(deps.prefixArgs ?? []), ...AGENT_ARGS], { cwd, env: agentEnv(), stdio: ['pipe', 'pipe', 'ignore'] })
       let out = ''
       const timer = setTimeout(() => { child.kill('SIGKILL'); reject(failed('o agente não respondeu a tempo')) }, deps.timeoutMs ?? AGENT_TIMEOUT_MS)
       child.stdout.on('data', (d) => { out += d })

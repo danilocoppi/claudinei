@@ -1,3 +1,4 @@
+import { agentEnv } from '../agent-env.js'
 import { desktopEnv } from '../localApps.js'
 import { execFile, spawn } from 'node:child_process'
 import { access } from 'node:fs/promises'
@@ -85,7 +86,7 @@ export function startMusicGuard() {
   const child = spawn(process.execPath, args, {
     cwd: isPackaged() ? process.cwd() : moduleDirname(import.meta.url),
     stdio: ['pipe', 'ignore', 'ignore'],
-    env: { ...process.env, PKG_EXECPATH: '' },
+    env: { ...agentEnv(), PKG_EXECPATH: '' },
   })
   child.stdin.on('error', () => {})
   const closed = new Promise<void>(resolve => {

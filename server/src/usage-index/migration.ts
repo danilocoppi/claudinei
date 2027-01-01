@@ -55,7 +55,7 @@ export function createUsageMigration(db: Db) {
   const saved = db.prepare('SELECT complete FROM usage_v2_files WHERE path=?')
   const archive = db.prepare(`
     INSERT INTO usage_v2_files(path, engine, size, mtime_ms, offset, identity, plugin_v)
-    SELECT path, engine, 0, 0, 0, 'archive', 2 FROM usage_index_files WHERE id=? RETURNING id`)
+    SELECT path, engine, 0, 0, 0, 'archive', 3 FROM usage_index_files WHERE id=? RETURNING id`)
   // No Codex antigo, input excluía só a leitura. No Claude, apenas 1h era inequívoco.
   const hourly = db.prepare(`
     INSERT INTO usage_v2_hourly
@@ -74,7 +74,7 @@ export function createUsageMigration(db: Db) {
     INSERT INTO usage_v2_plugins SELECT ?, day, cwd, session, plugin, origin, uses, last_at
       FROM usage_index_plugins WHERE file=?`)
   const keys = exists(db, 'usage_index_keys') && db.prepare(`
-    INSERT OR IGNORE INTO usage_v2_keys SELECT key, ? FROM usage_index_keys WHERE file=?`)
+    INSERT OR IGNORE INTO usage_v2_keys(key,file) SELECT key, ? FROM usage_index_keys WHERE file=?`)
 
   const preserve = db.transaction((id: number, path: string, reset: (path: string) => void) => {
     const found = saved.get(path) as { complete: number } | undefined

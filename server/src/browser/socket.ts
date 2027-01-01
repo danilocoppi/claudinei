@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import { annotationShot, pickElement, stampNodes } from './pick.js'
+import type { PickRequest, PickReply } from '../../../shared/browser.js'
 // O WebSocket da tela do navegador embutido: `GET /ws/browser/:projectId/:engine`.
 // Um socket é uma coluna aberta (um espectador da aba do terminal). Na ordem:
 // 1. origem permitida (`originAllowed`: a mesma origem da interface), senão fecha 1008 'origin';
@@ -23,7 +26,7 @@ import { originAllowed } from '../auth/origin.js'
 import { hasEngine } from '../engine/index.js'
 import { envMissingText, INSTALL_COMMAND, resolveChromium } from './chromium.js'
 import type { BrowserHost, TerminalTab } from './host.js'
-import { applyInput, createMoveLimiter, parseClientMessage } from './input.js'
+import { applyInput, releaseInput, createMoveLimiter, parseClientMessage } from './input.js'
 import { DEFAULT_VIEWPORT, type Actor } from './terminal-tab.js'
 import { TEXTS, type TabCloseReason } from './types.js'
 import type { Viewers, ViewerSink } from './viewers.js'
@@ -160,6 +163,7 @@ export function registerBrowserSocket(app: FastifyInstance, d: BrowserSocketDeps
       closed = true
       offClosed()
       vs.remove(v.id)
+      void releaseInput(tab!, actor)
     }
     socket.once('close', stop)
     entry.shutdown = () => { stop(); revokeSocket(socket) }
@@ -173,13 +177,15 @@ export function registerBrowserSocket(app: FastifyInstance, d: BrowserSocketDeps
     let chain: Promise<void> = Promise.resolve()
     let queued = 0
     function enqueue(msg: BrowserClientMsg): void {
-      if (queued >= MAX_QUEUED) return
+      // Reserva uma posição para soltar teclas, mesmo numa rajada.
+      if (queued >= MAX_QUEUED && (msg.type !== 'blur' || queued > MAX_QUEUED)) return
       if (msg.type === 'pointer' && msg.phase === 'move' && queued > MOVE_QUEUE_LIMIT) return
+      const target=tab!.page()
       queued++
       chain = chain.then(() => {
-        if (closed) return
+        if (closed||target!==tab!.page()) return
         return capped(run(msg), STEP_CAP_MS)
-      }).finally(() => { queued-- })
+      }).finally(() => { queued--; if (closed) void releaseInput(tab!, actor) })
     }
 
     /**
@@ -190,8 +196,43 @@ export function registerBrowserSocket(app: FastifyInstance, d: BrowserSocketDeps
     let wantFrozen = false
     let freezeGen = 0
     let shooting = false
+    const stampKey='__annotation_'+randomUUID()
+    socket.once("close",()=>{if(wantFrozen) void tab!.page().evaluate(`delete window[${JSON.stringify(stampKey)}]`).catch(()=>{})})
+    let hovering = false
+    let picking = false
+    let lastHover = 0
+    async function pick(request:PickRequest) {
+      const generation = freezeGen
+      const answer = (result:PickReply) => {
+        if (!closed && generation===freezeGen && wantFrozen) access.send(JSON.stringify(result))
+      }
+      const fallback:PickReply={type:'picked',id:request.id,error:'busy'}
+      if (!wantFrozen || shooting || (picking && request.select)) return answer(fallback)
+      if (!request.select && (hovering || picking || Date.now()-lastHover<70)) return
+      lastHover=Date.now()
+      if (request.select) picking=true
+      else hovering=true
+      try {
+        const page=tab!.page()
+        const result=await pickElement(page,project!.path,request,request.select?stampKey:undefined)
+        if (request.select) {
+          const png=await annotationShot(page)
+
+          const check=await pickElement(page,project!.path,request,stampKey)
+          if (closed || generation!==freezeGen || page!==tab!.page()) return
+          if (result.changed || result.error==='missing' || JSON.stringify(result)!==JSON.stringify(check)) {
+            await stampNodes(page,stampKey)
+            vs.sendStill(v.id,png,tab!.state().viewport)
+            return answer({type:'picked',id:request.id,changed:true})
+          }
+        }
+        answer(result)
+      } catch { answer(fallback) }
+      finally { if (request.select) picking=false; else hovering=false }
+    }
     function freeze(on: boolean): void {
       if (on !== wantFrozen) freezeGen++
+      if(!on) void tab!.page().evaluate(`delete window[${JSON.stringify(stampKey)}]`).catch(()=>{})
       wantFrozen = on
       vs.update(v.id, { frozen: on })
       if (on && !shooting) void shoot()
@@ -202,10 +243,10 @@ export function registerBrowserSocket(app: FastifyInstance, d: BrowserSocketDeps
         while (wantFrozen && !closed) {
           const g = freezeGen
           let png: Buffer | null = null
-          try { png = await tab!.page().screenshot({ type: 'png' }) } catch { png = null }
+          try { await stampNodes(tab!.page(),stampKey); png = await annotationShot(tab!.page()) } catch { png = null }
           if (closed) return
           if (g !== freezeGen) continue // descongelou no meio: o PNG é velho
-          if (png) vs.sendStill(v.id, png, tab!.state().viewport)
+          if (png) { vs.sendStill(v.id, png, tab!.state().viewport) }
           else {
             // Sem o PNG (página travada ou fechando), a tela volta a andar.
             wantFrozen = false
@@ -249,9 +290,14 @@ export function registerBrowserSocket(app: FastifyInstance, d: BrowserSocketDeps
       const msg = parseClientMessage(data.toString('utf8'))
       if (!msg) return
       switch (msg.type) {
-        case 'visible': vs.update(v.id, { visible: msg.visible }); return
+        case 'pick': void pick(msg); return
+        case 'screen': void vs.choose(msg,v.id); return
+        case 'fit': vs.fit(v.id); return
+        case 'visible':
+          if (!msg.visible) enqueue({type:'blur'})
+          vs.update(v.id, { visible: msg.visible }); return
         // A troca de viewport já é uma por vez em `viewers` (a do meio roda depois, com o valor do momento).
-        case 'resize': vs.update(v.id, { size: { width: msg.width, height: msg.height } }); return
+        case 'resize': vs.update(v.id, { density:msg.density??1,size: { width: msg.width, height: msg.height } }); return
         case 'freeze': freeze(msg.on); return
         case 'navigate':
         case 'history': navigateSlot(msg); return

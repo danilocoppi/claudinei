@@ -234,3 +234,35 @@ describe('corte da página nos últimos `limit` (R2: nunca parte uma linha)', ()
     expect(r.atStart).toBe(false)
   })
 })
+
+it('recupera o original de cada imagem embutida só na própria conversa',async()=>{
+  const uri='data:image/png;base64,'+'x'.repeat(240*1024)
+  writeFileSync(join(transcriptDir,'icon.jsonl'),linha(0).replace('msg-0',uri)+'\n')
+  sessaoCom('icon-local','icon')
+  sessaoCom('other','absent')
+  const body=(await app.inject('/api/sessions/icon-local/history')).json()
+  const display=textoDe(body.events[0])!
+  expect(display).toContain('imagem embutida, 240 KB')
+  expect(JSON.stringify(body)).not.toContain('base64')
+  const ref=display.match(/[a-f0-9]{32}/)![0]
+  const url=(id:string)=>'/api/sessions/'+id+'/history/content?ref='+ref
+  const original=await app.inject(url('icon-local'))
+  expect(original.headers['cache-control']).toBe('no-store')
+  expect(original.body===uri).toBe(true)
+  expect((await app.inject(url('other'))).statusCode).toBe(404)
+})
+
+it('abre 5 MiB em partes e não devolve a imagem da ferramenta',async()=>{
+  const text='á'.repeat(2621440)
+  const content=[{type:'text',text:text+'data:image/png;base64,SECRETO'},{type:'image',source:{type:'base64',data:'SECRETO'}}]
+  const line={type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:'tool',content}]}}
+  writeFileSync(join(transcriptDir,'large.jsonl'),JSON.stringify(line)+'\n')
+  sessaoCom('large-local','large')
+  const page=await app.inject('/api/sessions/large-local/history')
+  expect(page.body.length).toBeLessThan(150000)
+  const ref=page.body.match(/trecho omitido · ([a-f0-9]{32})/)?.[1]
+  expect(ref).toBeTruthy()
+  const answer=await app.inject('/api/sessions/large-local/history/content?ref='+ref)
+  expect(answer.statusCode).toBe(200)
+  expect(answer.body===(text+'[arquivo]').slice(48000,-12000)).toBe(true)
+})

@@ -1,3 +1,4 @@
+import { agentEnv } from '../agent-env.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { existsSync, readdirSync, statSync } from 'node:fs'
@@ -77,7 +78,7 @@ function parakeetSpawner(opts: Opts) {
       cwd: opts.serverDir,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
-        ...process.env,
+        ...agentEnv(),
         // EMPÍRICO (T3 — ver task-3-report.md): @yao-pkg/pkg faz monkey-patch
         // de child_process.spawn (bootstrap-shared.js: patchChildProcess) — TODO
         // spawn cujo `env` não tenha PKG_EXECPATH definido ganha

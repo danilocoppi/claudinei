@@ -14,6 +14,20 @@ The frontend talks to the backend via REST + WebSocket (`/ws` for session events
 `/ws/terminal/:id` for the embedded terminal's binary channel), on the backend port
 (`9105` by default; in dev mode Vite serves the UI on `9100` and proxies to it).
 
+## Kimi and OpenCode
+
+Use a Kimi CLI with ACP support and an OpenCode CLI with the 1.x HTTP API.
+The tested beta and exact scenarios are in the [channel matrix](canais-kimi-opencode.md).
+Prefer the native executable for `CLAUDINEI_OPENCODE_BIN`. On Linux, the
+server uses `/usr/bin/setpriv` to tie that executable to its parent. A wrapper
+that starts a separate background process can break this guarantee.
+
+Claudinei reads `OPENCODE_CONFIG_CONTENT` as JSON with comments and trailing
+commas, preserving other MCP entries and quoted environment placeholders.
+It sets the Hermes entry for the current tab in the child environment. It
+does not edit the user's configuration. No shared server address or password
+is needed. The server chooses its own loopback endpoint and credentials.
+
 ## Environment variables
 
 | Variable | Default | What it does |
@@ -27,6 +41,12 @@ The frontend talks to the backend via REST + WebSocket (`/ws` for session events
 | `CLAUDINEI_TLS_KEY` | — | private key (PEM) that goes with the certificate |
 | `CLAUDINEI_TRUSTED_PROXY` | — | `1` when a reverse proxy sits in front — see [Behind a reverse proxy](security.md#behind-a-reverse-proxy--use---behind-proxy) |
 | `CLAUDINEI_HOST` | `127.0.0.1` | bind address (`0.0.0.0` to expose on the LAN — requires at least one user configured, or `--insecure`; see [Multi-user authentication](security.md#multi-user-authentication)) |
+| `CLAUDINEI_PRIVATE_CARDS` | enabled | Set to `0` to disable private cards and their vault API. |
+| `CLAUDINEI_OP_DISABLED` | unset | Set to `1` to disable only 1Password. Manual input remains available. |
+| `CLAUDINEI_OP_BIN` | `op` on the service PATH | Absolute CLI path. Only absolute PATH entries are searched. Project directories and links into them are excluded. A bad override does not fall back to PATH. |
+| `OP_ACCOUNT`, `OP_CONFIG_DIR` | CLI defaults | Account for desktop integration and CLI configuration directory. |
+| `OP_SERVICE_ACCOUNT_TOKEN` | unset | Service account for [CLI 2.18+](https://www.1password.dev/service-accounts/use-with-1password-cli). |
+| `OP_CONNECT_HOST`, `OP_CONNECT_TOKEN` | unset | [Connect](https://www.1password.dev/connect/cli) takes priority over the service account. Set both or remove both. An incomplete pair fails closed. |
 | `CLAUDINEI_DB` | `~/.claudinei/claudinei.db` | SQLite path |
 | `CLAUDINEI_CLAUDE_BIN` | `claude` | Claude Code binary (useful on Windows/out-of-PATH installs) |
 | `CLAUDINEI_CODEX_BIN` | `codex` | Codex CLI binary |
@@ -35,6 +55,7 @@ The frontend talks to the backend via REST + WebSocket (`/ws` for session events
 | `CLAUDINEI_CHAIN_TOKEN_BUDGET` | `0` | Integer token threshold for new Hermes delegations in a chain. Zero disables the check. Running and queued tasks continue. |
 | `CLAUDINEI_OPENCODE_BIN` | `opencode` | OpenCode CLI binary |
 | `CLAUDINEI_KIMI_BIN` | `kimi` | Kimi Code CLI binary |
+| `CLAUDINEI_GH_BIN` | `gh` on the service PATH | GitHub CLI executable for workflow triggers. Use an absolute path if the service cannot find it. |
 | `CLAUDINEI_KIMI_HOMES` | `~/.claudinei/kimi-homes` | per-project Kimi data folders |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | where Claude Code keeps transcripts (history) and credentials (usage card) |
 | `CLAUDINEI_SPEECH` | `~/.claudinei/speech` | voice model folder (Parakeet) |

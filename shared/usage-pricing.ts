@@ -25,7 +25,7 @@ export interface UsageTariff {
 }
 
 export type PriceReason = 'missingModel' | 'missingCategory' | 'notEffective' | 'rateChange' |
-  'contextUnknown' | 'contextAbove' | 'unknownLifetime' | 'assumed5m' | 'legacyRate' | 'estimatedCount'
+  'contextUnknown' | 'contextAbove' | 'unknownLifetime' | 'assumed5m' | 'legacyRate' | 'estimatedCount' | 'modeUnknown'
 
 export interface PricePart {
   engine: UsageEngine
@@ -33,6 +33,8 @@ export interface PricePart {
   origin: UsageOrigin
   cold: boolean
   category: ChargeCategory
+  speed?: 'fast' | 'standard' | 'unknown'
+  region?: 'us' | 'global' | 'unknown'
   rateId: string | null
   /** Faixa e preço efetivamente usados, inclusive em uma estimativa. */
   band?: 'short' | 'long'
@@ -80,3 +82,11 @@ export interface TariffPreview {
   after: CostCoverage
   previous?: UsageTariff
 }
+
+/** Medição do motor. Não é parcela adicional nem conversão do custo calculado. */
+export interface ReportedCharge {
+  source: 'engine' | 'provider'
+  unit: 'credits' | 'requests' | (string & {}) // ou moeda ISO 4217
+  value: number
+}
+export type EngineCharge = ReportedCharge & {engine:string}

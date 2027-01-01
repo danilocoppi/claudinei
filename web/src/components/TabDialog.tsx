@@ -1,3 +1,4 @@
+import {useEngineOrder} from '../engineOrder'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -23,7 +24,9 @@ export function TabDialog({action,projectId,close,start,children}:{
   const {t}=useTranslation()
   const box=useRef<HTMLDivElement>(null)
   const keys=useDialogKeys(box,close)
-  const engines=useStore(s=>s.engines).filter(e=>e.available!==false)
+  const {order,hidden,more,expand}=useEngineOrder()
+  const installed=order(useStore(s=>s.engines)).filter(e=>e.available!==false)
+  const engines=installed.filter(e=>more||!hidden.includes(e.id))
   const project=useStore(s=>s.projects.find(p=>p.id===projectId))
   const sessions=useStore(s=>s.sessions)
   const owner=useStore(s=>s.me?.id)
@@ -98,8 +101,9 @@ export function TabDialog({action,projectId,close,start,children}:{
       {kind==='list' && children}
       {kind==='archive' && <Archive sessions={related}/>}
       {kind==='create' && <>
+        {installed.length>engines.length&&<button type="button" className="ghost" onClick={()=>expand(true)}>{t('motors.more')}</button>}
         <label>{t('tabs.engine')}<select value={engine} onChange={e=>{pick(e.target.value);rememberRevision(engines.find(m=>m.id===e.target.value)?.catalogRevision);setModel('');setEffort('')}}>
-          {engines.map(e=><option key={e.id} value={e.id}>{e.label}</option>)}
+          {engines.map(e=><option key={e.id} value={e.id}>{e.label}{e.acp ? ' · ACP · '+t('motors.unverified') : ''}</option>)}
         </select></label>
         {(warning || Object.values(sessions).some(s=>s.projectId===projectId && !['stopped','dead'].includes(s.status))) &&
           <small>{t('tabs.shared')}</small>}
@@ -113,6 +117,7 @@ export function TabDialog({action,projectId,close,start,children}:{
           {t('session.accessChanged')}
           <button type="button" className="ghost" onClick={()=>rememberRevision(meta?.catalogRevision)}>{t('session.confirmAccount')}</button>
         </div>}
+        {meta?.acp ? <small>{t('chat.acpIntro')}</small> : <>
         <label>{t('tabs.model')}<select value={model} onChange={e=>{setModel(e.target.value);rememberRevision(meta?.catalogRevision)}}>
           <option value="">{t('tabs.auto')}</option>
           {meta?.models.filter(Boolean).map(m=><option key={m} value={m}>{modelDisplayName(meta,m)}</option>)}
@@ -122,6 +127,7 @@ export function TabDialog({action,projectId,close,start,children}:{
           {mismatch && <option value={effort} disabled>{effort} · {t('studio.notListed')}</option>}
           {effortsForModel(meta,model).filter(x=>x && x!=='auto' && x!=='ultracode').map(e=><option key={e}>{e}</option>)}
         </select></label>
+        </>}
       </>}
       {kind==='remove' && impact && <>
         {Object.entries({...impact,drafts:related.filter(s=>readDraft(s.localId)).length,

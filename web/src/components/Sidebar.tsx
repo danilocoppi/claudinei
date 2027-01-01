@@ -24,7 +24,6 @@ import { InteractionInfo } from './InteractionInfo'
 import { UserMenu } from './UserMenu'
 import { IconPicker } from './IconPicker'
 import { ColorField } from './ColorField'
-import { AppearancePanel } from './AppearancePanel'
 import { Icon } from './Icon'
 import { mascotFor } from '../appearance'
 import { installSidebarCanvas } from '../mascots/sidebar'
@@ -39,6 +38,7 @@ import { WorkingStrip, WorkingRail } from './WorkingStrip'
 import { AwaySummary } from './AwaySummary'
 import { DecisionShortcut } from './Decisions'
 
+const AppearancePanel = deferred(() => import('./AppearancePanel').then(m => m.AppearancePanel))
 const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
 
 const TerminalSearch=lazy(()=>import('./TerminalSearch').then(m=>({default:m.TerminalSearch})))

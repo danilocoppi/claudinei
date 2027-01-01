@@ -168,7 +168,7 @@ describe('cutFor', () => {
     }))
     const log = join(tmp, 'opencode-chamadas.log')
     const bin = join(tmp, 'fake-opencode.sh')
-    writeFileSync(bin, `#!/bin/sh\necho "$@" >> '${log}'\ncat '${exportJson}'\n`)
+    writeFileSync(bin, `#!/bin/sh\nif [ "$1" = --version ]; then echo 1.0.0; exit; fi\necho "$@" >> '${log}'\ncat '${exportJson}'\n`)
     chmodSync(bin, 0o755)
     process.env.CLAUDINEI_OPENCODE_BIN = bin
     return log

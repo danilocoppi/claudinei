@@ -45,3 +45,21 @@ export function suggestedEffort(catalog: ModelCatalog | undefined, model: string
   const preferred = catalog.modelOptions?.[model || catalog.defaultModel || '']?.defaultEffort
   return preferred && options.includes(preferred) ? preferred : options[0]
 }
+
+export interface AcpOptions {
+  commands:string[]
+  efforts:string[]
+  modes:string[]
+  version:string
+  image:boolean
+  resume?:boolean
+  steer:boolean
+  extra:{id:string;name:string;value:string;options:{value:string;name:string}[]}[]
+}
+
+/** Informações estáticas. O suporte a steer em ACP só se descobre na sessão. */
+export interface ChatCapabilities {
+  interactive?: boolean
+  rest: boolean
+  steerReceipt: boolean
+}

@@ -285,6 +285,15 @@ interface State {
   closeFind(): void
   hiddenChatId?: string
   beside?: string
+  /** Tela dividida: o lado selecionado é o da segunda conversa. O menu da esquerda e os atalhos agem nele. */
+  besideFocused?: boolean
+  splitSwapped?: boolean
+  /** A tela dividida já montou: até lá a conversa principal segue com o cabeçalho de sempre. */
+  splitReady?: boolean
+  /** A coluna da direita da segunda conversa está aberta (a da principal é `progressOpen`). */
+  besideColumn?: boolean
+  /** As conversas da tela dividida que mostram o Terminal Raw no lugar do chat. */
+  rawIds?: string[]
   executorPanel?: {task:number; attempt:string; localId:string; owner?:number; manager:string; generation:string; tabId:string; conversation:string|null; fromTasks:boolean}
   activeLocalId?: string
   /**
@@ -494,8 +503,9 @@ interface State {
   applyWsMessage(msg: any): void
   /** Aviso de cache frio respondido: a sessão conta como ativa agora (ver coldCache.ts). */
   markActive(localId: string): void
-  openSession(localId: string): void
-  openTerminal(localId: string): void
+  /** `second`: em que lado da tela dividida; sem ele, no selecionado. */
+  openSession(localId: string, second?: boolean): void
+  openTerminal(localId: string, second?: boolean): void
   openDashboard(): void
   setBoard(posts: BoardPost[]): void
   openBoard(): void
@@ -1242,14 +1252,9 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  openSession: (localId) => {
-    const go = () => set((s) => ({ activeLocalId: localId, view: 'chat', unread: { ...s.unread, [localId]: 0 } }))
-    // O terminal que já está à vista, mesmo com outra sessão, não é uma saída.
-    const s = get(), key = terminalOf(s.sessions[localId])
-    if ((s.view === 'chat' && key && key === terminalOf(s.sessions[s.activeLocalId ?? ''])) || !held(go)) go()
-  },
+  openSession: (localId, second) => place(localId, false, second),
 
-  openTerminal: (localId) => leave({ view: 'terminal', activeLocalId: localId }),
+  openTerminal: (localId, second) => place(localId, true, second),
 
   openDashboard: () => leave({ view: 'dashboard', activeLocalId: undefined }),
 
@@ -1351,7 +1356,7 @@ useStore.subscribe((s, prev) => {
       !task||task.restricted||(task.status==='in_progress'&&!task.executor)||
       (task.executor&&(task.executor.attempt!==panel.attempt||task.executor.localId!==other))||
       task.toTabId!==live.tabId||task.fromTabId!==s.sessions[panel.manager]?.tabId){
-      useStore.setState({beside:undefined,executorPanel:undefined})
+      useStore.setState(alone(s))
       return
     }
     if(!panel.conversation&&live.engineSessionId)
@@ -1359,7 +1364,7 @@ useStore.subscribe((s, prev) => {
   }
   if (other && (!sameAccess(s.me,prev.me) || s.sessions !== prev.sessions || s.projects !== prev.projects || s.tabs !== prev.tabs ||
       other !== prev.beside || s.activeLocalId !== prev.activeLocalId || s.view !== prev.view || s.authStatus !== prev.authStatus)) {
-    if (!canOpenBeside(s, other)) useStore.setState({ beside: undefined })
+    if (!canOpenBeside(s, other)) useStore.setState(alone(s))
   }
   if (compactingCache || (s.chat === prev.chat && s.activeLocalId === prev.activeLocalId && other === prev.beside)) return
   for (const id in s.chat) {
@@ -1421,7 +1426,8 @@ export function canOpenBeside(s: State, id: string) {
   if (s.view !== 'chat' || s.authStatus !== 'ready' || !s.activeLocalId || s.activeLocalId === id) return false
   return [s.activeLocalId, id].every(key => {
     const session = s.sessions[key]
-    return session && session.status !== 'in_terminal' &&
+    // O executor é acompanhado pela conversa: no Terminal Raw não há o que mostrar ao lado do gestor.
+    return session && !(s.executorPanel && session.status === 'in_terminal') &&
       (isAdminMe(s.me)||s.me?.projectIds?.includes(session.projectId)) && s.projects.some(p => p.id === session.projectId)
       && !s.tabs[session.projectId]?.some(t => t.tabId === session.tabId && t.archived)
   })
@@ -1443,17 +1449,70 @@ function leave(next: Partial<State>): void {
   if (!held(go)) go()
 }
 
+/** A conversa em que se está: na tela dividida, a do lado selecionado. */
+export const focusedId = (s: State) => s.beside && s.besideFocused ? s.beside : s.activeLocalId
+/**
+ * O que vai em cima da tela dividida. `shared`: o cabeçalho do terminal, quando as duas conversas são
+ * dele. `own`: nada, porque cada lado traz o cabeçalho completo do seu. `names`: os nomes para alternar,
+ * onde só uma cabe (tela estreita), no Zen e ao acompanhar um executor.
+ */
+export const splitBar = (s: State) => !s.beside || !s.splitReady ? undefined
+  : s.executorPanel || s.hiddenChatId || s.zen ? 'names'
+    : s.sessions[s.beside]?.projectId === s.sessions[s.activeLocalId ?? '']?.projectId ? 'shared' : 'own'
+
+const paneOf = (second: boolean) => second ? '.parallel-chat' : '.chat-layout:not(.parallel-chat)'
+/** Seleciona um lado da tela dividida e leva o foco ao campo dele. */
+export function selectSide(second: boolean): void {
+  useStore.setState({ besideFocused: second })
+  requestAnimationFrame(() => document.querySelector<HTMLElement>(paneOf(second) + ' :is(.chat-compose__area, .xterm-helper-textarea)')?.focus({ preventScroll: true }))
+}
+
+/**
+ * Mostra a conversa, ou o Terminal Raw dela. Com a tela dividida, só o lado selecionado (ou o
+ * pedido) muda; a que já está num dos lados é selecionada, porque os dois campos gravariam o mesmo rascunho.
+ */
+function place(localId: string, raw: boolean, at?: boolean): void {
+  const s = useStore.getState()
+  // O executor ao lado do gestor é só acompanhado: abrir qualquer conversa sai do acompanhamento.
+  const split = s.view === 'chat' && !!s.beside && !s.executorPanel
+  if (split && (localId === s.beside || localId === s.activeLocalId)) {
+    if (raw) useStore.setState({ rawIds: [...(s.rawIds ?? []).filter(id => id !== localId), localId] })
+    return selectSide(localId === s.beside)
+  }
+  const second = split && (at ?? !!s.besideFocused) && canOpenBeside(s, localId)
+  const go = () => useStore.setState(now => {
+    const there = second && !!now.beside, other = there ? now.activeLocalId : now.beside
+    return { ...(there ? { beside: localId } : { activeLocalId: localId, view: raw && !split ? 'terminal' : 'chat' }),
+      rawIds: [...(now.rawIds ?? []).filter(id => id === other), ...(raw && split ? [localId] : [])],
+      unread: { ...now.unread, [localId]: 0 } }
+  })
+  // O terminal que já está à vista, mesmo com outra sessão, não é uma saída.
+  const key = terminalOf(s.sessions[localId])
+  if ((s.view === 'chat' && (split || !raw) && key && key === terminalOf(s.sessions[(second ? s.beside : s.activeLocalId) ?? ''])) ||
+    !held(go, split ? second ? 1 : 0 : undefined)) go()
+}
+
+/** Da tela dividida a uma conversa só. A que estava no Terminal Raw segue nele, agora na tela inteira. */
+const alone = (s: State): Partial<State> => ({ beside: undefined, executorPanel: undefined, besideFocused: false, rawIds: undefined,
+  ...(s.view === 'chat' && s.rawIds?.includes(s.activeLocalId ?? '') && { view: 'terminal' as const }) })
+
 let splitOpener: HTMLElement | null = null
 export function openBeside(id: string, opener: HTMLElement | null, executorPanel?:State['executorPanel']) {
-  if (!canOpenBeside(useStore.getState(), id)) return
-  splitOpener = opener
-  useStore.setState({ beside: id, executorPanel })
+  const s = useStore.getState()
+  if (!canOpenBeside({ ...s, executorPanel }, id)) return
+  const go = () => {
+    splitOpener = opener
+    useStore.setState(now => ({ beside: id, executorPanel, besideFocused: true,
+      ...(!now.beside && { besideColumn: false, splitSwapped: false }),
+      rawIds: [...(now.rawIds ?? []).filter(x => x === now.activeLocalId), ...(now.sessions[id]?.status === 'in_terminal' ? [id] : [])] }))
+  }
+  if (id === s.beside || !held(go, 1)) go()
 }
 export function closeSplit() {
-  const fromTasks=useStore.getState().executorPanel?.fromTasks
-  if (fromTasks && held(closeSplit)) return
+  const s=useStore.getState(), fromTasks=s.executorPanel?.fromTasks
+  if (held(closeSplit, fromTasks ? undefined : 1)) return
   const target = splitOpener
   splitOpener = null
-  useStore.setState({ beside: undefined,executorPanel:undefined,...(fromTasks&&{view:'tasks' as const,activeLocalId:undefined}) })
+  useStore.setState({ ...alone(s), ...(fromTasks&&{view:'tasks' as const,activeLocalId:undefined}) })
   requestAnimationFrame(() => (target?.isConnected ? target : document.querySelector<HTMLElement>('.chat-compose__area'))?.focus({preventScroll:true}))
 }

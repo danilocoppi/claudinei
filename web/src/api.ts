@@ -155,10 +155,10 @@ export const updateProject = (id: number, patch: { name?: string; color?: string
   req<Project>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
 /** Avisos do plugin "You should know" do Claude neste terminal (o servidor anexa/solta na hora). */
 /** Acompanhamento de tarefas longas do terminal (projeto + motor). */
-export const fetchProgress = (projectId: number, engine: string) =>
-  req<{ progress: Progress | null; path: string }>(`/api/projects/${projectId}/progress?engine=${encodeURIComponent(engine)}${tabQuery(projectId, engine, "&")}`)
-export const clearProgress = (projectId: number, engine: string) =>
-  req<void>(`/api/projects/${projectId}/progress?engine=${encodeURIComponent(engine)}${tabQuery(projectId, engine, "&")}`, { method: 'DELETE' })
+export const fetchProgress = (projectId: number, engine: string, localId?: string) =>
+  req<{ progress: Progress | null; path: string }>(`/api/projects/${projectId}/progress?engine=${encodeURIComponent(engine)}${tabQuery(projectId, engine, "&", localId)}`)
+export const clearProgress = (projectId: number, engine: string, localId?: string) =>
+  req<void>(`/api/projects/${projectId}/progress?engine=${encodeURIComponent(engine)}${tabQuery(projectId, engine, "&", localId)}`, { method: 'DELETE' })
 /** Reinício sem prejuízo: estado de todos os terminais com algo gravado (os demais estão no padrão: tudo desligado). */
 export const fetchTerminalStates = () => req<TerminalState[]>('/api/terminals/state')
 /**

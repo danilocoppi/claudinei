@@ -1,3 +1,4 @@
+import {usePane} from '../pane'
 import {useState,useEffect,useRef} from 'react'
 import {useTranslation} from 'react-i18next'
 import type {BrowserStateMsg} from '../../../shared/browser'
@@ -6,6 +7,7 @@ import {FileMentionMenu} from '../components/FileMentionMenu'
 
 export function BrowserFiles({item,projectId,engine}:{item:NonNullable<BrowserStateMsg['transfer']>;projectId:number;engine:string}){
   const {t}=useTranslation()
+  const pane=usePane()
   const [path,set]=useState(item.download?'downloads':'')
   const [device,choose]=useState<File[]>([])
   const [preview,show]=useState('')
@@ -15,7 +17,7 @@ export function BrowserFiles({item,projectId,engine}:{item:NonNullable<BrowserSt
   const anchor=useRef<HTMLButtonElement>(null)
   const [projectSize,measure]=useState<number>()
   const size=item.size??projectSize??device.reduce((n,f)=>n+f.size,0)
-  const endpoint='/api/projects/'+projectId+'/terminals/'+engine+'/browser/file'+tabQuery(projectId,engine)
+  const endpoint='/api/projects/'+projectId+'/terminals/'+engine+'/browser/file'+tabQuery(projectId,engine,'?',pane)
   useEffect(()=>{
     const image=device.find(f=>/^image\/(jpeg|png|webp|gif)$/.test(f.type)&&f.size<8000000)
     let url=image?URL.createObjectURL(image):''

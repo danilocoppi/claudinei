@@ -4,7 +4,7 @@ import { THEMES } from '../appearance'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import { useStore } from '../store'
+import { selectSide, useStore } from '../store'
 import { EngineTabs } from './EngineTabs'
 import { req, openTerminal as openTerminalApi, closeTerminal as closeTerminalApi, reviveSession } from '../api'
 
@@ -33,9 +33,10 @@ function terminalPalette(themeId: string): ITheme {
 
 type ConnState = 'online' | 'reconnecting' | 'offline'
 
-export function TerminalView({ raceUrl }: { raceUrl?: string } = {}) {
+/** `localId`: a conversa de um lado da tela dividida. O terminal ocupa só aquele lado, e o cabeçalho continua o dele. */
+export function TerminalView({ raceUrl, localId: pane }: { raceUrl?: string; localId?: string } = {}) {
   const { t } = useTranslation()
-  const localId = useStore((s) => raceUrl ?? s.activeLocalId)
+  const localId = useStore((s) => raceUrl ?? pane ?? s.activeLocalId)
   const projectId = useStore((s) => (localId ? s.sessions[localId]?.projectId : undefined))
   const openDashboard = useStore((s) => s.openDashboard)
   const openSession = useStore((s) => s.openSession)
@@ -62,16 +63,21 @@ export function TerminalView({ raceUrl }: { raceUrl?: string } = {}) {
     term.loadAddon(fit)
     term.open(ref.current)
     fit.fit()
+    if (pane) term.focus()
 
-    const sendResize = () => {
+    let size = ''
+    const sendResize = (fresh?: unknown) => {
       fit.fit()
-      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }))
+      const next = term.cols + 'x' + term.rows
+      if (ws?.readyState !== WebSocket.OPEN || (next === size && fresh !== true)) return
+      size = next
+      ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }))
     }
     const onData = term.onData((d) => {
       if (ws?.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(d))
     })
     window.addEventListener('resize', sendResize)
-    const observer = raceUrl && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sendResize) : undefined
+    const observer = (raceUrl || pane) && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sendResize) : undefined
     observer?.observe(ref.current)
 
     // Queda de transporte (backend reiniciou, rede): tenta reconectar com
@@ -100,7 +106,7 @@ export function TerminalView({ raceUrl }: { raceUrl?: string } = {}) {
           attempts = 0
           setConn('online')
           if (raceUrl) term.focus()
-          sendResize()
+          sendResize(true)
         }
         ws.onmessage = (e) => term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data as ArrayBuffer))
         ws.onclose = () => scheduleReconnect()
@@ -132,7 +138,7 @@ export function TerminalView({ raceUrl }: { raceUrl?: string } = {}) {
       terminal.current = null
       term.dispose()
     }
-  }, [localId, raceUrl, ready])
+  }, [localId, raceUrl, ready, pane])
 
   // Uma mudança visual não deve reabrir o WebSocket nem recriar o terminal.
   useEffect(() => {
@@ -150,7 +156,11 @@ export function TerminalView({ raceUrl }: { raceUrl?: string } = {}) {
       // revive automático: 1 clique para continuar a conversa; se falhar, o chat
       // mostra o botão Reviver como fallback
       await reviveSession(localId).catch(() => {})
-      if(useStore.getState().activeLocalId===localId) openSession(localId)
+      if (pane) {
+        const { beside, activeLocalId } = useStore.getState()
+        useStore.setState(s => ({ rawIds: s.rawIds?.filter(id => id !== pane) }))
+        if (beside && [beside, activeLocalId].includes(pane)) selectSide(beside === pane)
+      } else if(useStore.getState().activeLocalId===localId) openSession(localId)
     } else {
       openDashboard()
     }
@@ -160,7 +170,7 @@ export function TerminalView({ raceUrl }: { raceUrl?: string } = {}) {
   return (
     <div className="terminal-view">
       <div className="terminal-view__bar">
-        {!raceUrl && projectId !== undefined && <EngineTabs key={projectId} projectId={projectId} activeLocalId={localId} />}
+        {!raceUrl && !pane && projectId !== undefined && <EngineTabs key={projectId} projectId={projectId} activeLocalId={localId} />}
         {conn !== 'online' && (
           <span className={`terminal-view__conn terminal-view__conn--${conn}`} data-testid="conn-banner">
             {conn === 'reconnecting' ? t('terminal.reconnecting') : t('terminal.disconnected')}

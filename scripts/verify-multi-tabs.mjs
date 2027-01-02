@@ -225,8 +225,7 @@ async function turn(s,text){
 const field=w=>w.locator('.chat-compose__area')
 const active=w=>w.locator('.engine-tab.active .engine-tab__label')
 async function pick(w,name){
-  await w.locator('.engine-bar--tabs > .engine-tabs__add').first().click()
-  await w.locator('.tab-choice').filter({hasText:name}).click()
+  await w.locator('.engine-tab').filter({has:w.locator('.engine-tab__label').getByText(name,{exact:true})}).first().locator('.engine-tab__main').click()
   await until(async()=>await active(w).innerText()===name,'aba '+name)
   await field(w).waitFor()
 }
@@ -1060,7 +1059,7 @@ async function executorCase(){
   await Promise.all([a,b,c,second].map(s=>turn(s,tagged(s,'começo'))))
   const w=w1=await context.newPage()
   await open(w,a.name)
-  const left=field(w.locator('.chat-layout'))
+  const left=field(w.locator('.chat-layout:not(.parallel-chat)'))
   await left.fill('rascunho gestor')
   const task=await post('/orchestrator/dispatch',{...direction(a,b),description:'F2B-HOLD-'+seed})
   const button=w.locator('.executor-list button').filter({hasText:'#'+task.id})
@@ -1139,7 +1138,7 @@ async function split(){
   await w.locator('.engine-tab').filter({hasText:b.name}).locator('.engine-tab__more').click()
   await w.getByText('Abrir ao lado',{exact:true}).click()
   const second=w.locator('.parallel-chat')
-  const primary=w.locator('.chat-layout')
+  const primary=w.locator('.chat-layout:not(.parallel-chat)')
   await field(second).fill('rascunho executor')
   await second.locator('.chat-entry').first().waitFor()
   await measure([a,b])

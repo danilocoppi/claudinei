@@ -76,10 +76,13 @@ it('informa como retomar o processo encerrado e chama só a sessão dele',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Retomar'}))
   expect(fetch).toHaveBeenCalledWith('/api/sessions/b/revive',expect.anything())
 })
-it('protege a sessão paralela da compactação e recusa a própria, Raw e arquivo',async()=>{
+it('protege a sessão paralela da compactação, recusa a própria e a arquivada e aceita a que está no Terminal Raw',async()=>{
   const s=useStore.getState()
   expect(canOpenBeside(s,'a')).toBe(false)
-  expect(canOpenBeside({...s,sessions:{a:left,b:{...right,status:'in_terminal'}}},'b')).toBe(false)
+  const raw={...s,sessions:{a:left,b:{...right,status:'in_terminal' as const}}}
+  expect(canOpenBeside(raw,'b')).toBe(true)
+  // O executor é acompanhado pela conversa, que no Terminal Raw não anda.
+  expect(canOpenBeside({...raw,executorPanel:{} as never},'b')).toBe(false)
   expect(canOpenBeside({...s,tabs:{1:[{tabId:'b',archived:true} as never]}},'b')).toBe(false)
   const opener=document.createElement('button')
   document.body.append(opener)
@@ -115,8 +118,9 @@ it('parar, Esc e Terminal Raw atuam só no lado escolhido',async()=>{
   fireEvent.click(screen.getByText('Confirmar'))
   expect(send.mock.calls.map(([m])=>m)).toEqual(Array(3).fill({type:'interrupt',localId:'b'}))
   act(()=>useStore.setState({sessions:{a:left,b:right}}))
-  await waitFor(()=>expect(useStore.getState().view).toBe('terminal'))
-  expect(useStore.getState().activeLocalId).toBe('b')
+  // Só o lado dele vira terminal: a conversa principal fica onde estava.
+  await waitFor(()=>expect(useStore.getState().rawIds).toEqual(['b']))
+  expect(useStore.getState()).toMatchObject({view:'chat',activeLocalId:'a',beside:'b'})
 })
 it('perder acesso desmonta o painel antes de atualizar a lista de projetos',()=>{
   mount()
@@ -212,7 +216,11 @@ it('usa o nome de apresentação do motor nos dois painéis sem repetir o nome d
   useStore.setState({engines:[{id:'claude',label:'Claude Code'} as never],
     tabs:{1:[{tabId:'a',name:'claude',engine:'claude'},{tabId:'b',name:'Executor',engine:'claude'}] as never}})
   mount({},true)
-  expect(Array.from(document.querySelectorAll('.split-name')).map(el=>el.textContent))
-    .toEqual(['Loja · Claude Code','Loja · Executor · Claude Code'])
+  const names=()=>Array.from(document.querySelectorAll('.split-name')).map(el=>el.textContent)
+  // O terminal é o mesmo e já está em cima: o lado diz só a aba.
+  expect(names()).toEqual(['Executor · Claude Code · ociosa'])
+  // Em tela estreita só uma cabe, e os nomes são o caminho de uma para a outra.
+  act(()=>useStore.setState({hiddenChatId:'a'}))
+  expect(names()).toEqual(['Claude Code','Executor · Claude Code'])
   expect(document.querySelector('.parallel-chat .split-destination')?.textContent).toBe('Loja · Executor · Claude Code')
 })

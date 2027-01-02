@@ -1,4 +1,5 @@
 import { useChatKey } from '../tabScope'
+import { paneArg, usePane } from '../pane'
 import { ReviewedTextarea } from './ReviewedField'
 import { useTranscript } from '../speech/useTranscript'
 import { MicButton } from './MicButton'
@@ -56,7 +57,7 @@ export function SideColumn(props: Props) {
 
 function SideColumnView({ projectId, engine, localId, terminal, side }: Props & { terminal: string; side: SideView }) {
   const { t } = useTranslation()
-  const { info, items } = side
+  const { info, items } = side, at = paneArg(usePane())
   const meta = useStore((s) => s.engines.find((e) => e.id === engine))
   const ask = useSideStore((s) => (s.replaceAsk?.projectId === projectId && s.replaceAsk.engine === engine ? s.replaceAsk : null))
   const kept = sideRest(terminal, info.id)
@@ -90,11 +91,11 @@ function SideColumnView({ projectId, engine, localId, terminal, side }: Props & 
 
   const close = () => {
     setConfirmClose(false)
-    closeSide(projectId, engine)
-      .then(() => dropSide(projectId, engine, info.id))
+    closeSide(projectId, engine, ...at)
+      .then(() => dropSide(projectId, engine, info.id, ...at))
       .catch((err: Error & { code?: string }) => {
         // Já não havia lateral no servidor: a coluna só estava atrasada.
-        if (err.code === 'side_not_found') dropSide(projectId, engine, info.id)
+        if (err.code === 'side_not_found') dropSide(projectId, engine, info.id, ...at)
         else setError(err.message)
       })
   }
@@ -107,7 +108,7 @@ function SideColumnView({ projectId, engine, localId, terminal, side }: Props & 
     setSending(true)
     setError(null)
     try {
-      await sendSide(projectId, engine, withDictation(out, dictated))
+      await sendSide(projectId, engine, withDictation(out, dictated), ...at)
       // O que foi digitado durante o envio fica no campo.
       setDraft((cur) => (cur.text === text ? { text: '' } : cur))
       attachments.current.clear()
@@ -119,7 +120,7 @@ function SideColumnView({ projectId, engine, localId, terminal, side }: Props & 
   }
 
   const stop = () => {
-    interruptSide(projectId, engine).catch((err: Error & { code?: string }) => {
+    interruptSide(projectId, engine, ...at).catch((err: Error & { code?: string }) => {
       if (err.code !== 'side_not_found') setError(err.message)
     })
   }
@@ -144,7 +145,7 @@ function SideColumnView({ projectId, engine, localId, terminal, side }: Props & 
   const replace = () => {
     if (!ask) return
     useSideStore.setState({ replaceAsk: null })
-    openSide(projectId, engine, ask.text.trim() ? ask.text : undefined, true)
+    openSide(projectId, engine, ask.text.trim() ? ask.text : undefined, true, ...at)
       .then((opened) => {
         // O `side_state` da nova costuma chegar antes da resposta, e é mais novo que ela.
         if (useSideStore.getState().sides[progressKey(projectId, engine, opened.tabId)]?.info.id !== opened.id) setSideInfo(opened)

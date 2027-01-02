@@ -26,7 +26,7 @@ async function at(id, options = {}) {
 const CARDS = '.qpanel, .pcard, .reauth, .restart-notice, .ctx-alert, .heads-up, .queue-panel, .notice-info'
 const reach = sel => {
   const hit = e => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight + 1 && e.contains(document.elementFromPoint(x, y)) }
-  const main = document.querySelector('.chat-layout .chat-main')
+  const main = document.querySelector('.chat-layout:not(.parallel-chat) .chat-main')
   const talk = main.querySelector('.chat-scroll-wrap').getBoundingClientRect()
   return { campo: hit(main.querySelector('.chat-compose__area')), enviar: hit(main.querySelector('.chat-send')), conversa: Math.round(Math.min(talk.bottom, innerHeight) - talk.top),
     cartoes: [...main.querySelectorAll(sel)].map(e => { const r = e.getBoundingClientRect(), box = e.parentElement.closest('.chat-dock, .pcard-stack')?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight }
@@ -57,8 +57,8 @@ async function split(theme) {
     ok('dividido: os dois campos à vista', await page.locator('.chat-compose__area').evaluateAll(a => a.map(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) })), [true, true])
     await page.locator('.parallel-chat .pcard').getByRole('button', { name: 'Negar' }).click()
     await page.locator('.parallel-chat .pcard').getByRole('button', { name: /Confirmar/ }).click()
-    await page.locator('.chat-layout .qpanel__opt').first().click()
-    await page.locator('.chat-layout .qpanel__actions button').last().click()
+    await page.locator('.chat-layout:not(.parallel-chat) .qpanel__opt').first().click()
+    await page.locator('.chat-layout:not(.parallel-chat) .qpanel__actions button').last().click()
     await page.waitForTimeout(300)
     ok('dividido: a decisão vai para a aba do painel', sent.filter(m => m.type === 'answer_permission').map(m => [m.localId, m.decision]), [['executor', 'deny']])
   }
@@ -67,7 +67,7 @@ async function split(theme) {
 
 // O que cada cena precisa garantir, em qualquer tamanho: campo, Enviar, conversa e a ação do
 // primeiro pedido à vista; o resto a um toque, com nome e prazo.
-const REQUEST = '.chat-layout .chat-main :is(.qpanel, .pcard)', CARD = '.chat-layout .chat-main [data-dock]'
+const REQUEST = '.chat-layout:not(.parallel-chat) .chat-main :is(.qpanel, .pcard)', CARD = '.chat-layout:not(.parallel-chat) .chat-main [data-dock]'
 const filled = () => [...document.querySelectorAll('.chat-main [data-dock]')].filter(c => [...c.querySelectorAll('button')].filter(b => b.checkVisibility() && /gradient/.test(getComputedStyle(b).backgroundImage) && !b.matches('.qpanel__tab')).length > 1).map(c => c.className)
 const small = () => [...document.querySelectorAll('.chat-main .chat-dock :is(button, select, summary)')].filter(b => b.checkVisibility()).filter(b => { const r = b.getBoundingClientRect(); return r.height < 38 || r.width < 32 }).map(b => (b.className || b.textContent).slice(0, 30))
 // Rola e espera o evento de verdade: o relógio fixo do ensaio também falsifica o
@@ -412,7 +412,7 @@ async function panels() {
   socket.push({ type: 'session_status', ...live, pendingPermissions: ['p1', 'p2', 'p3'].map(id => licence(id, 'shell', '', { command: 'npm run teste:' + id })) })
   await page.locator('.parallel-chat .pcard').nth(2).waitFor()
   await page.waitForTimeout(600)
-  const button = named('Permitir uma vez')(page.locator('.parallel-chat .pcard').first()), left = page.locator('.chat-layout .qpanel')
+  const button = named('Permitir uma vez')(page.locator('.parallel-chat .pcard').first()), left = page.locator('.chat-layout:not(.parallel-chat) .qpanel')
   await button.focus()
   ok('dois painéis: o pedido da direita sai de vista', await away(page, button), [false, true])
   await page.keyboard.press('Enter')

@@ -11,7 +11,7 @@ import type { SessionStatus } from '../types'
 import { ProgressColumn } from '../components/ProgressColumn'
 import { SideColumn } from '../components/SideColumn'
 import { useBrowserStore } from './browserStore'
-import { setRoom, useColumnOver, useColumnStore, useEffectiveView } from './columnStore'
+import { useColumn, useColumnOver, useColumnStore, useEffectiveView } from './columnStore'
 import { columnWidth, tabsFor, type View } from './columnModel'
 import { ViewIcon } from './ViewIcon'
 import { ColumnResizer } from './ColumnResizer'
@@ -44,6 +44,7 @@ function useSideTakesColumn(key: string): void {
   const epoch = useStore((s) => s.progressEpoch)
   const known = useSideStore((s) => s.readAt[key] === epoch)
   const lastKey = useRef<string | null>(null)
+  const column = useColumn().store
   useLayoutEffect(() => {
     const switched = lastKey.current !== null && lastKey.current !== key
     lastKey.current = key
@@ -54,8 +55,8 @@ function useSideTakesColumn(key: string): void {
     const before = seenSide.get(key)
     seenSide.set(key, sideId)
     if (switched || before === undefined || before === sideId) return
-    if (sideId && !before) useColumnStore.getState().sideBorn()
-    else if (!sideId && before) useColumnStore.getState().sideGone()
+    if (sideId && !before) column.getState().sideBorn()
+    else if (!sideId && before) column.getState().sideGone()
   }, [key, sideId, known])
 }
 
@@ -67,6 +68,7 @@ function useSideTakesColumn(key: string): void {
  */
 function useArea(probe: React.RefObject<HTMLElement>): void {
   const phone = useTelaEstreita()
+  const { setRoom } = useColumn()
   useLayoutEffect(() => setRoom({ phone }), [phone])
   useLayoutEffect(() => {
     const el = probe.current?.parentElement
@@ -95,8 +97,9 @@ export function RightColumn(props: Props) {
   useSideTakesColumn(key)
   const probe = useRef<HTMLSpanElement>(null)
   useArea(probe)
+  const { store } = useColumn()
   // Noutro terminal, o pedido deste não vale mais: ao voltar, aparece a conversa.
-  useEffect(() => () => { if (useColumnStore.getState().front === key) useColumnStore.setState({ front: null }) }, [key])
+  useEffect(() => () => { if (store.getState().front === key) store.setState({ front: null }) }, [key])
   const view = useEffectiveView(projectId, engine)
   return <><span ref={probe} hidden />{view && <Column {...props} columnKey={key} view={view} />}</>
 }
@@ -131,10 +134,12 @@ function Column({ projectId, engine, localId, sessionStatus, columnKey: key, vie
   const hasSide = useSideStore((s) => !!s.sides[key])
   const hasBrowser = useBrowserStore((s) => !!s.tabs[key] || !!s.failed[key])
   const over = useColumnOver(view)
-  const fullscreen = useColumnStore((s) => s.fullscreen) && !over
+  const { store } = useColumn()
+  const fullscreen = store((s) => s.fullscreen) && !over
+  // A marca é do terminal, e não do lado.
   const marked = useColumnStore((s) => s.marks[key])
-  const stored = useColumnStore((s) => s.widths[view])
-  const area = useColumnStore((s) => s.area)
+  const stored = store((s) => s.widths[view])
+  const area = store((s) => s.area)
   const ref = useRef<HTMLElement>(null)
   useVisibleArea(ref)
   useCoverFocus(ref, over)
@@ -159,7 +164,7 @@ function Column({ projectId, engine, localId, sessionStatus, columnKey: key, vie
 
   const width = live ?? columnWidth(view, stored, area)
   const fit = (px: number) => columnWidth(view, px, area)
-  const { selectView, closeColumn, toggleFullscreen, setWidth } = useColumnStore.getState()
+  const { selectView, closeColumn, toggleFullscreen, setWidth } = store.getState()
 
   return (
     <aside ref={ref} className={`right-column${over ? ' right-column--over' : fullscreen ? ' right-column--full' : ''}`} data-view={view}

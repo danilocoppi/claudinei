@@ -30,11 +30,11 @@ export const fetchBrowserTabs = () =>
   req<{ tabs: Array<{ projectId: number; engine: string; tabId?: string }> }>('/api/browser/tabs')
 
 /** Abre (ou reaproveita) a aba do terminal. Sem Chromium: 503, com o comando de instalação em `hint`. */
-export const openBrowserTab = (projectId: number, engine: string) =>
-  req<{ ok: true }>(`${terminal(projectId, engine)}/browser${tabQuery(projectId, engine)}`, { method: 'POST' })
+export const openBrowserTab = (projectId: number, engine: string, localId?: string) =>
+  req<{ ok: true }>(`${terminal(projectId, engine)}/browser${tabQuery(projectId, engine, '?', localId)}`, { method: 'POST' })
 
-export const closeBrowserTab = (projectId: number, engine: string) =>
-  req<void>(`${terminal(projectId, engine)}/browser${tabQuery(projectId, engine)}`, { method: 'DELETE' })
+export const closeBrowserTab = (projectId: number, engine: string, localId?: string) =>
+  req<void>(`${terminal(projectId, engine)}/browser${tabQuery(projectId, engine, '?', localId)}`, { method: 'DELETE' })
 
 export const fetchServers = (projectId: number, engine: string, tabId?:string) =>
   req<{ servers: LocalServer[] }>(`${terminal(projectId, engine)}/servers${tabId ? '?tabId='+encodeURIComponent(tabId) : tabQuery(projectId, engine)}`)

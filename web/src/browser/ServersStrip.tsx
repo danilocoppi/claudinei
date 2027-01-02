@@ -1,6 +1,8 @@
 import { memo, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { fetchServers, stopLocalServer, type LocalServer } from './api'
+import { usePane } from '../pane'
+import { useStore } from '../store'
 
 /** A varredura dos servidores, com a vista visível. */
 const POLL_MS = 5000
@@ -40,6 +42,10 @@ export function serverUrl(s: Pick<LocalServer, 'host' | 'port'>): string {
  */
 export const ServersStrip = memo(function ServersStrip({ projectId, engine, visible, onOpen }: Props) {
   const { t } = useTranslation()
+  const pane = usePane()
+  // Na segunda conversa, a aba dela; na principal, quem resolve é o pedido.
+  const tabId = useStore((s) => (pane ? s.sessions[pane]?.tabId : undefined))
+  const tab = tabId ? [tabId] as const : [] as const
   const [servers, setServers] = useState<LocalServer[]>([])
   /** Os PIDs com um Parar a caminho. */
   const [stopping, setStopping] = useState<Record<number, true>>({})
@@ -53,7 +59,7 @@ export const ServersStrip = memo(function ServersStrip({ projectId, engine, visi
     let alive = true
     let timer: ReturnType<typeof setTimeout> | null = null
     const read = () => {
-      fetchServers(projectId, engine)
+      fetchServers(projectId, engine, ...tab)
         .then((r) => {
           if (!alive || !Array.isArray(r?.servers)) return
           setServers((cur) => (same(cur, r.servers) ? cur : r.servers))
@@ -63,13 +69,13 @@ export const ServersStrip = memo(function ServersStrip({ projectId, engine, visi
     }
     read()
     return () => { alive = false; if (timer) clearTimeout(timer) }
-  }, [projectId, engine, visible, tick])
+  }, [projectId, engine, visible, tick, tabId])
 
   const stop = (s: LocalServer) => {
     if (stopping[s.pid]) return
     setStopping((cur) => ({ ...cur, [s.pid]: true }))
     setErrors(({ [s.pid]: _old, ...rest }) => rest)
-    stopLocalServer(projectId, engine, s.pid, s.startTime)
+    stopLocalServer(projectId, engine, s.pid, s.startTime, ...tab)
       .then(() => setTick((n) => n + 1))
       .catch((err: Error) => setErrors((cur) => ({ ...cur, [s.pid]: err.message })))
       .finally(() => setStopping(({ [s.pid]: _done, ...rest }) => rest))

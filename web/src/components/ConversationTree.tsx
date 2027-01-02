@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { fetchHistory, req } from '../api'
 import { useStore } from '../store'
-import { useColumnStore } from '../browser/columnStore'
+import { columnOf } from '../browser/columnStore'
 import { applyEventInto } from '../chat/applyEvent'
 import { fetchTerminalTurns } from '../undo/api'
 import { delivery } from './undo/Delivery'
@@ -204,7 +204,7 @@ export function ConversationTree() {
                   className="ghost"
                   onClick={() => {
                     useStore.getState().openSession(target)
-                    if (side) useColumnStore.getState().selectView('side')
+                    if (side) columnOf(target).store.getState().selectView('side')
                   }}
                 >
                   {t(side ? 'studio.openSide' : 'dashboard.seeChat')} ›

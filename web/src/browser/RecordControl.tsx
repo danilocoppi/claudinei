@@ -1,3 +1,4 @@
+import {usePane} from '../pane'
 import {below} from './ScreenMenu'
 import {wrapEvidence} from './Evidence'
 import {useState,useEffect,useRef} from 'react'
@@ -12,6 +13,7 @@ type Outcome={index:number;error:'window'|'page'|'parameters'|'unverified'|'expi
 const duration=(ms:number)=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')
 export function RecordControl({projectId,engine,localId,since,loginPending}:{loginPending?:boolean;projectId:number;engine:string;localId?:string;since?:number}){
   const {t,i18n}=useTranslation()
+  const pane=usePane()
   const [rows,setRows]=useState<Row[]>([])
   const [open,setOpen]=useState(false)
   const [confirm,ask]=useState<{row:Row;reason?:'page'|'parameters'|'unverified'}>()
@@ -29,7 +31,7 @@ export function RecordControl({projectId,engine,localId,since,loginPending}:{log
   const trigger=useRef<HTMLButtonElement>(null)
   const alive=useRef(true)
   const was=useRef(since)
-  const query=tabQuery(projectId,engine)
+  const query=tabQuery(projectId,engine,'?',pane)
   const url=(suffix='')=>'/api/projects/'+projectId+'/terminals/'+engine+'/browser/records'+suffix+query
   async function refresh(){
     const data=await req<Row[]>(url())

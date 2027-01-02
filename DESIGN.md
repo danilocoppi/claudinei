@@ -81,7 +81,7 @@ Contêineres e controles seguem os raios ajustáveis do tema. O padrão é 16px;
 
 - **Resumos da lateral:** `StripRow` é a linha única de **Precisa de mim**, **Sua vez** e **Trabalhando**: 12,5px, sem borda, com o nome em negrito. Só quem parou esperando resposta leva traço e estado em âmbar. **Precisa de mim** é uma caixa opaca com dois botões (abrir o painel, recolher) e fica presa ao rolar, acima do canvas dos rostos. **Sua vez** e **Trabalhando** dividem uma linha de títulos, um aberto por vez; os títulos das seções seguem o mesmo tamanho, sem caixa-alta. `StripHead` e `StripRows` assinam o store separados: a conta de um não redesenha o outro.
 
-- **Abas:** fundo cheio e peso 650 na aberta; contorno nas outras; contorno e estado âmbar em quem espera. O contador do ☰ usa `--warn-text`. `.engine-tabs__edge` é o aviso de 30px ao lado da faixa; `EDGE` em `EngineTabs` repete essa largura e o vão, para saber se as abas caberiam sem ele.
+- **Abas:** fundo cheio e peso 650 na aberta; contorno nas outras; contorno e estado âmbar em quem espera; na tela dividida, contorno de destaque na que está do outro lado (`--alongside`). `.engine-tabs__edge` é o botão de 30px ao lado da faixa, que abre a lista; `EDGE` em `EngineTabs` repete essa largura e o vão, para saber se as abas caberiam sem ele.
 
 - **Painel:** **Precisa de mim** e **Projetos** têm títulos do mesmo tamanho. `.project-card` é baixo, com a cor do projeto na borda esquerda em todo tema, sem desfoque, sombra própria nem elevação: são dezenas na tela. No celular, **Responder aqui** e **Abrir conversa** dividem a última linha do pedido.
 
@@ -112,6 +112,7 @@ Contêineres e controles seguem os raios ajustáveis do tema. O padrão é 16px;
 - **Teclado do celular:** `useVisibleArea` põe na camada quanto o teclado cobre (`--covered-top`, `--covered-bottom`), e a janela mede a própria altura com `@container`. Até 519px ela solta as barras que não são busca nem ação.
 
 - **Coluna da direita:** cada lugar tem ícone e nome (`ViewIcon.tsx`), os mesmos do cabeçalho da conversa. Com menos de 400px, só a aba aberta mostra o nome. Onde não cabem 320px de conversa ao lado dela (`covers`), a coluna fica por cima (`--over`): abas com o ícone sobre o nome, **Conversa** na frente e, no alto, o terminal e a aba. A conversa continua montada, com `visibility: hidden`.
+- **Tela dividida:** o que está dentro da segunda conversa lê `PaneContext` (`pane.ts`): a coluna (`useColumn`), a chave da aba (`useChatKey`) e o último argumento dos pedidos ao servidor (`paneArg`) são os dela. Um componente novo que apareça nos dois lados usa esses três, e não `activeLocalId`. As partes do cabeçalho estão em `ChatHeader.tsx`; `splitBar` diz o que vai em cima das duas. Nos cabeçalhos, botões de 31px só com ícone: cada lado tem metade da largura.
 
 - **Anel de quem espera** (`.sonar`): dois anéis de `box-shadow`, 20 passos por segundo. O CSS é o desenho, e `sonarFilm.ts` só o repete: cada passo é pintado uma vez numa tira por cartão, e a animação desloca a tira. Mudou o anel no CSS, a tira muda junto. Acima de densidade 1,5, fica o CSS. Animação nova em `box-shadow`, cor ou tamanho refaz as camadas da página a cada quadro: meça com `scripts/profile-many-terminals.mjs`. `scripts/verify-sonar-film.mjs` compara os dois ponto a ponto.
 

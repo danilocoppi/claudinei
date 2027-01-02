@@ -274,11 +274,11 @@ describe('destino do menu de abas',()=>{
   })
   afterEach(()=>useStore.setState({tabs:{},extraTabs:false,me:null}))
   const menu=()=>fireEvent.click(screen.getByRole('button',{name:'Opções · Executor'}))
-  it('renomeia e move pela vizinha visível',()=>{
+  it('renomeia e move pela vizinha visível',async()=>{
     render(<EngineTabs projectId={1} activeLocalId="c1"/>)
     menu()
     fireEvent.click(screen.getByRole('menuitem',{name:'Renomear aba'}))
-    expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('Executor')
+    expect((await screen.findByRole('textbox') as HTMLInputElement).value).toBe('Executor')
     fireEvent.click(screen.getByText('Cancelar'))
     menu()
     fireEvent.click(screen.getByRole('menuitem',{name:'Mover para a esquerda'}))
@@ -294,11 +294,15 @@ describe('destino do menu de abas',()=>{
     await act(async()=>{useStore.setState({activeLocalId:'b'});done()})
     expect(useStore.getState().activeLocalId).toBe('b')
   })
-  it('não oferece criação ao operador nem reutiliza o diretório contra servidor antigo',()=>{
+  it('não oferece criação ao operador nem reutiliza o diretório contra servidor antigo',async()=>{
     useStore.setState({me:{id:2,isAdmin:false} as any})
     render(<EngineTabs projectId={1} activeLocalId="c1"/>)
     expect(screen.queryByRole('button',{name:'Criar aba'})).toBeNull()
+    expect(screen.queryByRole('button',{name:'Todas as abas'})).toBeNull()
+    // Sem o +, o histórico de uma aba removida precisa de porta própria.
+    act(()=>useStore.setState(s=>({tabs:{...s.tabs,1:[...s.tabs[1],{tabId:'velha',name:'Velha',engine:'codex',extra:true,archived:true} as any]}})))
     fireEvent.click(screen.getByRole('button',{name:'Todas as abas'}))
+    expect(await screen.findByText('Histórico · Velha')).toBeTruthy()
     expect(screen.queryByText(/Criar aba/)).toBeNull()
     act(()=>useStore.getState().applyWsMessage({type:'sessions_snapshot',sessions:[]}))
     expect(useStore.getState()).toMatchObject({extraTabs:false,tabs:{}})

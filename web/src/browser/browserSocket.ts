@@ -26,12 +26,12 @@ export interface BrowserSocketHandlers {
  * uma conexão abre. Não reconecta em 1008 (origem, acesso, horário, revogação)
  * nem no 1000 que segue um `state` com `closed` (a aba fechou).
  */
-export function connectBrowser(projectId: number, engine: string, h: BrowserSocketHandlers): {
+export function connectBrowser(projectId: number, engine: string, h: BrowserSocketHandlers, localId?: string): {
   send(m: BrowserClientMsg): void
   close(): void
 } {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const url = `${proto}//${location.host}/ws/browser/${projectId}/${encodeURIComponent(engine)}${tabQuery(projectId, engine)}`
+  const url = `${proto}//${location.host}/ws/browser/${projectId}/${encodeURIComponent(engine)}${tabQuery(projectId, engine, '?', localId)}`
   let ws: WebSocket | null = null
   let attempt = 0
   let timer: ReturnType<typeof setTimeout> | null = null

@@ -1,12 +1,12 @@
 import { useEffect } from 'react'
-import { useStore } from '../store'
+import { focusedId, useStore } from '../store'
 import { modalOpen } from '../keyboard'
 import { inShortcutScope, matchShortcut } from '../shortcuts/active'
-import { activeTerminal, toggleBrowserView } from './columnStore'
+import { columnOf } from './columnStore'
 
 /**
  * O atalho do Navegador (`view.browser`, Alt+B por padrão) abre e fecha a vista
- * Navegador do terminal do chat à vista, como o botão do cabeçalho. Vale no
+ * Navegador do terminal do chat à vista (na tela dividida, o do lado selecionado), como o botão do cabeçalho. Vale no
  * campo do chat e fora dele, mas não no terminal interativo, onde a tecla é do
  * shell (o escopo do registro). Tecla que alguém já tratou (`defaultPrevented`)
  * não é dele; sem chat à vista, a tecla segue para a página. Com um modal aberto
@@ -19,13 +19,13 @@ export function useBrowserShortcut(): void {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || !matchShortcut(e, 'view.browser')) return
       if (!inShortcutScope('view.browser', e.target, null) || modalOpen(e.target)) return
-      if(useStore.getState().beside && (!(e.target instanceof Element)||!e.target.closest('.chat-layout')))return
-      const target = activeTerminal()
+      const column = columnOf(focusedId(useStore.getState()))
+      const target = column.activeTerminal()
       if (!target) return
       e.preventDefault()
       // Tecla segurada: só o primeiro aperto conta, senão a vista pisca.
       if (e.repeat) return
-      void toggleBrowserView(target.projectId, target.engine)
+      void column.toggleBrowser(target.projectId, target.engine)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)

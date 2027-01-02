@@ -8,7 +8,7 @@ import {useWorkflowSync} from './workflowInbox'
 import { usePrivateSync } from './privateState'
 import { Suspense, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { closeSplit, useStore } from './store'
+import { closeSplit, focusedId, useStore } from './store'
 import { fetchMe } from './api'
 import { syncPrefs } from './prefsSync'
 import { applyUndoWsMessage } from './undo/undoStore'
@@ -242,10 +242,12 @@ export default function App({initialAuth}: { initialAuth?: Promise<Awaited<Retur
   const fromTasks=useStore(s=>!!s.executorPanel?.fromTasks)
   const visiting=useExecutorVisit(s=>!!s.visit)||fromTasks
   const activeLocalId = useStore((s) => s.activeLocalId)
+  // Na tela dividida, a do lado selecionado: é a que o celular mostra.
+  const focused = useStore(focusedId)
   // Conversa aberta pelo painel: voltar é voltar a ele, no mesmo ponto.
   const fromPanel = usePlace((p) => !!p.from && p.from === activeLocalId)
   // Entrar ou sair do Zen também fecha: a gaveta não reaparece aberta ao sair.
-  useEffect(() => { setNavOpen(false) }, [view, activeLocalId, zen, raceProjectId, schedulesProjectId])
+  useEffect(() => { setNavOpen(false) }, [view, activeLocalId, focused, zen, raceProjectId, schedulesProjectId])
   useEffect(() => {
     if (!navOpen) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false) }
@@ -255,7 +257,7 @@ export default function App({initialAuth}: { initialAuth?: Promise<Awaited<Retur
   // Título de contexto da topbar: nome do projeto na visão de chat/terminal, senão a visão.
   const topbarTitle = useStore((s) => {
     if ((s.view === 'chat' || s.view === 'terminal') && s.activeLocalId) {
-      const session = s.sessions[s.activeLocalId]
+      const session = s.sessions[focusedId(s)!]
       return s.projects.find((p) => p.id === session?.projectId)?.name ?? 'Claudinei'
     }
     if (s.view === 'schedules') return t('schedules.open')
@@ -295,7 +297,7 @@ export default function App({initialAuth}: { initialAuth?: Promise<Awaited<Retur
           {view === 'dashboard' && <Dashboard />}
           <ExecutorReturn/>
           {view === 'chat' && <ChatView />}
-          {view === 'chat' && beside && <Suspense fallback={<Loading />}><ParallelChat closeLoad={closeSplit} key={beside} id={beside} /></Suspense>}
+          {view === 'chat' && beside && <Suspense fallback={<Loading />}><ParallelChat closeLoad={closeSplit} id={beside} /></Suspense>}
           {view === 'board' && <Suspense fallback={<Loading />}><BoardPanel /></Suspense>}
           {(view==='tasks'||visiting) && <div style={{display:view==='tasks'?'contents':'none'}}><Suspense fallback={<Loading />}><TasksPanel /></Suspense></div>}
           {view === 'race' && <Suspense fallback={<Loading />}><RaceView key={raceProjectId} projectId={raceProjectId} /></Suspense>}

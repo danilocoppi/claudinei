@@ -139,7 +139,7 @@ async function shrinking() {
   await page.locator('.engine-tab').filter({ hasText: 'Revisão' }).locator('.engine-tab__more').evaluate(e => e.click()); await page.waitForTimeout(200)
   await page.getByRole('menuitem', { name: /lado/i }).or(page.getByRole('button', { name: /lado/i })).first().evaluate(e => e.click()); await page.locator('.parallel-chat textarea').first().waitFor(); await page.waitForTimeout(400)
   await page.locator('.parallel-chat textarea').first().fill('texto da segunda')
-  await page.locator('.chat-layout ' + HEADER.progress).evaluate(e => e.click()); await page.waitForTimeout(300)
+  await page.locator('.chat-layout:not(.parallel-chat) ' + HEADER.progress).evaluate(e => e.click()); await page.waitForTimeout(300)
   await shot(page, 'dividida-1280')
   ok('Com duas conversas, a coluna cobre só a do lado dela', await page.evaluate(() => { const c = document.querySelector('.right-column').getBoundingClientRect(), b = document.querySelector('.parallel-chat').getBoundingClientRect(), l = document.querySelector('.chat-layout').getBoundingClientRect(); return [c.left >= l.left - 1 && c.right <= l.right + 1, c.right <= b.left + 1 || c.left >= b.right - 1, document.querySelector('.parallel-chat textarea').value] }), [true, true, 'texto da segunda'])
   await view.context.close()

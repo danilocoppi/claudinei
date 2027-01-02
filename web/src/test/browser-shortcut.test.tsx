@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
 vi.mock('../notifications', () => ({ initNotifications: vi.fn(), notifySessionChange: vi.fn(), notifyQuestion: vi.fn() }))
 import App from '../App'
 import { AppearancePanel } from '../components/AppearancePanel'
@@ -32,12 +32,12 @@ const stubFetch = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async (
   if (url.includes('/api/auth/me')) return json({ setupRequired: false, id: 1, username: 'u', isAdmin: true })
   if (url === '/api/projects') return json([ALPHA])
   if (url === '/api/browser/tabs') return json({ tabs: [] })
-  if (url === BROWSER) return json({ ok: true })
+  if (url.split('?')[0] === BROWSER) return json({ ok: true })
   if (url.includes('/history')) return json({ events: [], before: 0, atStart: true })
   return json([])
 })
 let fetchSpy: ReturnType<typeof stubFetch>
-const posts = () => fetchSpy.mock.calls.filter(([u, i]) => String(u) === BROWSER && i?.method === 'POST')
+const posts = () => fetchSpy.mock.calls.filter(([u, i]) => String(u).split('?')[0] === BROWSER && i?.method === 'POST')
 
 beforeEach(() => {
   window.HTMLElement.prototype.scrollIntoView = vi.fn()
@@ -190,15 +190,19 @@ it('a aba vizinha não abre a coluna nem recebe as decisões, o estado ou as aç
   expect(useSideStore.getState().sides).toEqual({})
 })
 
-it('com duas conversas, Alt+B sem destino ou no painel secundário não abre o navegador do gestor',async()=>{
+it('com duas conversas, Alt+B abre o navegador do lado selecionado, também quando as duas são do mesmo motor',async()=>{
   useStore.setState({beside:'b',sessions:{a:sess(),b:sess({localId:'b',tabId:'b',extraTab:true})}})
   render(<App/>)
   await waitFor(()=>expect(document.querySelector('.parallel-chat')).toBeTruthy())
-  altB(document.querySelector('.parallel-chat textarea')!)
+  const abertos=()=>posts().map(([u])=>String(u))
+  const segunda=document.querySelector<HTMLElement>('.parallel-chat textarea')!
+  act(()=>segunda.focus())
+  altB(segunda)
+  await waitFor(()=>expect(abertos()).toEqual([BROWSER+'?tabId=b']))
+  const principal=document.querySelector<HTMLElement>('.chat-layout:not(.parallel-chat) textarea')!
+  act(()=>principal.focus())
   altB(document.body)
-  expect(posts()).toHaveLength(0)
-  altB(document.querySelector('.chat-layout textarea')!)
-  await waitFor(()=>expect(posts()).toHaveLength(1))
+  await waitFor(()=>expect(abertos()).toEqual([BROWSER+'?tabId=b',BROWSER]))
 })
 
 it('consulta sites e cartões uma vez ao abrir e reconcilia em todo novo instantâneo', () => {

@@ -17,9 +17,11 @@ import { AssistantMarkdown } from './MessageBlock'
 export type TabDialogAction = {kind:'list'|'create'} | {kind:'remove'|'rename'|'archive';tab:TabLabel}
 type Impact = {queue:number; tasks:number; schedules:number}
 
-export function TabDialog({action,projectId,close,start,children}:{
+export function TabDialog({action,projectId,close,start,children,onList}:{
   action:TabDialogAction; projectId:number; close():void
   start(engine:string,tabId:string):Promise<void>; children:ReactNode
+  /** Ao criar: a porta da lista completa, onde está o histórico das abas removidas. */
+  onList?():void
 }) {
   const {t}=useTranslation()
   const box=useRef<HTMLDivElement>(null)
@@ -137,7 +139,8 @@ export function TabDialog({action,projectId,close,start,children}:{
       </>}
       {confirmLegacyRisk && <div role="alert">{t('tabs.firstExtra')}</div>}
       {error && <div role="alert">{error}</div>}
-      <footer><button className="ghost" onClick={close}>{t(kind==='list'||kind==='archive'?'common.close':'common.cancel')}</button>
+      <footer>{kind==='create' && onList && <button type="button" className="ghost" onClick={onList}>{t('tabs.list')}</button>}
+        <button className="ghost" onClick={close}>{t(kind==='list'||kind==='archive'?'common.close':'common.cancel')}</button>
         {kind!=='list' && kind!=='archive' && <button disabled={busy || (kind==='remove'?!impact:!name.trim()) || (kind==='create' && (!meta || mismatch || changed))}
           onClick={save}>{confirmLegacyRisk ? t('tabs.confirmCreate') : title}</button>}</footer>
     </div>

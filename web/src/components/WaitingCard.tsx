@@ -14,7 +14,8 @@ import { clearDoneMarks, createMark, deleteMark, patchMark } from '../marks/api'
 import { QUOTE_LIMIT, toQuote, actionMessage, actionMode, approveAllMessage } from '../chat/selection'
 import { gotoMessage } from '../chat/findRun'
 import type { OperatorMark } from '../types'
-import { columnHidesChat, useColumnStore } from '../browser/columnStore'
+import { columnOf } from '../browser/columnStore'
+import { paneArg, usePane } from '../pane'
 import { actionsCanSend } from './SelectionMenu'
 import { WaitingDialog, type WaitingSubmission } from './WaitingDialog'
 import { ActionPopup } from './ActionPopup'
@@ -76,8 +77,8 @@ export function hasWaitingItems(marks: OperatorMark[], agentItems: string[]): bo
 const AWAIT_STORE_MS = 5_000
 
 /** Mostra o chat quando a coluna o cobre ou ocupa a tela inteira. */
-function revealChat(): void {
-  const column = useColumnStore.getState(), hides = columnHidesChat()
+function revealChat(localId?: string): void {
+  const { store, hidesChat } = columnOf(localId), column = store.getState(), hides = hidesChat()
   if (hides === 'over') column.closeColumn()
   else if (hides === 'full') column.toggleFullscreen()
 }
@@ -103,7 +104,8 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   agentItems: string[]
 }) {
   const { t, i18n } = useTranslation()
-  const marks = useMarks(projectId, engine)
+  const marks = useMarks(projectId, engine), pane = usePane(), at = paneArg(pane)
+  const onScreen = () => { const s = useStore.getState(); return s.activeLocalId === localId || s.beside === localId }
   const status = useStore((s) => (localId ? s.sessions[localId]?.status : undefined))
   const engineSessionId = useStore((s) => (localId ? s.sessions[localId]?.engineSessionId ?? null : null))
   const [showDone, setShowDone] = useState(false)
@@ -194,7 +196,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   /** A mensagem já vem pronta, inclusive na aprovação condicional e em lote. */
   const sendAfterDone = (checked: string, text: string, after: keyof typeof decisions | 'conditional',receipt?:Finish) => {
     if (!localId) return
-    if (receipt && (!receipt.active?.() || useJourney.getState().visit!==visit || useStore.getState().activeLocalId!==localId)) return
+    if (receipt && (!receipt.active?.() || useJourney.getState().visit!==visit || !onScreen())) return
     const off = notifyOff(checked, true)
     if (off) {
       receipt?.('uncertain')
@@ -204,7 +206,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
     }
     const mode = after === 'conditional' ? 'enter' : actionMode(decisions[after][0])
     useStore.getState().requestField(localId, { kind: 'send', text, mode,...(receipt && {receipt}) })
-    if (!receipt && after !== 'approve' && after !== 'notify' && useStore.getState().activeLocalId === localId) revealChat()
+    if (!receipt && after !== 'approve' && after !== 'notify' && onScreen()) revealChat(localId)
   }
 
   // Consultar ou preparar uma resposta mantém a pendência em aberto.
@@ -216,14 +218,14 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       useStore.getState().requestField(localId, action === 'reply'
         ? { kind: 'quote', text: item }
         : { kind: 'send', text: actionMessage(action, item, t), mode: actionMode(action) })
-      revealChat()
+      revealChat(localId)
       return
     }
 
     pendingRef.current = true
     setPending(true)
     try {
-      await sendAside(projectId, engine, actionMessage(action === 'aside' ? 'explainItem' : action, item, t))
+      await sendAside(projectId, engine, actionMessage(action === 'aside' ? 'explainItem' : action, item, t), ...at)
     } catch (err) {
       const e = err as Error & { code?: string }
       setError(e.code === 'side_busy' ? t('selection.reason.asideBusy') : t('selection.asideFailed', { detail: e.message }))
@@ -246,7 +248,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
     if(finish===null) {setError(t('advance.elsewhere'));return}
     run(async () => {
       const decision = after === 'deny' ? 'denied' : after === 'skip' ? 'skipped' : undefined
-      await createMark(projectId, { ...doneBody(text), ...revision(text), ...(decision && { decision }) })
+      await createMark(projectId, { ...doneBody(text), ...revision(text), ...(decision && { decision }) }, ...at)
     }, () => {
       if (after !== 'none') sendAfterDone(text, actionMessage(decisions[after][0], text, t), after,finish)
       else finish?.('dismissed')
@@ -280,7 +282,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       if (result.refused) throw new Error(result.message)
       if (!Number.isSafeInteger(result.id)) throw new Error(t('progress.delegateFailure'))
       setDialog(null)
-      if (result.note && !finish && useStore.getState().activeLocalId === localId) revealChat()
+      if (result.note && !finish && onScreen()) revealChat(localId)
     },()=>finish?.('delegated'),finish)
   }
 
@@ -295,7 +297,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       const finish=waitingDecision(localId,item)
       if(finish===null) {setError(t('advance.elsewhere'));return}
       run(async () => {
-        await createMark(projectId, { ...doneBody(item), ...revision(item),decision: 'conditional' })
+        await createMark(projectId, { ...doneBody(item), ...revision(item),decision: 'conditional' }, ...at)
       }, () => {
         setDialog(null)
         sendAfterDone(item, message, 'conditional',finish)
@@ -327,9 +329,9 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
     run(async () => {
       const made: number[] = []
       try {
-        for (const text of items) made.push((await createMark(projectId, doneBody(text))).id)
+        for (const text of items) made.push((await createMark(projectId, doneBody(text), ...at)).id)
       } catch (err) {
-        const undo = await Promise.allSettled(made.map((id) => deleteMark(projectId, id)))
+        const undo = await Promise.allSettled(made.map((id) => deleteMark(projectId, id, ...at)))
         if (undo.some((r) => r.status === 'rejected')) {
           throw new Error(t('progress.approveUndoFailed', { detail: (err as Error).message }))
         }
@@ -344,10 +346,10 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   const toggle = (e: Entry, box: HTMLElement) => {
     if (busy) return
     if (e.kind === 'mine') {
-      run(() => patchMark(projectId, e.mark.id, { state: e.mark.state === 'done' ? 'open' : 'done' }).then(() => undefined))
+      run(() => patchMark(projectId, e.mark.id, { state: e.mark.state === 'done' ? 'open' : 'done' }, ...at).then(() => undefined))
     } else if (e.mark) {
       const id = e.mark.id
-      run(() => deleteMark(projectId, id))
+      run(() => deleteMark(projectId, id, ...at))
     } else if (ask?.text === e.text) {
       // A mesma caixinha com a pergunta aberta: fecha.
       setAsk(null)
@@ -359,8 +361,8 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
 
   const row = (e: Entry, i: number) => {
     const d = isDone(e)
-    // Só o trecho ancorado na conversa que está aberta tem atalho até a mensagem.
-    const pos = e.kind === 'mine' && localId && e.mark.pos !== null && !!engineSessionId
+    // Só o trecho ancorado na conversa que está aberta tem atalho até a mensagem. A segunda da tela dividida não visita o histórico.
+    const pos = e.kind === 'mine' && localId && !pane && e.mark.pos !== null && !!engineSessionId
       && e.mark.engineSessionId === engineSessionId ? e.mark.pos : null
     return (
       <li key={e.kind === 'mine' ? `m${e.mark.id}` : `a${i}`} className={`waiting__item${d ? ' waiting__item--done' : ''}`}>
@@ -368,7 +370,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
                onChange={(ev) => toggle(e, ev.currentTarget)} /></label>
         {pos !== null && localId ? (
           <button type="button" className="waiting__text waiting__link" title={t('progress.goTo')}
-                  onClick={() => { revealChat(); gotoMessage(localId, pos) }}>{e.text}</button>
+                  onClick={() => { revealChat(localId); gotoMessage(localId, pos) }}>{e.text}</button>
         ) : <span className="waiting__text">{visit?.preview===e.text?<strong>{e.text}</strong>:e.text}</span>}
         {e.kind === 'mine' && <span className="waiting__mine">{t('progress.mine')}</span>}
       </li>
@@ -417,7 +419,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
               <ul>{done.map(row)}</ul>
               {/* Só as do operador: o feito de um item que o agente ainda lista fica. */}
               <button type="button" className="ghost waiting__clear" disabled={busy}
-                      onClick={() => run(() => clearDoneMarks(projectId, engine, 'message').then((n) => n > 0))}>
+                      onClick={() => run(() => clearDoneMarks(projectId, engine, 'message', ...at).then((n) => n > 0))}>
                 {t('progress.clearDone')}
               </button>
             </>

@@ -1,3 +1,4 @@
+import { usePane } from '../pane'
 import { type TabLabel } from '../tabDirectory'
 import { ReviewedInput, ReviewedTextarea } from './ReviewedField'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -68,7 +69,8 @@ function Delegate({ projectId, engine, pending, disabled, onClose, onSubmit }: P
   const projects = useStore(s => s.projects)
   const engines = useStore(s => s.engines)
   const tabs=useStore(s=>s.tabs)
-  const active=useStore(s=>s.activeLocalId)
+  const pane=usePane()
+  const active=useStore(s=>pane??s.activeLocalId)
   const sessions = useStore(s => s.sessions)
   const [query, setQuery] = useState('')
   const [choice, setChoice] = useState('')

@@ -1,10 +1,13 @@
+import { usePane } from './pane'
 import { progressKey, useStore } from './store'
 import type { SessionInfo } from './types'
 
 type Sessions = Pick<ReturnType<typeof useStore.getState>, 'activeLocalId' | 'sessions'>
 
-function current(s: Sessions, projectId: number, engine?: string) {
-  const session = s.activeLocalId && s.sessions[s.activeLocalId]
+// Na tela dividida, duas abas do mesmo motor só se distinguem pela sessão: quem está
+// na segunda conversa passa o `localId` dela.
+function current(s: Sessions, projectId: number, engine?: string, localId = s.activeLocalId) {
+  const session = localId && s.sessions[localId]
   if (session && session.projectId === projectId && (!engine || session.engine === engine)) return session
 }
 
@@ -12,16 +15,17 @@ function current(s: Sessions, projectId: number, engine?: string) {
 // precisa do endereço completo assim que surgir uma segunda aba.
 export const extraId = (session?: SessionInfo) => session?.extraTab ? session.tabId : undefined
 
-export function chatKey(projectId: number, engine: string, s = useStore.getState()) {
-  return progressKey(projectId, engine, extraId(current(s, projectId, engine)))
+export function chatKey(projectId: number, engine: string, s = useStore.getState(), localId?: string) {
+  return progressKey(projectId, engine, extraId(current(s, projectId, engine, localId)))
 }
 
 export function useChatKey(projectId: number, engine: string, localId?:string) {
-  return useStore(s => localId && s.sessions[localId] ? progressKey(projectId,engine,extraId(s.sessions[localId])) : chatKey(projectId, engine, s))
+  const pane = usePane()
+  return useStore(s => localId && s.sessions[localId] ? progressKey(projectId,engine,extraId(s.sessions[localId])) : chatKey(projectId, engine, s, pane))
 }
 
-export function tabQuery(projectId: number, engine?: string, separator = '?') {
-  const id = current(useStore.getState(), projectId, engine)?.tabId
+export function tabQuery(projectId: number, engine?: string, separator = '?', localId?: string) {
+  const id = current(useStore.getState(), projectId, engine, localId)?.tabId
   return id ? separator + 'tabId=' + encodeURIComponent(id) : ''
 }
 

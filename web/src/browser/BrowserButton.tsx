@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useShortcutLabel } from '../shortcuts/active'
-import { toggleBrowserView, useColumnStore, useEffectiveView } from './columnStore'
+import { useColumn, useColumnStore, useEffectiveView } from './columnStore'
 import { ViewIcon } from './ViewIcon'
 import { deferred } from '../deferred'
 import { useStore } from '../store'
@@ -17,12 +17,12 @@ type Props = { projectId: number; engine: string; tabId?: string }
 
 /**
  * O botão Navegador do cabeçalho do chat: a mesma ação do Alt+B
- * (`toggleBrowserView`). Aceso com a vista Navegador à mostra. Estático (sem GPU).
+ * (`toggleBrowser` da coluna deste lado). Aceso com a vista Navegador à mostra. Estático (sem GPU).
  */
 export function BrowserButton({ projectId, engine, tabId }: Props) {
   const { t } = useTranslation()
   const on = useEffectiveView(projectId, engine) === 'browser'
-  const key = useChatKey(projectId, engine)
+  const key = useChatKey(projectId, engine), { toggleBrowser } = useColumn()
   const open = useBrowserStore(s => !!s.tabs[key])
   // O agente abriu uma página sem tomar a tela de quem está na conversa.
   const marked = useColumnStore(s => !!s.marks[key]?.includes('browser'))
@@ -32,7 +32,7 @@ export function BrowserButton({ projectId, engine, tabId }: Props) {
   return (
     <>
     <button type="button" className="ghost hdr-btn browser-btn" aria-label={t('browser.open')} aria-pressed={on}
-            title={title} onClick={() => { void toggleBrowserView(projectId, engine) }}>
+            title={title} onClick={() => { void toggleBrowser(projectId, engine) }}>
       <ViewIcon view="browser" />
       <span className="btn-label">{t('browser.open')}</span>
       {marked && !on && <span className="progress-btn__dot" aria-hidden="true" />}
@@ -45,11 +45,11 @@ export function BrowserButton({ projectId, engine, tabId }: Props) {
 /** A volta para a Lateral deste terminal. Com ela à mostra ou sem Lateral, não há o que oferecer. */
 export function SideButton({ projectId, engine }: Props) {
   const { t } = useTranslation()
-  const key = useChatKey(projectId, engine)
+  const key = useChatKey(projectId, engine), { store } = useColumn()
   const away = useEffectiveView(projectId, engine) === null
   return useSideStore((s) => !!s.sides[key]) && away ? (
     <button type="button" className="ghost hdr-btn" aria-label={t('branch.side.title')} title={t('branch.side.title')}
-            onClick={() => useColumnStore.getState().selectView('side')}>
+            onClick={() => store.getState().selectView('side')}>
       <ViewIcon view="side" /><span className="btn-label">{t('browser.column.tabs.side')}</span>
     </button>
   ) : null

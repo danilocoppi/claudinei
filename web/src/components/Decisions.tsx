@@ -19,7 +19,7 @@ import { Icon } from './Icon'
 import { context, hold, seen, sight } from '../sight'
 import { useTelaEstreita } from '../useTelaEstreita'
 import { isLive } from '../engineSession'
-import { columnHidesChat, useColumnStore } from '../browser/columnStore'
+import { columnOf } from '../browser/columnStore'
 // Uma sessão concluída também pode estar em needs_attention. Só pedidos explícitos
 // entram aqui. As marcas pessoais continuam na coluna de acompanhamento.
 const WorkflowRows=deferred(()=>import('./WorkflowDecision').then(m=>m.WorkflowRows))
@@ -133,11 +133,11 @@ function goToDecision(row: Decision) {
     })
   }
   store.openSession(session.localId)
-  const column = useColumnStore.getState()
+  const { store: side, hidesChat } = columnOf(session.localId), column = side.getState()
   if (row.type === 'waiting') {
     if (store.zen) store.toggleZen()
     column.selectView('progress')
-  } else if (columnHidesChat()) {
+  } else if (hidesChat()) {
     column.closeColumn()
   }
 }

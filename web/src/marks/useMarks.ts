@@ -1,4 +1,5 @@
-import { chatKey, extraId } from '../tabScope'
+import { chatKey, extraId, useChatKey } from '../tabScope'
+import { paneArg, usePane } from '../pane'
 import { useEffect } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '../store'
@@ -11,7 +12,8 @@ const NENHUMA: OperatorMark[] = []
 
 /** As marcas do terminal (projeto + motor); a mesma lista enquanto nada muda. */
 export function useMarks(projectId: number, engine: string): OperatorMark[] {
-  return useStore((s) => s.marks[chatKey(projectId, engine, s)] ?? NENHUMA)
+  const key = useChatKey(projectId, engine)
+  return useStore((s) => s.marks[key] ?? NENHUMA)
 }
 
 /**
@@ -22,14 +24,15 @@ export function useMarks(projectId: number, engine: string): OperatorMark[] {
  */
 export function useMarksSync(projectId: number, engine: string): void {
   const ready = useStore((s) => s.authStatus === 'ready')
-  const extra = useStore(s => extraId(s.activeLocalId ? s.sessions[s.activeLocalId] : undefined))
+  const pane = usePane()
+  const extra = useStore(s => extraId(s.sessions[pane ?? s.activeLocalId ?? '']))
   const epoch = useStore((s) => s.progressEpoch)
   useEffect(() => {
     if (!ready || !projectId || !engine) return
     let alive = true
-    const key = chatKey(projectId, engine)
+    const key = chatKey(projectId, engine, undefined, pane)
     const antes = useStore.getState().marks[key]
-    fetchMarks(projectId, engine)
+    fetchMarks(projectId, engine, ...paneArg(pane))
       .then((marks) => {
         // Resposta sem a forma de uma lista (servidor antigo, proxy) não entra no store.
         if (!alive || !Array.isArray(marks) || useStore.getState().marks[key] !== antes) return
@@ -37,7 +40,7 @@ export function useMarksSync(projectId: number, engine: string): void {
       })
       .catch(() => { /* fica o que já havia: o WebSocket continua atualizando */ })
     return () => { alive = false }
-  }, [ready, epoch, projectId, engine, extra])
+  }, [ready, epoch, projectId, engine, extra, pane])
 }
 
 /**
@@ -48,8 +51,9 @@ export function useMarksSync(projectId: number, engine: string): void {
 export function useMarksForPos(
   projectId: number, engine: string, engineSessionId: string | null | undefined, pos: number | undefined,
 ): OperatorMark[] {
+  const key = useChatKey(projectId, engine)
   return useStore(useShallow((s) => {
-    const marks = s.marks[chatKey(projectId, engine, s)]
+    const marks = s.marks[key]
     if (!marks || pos === undefined || !engineSessionId) return NENHUMA
     const out = marks.filter((m) => m.origin === 'message' && m.pos === pos && m.engineSessionId === engineSessionId)
     return out.length > 0 ? out : NENHUMA
@@ -62,7 +66,8 @@ const liveMarks = new Set<number>()
 
 export async function createMessageMark(projectId: number, localId: string, key: string,
   body: Omit<NewMarkBody, 'pos'>) {
-  if (!key?.startsWith('l')) return createMark(projectId, { ...body, pos: keyPos(key) ?? null })
+  const pane = useStore.getState().beside === localId ? localId : undefined
+  if (!key?.startsWith('l')) return createMark(projectId, { ...body, pos: keyPos(key) ?? null }, ...paneArg(pane))
   // A confirmação da chave pode chegar antes da resposta do POST.
   let id: number | undefined
   let confirmed: string | undefined
@@ -73,15 +78,15 @@ export async function createMessageMark(projectId: number, localId: string, key:
     if (id === undefined) return
     liveMarks.delete(id)
     const pos = keyPos(next)
-    if (pos !== undefined) anchorMark(projectId, id, pos)
+    if (pos !== undefined) anchorMark(projectId, id, pos, pane)
   })
   try {
-    const created = await createMark(projectId, { ...body, pos: null })
+    const created = await createMark(projectId, { ...body, pos: null }, ...paneArg(pane))
     if (created.pos !== null) { stop(); return created }
     id = created.id
     if (waiting) liveMarks.add(id)
     const pos = keyPos(confirmed)
-    if (pos !== undefined) anchorMark(projectId, id, pos)
+    if (pos !== undefined) anchorMark(projectId, id, pos, pane)
     return created
   } catch (err) {
     stop()
@@ -100,8 +105,8 @@ const ancorando = new Set<number>()
  * a lista (`operator_marks`); a resposta não entra no store, porque pode
  * chegar depois de uma difusão mais nova (a marca feita no meio-tempo).
  */
-export function anchorMark(projectId: number, id: number, pos: number): void {
+export function anchorMark(projectId: number, id: number, pos: number, pane?: string): void {
   if (liveMarks.has(id) || ancorando.has(id)) return
   ancorando.add(id)
-  patchMark(projectId, id, { pos }).catch(() => { ancorando.delete(id) })
+  patchMark(projectId, id, { pos }, ...paneArg(pane)).catch(() => { ancorando.delete(id) })
 }

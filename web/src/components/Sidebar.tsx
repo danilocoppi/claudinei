@@ -31,7 +31,7 @@ import { AgentFace, faceStateOf } from './AgentFace'
 import { InterruptedCardMarker } from './InterruptedNotice'
 import { TaskResultCardMarker } from './TaskResultNotice'
 import { UsageLimitCardMarker } from './UsageLimitNotice'
-import { MoreIcon, GearIcon, StarIcon, SearchIcon, BoltIcon, ChatSearchIcon } from './MenuIcons'
+import { MoreIcon, GearIcon, StarIcon, SearchIcon, BoltIcon, FoldIcon, PlusIcon, ChatSearchIcon } from './MenuIcons'
 import { TerminalMenu } from './TerminalMenu'
 import { BrandMark } from './BrandMark'
 import { WorkingStrip, WorkingRail } from './WorkingStrip'
@@ -418,8 +418,10 @@ export function Sidebar() {
   /**
    * Recolher/expandir age nos TRÊS níveis de uma vez — setores, grupos e cartões.
    * Meio-termo (recolher só os grupos) deixaria a tela num estado que o operador
-   * não pediu e teria de desfazer à mão.
+   * não pediu e teria de desfazer à mão. Um botão só: recolhe, e com tudo recolhido expande.
    */
+  const allFolded = projects.length > 0 && projects.every((p) => collapsedCards.includes(p.id))
+    && groups.every((g) => collapsed.includes(g.id)) && sectors.every((x) => collapsedSectors.includes(x.id))
   const collapseAll = (collapse: boolean) => {
     const persist = (key: string, value: number[]) => {
       try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* só não persiste */ }
@@ -1013,31 +1015,32 @@ export function Sidebar() {
         onDrop={(e) => { e.preventDefault(); void dropOnRoot() }}
       >
         <span className="eyebrow">{t('sidebar.terminals')}</span>
-        <div className="term-header__filters">
+        {/* Três blocos da altura do campo de busca, que fica logo abaixo: o que mostrar, recolher e criar. */}
+        <div className="term-bar">
           <label className="term-chip" title={t('sidebar.activeOnlyHint')}>
             <input type="checkbox" checked={activeOnly} onChange={toggleActiveOnly} aria-label={t('sidebar.activeOnly')} />
             <span>{t('sidebar.filterActive')}</span>
           </label>
           <label className="term-chip term-chip--pinned" title={t('sidebar.pinnedOnlyHint')}>
             <input type="checkbox" checked={favoritesOnly} onChange={toggleFavoritesOnly} aria-label={t('sidebar.pinnedOnly')} />
-            <StarIcon size={12} filled={favoritesOnly} /><span className="term-chip__text">{t('sidebar.sectionPinned')}</span>
+            <StarIcon size={14} filled={favoritesOnly} /><span className="term-chip__text">{t('sidebar.sectionPinned')}</span>
           </label>
         </div>
-        <button className="ghost term-header__icon" title={t('sidebar.collapseAll')} aria-label={t('sidebar.collapseAll')}
-                onClick={() => collapseAll(true)}>⌃</button>
-        <button className="ghost term-header__icon" title={t('sidebar.expandAll')} aria-label={t('sidebar.expandAll')}
-                onClick={() => collapseAll(false)}>⌄</button>
+        <button type="button" className="ghost term-header__fold" title={t(allFolded ? 'sidebar.expandAll' : 'sidebar.collapseAll')}
+                aria-label={t(allFolded ? 'sidebar.expandAll' : 'sidebar.collapseAll')} onClick={() => collapseAll(!allFolded)}>
+          <FoldIcon folded={allFolded} />
+        </button>
         {isAdmin && (
-          <button className="ghost term-header__icon term-header__scratch" type="button"
-                  title={t('sidebar.scratchHint')} aria-label={t('sidebar.scratchTerminal')}
-                  onClick={openScratch}>
-            <BoltIcon size={13} />
-          </button>
-        )}
-        {isAdmin && (
-          <button className="ghost term-header__add" title={t('sidebar.addTerminal')} onClick={() => setShowNew(true)}>
-            +<span className="term-header__label"> Terminal</span>
-          </button>
+          <div className="term-bar term-bar--new">
+            <button className="ghost term-header__add" title={t('sidebar.addTerminal')} onClick={() => setShowNew(true)}>
+              <PlusIcon size={14} /><span className="term-header__label">Terminal</span>
+            </button>
+            <button className="ghost term-header__scratch" type="button"
+                    title={t('sidebar.scratchHint')} aria-label={t('sidebar.scratchTerminal')}
+                    onClick={openScratch}>
+              <BoltIcon size={14} />
+            </button>
+          </div>
         )}
       </div>
 
@@ -1070,7 +1073,7 @@ export function Sidebar() {
           )}
         </div>
         <button type="button" className="ghost open-wide-search" title={t('globalSearch.title')} aria-label={t('globalSearch.title')}
-                onClick={()=>searchAcross(true)}><ChatSearchIcon size={16} /></button>
+                onClick={()=>searchAcross(true)}><ChatSearchIcon size={15} /></button>
         </div>
         </>
       )}

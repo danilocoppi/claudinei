@@ -139,3 +139,10 @@ export const PageIcon = ({ size }: { size?: number }) => (
     <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 13h8M8 16h5" />
   </Glyph>
 )
+
+export const PlusIcon = ({ size }: { size?: number }) => <Glyph size={size}><path d="M12 5v14" /><path d="M5 12h14" /></Glyph>
+
+/** Recolher tudo (setas que se encontram) e expandir tudo (que se afastam). */
+export const FoldIcon = ({ folded }: { folded: boolean }) => (
+  <Glyph>{folded ? <><path d="m7 9 5-5 5 5" /><path d="m7 15 5 5 5-5" /></> : <><path d="m7 4 5 5 5-5" /><path d="m7 20 5-5 5 5" /></>}</Glyph>
+)

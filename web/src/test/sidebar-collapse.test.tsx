@@ -152,6 +152,24 @@ describe('terminal colapsável', () => {
   })
 })
 
+describe('recolher tudo e expandir tudo', () => {
+  it('são o mesmo botão: com algo aberto recolhe, e com tudo recolhido expande', () => {
+    render(<Sidebar />)
+    const all = () => screen.getByRole('button', { name: /^(Recolher|Expandir) tudo$/ })
+    const folded = () => screen.getAllByTestId('term-card').filter((c) => c.classList.contains('collapsed')).length
+    expect(all().getAttribute('aria-label')).toBe('Recolher tudo')
+    fireEvent.click(all())
+    expect(folded()).toBe(screen.getAllByTestId('term-card').length)
+    expect(all().getAttribute('aria-label')).toBe('Expandir tudo')
+    fireEvent.click(all())
+    expect(folded()).toBe(0)
+    fireEvent.click(all())
+    // Um cartão reaberto à mão: volta a ser recolher. O da raiz, que o setor fechado não esconde.
+    fireEvent.click(within(cardOf('Gama')).getByTitle(/expandir/i))
+    expect(all().getAttribute('aria-label')).toBe('Recolher tudo')
+  })
+})
+
 /**
  * O defeito relatado: com a sidebar estreita o rótulo quebrava DENTRO do botão
  * ("+" numa linha, "Terminal" na outra). Quem manda no espaço é a largura da
@@ -159,7 +177,7 @@ describe('terminal colapsável', () => {
  */
 describe('a barra de ferramentas não quebra por dentro', () => {
   it('os botões do cabeçalho são nowrap', () => {
-    const start = css.indexOf('.term-header__add,')
+    const start = css.indexOf('.term-chip, .term-bar > button')
     expect(start, 'a regra dos botões do cabeçalho sumiu').toBeGreaterThan(-1)
     expect(css.slice(start, css.indexOf('}', start))).toMatch(/white-space: *nowrap/)
   })

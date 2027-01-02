@@ -116,6 +116,7 @@ export interface TabLabel {
   name: string
   extra: boolean
   archived?: boolean
+  hidden?: boolean
 }
 
 // Registros antigos sem aba explícita pertencem à padrão. Uma única aba

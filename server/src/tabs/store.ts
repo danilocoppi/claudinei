@@ -145,24 +145,32 @@ export function checkSession(db: Db, info: {projectId:number; engine:string; loc
 export function tabDirectory(db: Db, allowed: (projectId:number)=>boolean) {
   const out: Record<number, import('../../../shared/terminal-tabs.js').TabLabel[]> = {}
   if (!migrated(db)) return out
-  for (const row of db.prepare(`SELECT t.project_id, t.tab_id, t.engine, t.name, t.is_default, t.state
+  for (const row of db.prepare(`SELECT t.project_id, t.tab_id, t.engine, t.name, t.is_default, t.state, h.value AS hidden
     FROM terminal_tabs t JOIN projects p ON t.project_id=p.id
+    LEFT JOIN settings h ON h.key='hiddenTab:' || t.tab_id
     WHERE t.state!='removed' OR EXISTS(SELECT 1 FROM sessions s WHERE s.tab_id=t.tab_id)
     ORDER BY t.project_id,t.sort_order,t.tab_id`).all() as any[]) {
     if (!allowed(row.project_id)) continue
     ;(out[row.project_id] ??= []).push({tabId:row.tab_id,engine:row.engine,name:row.name,
-      extra:!row.is_default,...(row.state==='removed' && {archived:true})})
+      extra:!row.is_default,...(row.hidden && {hidden:true}),...(row.state==='removed' && {archived:true})})
   }
   return out
 }
 
 // Nunca gravar uma lista enviada pela janela: a vizinha pode ter criado outra aba.
-export function editTab(db: Db, project: number, id: string, patch: {name?:unknown;move?:unknown;neighbor?:unknown}) {
+export function editTab(db: Db, project: number, id: string, patch: {hidden?:unknown;name?:unknown;move?:unknown;neighbor?:unknown}) {
   if (!migrated(db)) return false
   return db.transaction(()=>{
     const rows=tabsFor(db,project).filter(t=>t.state!=='removed')
     const at=rows.findIndex(t=>t.tabId===id)
     if (at<0) return false
+    // A padrão é o destino estável de agendas e tarefas. Só sai da faixa.
+    if (typeof patch.hidden==='boolean' && Object.keys(patch).length===1) {
+      if (isExtra(db,id) || (patch.hidden && rows[at].state!=='stopped')) return false
+      if (patch.hidden) db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?, '1')").run('hiddenTab:'+id)
+      else db.prepare('DELETE FROM settings WHERE key=?').run('hiddenTab:'+id)
+      return true
+    }
     const {name,move}=patch
     if (typeof name==='string' && move===undefined && validName(name)) {
       db.prepare('UPDATE terminal_tabs SET name=? WHERE tab_id=?').run(name.trim(),id)
@@ -188,5 +196,5 @@ export function tabImpact(db: Db, project: number, id: string) {
     (SELECT count(*) FROM tasks WHERE status IN ('queued','in_progress')
      AND t.tab_id IN (from_tab_id,requested_tab_id,to_tab_id)) AS tasks,
     (SELECT count(*) FROM schedules WHERE tab_id=t.tab_id) AS schedules
-    FROM terminal_tabs t WHERE t.project_id=? AND t.tab_id=? AND is_default=0 AND state='stopped'`).get(project,id)
+    FROM terminal_tabs t WHERE t.project_id=? AND t.tab_id=? AND state='stopped'`).get(project,id)
 }

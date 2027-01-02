@@ -707,3 +707,23 @@ it('C2: a recusa após o recibo volta só ao remetente, com duas abas e sem novo
     expect(refresh).toHaveBeenCalledOnce()
   } finally { one.close(); two.close(); await app.close() }
 })
+
+it('retirar a padrão conserva identidade, histórico e motor, sem esconder uma sessão viva',async()=>{
+  manager=createSessionManager({db,broadcast:emit,sessionFactory:()=>new Fake() as any})
+  const app=Fastify()
+  registerSessionRoutes(app,{db,manager,config:loadConfig({}),onTabsChanged:emit})
+  const [id]=pair()
+  const {tabDirectory}=await import('../src/tabs/store.js')
+  const row=()=>tabDirectory(db,()=>true)[project.id].find(t=>t.tabId===id)
+  const hide=(hidden:boolean)=>app.inject({method:'PATCH',url:'/api/projects/'+project.id+'/tabs/'+id,payload:{hidden}})
+  try {
+    const session=manager.start(project,{engine:'codex',tabId:id})
+    expect((await hide(true)).statusCode).toBe(409)
+    await manager.stop(session.localId)
+    expect((await hide(true)).statusCode).toBe(204)
+    expect(row()).toMatchObject({hidden:true,engine:'codex',extra:false})
+    expect(db.prepare('SELECT tab_id FROM sessions WHERE local_id=?').pluck().get(session.localId)).toBe(id)
+    expect((await hide(false)).statusCode).toBe(204)
+    expect(row()?.hidden).toBeFalsy()
+  } finally { await app.close() }
+})

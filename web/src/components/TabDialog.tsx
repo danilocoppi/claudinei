@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { effortsForModel, modelDisplayName } from '../../../shared/engine-options'
 import { req, fetchHistory } from '../api'
-import { useStore } from '../store'
+import { closeSplit, useStore } from '../store'
 import { tabsUrl, type TabLabel } from '../tabDirectory'
 import { useDialogKeys } from './undo/useDialogKeys'
 import { applyEventInto } from '../chat/applyEvent'
@@ -79,11 +79,14 @@ export function TabDialog({action,projectId,close,start,children,onList}:{
         return
       }
       if(kind==='rename') await req(url,{method:'PATCH',body:JSON.stringify({name})})
-      if(kind==='remove') await req(url,{method:'DELETE'})
+      if(kind==='remove') await req(url,tab?.extra ? {method:'DELETE'} : {method:'PATCH',body:JSON.stringify({hidden:true})})
       if(!current())return
       close()
       const s=useStore.getState()
-      if(kind==='remove' && s.activeLocalId && s.sessions[s.activeLocalId]?.tabId===tab?.tabId) useStore.setState({view:'dashboard',activeLocalId:undefined})
+      if(kind==='remove' && tab){
+        if(s.beside && s.sessions[s.beside]?.tabId===tab.tabId) closeSplit()
+        else if(s.activeLocalId && s.sessions[s.activeLocalId]?.tabId===tab.tabId) s.openDashboard()
+      }
     } catch (err) {
       if(current()){
         setBusy(false)
@@ -132,10 +135,10 @@ export function TabDialog({action,projectId,close,start,children,onList}:{
         </>}
       </>}
       {kind==='remove' && impact && <>
-        {Object.entries({...impact,drafts:related.filter(s=>readDraft(s.localId)).length,
+        {tab?.extra && Object.entries({...impact,drafts:related.filter(s=>readDraft(s.localId)).length,
           unsent:mine.filter(r=>r.reason==='unsent').length,uncertain:mine.filter(r=>r.reason==='uncertain').length})
           .filter(([,n])=>n>0).map(([key,n])=><p key={key}>{t(`tabs.impact.${key as 'queue'|'tasks'|'schedules'|'drafts'|'unsent'|'uncertain'}`,{n})}</p>)}
-        <small>{t('tabs.kept')}</small>
+        <small>{t(tab?.extra?'tabs.kept':'tabs.hiddenInfo')}</small>
       </>}
       {confirmLegacyRisk && <div role="alert">{t('tabs.firstExtra')}</div>}
       {error && <div role="alert">{error}</div>}

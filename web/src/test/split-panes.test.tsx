@@ -167,6 +167,8 @@ describe('retomar uma aba parada', () => {
       useStore.setState({ tabs, sessions: all(a, parada, c), activeLocalId: 'a', view: 'chat', beside: 'c', besideFocused: false })
       render(<EngineTabs projectId={1} activeLocalId="a" />)
       fireEvent.click([...document.querySelectorAll<HTMLElement>('.engine-tab__main')].find((x) => x.textContent!.includes('Parada'))!)
+      expect(done).toBeUndefined()
+      fireEvent.click(within(document.body).getByRole('menuitem', { name: 'Retomar' }))
       await waitFor(() => expect(done).toBeTruthy())
       if (!splits) act(() => useStore.setState({ beside: undefined }))
       await act(async () => { done(); await new Promise((r) => setTimeout(r, 20)) })

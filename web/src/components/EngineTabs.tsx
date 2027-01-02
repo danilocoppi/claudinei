@@ -52,11 +52,12 @@ function EngineActions({ transfer, session, label, canSwap, onStop, extra }: {
       key: 'swap', label: t('branch.handoff.button'),
       run: () => { setMenu(null); if(session?.tabId && import.meta.env.VITE_CLAUDINEI_TRANSFER!=='0')transfer(session,button.current);else setSwap(true) },
     })
+    items.push(...extra.map(a=>({...a,run:()=>{setMenu(null);a.run()}})))
     if(session) items.push({
       key: 'stop', label: t('chat.stopEngine', { engine: label }), danger: true,
       run: () => { setMenu(null); onStop() },
     })
-    return [...items,...extra.map(a=>({...a,run:()=>{setMenu(null);a.run()}}))]
+    return items
   }
   return (
     <>
@@ -81,10 +82,10 @@ function EngineActions({ transfer, session, label, canSwap, onStop, extra }: {
  * TerminalView, para alternar entre as engines de qualquer visão. Clicar numa
  * aba viva abre a sessão daquela engine (chat, ou a visão do terminal se ela
  * estiver `in_terminal` — o PTY segue vivo ao trocar). A engine parada/sem
- * sessão tem um ▶ que inicia ou revive. Dirigido por `store.engines` (sem
+ * sessão oferece leitura ou retomada explícita. Dirigido por `store.engines` (sem
  * hardcode de engine — uma 3ª aparece sozinha), filtrado pela lista de motores
  * do terminal (`tabEngines`). No fim, o "+" acrescenta à lista um motor
- * escondido; retirar é pelo formulário do terminal.
+ * escondido. A aba padrão pode sair da faixa sem perder o vínculo com o motor.
  */
 export function EngineTabs({ projectId, activeLocalId }: { projectId: number; activeLocalId: string }) {
   const { t } = useTranslation()
@@ -94,7 +95,8 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   const privatePending=usePrivatePending()
   const admin=useStore(s=>s.me?.isAdmin!==false)
   const create=useStore(s=>s.extraTabs) && admin
-  const managed=!!(create || directory?.some(t=>t.extra || t.name!==t.engine))
+  const managed=!!(create || directory?.some(t=>t.extra || t.hidden || t.name!==t.engine))
+  const [choice,choose] = useState<{id:string; opener:HTMLButtonElement; x:number; y:number}>()
   const [dialog,show]=useState<TabDialogAction>()
   const [error,fail]=useState('')
   const [shared,setShared]=useState(false)
@@ -221,32 +223,38 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   // A lista crua, com os ids que esta tela não conhece: gravar sem eles os
   // apagaria do banco.
   const listed = listedOf(project)
+  const pending = (engine:string) => {
+    const s = terminalStates[progressKey(projectId, engine)]
+    return s?.interruption != null || s?.usageLimit != null || (s?.taskResults?.length ?? 0) > 0
+      || (s?.wakeRequests?.length ?? 0) > 0
+  }
   const visible = tabEngines({
     engines, listed, projectId, sessions, activeLocalId,
     // O aviso de limite de uso conta como o de interrompido: o limite absorve a
     // marca do reinício, e a aba do motor escondido não pode sumir com o aviso aberto.
     // Resultado de tarefa pendente e pedido a um terminal offline também: o aviso
     // vai ao motor que delegou, mesmo fora da lista.
-    interrupted: (engine) => {
-      const s = terminalStates[progressKey(projectId, engine)]
-      return s?.interruption != null || s?.usageLimit != null || (s?.taskResults?.length ?? 0) > 0
-        || (s?.wakeRequests?.length ?? 0) > 0
-    },
+    interrupted: pending,
   })
   // Sem o terminal no store (ainda não carregou), a lista lida seria o padrão,
   // e gravar a partir dela apagaria a verdadeira: o "+" espera o terminal.
   const hidden = project ? hiddenEngines(engines, listed) : []
   // Só a faixa se desloca, sem rolar a conversa nem disputar o gesto de leitura.
   const inView=visible.concat(engines.filter(e=>!visible.includes(e) && directory?.some(t=>t.engine===e.id && t.extra && !t.archived)))
-  const rows = inView.flatMap(e=>{
+  const allRows = inView.flatMap(e=>{
     const tabs=directory?.filter(tab=>tab.engine===e.id && !tab.archived && (tab.extra || visible.includes(e)))
     return (tabs?.length ? tabs : [undefined]).map(tab=>({
       ...e, tab,label:tab?tabName(tab,e.label):e.label,
       session:sessionForEngine(projectId,e.id,sessions,tab?.tabId),
     }))
   }).sort((a,b)=>managed ? (directory?.indexOf(a.tab!)??0)-(directory?.indexOf(b.tab!)??0) : 0)
+  // Uma tarefa que acorda a aba, uma conversa aberta e pendências continuam visíveis.
+  const restore = allRows.filter(r=>r.tab?.hidden)
+  const shownRows = allRows.filter(r=>!r.tab?.hidden || isLive(r.session) || r.session?.localId===activeLocalId
+    || (r.session && isWaitingForYou(r.session)) || (!r.tab.extra && pending(r.id)))
+  const rows = shownRows.length ? shownRows : allRows.slice(0,1)
   const waiting = rows.filter(r => r.session && r.session.localId !== activeLocalId && isWaitingForYou(r.session)).length
-  const archived = directory?.some(tab => tab.archived)
+  const archived = directory?.some(tab => tab.archived) || (admin && restore.length>0)
   const order = rows.map(e => (e.tab?.tabId ?? e.id)+e.label).join(',')
   const activity=rows.map(e=>isLive(e.session)?e.session?.localId:'').join(',')
   useEffect(()=>{
@@ -333,8 +341,27 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
     else openSession(s.localId, side())
   }
 
+  const chooseTab = (row:typeof rows[number], opener:HTMLButtonElement) => {
+    if (row.session && !isLive(row.session)) {
+      const rect=opener.getBoundingClientRect()
+      choose({id:row.session.localId,opener,x:rect.left,y:rect.bottom+4})
+    } else if (row.session) switchTo(row.session)
+    else void handleStartEngine(row.id,row.tab?.tabId)
+  }
+  const target = choice && rows.find(r=>r.session?.localId===choice.id && !isLive(r.session))
+  useEffect(()=>{ if(choice && !target) choose(undefined) },[choice,!!target])
+
   return (
     <div className={'engine-bar'+(managed?' engine-bar--tabs':'')}>
+      {choice && target?.session && <ActionPopup x={choice.x} y={choice.y} minWidth={165}
+        opener={choice.opener} label={target.label} onClose={()=>choose(undefined)}
+        groups={[[{key:'view',label:t('tabs.viewChat'),run:()=>{
+          choose(undefined)
+          openSession(choice.id,side())
+        }},{key:'resume',label:t('tabs.resume'),off:target.available===false?t('chat.engineNotInstalled'):null,run:()=>{
+          choose(undefined)
+          void handleStartEngine(target.id,target.tab?.tabId)
+        }}]]}/>}
       {transfer && <TransferDialog source={transfer.source} close={()=>{
         transfer.button?.focus({preventScroll:true})
         setTransfer(undefined)
@@ -347,7 +374,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
           const {tab,session:tabSession}=e
           const live = isLive(tabSession)
           const active = tabSession?.localId === activeLocalId
-          const canSwap = active && (canSwapFrom(e.id) || !!(import.meta.env.VITE_CLAUDINEI_TRANSFER !== '0' && tabSession?.tabId && multi(directory) && rows.length>1))
+          const canSwap = live && active && (canSwapFrom(e.id) || !!(import.meta.env.VITE_CLAUDINEI_TRANSFER !== '0' && tabSession?.tabId && multi(directory) && rows.length>1))
           const missing = e.available === false && !live
           const state = tabSession ? displayStatusKey(tabSession) : null
           const status = state ? t(`status.${state}` as 'status.in_terminal') : t('sidebar.noSession')
@@ -355,20 +382,22 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
             ? `${t('chat.engineNotInstalledHint')}${e.installHint ? ' — ' + e.installHint : ''}`
             : status
           const actions:PopupItem[]=[]
-          if(managed && tab){
+          if(tab && (managed || admin)){
             if(!live && !missing) actions.push({key:'resume',label:t('tabs.resume'),run:()=>void handleStartEngine(e.id,tab.tabId)})
             if(admin){
               actions.push({key:'rename',label:t('tabs.rename'),run:()=>show({kind:'rename',tab})})
               if(index) actions.push({key:'left',label:t('tabs.left'),run:()=>void move(tab,-1)})
               if(index<rows.length-1) actions.push({key:'right',label:t('tabs.right'),run:()=>void move(tab,1)})
-              if(tab.extra && !live) actions.push({key:'remove',danger:true,label:t('tabs.remove'),run:()=>show({kind:'remove',tab})})
+              if(!live && !tab.hidden && (tab.extra || rows.length>1)) actions.push({key:'remove',danger:true,label:t('tabs.remove'),run:()=>show({kind:'remove',tab})})
             }
           }
           return (
             <div key={tab?.tabId ?? e.id} ref={active ? selected : undefined} className={`engine-tab${active ? ' active' : tabSession && tabSession.localId === alongside ? ' engine-tab--alongside' : ''}${tabSession && isWaitingForYou(tabSession) ? ' engine-tab--waiting' : ''}`}>
               <button type="button" className="engine-tab__main" role="tab" data-nav="" aria-selected={active}
-                      title={missing ? undefined : hint} disabled={!live && (!managed || missing)}
-                      onClick={() => { if (active) reveal(); if (live && tabSession) switchTo(tabSession); else void handleStartEngine(e.id,tab?.tabId) }}>
+                      title={missing ? undefined : hint} disabled={!tabSession && (!managed || missing)}
+                      aria-haspopup={tabSession && !live?'menu':undefined}
+                      aria-expanded={tabSession && !live?choice?.id===tabSession.localId:undefined}
+                      onClick={event => { if (active) reveal(); chooseTab(e,event.currentTarget) }}>
                 <span className="engine-tab__name">
                   <EngineIcon className="engine-tab__icon" icon={e.icon} />
                   {admin && tabSession?.generation && privatePending[tabSession.localId]===tabSession.generation &&
@@ -425,18 +454,25 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
       </div>
       {resumeModel.dialog}
       {dialog && <TabDialog key={dialog.kind} action={dialog} close={()=>show(undefined)} projectId={projectId} start={handleStartEngine}
-        onList={archived ? ()=>show({kind:'list'}) : undefined}>
+        onList={archived || hidden.length>0 ? ()=>show({kind:'list'}) : undefined}>
         {create && engines.some(e=>e.available!==false) && <button onClick={()=>show({kind:'create'})}>+ {t('tabs.create')}</button>}
         {shared && <small>{t('tabs.shared')}</small>}
         {rows.map(e=>{
           const selected=e.session?.localId===activeLocalId
           return <button key={e.tab?.tabId ?? e.id} className="tab-choice ghost" aria-current={selected}
-            disabled={!isLive(e.session) && e.available===false}
-            onClick={()=>{show(undefined); if(e.session && isLive(e.session))switchTo(e.session);else void handleStartEngine(e.id,e.tab?.tabId)}}>
+            disabled={!e.session && e.available===false}
+            onClick={event=>{chooseTab(e,event.currentTarget);show(undefined)}}>
             <span>{e.label} · {engines.find(m=>m.id===e.id)?.label}</span>
             <small>{selected?'✓ '+t('tabs.current')+' · ':''}{e.session?t(`status.${displayStatusKey(e.session)}` as 'status.idle'):t('sidebar.noSession')}</small>
           </button>
         })}
+        {admin && restore.map(({tab,label})=>tab && <button key={'restore-'+tab.tabId} className="ghost"
+          onClick={async()=>{
+            try {
+              await req(tabsUrl(projectId)+'/'+tab.tabId,{method:'PATCH',body:JSON.stringify({hidden:false})})
+              show(undefined)
+            } catch { setAddError(t('tabs.changed')) }
+          }}>{t('tabs.restore')} · {label}</button>)}
         {hidden.filter(e=>e.available!==false).map(e=><button key={e.id} className="ghost" onClick={()=>void addEngine(e.id)}>+ {e.label}</button>)}
         {addError && <p role="alert">{addError}</p>}
         <small>{t('tabs.standard')}</small>

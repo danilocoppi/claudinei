@@ -185,3 +185,16 @@ describe('o seletor', () => {
     expect(screen.getAllByTestId('icon-cell').length).toBeGreaterThan(10)
   })
 })
+
+it('a imagem usa a rota protegida e não entra nos pedidos de SVG', () => {
+  const {container} = render(<Icon value="photo:teste" size={20} />)
+  expect(container.querySelector('img')?.getAttribute('src')).toBe('/api/icons/photo/photo:teste')
+  expect(container.querySelector('img')?.width).toBe(20)
+})
+it('oferece traços e marcas mesmo sem uma pesquisa', () => {
+  const select = vi.fn()
+  render(<IconPicker onSelect={select} onClose={() => {}} />)
+  fireEvent.click(screen.getByText('Phosphor'))
+  fireEvent.click(screen.getByTitle('ph:rocket-fill'))
+  expect(select).toHaveBeenCalledWith('ph:rocket-fill')
+})

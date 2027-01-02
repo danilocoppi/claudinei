@@ -3862,6 +3862,8 @@ section.ap-field > span:first-child { font-size: 15px; font-weight: 650; }
 
 /* ---- Seletor de ícone (emoji + marcas + linha) ---- */
 .icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+/* Marcas têm cores próprias, inclusive preto puro em fundos escuros. */
+.icon--brand { background: #f5f7fa; border-radius: 22%; padding: 1px; box-sizing: border-box; }
 .icon-picker {
   display: flex; flex-direction: column; gap: 10px; cursor: default;
   width: min(560px, calc(100vw - 32px)); max-height: min(80vh, 640px);

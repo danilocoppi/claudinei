@@ -22,7 +22,7 @@ import { LanguageSwitcher } from './LanguageSwitcher'
 import { UsageCard } from './UsageCard'
 import { InteractionInfo } from './InteractionInfo'
 import { UserMenu } from './UserMenu'
-import { IconPicker } from './IconPicker'
+const IconPicker = lazy(() => import('./IconPicker').then(m => ({default:m.IconPicker})))
 import { ColorField } from './ColorField'
 import { Icon } from './Icon'
 import { mascotFor } from '../appearance'
@@ -1203,7 +1203,9 @@ export function Sidebar() {
         // sem elevar o picker (z-50) acima dele, o backdrop invisível do popover
         // intercepta todo clique no emoji e fecha o editor.
         <div className="overlay-above-popover">
-          <IconPicker value={groupIcon} onSelect={(e) => { setGroupIcon(e); setShowGroupEmoji(false) }} onClose={() => setShowGroupEmoji(false)} />
+          <Suspense fallback={<div className="modal-overlay" onClick={() => setShowGroupEmoji(false)}><Loading /></div>}>
+            <IconPicker value={groupIcon} onSelect={(e) => { setGroupIcon(e); setShowGroupEmoji(false) }} onClose={() => setShowGroupEmoji(false)} />
+          </Suspense>
         </div>,
         document.body,
       )}

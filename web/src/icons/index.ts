@@ -19,6 +19,7 @@ import { useSyncExternalStore } from 'react'
 export type ParsedIcon =
   | { kind: 'iconify'; token: string }
   | { kind: 'emoji'; char: string }
+  | { kind: 'photo'; token: string }
 
 export interface IconBody { token: string; body: string; width: number; height: number }
 
@@ -29,6 +30,7 @@ export function parseIcon(value: string | undefined | null): ParsedIcon {
   const raw = (value ?? '').trim()
   const m = TOKEN_RE.exec(raw)
   if (!m) return { kind: 'emoji', char: raw }
+  if (m[1] === 'photo') return {kind:'photo', token:raw}
   const prefix = LEGACY[m[1]] ?? m[1]
   return { kind: 'iconify', token: `${prefix}:${m[2]}` }
 }

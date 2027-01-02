@@ -173,7 +173,7 @@ export const WorkingRail = memo(function WorkingRail() {
           {/* A goteira vazia alinha o ícone com as linhas da árvore. */}
           <span className="rail-guide" aria-hidden="true" />
           <span className="rail-body">
-            <span className="rail-chip rail-chip--working"><Icon value={r.project.icon} size={13} /></span>
+            <span className="rail-chip rail-chip--working"><Icon box value={r.project.icon} size={20} /></span>
           </span>
         </div>
       })}

@@ -1,5 +1,8 @@
 import { parseIcon, useIconBody } from '../icons'
 
+// O desenho de um emoji é cerca de um quarto mais largo que a letra: assim ele cabe inteiro na caixa.
+const EMOJI_FIT = .8
+
 /**
  * Desenha o ícone de um terminal, grupo ou setor — emoji ou qualquer um dos ~250
  * mil desenhos do acervo. Um lugar só: sem isto, cada tela que mostra `{p.icon}`
@@ -9,7 +12,11 @@ import { parseIcon, useIconBody } from '../icons'
  * Docker) é mais reconhecível, mas some no tema que por acaso tiver o mesmo fundo
  * — e o cartão do terminal já carrega a cor dele no trilho da esquerda.
  */
-export function Icon({ value, size, className }: { value?: string | null; size?: number; className?: string }) {
+export function Icon({ value, size, className, box }: {
+  value?: string | null; size?: number; className?: string
+  /** O emoji ocupa a mesma caixa dos desenhos e das imagens, em vez do tamanho do texto em volta. */
+  box?: boolean
+}) {
   const parsed = parseIcon(value)
   const icon = useIconBody(parsed.kind === 'iconify' ? parsed.token : null)
   const brand = parsed.kind === 'iconify' && parsed.token.startsWith('devicon:')
@@ -21,7 +28,7 @@ export function Icon({ value, size, className }: { value?: string | null; size?:
   }
 
   if (parsed.kind === 'emoji') {
-    return <span className={cls} style={{ fontFamily: 'var(--emoji)', ...(size && { display: 'inline-grid', placeItems: 'center', width: px, height: px, lineHeight: 1, fontSize: px }) }}>{parsed.char}</span>
+    return <span className={cls} style={{ fontFamily: 'var(--emoji)', ...(box && { display: 'inline-grid', placeItems: 'center', width: px, height: px, lineHeight: 1, fontSize: px * EMOJI_FIT }) }}>{parsed.char}</span>
   }
 
   // Enquanto o desenho não chegou (ou o token não existe mais), o espaço é

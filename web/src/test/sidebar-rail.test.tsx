@@ -136,7 +136,9 @@ describe('o que a régua desliga', () => {
 })
 
 it('reserva 20px para cada símbolo e 28px para o rosto ao lado', () => {
+  useStore.setState({ sessions: { s1: sess('s1', 1, 'needs_attention'), s2: sess('s2', 2, 'working') } })
   colapsar()
+  expect(screen.getByTestId('working-row').querySelector<HTMLElement>('.icon')?.style.width).toBe('20px')
   for (const name of ['Alpha','Beta','Produto','Backend']) {
     const row = screen.getByTitle(name)
     expect(row.querySelector<HTMLElement>('.icon')?.style.width).toBe('20px')

@@ -2570,7 +2570,7 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 .chat-tofoot:hover { background: var(--surface-strong); border-color: var(--accent); filter: none; }
 @keyframes tofoot-in { from { opacity: 0; transform: translate(-50%, 6px); } }
 
-/* ===== A RÉGUA — a barra lateral inteira em 62px =========================
+/* ===== A RÉGUA — a barra lateral inteira em 100px =========================
    Só os estados e os ícones. Quem colapsa quer a tela para o chat e um canto de
    olho no que está acontecendo.
 
@@ -2586,7 +2586,7 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
   gap: calc(4px * var(--density)); overflow-x: hidden;
 }
 .sidebar.rail-mode .sidebar__top { justify-content: center; padding: 0 4px; }
-/* Em 62px o logo, o usuário e o idioma virariam uma coluna de tranqueira: some
+/* Em 100px o logo, o usuário e o idioma virariam uma coluna de tranqueira: some
    tudo menos o botão que devolve a barra. */
 .sidebar.rail-mode .sidebar__logo,
 .sidebar.rail-mode .sidebar__top-actions > *:not(.sidebar__rail-btn),
@@ -3851,7 +3851,7 @@ section.ap-field > span:first-child { font-size: 15px; font-weight: 650; }
 /* ---- Seletor de ícone (emoji + marcas + linha) ---- */
 .icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
 /* Marcas têm cores próprias, inclusive preto puro em fundos escuros. */
-.icon--brand { background: #f5f7fa; border-radius: 22%; padding: 1px; box-sizing: border-box; }
+.icon--brand { background: color-mix(in srgb, white 96%, black); border-radius: 22%; padding: 1px; box-sizing: border-box; }
 .icon-picker {
   display: flex; flex-direction: column; gap: 10px; cursor: default;
   width: min(560px, calc(100vw - 32px)); max-height: min(80vh, 640px);

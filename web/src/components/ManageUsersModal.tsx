@@ -6,6 +6,7 @@ import { createUser, deleteUser, fetchUsers, revokeAllSessions, updateUser, type
 import { ConfirmDialog } from './ConfirmDialog'
 import { AccessHoursEditor } from './AccessHoursEditor'
 import { validateAccessHours, type AccessHours } from '../../../shared/access-hours'
+import { Icon } from './Icon'
 
 interface Draft { id?: number; username: string; password: string; isAdmin: boolean; projectIds: number[]; accessHours: AccessHours | null }
 const EMPTY: Draft = { username: '', password: '', isAdmin: false, projectIds: [], accessHours: null }
@@ -123,7 +124,7 @@ export function ManageUsersModal({ onClose }: { onClose: () => void }) {
                           onClick={() => toggleProject(p.id)}
                         >
                           <span className="perm__bar" aria-hidden />
-                          <span className="perm__icon" aria-hidden>{p.icon}</span>
+                          <span className="perm__icon" aria-hidden><Icon value={p.icon} size={16} /></span>
                           <span className="perm__name">{p.name}</span>
                           <span className="perm__check" aria-hidden>{on ? '✓' : ''}</span>
                         </button>

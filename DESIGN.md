@@ -81,6 +81,8 @@ Contêineres e controles seguem os raios ajustáveis do tema. O padrão é 16px;
 
 - **Resumos da lateral:** `StripRow` é a linha única de **Precisa de mim**, **Aguardando você** e **Trabalhando**: 12,5px, sem borda, com o nome em negrito. Só quem parou esperando resposta leva traço e estado em âmbar. **Precisa de mim** é uma caixa opaca com dois botões (abrir o painel, recolher) e fica presa ao rolar, acima do canvas dos rostos. `SectionHead` é o título de toda seção da lateral (**Aguardando você**, **Trabalhando**, **Fixados**, **Demais**, **Adiados**, **Assentados**): seta, nome e conta, no mesmo tamanho e sem caixa-alta; só a conta de quem aguarda é âmbar. Cada resumo assina o store por si: a conta de um não redesenha o outro.
 
+- **Ícone do terminal:** `Icon` desenha emoji, desenho do acervo e imagem própria. Com `box`, o emoji cabe numa caixa igual à dos outros (a lateral recolhida usa); sem ele, acompanha o texto em volta. Marca colorida (`devicon`) leva fundo claro, porque muitas são pretas. Nenhuma tela escreve o valor do ícone como texto.
+
 - **Abas:** fundo cheio e peso 650 na aberta; contorno nas outras; contorno e estado âmbar em quem espera; na tela dividida, contorno de destaque na que está do outro lado (`--alongside`). `.engine-tabs__edge` é o botão de 30px ao lado da faixa, que abre a lista; `EDGE` em `EngineTabs` repete essa largura e o vão, para saber se as abas caberiam sem ele.
 
 - **Painel:** **Precisa de mim** e **Projetos** têm títulos do mesmo tamanho. `.project-card` é baixo, com a cor do projeto na borda esquerda em todo tema, sem desfoque, sombra própria nem elevação: são dezenas na tela. No celular, **Responder aqui** e **Abrir conversa** dividem a última linha do pedido.

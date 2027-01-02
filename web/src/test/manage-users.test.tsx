@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { ManageUsersModal } from '../components/ManageUsersModal'
 import { useStore } from '../store'
 import i18n from '../i18n'
@@ -23,6 +23,16 @@ describe('ManageUsersModal', () => {
     render(<ManageUsersModal onClose={vi.fn()} />)
     expect(await screen.findByText('root')).toBeTruthy()
     expect(await screen.findByText('ana')).toBeTruthy()
+  })
+
+  it('o ícone do terminal é desenhado, e nunca escrito, também quando é imagem própria', async () => {
+    useStore.setState({ projects: [{ id: 1, name: 'Alfa', path: '/a', color: '#fff', icon: 'photo:teste' } as any] })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(okJson([{ id: 2, username: 'ana', isAdmin: false, projectIds: [], createdAt: '' }]))
+    render(<ManageUsersModal onClose={vi.fn()} />)
+    fireEvent.click(within((await screen.findByText('ana')).closest('li')!).getAllByRole('button')[0])
+    const row = screen.getByText('Alfa').closest('.perm__row')!
+    expect(row.querySelector('img')?.getAttribute('src')).toBe('/api/icons/photo/photo:teste')
+    expect(row.textContent).not.toContain('photo:')
   })
 
   it('Revoke all pede confirmação e chama a API', async () => {

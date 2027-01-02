@@ -254,7 +254,7 @@ export function placeEntry(entries: Entry[], dragKey: string, key: string, side:
 /**
  * Uma guia de profundidade: o traço vertical de UM contêiner que envolve a linha.
  *
- * Na régua não há recuo para gastar — 62px não comportam três níveis de margem —,
+ * Na régua não há recuo para gastar — 100px não comportam rosto, ícone e três níveis de margem —,
  * então a profundidade vira CONTAGEM: zero traços é raiz, um é dentro de um
  * contêiner, dois é dentro de um contêiner dentro de outro. A cor é a que o
  * próprio grupo/setor já tem, então o traço também diz DE QUEM ele é.

@@ -916,7 +916,7 @@ export function Sidebar() {
     renderSection(id, sections[id].length, () => <div className="triage-section__body">{sections[id].map((p) => renderCard(p, id))}</div>)
 
   /**
-   * A RÉGUA: a barra inteira em 62px, com os estados e os ícones.
+   * A RÉGUA: a barra inteira em 100px, com os estados e os ícones.
    *
    * A profundidade não cabe em recuo, então vira contagem de traços — um por
    * contêiner que envolve a linha, na cor do próprio contêiner (ver railRows). O
@@ -948,7 +948,7 @@ export function Sidebar() {
             <span className="rail-mark">
               <AgentFace canvas={useCanvas} projectId={p.id} mascot={mascotFor(mascot, p.id)} state={faceStateOf(principal)} size={28}
                          title={principal ? t(`status.${displayStatusKey(principal)}` as 'status.in_terminal') : undefined} />
-              <Icon className="rail-ico" value={p.icon} size={20} />
+              <Icon box className="rail-ico" value={p.icon} size={20} />
             </span>
             <UnreadBadge ids={idsOf(p)} rail />
           </span>
@@ -975,7 +975,7 @@ export function Sidebar() {
                 <span className="rail-body">
                   <span className={`rail-chip ${l.collapsed ? 'closed' : ''}`}
                         style={{ ['--c' as string]: c.color ?? 'var(--accent)' }}>
-                    <Icon value={c.icon ?? (l.kind === 'sector' ? '🏢' : '🗂️')} size={20} />
+                    <Icon box value={c.icon ?? (l.kind === 'sector' ? '🏢' : '🗂️')} size={20} />
                   </span>
                 </span>
               </div>

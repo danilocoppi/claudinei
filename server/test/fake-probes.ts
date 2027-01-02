@@ -24,6 +24,7 @@ export function fakeProbes(...probes: ('models'|'export'|'metadata'|'help')[]) {
       if (probes.includes('export')) lines.push('[ "$1" = export ] && exit 1')
     }
     if (lines.length === 1) continue
+    if(engine==='opencode')lines.push('[ "$1" = --version ] && { echo 1.0.0; exit 0; }')
     lines.push('exec ' + quote(trap) + ' "$@"')
     writeFileSync(script,lines.join('\n')+'\n',{mode:0o700})
     process.env[key] = script

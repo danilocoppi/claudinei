@@ -1,3 +1,4 @@
+import {registerCandidates} from '../price-candidates.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { UsageTariff, UsagePricing, CostCoverage } from '../../../shared/usage-pricing.js'
@@ -13,8 +14,9 @@ import type { IndexStatus, UsageIndexer } from '../usage-index/indexer.js'
 
 export interface UsageReportRouteDeps {
   db: Db
+  reader?: ReturnType<typeof createReportReader>
   /** Ausente (testes, ou servidor sem indexador) → `index` sai parado e zerado. */
-  usageIndexer?: Pick<UsageIndexer, 'status'>
+  usageIndexer?: Pick<UsageIndexer, 'status'> & Partial<Pick<UsageIndexer, 'audit'>>
 }
 
 const PERIODS: readonly UsagePeriod[] = ['24h', '7d', '30d', '90d']
@@ -27,7 +29,8 @@ function parseTz(raw: unknown): number {
 }
 
 const amount = z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER).optional()
-const draft = z.object({
+const draft = z.lazy(() => z.object({
+  timeZone:z.string().max(100).optional(),
   period: z.enum(['24h', '7d', '30d', '90d']), tz: z.number().int().min(-840).max(840),
   revision: z.string().max(100),
   rate: z.object({
@@ -36,8 +39,8 @@ const draft = z.object({
     maxInput: z.number().int().positive().safe().optional(),
     prices: z.object({ input: amount, output: amount, cacheRead: amount, write5m: amount, write1h: amount }).strict(),
   }).strict(),
-}).strict()
-const confirmation = z.object({ token: z.string().uuid(), confirmPast: z.boolean().optional() }).strict()
+}).strict())
+const confirmation = z.lazy(() => z.object({ token: z.string().uuid(), confirmPast: z.boolean().optional() }).strict())
 
 function coverage({ parts, rates, revision, grossReadUsd, writeUsd, hypothesis, netUsd, ...rest }: UsagePricing): CostCoverage {
   return rest
@@ -46,15 +49,23 @@ function coverage({ parts, rates, revision, grossReadUsd, writeUsd, hypothesis, 
 export function registerUsageReportRoutes(app: FastifyInstance, deps: UsageReportRouteDeps): void {
   // As tabelas do índice são criadas uma vez aqui, mesmo que o indexador ainda não tenha rodado.
   ensureUsageSchema(deps.db)
-  const reports = createReportReader(deps.db)
-  app.addHook('onClose', async () => { reports.close() })
+  const reports = deps.reader ?? createReportReader(deps.db)
+  registerCandidates(app,deps.db,reports.prices)
+  if(!deps.reader)app.addHook('onClose', async () => { reports.close() })
   // Só lê o índice: nunca dispara nem espera uma passada, que roda sozinha no indexador.
+  app.get('/api/usage/audit', async (req,reply)=>{
+    if(!requireAdmin(req,reply))return
+    if(!deps.usageIndexer?.audit)return reply.code(503).send({error:'unavailable'})
+    return deps.usageIndexer.audit()
+  })
   app.get('/api/usage/report', async (req, reply) => {
     if (!requireAdmin(req, reply)) return
     const q = req.query as { period?: string; tz?: string }
     const period = PERIODS.find((p) => p === q.period)
     if (!period) return reply.code(400).send({ error: 'invalid_period' })
-    const report = await reports.read(period, parseTz(q.tz))
+    const owner=req.authUser?.kind==='user'?req.authUser.id:undefined
+    reply.header('Cache-Control','no-store')
+    const report = await reports.read(period, parseTz(q.tz), new Date(), String(req.headers['x-time-zone']??''),owner)
     return { ...report, index: deps.usageIndexer?.status() ?? { ...IDLE } }
   })
 
@@ -83,7 +94,7 @@ export function registerUsageReportRoutes(app: FastifyInstance, deps: UsageRepor
     const now = new Date()
     const index = usageRevision(deps.db)
     const [before, after] = await Promise.all([
-      reports.read(period, tz, now), reports.preview({ period, tzOffsetMin: tz, now, tariffs }),
+      reports.read(period, tz, now, data.data.timeZone), reports.preview({ timeZone:data.data.timeZone, period, tzOffsetMin: tz, now, tariffs }),
     ])
     if (index !== usageRevision(deps.db) || readTariffs(deps.db).revision !== revision)
       return reply.code(409).send({ error: 'rates_changed' })

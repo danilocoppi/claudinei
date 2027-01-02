@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { buildRunArgs, buildResumeArgs, hermesConfigEnv } from '../src/engine/opencode/opencode-args.js'
+import { buildRunArgs, buildResumeArgs } from './legacy/args.js'
+import { hermesConfigEnv } from '../src/engine/opencode/opencode-args.js'
 
 describe('opencode args', () => {
   it('run: flags fixas + prompt posicional após --', () => {

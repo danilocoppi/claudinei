@@ -44,7 +44,7 @@ O uso confirmado inclui desktop, Android e iPhone. A interface oferece portuguê
 
 ## Colors
 
-Texto principal e secundário usam `--text` e `--text-dim`. Superfícies, bordas e realce usam `--surface`, `--surface-strong` e `--border`, que variam por tema. O violeta marca ação/foco e os tokens semânticos sinalizam sucesso, atenção e erro com texto, nunca só pela cor. Componentes novos não introduzem cores literais fora dos pacotes de tema. O seletor de arquivos herda esses tokens em temas claros e escuros.
+Texto principal e secundário usam `--text` e `--text-dim`. Superfícies, bordas e realce usam `--surface`, `--surface-strong` e `--border`, que variam por tema. O violeta marca ação/foco e os tokens semânticos sinalizam sucesso, atenção e erro com texto, nunca só pela cor. Texto em âmbar usa `--warn-text`, que escurece nos temas claros; `--warn` fica para bordas, fundos e marcas. Componentes novos não introduzem cores literais fora dos pacotes de tema. O seletor de arquivos herda esses tokens em temas claros e escuros.
 
 As barras de uso têm duas cores semânticas independentes do acento escolhido: `usageLow` → `--usage-low` (azul, abaixo de 0,7×) e `usageHigh` → `--usage-high` (roxo, acima de 2×). Os tokens ficam no bloco `:root` compartilhado em `styles.css`. Entre 0,7× e 1× usam `--ok`; de 1× a 1,5× interpolam `--ok` → `--warn` → `--err`, com amarelo em 1,25×. De 1,5× a 2× ficam em `--err`. Sem ritmo calculável, usam `--text-dim`. `web/src/usage/pace.ts` é o único dono dessa escala, inclusive para as amostras da legenda.
 
@@ -75,15 +75,55 @@ Contêineres e controles seguem os raios ajustáveis do tema. O padrão é 16px;
 
 - **Uso:** `UsageCard` mantém nome e multiplicador juntos no lado esquerdo de cada barra. O multiplicador usa texto secundário, números tabulares e uma casa decimal localizada; o percentual permanece à direita. Em nomes longos, apenas o nome recebe reticências.
 
-- **Favoritos da sidebar:** cada cartão de terminal oferece uma estrela com estado pressionado. A estrela marcada permanece visível; a desmarcada aparece ao passar o ponteiro, ao focar o cartão e em dispositivos de toque. O switch com estrela no cabeçalho usa o mesmo desenho do filtro de ativos, com rótulo acessível; ambos podem ser combinados. Filtros preservam setores, grupos e ordem, com contadores visíveis/total. Em largura estreita, o título decorativo sai para manter filtros e ações alcançáveis.
+- **Favoritos da sidebar:** cada cartão de terminal oferece uma estrela com estado pressionado. A estrela marcada permanece visível; a desmarcada aparece ao passar o ponteiro e ao focar o cartão. No toque, quem administra fixa pelo ⋮, sempre visível; quem não tem o ⋮ continua vendo a estrela. Os filtros **Ativos** e **Fixados** são etiquetas (`.term-chip`) sobre uma caixa nativa invisível, que guarda clique, foco e estado; ligadas, usam o destaque. Podem ser combinadas. Filtros preservam setores, grupos e ordem, com contadores visíveis/total. Em largura estreita, o título decorativo sai para manter filtros e ações alcançáveis.
 
 - **Busca da sidebar:** campo logo abaixo do cabeçalho, na largura da lista, com a lupa e o × dentro dele. O × nativo do `type=search` fica escondido para seguir o tema. Os vazios de busca usam o mesmo texto secundário dos outros vazios da lista.
+
+- **Resumos da lateral:** `StripRow` é a linha única de **Precisa de mim**, **Sua vez** e **Trabalhando**: 12,5px, sem borda, com o nome em negrito. Só quem parou esperando resposta leva traço e estado em âmbar. **Precisa de mim** é uma caixa opaca com dois botões (abrir o painel, recolher) e fica presa ao rolar, acima do canvas dos rostos. **Sua vez** e **Trabalhando** dividem uma linha de títulos, um aberto por vez; os títulos das seções seguem o mesmo tamanho, sem caixa-alta. `StripHead` e `StripRows` assinam o store separados: a conta de um não redesenha o outro.
+
+- **Abas:** fundo cheio e peso 650 na aberta; contorno nas outras; contorno e estado âmbar em quem espera. O contador do ☰ usa `--warn-text`. `.engine-tabs__edge` é o aviso de 30px ao lado da faixa; `EDGE` em `EngineTabs` repete essa largura e o vão, para saber se as abas caberiam sem ele.
+
+- **Painel:** **Precisa de mim** e **Projetos** têm títulos do mesmo tamanho. `.project-card` é baixo, com a cor do projeto na borda esquerda em todo tema, sem desfoque, sombra própria nem elevação: são dezenas na tela. No celular, **Responder aqui** e **Abrir conversa** dividem a última linha do pedido.
+
+- **Cartões sobre o campo:** `ChatDock` dá a todos a mesma caixa: raio médio, 9 × 12px de respiro, letra de 13px e margem da área. Destaque para o que o agente pediu, âmbar para o que parou, neutro para o que informa. As larguras respondem à área (`@container dock`), e não à janela, para valer também na tela dividida. Cartão novo entra com `data-dock`, `data-word`, `data-note` e `.dock-title`, e não define margem, teto nem rolagem (só a lista da fila tem teto). O canto arredondado usa `overflow: clip`: `hidden` criaria outra rolagem e soltaria o título e as decisões. Um pedido novo, que decide algo, entra também em `HEAD` e `FOOT` do `ChatDock`, com o título e as ações presos: é por eles que a área sabe se o pedido está à vista. Nenhum cartão confere isso por conta própria: a tela liga `sight` na raiz dela e diz quais cartões decidem (em Precisa de mim, `REQUESTS`). `sight.ts` entra na abertura do celular, que tem limite de tamanho; o que for de uma tela só fica nela.
+
+- **Menus:** `.sess-pop__head` diz de quem é o menu e fica preso no alto; `.sess-pop__eyebrow` é o rótulo do grupo, em 12px, sem caixa-alta; `.sess-pop__choices` põe escolhas curtas lado a lado. No toque, linhas de 40px.
+
+- **Não lidas:** texto do tema sobre um véu do destaque, com contorno. O destaque cheio não garante 4,5:1, porque a pessoa escolhe a cor.
+
+- **Camada do painel:** `.project-home` usa `will-change: transform` para não dividir a pintura com a lateral animada. Diálogo aberto dali precisa ir ao fim do documento (`createPortal`).
+
+- **Texto miúdo sobre cartão:** usa `--text-soft`, entre `--text-dim` e `--text`, que passa de 4,5:1 nos temas em que `--text-dim` não chega. O cartão de uso não tem texto abaixo de 11px, e no toque seus controles respondem numa área de 40px sem crescer no desenho.
+
+- **Destino da mensagem:** `ComposeTarget` divide uma linha com **Contexto e referências**, sem altura extra. O contexto aberto ocupa a largura toda.
 
 - **Terminal temporário:** o raio é um botão-ícone do cabeçalho, com a mesma altura de ⌃ ⌄ e “+ Terminal” e com título e rótulo acessível localizados. Com ele, a linha do cabeçalho pede 251px; com a barra abaixo de 255px, o rótulo “Terminal” sai e fica o “+”.
 
 - **Excluir terminal:** `DeleteProjectDialog` sobre o `ConfirmDialog`, que aceita conteúdo entre a mensagem e o erro e um botão de confirmar desabilitado. Com sessões abertas, a lista usa o texto normal e a caixa de ciência usa o checkbox nativo com `accent-color`; o botão destrutivo fica desabilitado até ela ser marcada.
 
-- **Pasta padrão:** no painel da engrenagem, a seção “Terminais” segue o desenho de “Nesta máquina”: rótulo de seção, subrótulo, o caminho em fonte de código com reticências e os botões “Escolher…” e “Usar a pasta pessoal” inteiros ao lado; o aviso de pasta sumida usa `ap-error`. No modal de novo terminal, “Criar pasta nova dentro desta” usa o checkbox nativo com `accent-color`, e a prévia do caminho final vem em fonte de código e texto secundário, quebrando em qualquer ponto.
+- **Base de Configurações, Uso e Automações:** `screen.css` traz o título de seção (`.sx-title`, 15px, peso 650, sem caixa-alta), o texto de apoio (`.sx-note`), a etiqueta de estado (`.sx-badge`) e a caixa de estado (`.sx-state`), com `data-tone` ok, warn, err ou info. O tom fica na marca, no contorno e no véu; o texto usa a cor do tema. Cada tela importa o arquivo: nada pode depender de outra ter sido aberta antes. Uma ação cheia por região; a principal de um cartão é só tingida. O que abre e fecha usa a mesma seta.
+
+- **Janelas (`.modal-overlay`):** fundo cheio do tema (`--surface-solid`) e véu escuro, sem desfoque nenhum: sem GPU, desfocar a tela animada ocupa um núcleo enquanto a janela está aberta. Quem liga **Efeito de vidro** em Aparência continua com o painel translúcido, mas a tela de trás não é desfocada. A janela nunca passa da altura da tela: rola por dentro.
+
+- **Faixa que rola de lado (`Strip.tsx`):** abas de Configurações, partes de Aparência e filtros de Automações. Com itens fora, um botão de 40px ao lado diz quantos e para que lado, como nas abas da conversa. Uma faixa nova usa o mesmo componente.
+
+- **Título no celular:** o nome da tela fica só na barra do alto, que é título de verdade. O da página leva `.page-title` e sai até 768px; no Zen, sem barra, ele volta.
+
+- **Teclado do celular:** `useVisibleArea` põe na camada quanto o teclado cobre (`--covered-top`, `--covered-bottom`), e a janela mede a própria altura com `@container`. Até 519px ela solta as barras que não são busca nem ação.
+
+- **Coluna da direita:** cada lugar tem ícone e nome (`ViewIcon.tsx`), os mesmos do cabeçalho da conversa. Com menos de 400px, só a aba aberta mostra o nome. Onde não cabem 320px de conversa ao lado dela (`covers`), a coluna fica por cima (`--over`): abas com o ícone sobre o nome, **Conversa** na frente e, no alto, o terminal e a aba. A conversa continua montada, com `visibility: hidden`.
+
+- **Anel de quem espera** (`.sonar`): dois anéis de `box-shadow`, 20 passos por segundo. O CSS é o desenho, e `sonarFilm.ts` só o repete: cada passo é pintado uma vez numa tira por cartão, e a animação desloca a tira. Mudou o anel no CSS, a tira muda junto. Acima de densidade 1,5, fica o CSS. Animação nova em `box-shadow`, cor ou tamanho refaz as camadas da página a cada quadro: meça com `scripts/profile-many-terminals.mjs`. `scripts/verify-sonar-film.mjs` compara os dois ponto a ponto.
+
+- **Faixa do navegador:** com a coluna de até 460px, o endereço tem uma linha só dele, acima dos botões. O campo guarda sempre o endereço completo; o que se lê parado é uma camada por cima (`AddressField.tsx`). Rede e a última ação do agente dividem a linha de baixo. Os menus da faixa abrem abaixo dela (`below`), sem cobrir botão. Sem página aberta, ele fica ao lado dos botões. Com até 519px de altura, uma anotação ou um pedido à espera tira a faixa de gravação e medidas, a linha de baixo e, na coluna estreita, a dos botões: o endereço fica.
+
+- **Pergunta antes de perder trabalho** (`LeaveDialog.tsx`): o botão cheio é o que não perde nada e recebe o foco; o que descarta é o de contorno, com a cor de erro. Quem tem o trabalho responde por ele em `leaving.ts`, e toda troca de vista, terminal ou tela passa por `held`.
+
+- **Controle remoto:** o título é o terminal, com o motor e o estado, e o seletor do sistema cobre esse rótulo. Embaixo, uma linha só para a conexão e para quem mais espera resposta. Controles, fila e fotos dividem a linha acima do campo; com até 440px de altura, fila e fotos vazias ficam só com o ícone.
+
+- **Configurações:** `.ap-panel` é opaco, com a altura igual em toda aba, e o fundo atrás dele escurece sem desfoque: sem GPU, desfocar a tela animada custava um núcleo inteiro com a janela parada. Abas na vertical, com os destinos do menu da conta logo abaixo; até 720px elas viram uma `Strip` e a janela ocupa a tela toda, com a rolagem em `.ap-main`. Só a busca e as ações são fixas; o rodapé fica numa linha em qualquer idioma, com o texto de restaurar quebrando dentro do próprio botão. Um ajuste novo leva `data-set` e entra no índice de `SettingsSearch.tsx`, com os mesmos textos da tela.
+
+- **Pasta padrão:** na aba **Terminais** de Configurações, segue o desenho de “Nesta máquina”: título de seção, subrótulo, o caminho em fonte de código com reticências e os botões “Escolher…” e “Usar a pasta pessoal” inteiros ao lado; o aviso de pasta sumida usa `ap-error`. No modal de novo terminal, “Criar pasta nova dentro desta” usa o checkbox nativo com `accent-color`, e a prévia do caminho final vem em fonte de código e texto secundário, quebrando em qualquer ponto.
 
 - **Editor de agendamentos:** criação e edição usam o mesmo modal no portal do documento, acima da lista de resultados. Cabeçalho e ações permanecem visíveis; o formulário rola dentro do modal em janelas baixas. O cartão conserva seu recorte e sua aparência, sem afetar o diálogo.
 

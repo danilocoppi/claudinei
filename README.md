@@ -3,7 +3,7 @@
 <h1 align="center">Claudinei</h1>
 
 <p align="center">
-  <strong>A web harness for coding agents — see, steer and keep many projects running in parallel with Claude Code, Codex, Kimi and OpenCode.</strong>
+  <strong>A web harness for coding agents — see, steer and keep many projects running in parallel with Claude Code, Codex, Kimi, OpenCode and local ACP agents.</strong>
 </p>
 
 <p align="center">
@@ -92,8 +92,9 @@ All of it: [Stay in control](docs/features.md#stay-in-control).
 
 The pieces you would otherwise script around the CLI, in one place.
 
-- **Four engines, chosen per terminal.** Claude Code, Codex, Kimi and OpenCode; each
-  terminal shows tabs only for the engines it uses.
+- **Engines chosen per terminal.** Use Claude Code, Codex, Kimi and OpenCode alongside
+  [local ACP agents](docs/motores-acp.md) such as GitHub Copilot, Kiro and Gemini CLI.
+  Each terminal shows tabs only for the engines it uses.
 - **Local voice transcription.** The microphone transcribes on your own server with
   TAGARELA v2 for Brazilian Portuguese, multilingual Parakeet v3 or Whisper Turbo.
 - **Schedules.** Recurring tasks per terminal (every N minutes or hours, daily, weekly,
@@ -191,6 +192,8 @@ LAN is refused without login unless you force it; see
 [Security](docs/security.md#exposing-on-the-lan).
 
 ## Documentation
+
+- [Guides by topic](docs/features.md#guides-by-topic) (Português) · [Novidades](docs/novidades-2026-12.md)
 
 - [Features](docs/features.md): the complete list, by pillar.
 - [Installation](docs/install.md): Linux and Windows, compiler notes, voice, autostart.

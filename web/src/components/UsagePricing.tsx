@@ -1,3 +1,4 @@
+import { useStore } from '../store'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { CostCoverage, PricePart, RateCategory, UsagePricing, UsageTariff } from '../../../shared/usage-pricing'
@@ -6,9 +7,16 @@ export const categories = ['input', 'output', 'cacheRead', 'write5m', 'write1h']
 export const categoryLabel = (t: TFunction, c: RateCategory | 'writeUnknown') =>
   c === 'input' || c === 'output' || c === 'cacheRead' ? t(`usagePage.${c}`) : t(`billing.${c}`)
 
+export function currencyAmount(v: number, locale: string, currency: string) {
+  const extra=v!==0&&Math.abs(v)<.01?8:undefined
+  return v.toLocaleString(locale,{style:'currency',currency,maximumFractionDigits:extra})
+}
+export function reportedAmount(value:number,unit:string,locale:string,t:TFunction){
+  if(/^[A-Z]{3}$/.test(unit))return currencyAmount(value,locale,unit)
+  return value.toLocaleString(locale,{maximumFractionDigits:8})+' '+(unit==='credits'?t('billing.credits'):unit==='requests'?t('billing.requests'):unit)
+}
 export function dollars(v: number, locale: string) {
-  const digits = v && Math.abs(v) < 0.01 ? 8 : Math.abs(v) < 10 ? 4 : 2
-  return v.toLocaleString(locale, { style:'currency', currency:'USD', minimumFractionDigits:2, maximumFractionDigits:digits })
+  return currencyAmount(v,locale,'USD')
 }
 
 export function costText(c: CostCoverage, t: TFunction, locale: string) {
@@ -69,21 +77,23 @@ function group(parts: PricePart[]) {
 export function PricingDetails({ data }: { data: UsagePricing }) {
   const { t, i18n } = useTranslation()
   const money = (v?: number | null) => v == null ? t('billing.unavailable') : dollars(v,i18n.language)
+  const registry = useStore(s=>s.engines)
+  const name = (id:string)=>registry.find(e=>e.id===id)?.label ?? id
   const engines = group(data.parts)
   const lines = [...new Set(data.parts.flatMap(p => p.reason ? [t(`billing.${p.reason}`)] : []))]
   const rates = data.rates ?? []
   const limits = new Map(rates.map(r=>[r.id,r.maxInput]))
   const starts = [...new Set(rates.filter(r => r.provider === 'openai').map(r => tariffDate(r.effectiveFrom,i18n.language)))]
   return <section className="usage-page__block" data-testid="usage-pricing">
-    <h3 className="eyebrow">{t('billing.breakdown')}</h3>
+    <h3>{t('billing.breakdown')}</h3>
     {Array.from(engines, ([engine, c]) => <div key={engine}>
-      <div className="usage-page__row-head"><b>{engine === 'codex' ? 'Codex' : 'Claude'}</b>
+      <div className="usage-page__row-head"><b>{name(engine)}</b>
         <strong>{c.coverage ? money(c.knownUsd+c.estimatedUsd) : t('usagePage.noPrice')}</strong></div>
       <span className="usage-page__dim">{costText(c,t,i18n.language)}</span>
     </div>)}
     {engines.has('codex') && <p className="usage-page__dim">{t('billing.effective')} {starts.join(' · ')}</p>}
     {lines.map(line => <span key={line} className="usage-page__dim">{line}</span>)}
-    <h3 className="eyebrow">{t('billing.cache')}</h3>
+    <h3>{t('billing.cache')}</h3>
     <div className="usage-page__row-head">{t('billing.read')}<strong>{money(data.grossReadUsd)}</strong></div>
     <div className="usage-page__row-head">{t('billing.write')}<strong>{money(data.writeUsd)}</strong></div>
     {data.netUsd != null && !data.partial && !data.estimatedTokens
@@ -92,7 +102,7 @@ export function PricingDetails({ data }: { data: UsagePricing }) {
     <details>
       <summary>{t('billing.details')}</summary>
       {data.parts.map((p,i) => p.category && <p key={i} className="usage-page__dim">
-        {p.engine} · {p.model} · {p.origin && t(p.origin === 'main' ? 'usagePage.partMain' :
+        {name(p.engine)} · {p.model}{p.speed==='fast' && ' · '+t('billing.fastMode')}{p.region==='us' && ' · US'} · {p.origin && t(p.origin === 'main' ? 'usagePage.partMain' :
           p.origin === 'sub' ? 'usagePage.partSub' : p.origin === 'task' ? 'usagePage.partTask' : p.origin === 'auxiliary' ? 'usagePage.partAuxiliary' : 'usagePage.noRole')}
         {p.cold && p.category.startsWith('write') && ' · ' + t('usagePage.partCold')} · {categoryLabel(t,p.category)} · {p.tokens.toLocaleString(i18n.language)} tokens ·
         {' '}{p.usd == null ? t('usagePage.noPrice') : money(p.usd)}

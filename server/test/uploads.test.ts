@@ -145,3 +145,23 @@ describe('missingUploads', () => {
     expect(missingUploads(dir, [f, `${dir}-irmao/x.txt`, dir])).toEqual([f, `${dir}-irmao/x.txt`, dir])
   })
 })
+
+it('teto em bytes: não apaga uma captura recente nem dá caminho inexistente', async () => {
+  const { saveBrowserShot } = await import('../src/uploads.js')
+  const dir = tmp()
+  const shot = await saveBrowserShot(dir, Buffer.from('original'), 10)
+  expect(shot).toBeTruthy()
+  expect(await saveBrowserShot(dir,Buffer.from('nova'),10)).toBeUndefined()
+  expect(readFileSync(shot!, 'utf8')).toBe('original')
+  expect(readdirSync(dir)).toHaveLength(1)
+})
+
+it('uma nova citação renova os 30 dias mesmo com rotação de anexos', async () => {
+  const { saveBrowserShot, touchBrowserShots } = await import('../src/uploads.js')
+  const dir = tmp()
+  const path = (await saveBrowserShot(dir,Buffer.from('abc')))!
+  utimesSync(path,1,1)
+  touchBrowserShots(dir,'ver '+path)
+  rotateUploads(dir,{hardCap:0})
+  expect(readFileSync(path,'utf8')).toBe('abc')
+})

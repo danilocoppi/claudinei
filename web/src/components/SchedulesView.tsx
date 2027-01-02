@@ -306,7 +306,8 @@ export function SchedulesView() {
     <div className="sched-view">
       <header className="sched-view__head">
         <Icon className="sched-view__icon" value={project.icon} size={20} />
-        <strong className="sched-view__title">{t('schedules.titleFor', { name: project.name })}</strong>
+        {/* No celular a barra já diz "Agendas"; aqui fica só de qual terminal. */}
+        <h2 className="sched-view__title"><span className="page-title">{t('schedules.titleFor', { name: project.name })}</span><span className="page-title__rest">{project.name}</span></h2>
         {items.length > 0 && <span className="sched-view__count">{items.length}</span>}
         <div className="sched-view__actions">
           <button onClick={() => setCreating(true)}>＋ {t('schedules.new')}</button>

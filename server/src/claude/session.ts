@@ -1,3 +1,4 @@
+import { agentEnv } from '../agent-env.js'
 import type { PendingQuestion, Question } from '../../../shared/questions.js'
 export type { PendingQuestion, Question } from '../../../shared/questions.js'
 import type { PermissionMode } from '../../../shared/engine-options.js'
@@ -5,6 +6,7 @@ import { SubagentTracker } from './subagent-progress.js'
 import { isBackgroundAgent, type BackgroundTask } from '../../../shared/background-tasks.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { turnCost } from './cost.js'
 import { createLineParser } from './parser.js'
 import type { ClaudeEvent } from './events.js'
 import type { EngineSession, ForkFrom } from '../engine/types.js'
@@ -45,6 +47,7 @@ export interface PermissionRule { toolName: string; ruleContent?: string }
  * ferramenta até o control_response, e com a CLI morta não há a quem responder.
  */
 export interface PendingPermission {
+  sessionOnly?: boolean
   requestId: string; toolUseId: string; toolName: string; mcpServer?: string
   input: Record<string, unknown>; description?: string; decisionReason?: string; blockedPath?: string
   /** Achatado de todas as sugestões addRules; [] = o cartão não oferece "nesta sessão" nem "sempre". */
@@ -76,6 +79,7 @@ export interface HermesOptions {
 }
 
 export interface SessionOptions {
+  usageDb?:import('../db.js').Db
   projectPath: string
   resumeSessionId?: string
   claudeBin?: string
@@ -272,8 +276,10 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     return false
   }
 
+  private readonly measureCost:ReturnType<typeof turnCost>
   constructor(private opts: SessionOptions) {
     super()
+    this.measureCost=turnCost(opts.usageDb,!!(opts.resumeSessionId||opts.continueLatest||opts.forkFrom))
   }
 
   start(): void {
@@ -316,12 +322,38 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
       // `env.PKG_EXECPATH === undefined`). Fora do binário (dev/testes), isto
       // não tem efeito nenhum (var ignorada).
       // O marcador do terminal vai junto: o Bash do Claude herda o ambiente da CLI.
-      env: withSubagentModel(withMarker({ ...process.env, PKG_EXECPATH: '' }, this.opts.terminalMarker), this.opts.subagentModel),
+      env: withSubagentModel(withMarker({ ...agentEnv(), PKG_EXECPATH: '' }, this.opts.terminalMarker), this.opts.subagentModel),
     })
     // Na folha do terminal antes de a CLI subir os MCPs (que nascem lá dentro).
     placeTerminal(this.proc.pid, this.opts.terminalMarker)
-    const feed = createLineParser((evt) => this.handleEvent(evt))
+    const activeTools=new Set<string>()
+    const child=this.proc
+    let overflow=false
+    const feed = createLineParser(evt => {
+      if(overflow)return
+      if(evt.kind==='parse_error' && evt.line==='Claude: registro maior que 64 MiB'){
+        // A linha perdida pode ser inclusive o result ou um pedido de licença.
+        // Não entregue o próximo turno a um processo fora de sincronia.
+        overflow=true
+        child.kill('SIGKILL')
+        for(const id of activeTools)this.handleEvent({kind:'user',message:{role:'user',content:[
+          {type:'tool_result',tool_use_id:id,content:evt.line,is_error:true}
+        ]},raw:{}})
+        this.handleEvent({kind:'result',subtype:'error_during_execution',resultText:evt.line,
+          isError:true,costUsd:0,costUnknown:true,raw:{}})
+        return
+      }
+      if((evt.kind==='assistant'||evt.kind==='user') && Array.isArray(evt.message?.content)){
+        for(const b of evt.message.content){
+          if(b?.type==='tool_use'&&b.id)activeTools.add(b.id)
+          if(b?.type==='tool_result'&&b.tool_use_id)activeTools.delete(b.tool_use_id)
+        }
+      }
+      if(evt.kind==='result')activeTools.clear()
+      this.handleEvent(evt)
+    })
     this.proc.stdout.on('data', feed)
+    this.proc.stdout.on('end', feed.end)
     this.proc.stderr.on('data', (d) => {
       const s = d.toString()
       this.stderrTail.push(s)
@@ -456,6 +488,7 @@ export class ClaudeSession extends EventEmitter implements EngineSession {
     // se o result póstumo existe, ele chega antes do result do turno seguinte —
     // engolir exatamente um é seguro, e o flag só arma quando o fechamento
     // antecipado de fato aconteceu (senão o fluxo normal segue intocado).
+    if(evt.kind==='result')this.measureCost(evt,this.sessionId)
     if (evt.kind === 'result' && this.swallowInterruptedResult) {
       this.swallowInterruptedResult = false
       return

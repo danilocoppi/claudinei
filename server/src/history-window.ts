@@ -1,3 +1,5 @@
+import { chatMedia } from './chat-media.js'
+import { turnLookup } from './engine/codex/rollout-turns.js'
 import { parseRolloutLines, rolloutWindowParser } from './engine/codex/rollout.js'
 import type { AgentEvent } from './engine/types.js'
 import { open } from 'node:fs/promises'
@@ -12,7 +14,7 @@ import { bytes, ReadLimit, ShortRead, windowLines, type LogReader, type ReadLimi
 
 export interface LogSource {
   file: string
-  engine: 'claude' | 'codex' | 'kimi'
+  engine: 'claude' | 'codex' | 'kimi' | 'acp'
   parse(lines: PositionedLine[]): PositionedEvent[]
 }
 
@@ -52,11 +54,11 @@ export function failure(status: WindowPage['status'], reason: string): WindowPag
 interface Group { pos: number; end: number; events: PositionedEvent[]; omitted?: boolean; partial?: boolean }
 type Groups = AsyncIterable<Group>
 
-async function* logGroups(reader: LogReader, parse: (lines: PositionedLine[], backwards: boolean) => PositionedEvent[], pos: number, back: boolean, resume = false): AsyncGenerator<Group> {
+async function* logGroups(reader: LogReader, parse: (lines: PositionedLine[], backwards: boolean) => PositionedEvent[] | Promise<PositionedEvent[]>, pos: number, back: boolean, resume = false): AsyncGenerator<Group> {
   for await (const line of windowLines(reader, pos, back, resume)) {
     if (line.omitted) {
       yield { pos: line.pos, end: line.end, events: [], omitted: true, partial: line.partial }
-    } else yield { pos: line.pos, end: line.end, events: parse([line], back) }
+    } else yield { pos: line.pos, end: line.end, events: chatMedia(await parse([line], back)) }
   }
 }
 
@@ -186,12 +188,29 @@ async function readAt(reader: LogReader, src: LogSource, source: HistorySource, 
     if (!isDeepStrictEqual(copy, record)) return failure('unavailable', 'copy_unresolved')
     pos = first
   }
-  const parse = src.parse === parseRolloutLines ? rolloutWindowParser() : src.parse
+  const lookup=src.parse===parseRolloutLines?await turnLookup(src.file,reader.signal):null
+  const codex=rolloutWindowParser('chat')
+  let corresponding:number|undefined
+  const parse=lookup?async (lines:PositionedLine[],back:boolean)=>{
+    const modes=await lookup.modes(lines,true,true)
+    // A consulta já associou as ocorrências do turno. Só mude a âncora
+    // de um registro realmente omitido, independente da ordem das chaves.
+    if(q.direction==='around'&&q.field==='text'&&modes.hidden.has(q.pos))
+      corresponding=(await lookup.at(q.pos)).pairs.get(q.pos)
+    return codex(lines,back,modes)
+  }:src.parse
+  try{
   const resume = inside && pos === q.pos
-  const right = logGroups(reader, parse, pos, false, resume)
-  const center = q.direction === 'around' ? (await right.next()).value : undefined
+  let right = logGroups(reader, parse, pos, false, resume)
+  let center = q.direction === 'around' ? (await right.next()).value : undefined
+  if(corresponding!==undefined){
+    pos=corresponding
+    right=logGroups(reader,parse,pos,false)
+    center=(await right.next()).value
+  }
   if (q.direction === 'around' && !center) return failure('unavailable', 'target_missing')
-  return collect(source, { ...q, pos }, size, center, logGroups(reader, parse, pos, true, resume), right)
+  return await collect(source, { ...q, pos }, size, center, logGroups(reader, parse, pos, true, resume), right)
+  }finally{await lookup?.close()}
 }
 
 export async function readLogWindow(src: LogSource, localId: string, engineSessionId: string,
@@ -219,7 +238,7 @@ export async function readIndexWindow(events: AgentEvent[], localId: string, eng
   if (q.generation && generation !== q.generation) return failure('stale', 'generation_changed')
   if (!events.length) return failure('empty', 'empty_history')
   if (q.pos > events.length || (q.pos === events.length && q.direction !== 'before')) return failure('unavailable', 'target_missing')
-  const group = (pos: number) => ({ pos, end: pos + 1, events: [{ ...events[pos], pos }] })
+  const group = (pos: number) => ({ pos, end: pos + 1, events: [chatMedia({ ...events[pos], pos })] })
   async function* groups(step: number) {
     const first = step < 0 ? q.pos - 1 : q.pos + Number(q.direction === 'around')
     for (let i = first; i >= 0 && i < events.length; i += step) yield group(i)

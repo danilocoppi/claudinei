@@ -1,3 +1,4 @@
+import {useHasPrivate} from '../privateState'
 import { chatKey, extraId, useChatKey } from '../tabScope'
 import { useMinuteTick } from '../useMinuteTick'
 import {useJourney,backToDecisions} from '../decisionFlow'
@@ -11,6 +12,7 @@ import type { GoalStatus, Progress, ProgressStatus, SessionStatus } from '../typ
 import { CopyButton } from './CopyButton'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useColumnStore, useEffectiveView } from '../browser/columnStore'
+import { ViewIcon } from '../browser/ViewIcon'
 import { useMarks } from '../marks/useMarks'
 import { WaitingCard, hasWaitingItems } from './WaitingCard'
 
@@ -79,10 +81,7 @@ export function ProgressButton({ projectId, engine, sessionStatus }: Props) {
   return (
     <button className="ghost hdr-btn progress-btn" aria-label={t('progress.open')} aria-pressed={open}
             title={t('progress.open')} onClick={() => useColumnStore.getState().toggleView('progress')}>
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-           strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="m3 6 2 2 4-4" /><path d="M13 6h8" /><path d="m3 14 2 2 4-4" /><path d="M13 14h8" /><path d="M13 20h8" />
-      </svg>
+      <ViewIcon view="progress" />
       <span className="btn-label">{t('progress.open')}</span>
       {running && <span className="progress-btn__dot" aria-hidden="true" />}
     </button>
@@ -157,7 +156,7 @@ export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Pr
   const marks = useMarks(projectId, engine)
   const agentItems = progress?.waiting ?? NADA
   // As pendências do operador não dependem do acompanhamento: sem ele, o cartão fica sozinho.
-  const waiting = hasWaitingItems(marks, agentItems)
+  const waiting = useHasPrivate(localId) || hasWaitingItems(marks, agentItems)
   useMinuteTick()
 
   const discard = () => {

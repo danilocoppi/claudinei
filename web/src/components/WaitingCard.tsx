@@ -1,3 +1,4 @@
+import {useHasPrivate} from '../privateState'
 import {useJourney,waitingDecision,type Finish} from '../decisionFlow'
 import { refreshChoices } from '../tabDirectory'
 import { useChatKey } from '../tabScope'
@@ -13,7 +14,7 @@ import { clearDoneMarks, createMark, deleteMark, patchMark } from '../marks/api'
 import { QUOTE_LIMIT, toQuote, actionMessage, actionMode, approveAllMessage } from '../chat/selection'
 import { gotoMessage } from '../chat/findRun'
 import type { OperatorMark } from '../types'
-import { useColumnStore } from '../browser/columnStore'
+import { columnHidesChat, useColumnStore } from '../browser/columnStore'
 import { actionsCanSend } from './SelectionMenu'
 import { WaitingDialog, type WaitingSubmission } from './WaitingDialog'
 import { ActionPopup } from './ActionPopup'
@@ -74,14 +75,11 @@ export function hasWaitingItems(marks: OperatorMark[], agentItems: string[]): bo
  */
 const AWAIT_STORE_MS = 5_000
 
-/** A coluna cobre o chat: tela estreita (`.progress` em tela cheia no celular) ou a coluna em tela cheia. */
-const narrowScreen = () => typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)')?.matches
-
-/** Mostra o chat quando a coluna ocupa a tela inteira. */
+/** Mostra o chat quando a coluna o cobre ou ocupa a tela inteira. */
 function revealChat(): void {
-  const column = useColumnStore.getState()
-  if (narrowScreen()) column.closeColumn()
-  else if (column.fullscreen) column.toggleFullscreen()
+  const column = useColumnStore.getState(), hides = columnHidesChat()
+  if (hides === 'over') column.closeColumn()
+  else if (hides === 'full') column.toggleFullscreen()
 }
 
 function DelegatedTask({ mark }: { mark: OperatorMark }) {
@@ -155,7 +153,8 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
     if (dialog && !open.some(e => e.kind === 'agent' && e.text === dialog.item)) setDialog(null)
   }, [ask, dialog, open])
 
-  if (!open.length && !done.length && !resolved.length) return null
+  const privatePending=useHasPrivate(localId)
+  if (!privatePending && !open.length && !done.length && !resolved.length) return null
 
   /**
    * Uma mudança por vez: o cartão fica ocupado da ida ao servidor até o store
@@ -365,8 +364,8 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
       && e.mark.engineSessionId === engineSessionId ? e.mark.pos : null
     return (
       <li key={e.kind === 'mine' ? `m${e.mark.id}` : `a${i}`} className={`waiting__item${d ? ' waiting__item--done' : ''}`}>
-        <input type="checkbox" className="waiting__check" checked={d} disabled={busy} aria-label={e.text}
-               onChange={(ev) => toggle(e, ev.currentTarget)} />
+        <label className="waiting__tap"><input type="checkbox" className="waiting__check" checked={d} disabled={busy} aria-label={e.text}
+               onChange={(ev) => toggle(e, ev.currentTarget)} /></label>
         {pos !== null && localId ? (
           <button type="button" className="waiting__text waiting__link" title={t('progress.goTo')}
                   onClick={() => { revealChat(); gotoMessage(localId, pos) }}>{e.text}</button>
@@ -379,6 +378,7 @@ export function WaitingCard({ projectId, engine, localId, agentItems }: {
   return (
     <section className="progress__card progress__waiting">
       <h3>{t('progress.waiting')}</h3>
+      {privatePending && <p>{t('privateCard.title')} · {t('privateCard.awaiting')}</p>}
       {open.length > 0 && <ul>{open.map(row)}</ul>}
       {openAgent.length >= 2 && (
         <button type="button" className="ghost waiting__approve-all" disabled={busy}

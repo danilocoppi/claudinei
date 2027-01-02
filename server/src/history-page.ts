@@ -1,3 +1,4 @@
+import { chatMedia } from './chat-media.js'
 import { indexGeneration } from './history-generation.js'
 import type { AgentEvent, Engine } from './engine/types.js'
 
@@ -65,10 +66,17 @@ export interface HistoryResponse {
  */
 export function lastEventsOf(page: HistoryPage, limit: number): HistoryResponse {
   const { events } = page
-  if (events.length === 0) return { events: [], before: page.start, atStart: page.atStart }
-  if (events.length <= limit) return { events, before: events[0].pos, atStart: page.atStart }
-  let corte = events.length - limit
-  const posCorte = events[corte].pos
-  while (corte > 0 && events[corte - 1].pos === posCorte) corte--
-  return { events: events.slice(corte), before: posCorte, atStart: page.atStart && corte === 0 }
+  if (!events.length) return { events: [], before: page.start, atStart: page.atStart }
+  let start=events.length, size=0
+  const groups:PositionedEvent[][]=[]
+  while(start>0 && events.length-start<limit){
+    let i=start-1
+    while(i>0 && events[i-1].pos===events[i].pos)i--
+    const group=chatMedia(events.slice(i,start),true)
+    size+=Buffer.byteLength(JSON.stringify(group))
+    if(groups.length && size>1000000)break
+    groups.push(group)
+    start=i
+  }
+  return {events:groups.reverse().flat(),before:events[start].pos,atStart:start===0&&page.atStart}
 }

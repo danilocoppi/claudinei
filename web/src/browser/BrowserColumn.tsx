@@ -1,7 +1,16 @@
+import {LoginKey,LoginRequests,useLogins} from './LoginRequests'
+import {useStore} from '../store'
+import {SiteRequests} from './SiteRequests'
+import {context,sight} from '../sight'
+import {BrowserPolicy} from './BrowserPolicy'
+import {BrowserFiles} from './BrowserFiles'
+import {NetworkPanel} from './NetworkPanel'
+import { RecordControl } from './RecordControl'
 import { chatKey, useChatKey } from '../tabScope'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { BrowserClientMsg, BrowserStateMsg } from '../../../shared/browser'
+import { ScreenMenu } from './ScreenMenu'
+import type { BrowserClientMsg, BrowserStateMsg, PickReply } from '../../../shared/browser'
 import { closeBrowserTab, openBrowserTab, type BrowserApiError } from './api'
 import { connectBrowser } from './browserSocket'
 import {
@@ -12,6 +21,8 @@ import { useEffectiveView } from './columnStore'
 import { BrowserScreen, type FrameSink } from './BrowserScreen'
 import { ServersStrip } from './ServersStrip'
 import { Annotator } from './Annotator'
+import { AddressField } from './AddressField'
+import { held } from './leaving'
 import { noticeText } from './notices'
 
 type Props = { projectId: number; engine: string; /** A sessão principal do terminal (o campo que recebe a anotação). */ localId?: string }
@@ -114,9 +125,11 @@ export function BrowserFailureNote({ failure, onRetry }: { failure: BrowserFailu
 function BrowserLive({ projectId, engine, localId }: Props) {
   const { t } = useTranslation()
   const key = useChatKey(projectId, engine)
+  const loginTab=useStore(s=>{const info=s.sessions[localId??s.activeLocalId??""];return info?.extraTab?info.tabId:undefined})
   const failure = useBrowserStore((s) => s.failed[key])
   const tabOpen = useBrowserStore((s) => !!s.tabs[key])
   const active = useEffectiveView(projectId, engine) === 'browser'
+  const loginPending=useLogins(rows=>rows.some(r=>r.projectId===projectId&&r.engine===engine&&r.tabId===loginTab))
   const [st, setSt] = useState<BrowserStateMsg | null>(null)
   /** Muda para reconectar (Reabrir, Tentar de novo). */
   const [gen, setGen] = useState(0)
@@ -125,12 +138,11 @@ function BrowserLive({ projectId, engine, localId }: Props) {
   const [docHidden, setDocHidden] = useState(() => document.hidden)
   const [intersecting, setIntersecting] = useState(true)
   const [warned, setWarned] = useState(readWarned)
-  /** O endereço em edição (null: a barra mostra a URL da aba). */
-  const [addr, setAddr] = useState<string | null>(null)
   /** O diálogo já respondido (esconde até o próximo `state`). */
   const [answered, setAnswered] = useState<number | null>(null)
   const [promptText, setPromptText] = useState('')
   const [busy, setBusy] = useState(false)
+  const notices=st?.notices.filter(n=>n!=="download pending approval"&&n!=="file selection pending operator approval")
   const [closeError, setCloseError] = useState<string | null>(null)
 
   const connRef = useRef<ReturnType<typeof connectBrowser> | null>(null)
@@ -149,8 +161,10 @@ function BrowserLive({ projectId, engine, localId }: Props) {
    * (o socket e o desmontar leem sem esperar o render). Toda saída passa por
    * `endAnnot`, que manda `freeze { on: false }`.
    */
+  const receivePick = useRef<((reply:PickReply)=>void)|null>(null)
   const [annot, setAnnot] = useState<Annot | null>(null)
-  const [annotError, setAnnotError] = useState<string | null>(null)
+  /** O porquê da anotação que não foi até o fim; vale só na página (`url`) em que aconteceu. */
+  const [annotError, setAnnotError] = useState<{ text: string; url?: string } | null>(null)
   const annotRef = useRef(false)
   const stillTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** O último `state`, para a URL do congelado. */
@@ -181,7 +195,9 @@ function BrowserLive({ projectId, engine, localId }: Props) {
     resetRef.current?.()
     const c = connectBrowser(projectId, engine, {
       onOpen: () => resetRef.current?.(),
+      onPick: reply => receivePick.current?.(reply),
       onState: (s) => {
+        if(s.pages?.find(p=>p.active)?.id!==stRef.current?.pages?.find(p=>p.active)?.id)dropRef.current(s.url)
         setSt(s)
         if (!s.closed) return
         closedReason.current = s.closed
@@ -200,7 +216,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
           if (stillTimer.current) clearTimeout(stillTimer.current)
           stillTimer.current = null
           const viewport = { width: f.header.width, height: f.header.height }
-          setAnnot((a) => (a && !a.still ? { still: f.image, url: stRef.current?.url ?? a.url, viewport } : a))
+          setAnnot((a) => (a ? { still: f.image, url: stRef.current?.url ?? a.url, viewport } : a))
           return
         }
         frameRef.current?.(f)
@@ -208,7 +224,9 @@ function BrowserLive({ projectId, engine, localId }: Props) {
       onClose: (code, retrying) => {
         if (retrying) return
         finalRef.current = true
-        if (code === 1008) setRefused(true)
+        if (code !== 1008) return
+        setRefused(true)
+        dropRef.current(stRef.current?.url)
       },
     })
     connRef.current = c
@@ -273,12 +291,16 @@ function BrowserLive({ projectId, engine, localId }: Props) {
       send({ type: 'freeze', on: false })
     }
     setAnnot(null)
-    setAnnotError(error ?? null)
+    setAnnotError(error ? { text: error, url: stRef.current?.url } : null)
   }, [send])
-
-  // O porquê da anotação que falhou é da página em que ela foi tentada.
-  const url = st?.url
-  useEffect(() => { setAnnotError(null) }, [url])
+  /** A página trocou ou o acesso acabou: a anotação sai sem perguntar e, se havia trabalho, a tela diz. */
+  const dropRef = useRef((_url?: string) => {})
+  dropRef.current = (url) => {
+    if (!annotRef.current) return
+    const lost = held()
+    endAnnot()
+    if (lost) setAnnotError({ text: t('browser.annotate.lost'), url })
+  }
 
   const startAnnot = () => {
     if (annotRef.current || !st) return
@@ -294,6 +316,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
   }
 
   const closeTab = () => {
+    if (held(closeTab)) return
     setCloseError(null)
     closeBrowserTab(projectId, engine)
       .then(() => setBrowserTab(key, false))
@@ -302,19 +325,6 @@ function BrowserLive({ projectId, engine, localId }: Props) {
 
   const onIntersect = useCallback((on: boolean) => setIntersecting(on), [])
   const openUrl = useCallback((url: string) => send({ type: 'navigate', url }), [send])
-
-  const onAddrKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      const url = (addr ?? st?.url ?? '').trim()
-      if (url) send({ type: 'navigate', url })
-      setAddr(null)
-      e.currentTarget.blur()
-    } else if (e.key === 'Escape') {
-      setAddr(null)
-      e.currentTarget.blur()
-    }
-  }
 
   const baton = st?.baton
   const you = baton?.kind === 'operator' && baton.you
@@ -342,6 +352,10 @@ function BrowserLive({ projectId, engine, localId }: Props) {
     dialogRef.current?.querySelector<HTMLElement>('.browser-dialog__input, .browser-dialog__ok')?.focus()
   }, [dialogId])
 
+  // Os pedidos de site, login e arquivo rolam dentro do próprio cartão: sem o botão e o que ele decide à vista, nada sai.
+  const down = !!st?.unavailable
+  useEffect(() => rootRef.current ? sight(rootRef.current, '.browser-file-card', context) : undefined, [down])
+
   const answer = (accept: boolean) => {
     if (!dialog) return
     setAnswered(dialog.id)
@@ -363,16 +377,23 @@ function BrowserLive({ projectId, engine, localId }: Props) {
 
   return (
     <div ref={rootRef} className="browser-col browser-col--live" data-testid="browser-live">
+      {st?.pages&&st.pages.length>1&&<nav className="browser-head browser-pages" aria-label={t('browser.pages')}>
+        {st.pages.map(p=><div key={p.id} data-current={p.active}>
+          <button type="button" className="ghost" title={p.origin} aria-current={p.active} disabled={!!annot||!!st.dialog}
+            onClick={()=>send({type:'page',action:'select',id:p.id})}>{p.title||p.origin}</button>
+          <button type="button" className="ghost" disabled={!!annot||!!st.dialog} aria-label={t('browser.closePage')+' '+(p.title||p.origin)}
+            onClick={()=>send({type:'page',action:'close',id:p.id})}>×</button>
+        </div>)}
+      </nav>}
       <div className="browser-head">
+        {st?.pages&&<button className="ghost browser-head__btn" type="button" disabled={!!annot||!!st.dialog||st.pages.length>=4} aria-label={t('browser.newPage')} onClick={()=>send({type:'page',action:'new'})}>＋</button>}
         <button type="button" className="ghost browser-head__btn" aria-label={t('browser.back')} title={t('browser.back')}
                 onClick={() => send({ type: 'history', action: 'back' })}>←</button>
         <button type="button" className="ghost browser-head__btn" aria-label={t('browser.forward')} title={t('browser.forward')}
                 onClick={() => send({ type: 'history', action: 'forward' })}>→</button>
         <button type="button" className="ghost browser-head__btn" aria-label={t('browser.reload')} title={t('browser.reload')}
                 onClick={() => send({ type: 'history', action: 'reload' })}>↻</button>
-        <input className="browser-head__addr" aria-label={t('browser.address')} spellCheck={false} autoComplete="off"
-               value={addr ?? st?.url ?? ''} aria-busy={st?.loading || undefined}
-               onChange={(e) => setAddr(e.target.value)} onKeyDown={onAddrKey} onBlur={() => setAddr(null)} />
+        <AddressField url={st?.url ?? ''} loading={st?.loading} onGo={openUrl} />
         <button type="button" className="ghost browser-head__btn" aria-label={t('browser.annotate.open')}
                 title={t('browser.annotate.openTitle')} aria-pressed={!!annot}
                 disabled={!st || !!st.closed || st.crashed || !!st.dialog || !!annot} onClick={startAnnot}>
@@ -395,6 +416,15 @@ function BrowserLive({ projectId, engine, localId }: Props) {
                 : baton.you ? t('browser.baton.you') : t('browser.baton.other', { name: baton.name })}
           </span>
         )}
+        {st?.waiting && <span>
+          {t('browser.waiting', {seconds: st.waiting.elapsedSeconds})}
+          {st.waiting.warning && <strong role="status"> {t('browser.returnSoon')}</strong>}
+        </span>}
+        {st?.loginAvailable&&!annot&&<LoginKey projectId={projectId} engine={engine} tabId={loginTab}/>}
+        {st && <RecordControl key={key} loginPending={loginPending} projectId={projectId} engine={engine} localId={localId} since={st.recordingSince} />}
+        {st && <ScreenMenu state={st} send={send} />}
+
+        {st&&<BrowserPolicy key={projectId} projectId={projectId}/>}
         {you && (
           <button type="button" className="ghost browser-meta__btn" onClick={() => send({ type: 'release' })}>
             {t('browser.baton.release')}
@@ -404,22 +434,25 @@ function BrowserLive({ projectId, engine, localId }: Props) {
           <span className="browser-meta__nosandbox" title={t('browser.noSandboxTitle')}>{t('browser.noSandbox')}</span>
         )}
       </div>
-      {/* As faixas que ficam (servidores; a última ação, que não volta a null; os avisos, que
-          o servidor não esvazia) vêm acima da tela, fora da área medida: quando uma aparece,
-          sai um único `resize` e a tela volta a 1:1. */}
+      {/* As faixas que ficam (servidores; os avisos, que o servidor não esvazia) vêm acima da tela,
+          fora da área medida: quando uma aparece, o canvas se ajusta sem alterar a página. A última
+          ação divide a linha de baixo com a Rede. */}
+      <span className="told" aria-live="polite" data-told={t('chat.dockUnseen')}/>
+      <SiteRequests projectId={projectId}/>
+      <LoginRequests key={key} projectId={projectId} engine={engine} tabId={loginTab}/>
+      {st?.transfer&&<BrowserFiles key={st.transfer.id} item={st.transfer} projectId={projectId} engine={engine}/>}
       <ServersStrip projectId={projectId} engine={engine} visible={visible} onOpen={openUrl} />
-      {la && <div className="browser-last" data-testid="browser-last-action">{t('browser.lastAction', { text: la.text })}</div>}
-      {(!!st?.notices.length || closeError) && (
+      {(!!notices?.length || closeError) && (
         <ul className="browser-notices" aria-label={t('browser.notices.label')}>
-          {st?.notices.slice(-3).map((n, i) => (
+          {notices?.slice(-3).map((n, i) => (
             <li key={`${i}:${n}`}>{noticeText(n, t)}</li>
           ))}
           {closeError && <li>{closeError}</li>}
         </ul>
       )}
-      {annotError && (
+      {annotError && annotError.url === st?.url && (
         <div className="browser-notices browser-notices--dismissable" role="status">
-          <span>{annotError}</span>
+          <span>{annotError.text}</span>
           <button type="button" className="ghost browser-notices__close" aria-label={t('browser.annotate.dismissError')}
                   title={t('browser.annotate.dismissError')} onClick={() => setAnnotError(null)}>×</button>
         </div>
@@ -466,8 +499,12 @@ function BrowserLive({ projectId, engine, localId }: Props) {
         ) : null}
         {/* A anotação cobre a tela (e o que a cobre): a tela fica montada, com a mesma medida. */}
         {annot && (
-          <Annotator still={annot.still} viewport={annot.viewport} url={annot.url} localId={localId} onExit={endAnnot} />
+          <Annotator sendRequest={send} receivePick={receivePick} still={annot.still} viewport={annot.viewport} url={annot.url} localId={localId} onExit={endAnnot} />
         )}
+      </div>
+      <div className="browser-foot">
+        {st && visible && <NetworkPanel key={"network-"+key+st.pages?.find(p=>p.active)?.id} projectId={projectId} engine={engine}/>}
+        {la && <div className="browser-last" data-testid="browser-last-action" title={la.text}>{t('browser.lastAction', { text: la.text })}</div>}
       </div>
     </div>
   )

@@ -205,6 +205,9 @@ export function createSchedulesStore(db: Db, opts: { dir: string }) {
     },
 
     /** Habilitados cujo horário já chegou. */
+    dueIds(now: Date) {
+      return db.prepare("SELECT id,next_run_at nextRunAt FROM schedules WHERE enabled=1 AND next_run_at<=? ORDER BY next_run_at").all(now.toISOString()) as {id:number;nextRunAt:string}[]
+    },
     due(now: Date): Schedule[] {
       return (db.prepare(`SELECT * FROM schedules WHERE enabled=1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC`)
         .all(now.toISOString()) as any[]).map(rowToSchedule)

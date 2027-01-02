@@ -1,213 +1,159 @@
-import { spawn, type ChildProcessByStdio } from 'node:child_process'
-import { EventEmitter } from 'node:events'
-import type { Readable } from 'node:stream'
-import type { EngineSession, EngineSessionOptions } from '../types.js'
-import type { SessionStatus } from '../../claude/session.js'
-import { userEchoEvent } from '../echo.js'
-import { buildTurnArgs } from './kimi-args.js'
-import { createKimiTurnParser } from './kimi-parser.js'
-import { ensureKimiHome, ensureKimiHomeAt } from './kimi-home.js'
-import { readLastTurnTokens, toolCalledSince, type TurnTokens } from './kimi-history.js'
-import { withMarker } from '../../local-servers/marker.js'
-import { placeTerminal } from '../../cgroup/terminal-cgroups.js'
+import { statSync,createReadStream,readFileSync,writeFileSync,realpathSync,cpSync,lstatSync } from 'node:fs'
+import { join,basename,dirname,sep } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
+import { AcpSession } from '../acp/session.js'
+import type { EngineSessionOptions } from '../types.js'
+import { config } from './kimi-config.js'
+import { kimiHomeFor,ensureKimiHome, ensureKimiHomeAt } from './kimi-home.js'
+import { latestSessionId, sessionDirOf, type TurnTokens } from './kimi-history.js'
 
-// O prompt vai por argv (`-p <prompt>`) e o Linux limita um argumento a 131071
-// bytes (MAX_ARG_STRLEN) — mesma restrição do OpenCode. Acima disso o spawn
-// falharia com E2BIG e a mensagem se perderia.
-const MAX_PROMPT_BYTES = 120_000
-
-/**
- * Quanto esperar o processo encerrar sozinho DEPOIS de a CLI anunciar o fim do
- * turno (session.resume_hint, a última linha do stream).
- *
- * Medido em produção: o `kimi-code` às vezes conclui o turno — resume_hint
- * emitido, `turn.ended` no wire.jsonl — e simplesmente não sai; fica ocioso em
- * ep_poll, sem rede, com dezenas de threads e io_uring abertos. Como o turno só
- * era finalizado no evento 'close', a sessão ficava presa em "working" para
- * sempre, sem nada acontecendo. No caminho normal o processo sai em bem menos
- * que isto, então esta janela só entra em ação quando a CLI trava.
- */
-const TURN_END_GRACE_MS = 5_000
-
-/** Saídas da CLI ao tratar SIGHUP, SIGINT e SIGTERM (medido na 0.38.0): o `signal` do close vem nulo. */
-const SIGNAL_EXITS: ReadonlySet<number | null> = new Set([129, 130, 143])
-
-/** Sessão Kimi turn-based: 1 processo `kimi -p` por turno. */
-export class KimiSession extends EventEmitter implements EngineSession {
-  status: SessionStatus = 'starting'
-  sessionId?: string
-  // stdin é 'ignore' (prompt vai por argv) → sem Writable.
-  private proc?: ChildProcessByStdio<null, Readable, Readable>
-  private stopping = false
-  private interrupting = false
-  private stderrTail: string[] = []
-  private model?: string
-
-  get lastStderr(): string { return this.stderrTail.join('').trim() }
-
-  constructor(private opts: EngineSessionOptions & { binOverride?: string; turnEndGraceMs?: number }) {
-    super()
-    this.model = opts.model
-    if (opts.resumeSessionId) this.sessionId = opts.resumeSessionId
+// O ACP da 0.38 responde end_turn até quando o provedor falha. Ler só
+// o trecho gravado por este pedido, no home desta sessão (inclusive lateral).
+export class KimiSession extends AcpSession {
+  private home:string
+  private offset=0
+  private usageRecorded=false
+  private tokens?:TurnTokens
+  private failure?:string
+  compactingSince?:number
+  constructor(opts:EngineSessionOptions & {binOverride?:string}){
+    const home=opts.dataRoot?ensureKimiHomeAt(opts.dataRoot):ensureKimiHome(opts.projectPath,opts.hermes)
+    if(opts.dataRoot&&opts.forkFrom)prepareSide(opts.projectPath,opts.forkFrom.sourceId,home)
+    const resumeSessionId=opts.resumeSessionId??(opts.continueLatest&&!opts.forkFrom&&!opts.dataRoot?
+      latestSessionId(opts.projectPath)??undefined:undefined)
+    super({id:'kimi',label:'Kimi Code',icon:'🌙',command:opts.binOverride??process.env.CLAUDINEI_KIMI_BIN??'kimi',args:['acp'],
+      env:{KIMI_CODE_HOME:home,CLAUDINEI_TAB_ID:opts.hermes?.tabId??'',
+        CLAUDINEI_PROJECT_ID:String(opts.hermes?.projectId??''),CLAUDINEI_API:opts.hermes?.apiUrl??''}},
+      {...opts,resumeSessionId,permissionMode:opts.readOnly?'plan':opts.permissionMode??'bypassPermissions'})
+    this.home=home
   }
-
-  start(): void { this.setStatus('idle') } // turn-based: nada spawna aqui
-
-  send(text: string, opts?: { echoToClients?: boolean }): void {
-    if (this.status === 'stopped' || this.status === 'dead') throw new Error(`sessão não aceita mensagem no status ${this.status}`)
-    if (this.status === 'working') throw new Error('turno em andamento')
-    if (Buffer.byteLength(text, 'utf8') > MAX_PROMPT_BYTES) {
-      this.emit('event', {
-        kind: 'result' as const,
-        subtype: 'error',
-        isError: true,
-        resultText: `mensagem grande demais para o Kimi (~${Math.round(MAX_PROMPT_BYTES / 1024)} KB por mensagem; o prompt vai por argv). Divida a mensagem ou use outra engine.`,
-        costUsd: 0,
-        raw: {},
-      })
-      return
-    }
-    // Depois da checagem de tamanho: mensagem rejeitada não pode aparecer no chat
-    // como se tivesse entrado.
-    if (opts?.echoToClients) this.emit('event', userEchoEvent(text))
-    const bin = this.opts.binOverride ?? this.opts.bin ?? process.env.CLAUDINEI_KIMI_BIN ?? 'kimi'
-    const base = buildTurnArgs({ model: this.model, prompt: text, resumeSessionId: this.sessionId })
-    const args = this.opts.extraArgsOverride ? [...this.opts.extraArgsOverride, ...base] : base
-    // O MCP hermes entra pelo mcp.json do data root do projeto — a CLI não tem
-    // flag de MCP por invocação (ver kimi-home.ts).
-    // O marcador do terminal vai no ambiente; sem ele, a chave do serviço sai.
-    const env = withMarker({
-      ...process.env,
-      PKG_EXECPATH: '',
-      // Com `dataRoot` (conversa lateral) o data root é o dir dado, sem hermes.
-      KIMI_CODE_HOME: this.opts.dataRoot
-        ? ensureKimiHomeAt(this.opts.dataRoot)
-        : ensureKimiHome(this.opts.projectPath, this.opts.hermes),
-    }, this.opts.terminalMarker)
-    // O mcp.json é comum à pasta. A aba acompanha o processo que lança o Hermes.
-    if (this.opts.hermes?.tabId && !this.opts.dataRoot) env.CLAUDINEI_TAB_ID = this.opts.hermes.tabId
-    else delete env.CLAUDINEI_TAB_ID
-    const spawnedAt = Date.now()
-    this.proc = spawn(bin, args, { cwd: this.opts.projectPath, stdio: ['ignore', 'pipe', 'pipe'], env })
-    // Um processo por turno: cada um entra na folha do terminal.
-    placeTerminal(this.proc.pid, this.opts.terminalMarker)
-    this.setStatus('working')
-    let sawOutput = false
-    let sawTurnEnd = false
-    let reaper: NodeJS.Timeout | undefined
-    const clearReaper = () => { if (reaper) { clearTimeout(reaper); reaper = undefined } }
-
-    const parser = createKimiTurnParser((evt) => {
-      if (evt.kind === 'init' && evt.sessionId) this.sessionId = evt.sessionId
-      // `init` nasce do session.resume_hint, que a CLI imprime como ÚLTIMA linha
-      // do turno: daqui em diante só falta o processo sair. Se ele não sair
-      // (bug conhecido da CLI), encerra — o 'close' resultante segue o caminho
-      // normal de finalização, em vez de deixar a sessão presa em "working".
-      if (evt.kind === 'init') {
-        sawTurnEnd = true
-        clearReaper()
-        reaper = setTimeout(() => {
-          const p = this.proc
-          if (!p) return
-          p.kill('SIGTERM')
-          const hard = setTimeout(() => { try { p.kill('SIGKILL') } catch { /* já morreu */ } }, 2_000)
-          hard.unref?.()
-        }, this.opts.turnEndGraceMs ?? TURN_END_GRACE_MS)
-        reaper.unref?.()
-      }
-      if (evt.kind === 'assistant' || evt.kind === 'user') sawOutput = true
-      this.emit('event', evt)
-    }, this.model)
-    this.proc.stdout.on('data', (d) => parser.feed(d))
-    this.proc.stderr.on('data', (d) => {
-      const s = d.toString(); this.stderrTail.push(s); if (this.stderrTail.length > 20) this.stderrTail.shift(); this.emit('stderr', s)
-    })
-    this.proc.on('close', async (code, signal) => {
-      this.proc = undefined
-      clearReaper()
-      if (this.stopping) { this.setStatus('stopped'); return }
-      if (this.interrupting) { this.interrupting = false; this.setStatus('idle'); this.emit('exit', code); return }
-      // Tokens do turno: o stdout não traz usage, mas o wire.jsonl da sessão sim.
-      // Falha aqui nunca impede o result (só fica sem métrica). A sessão segue
-      // 'working' durante o await, então um send() concorrente continua barrado.
-      let tokens: TurnTokens | undefined
-      if (this.sessionId) {
-        try { tokens = await readLastTurnTokens(this.opts.projectPath, this.sessionId) } catch { tokens = undefined }
-      }
-      // A CLI não emite um evento de "fim de turno": o fim É o exit. Sintetiza
-      // o result (sucesso ou erro) SEMPRE — sem ele, askAgent/dispatchTask
-      // ficariam pendurados até o timeout esperando um kind==='result'.
-      // `sawTurnEnd`: quando nós mesmos encerramos o processo pendurado, o exit
-      // vem por sinal (code null) — mas o turno tinha TERMINADO. Sem isto, um
-      // turno bem-sucedido viraria "dead" com mensagem de erro.
-      const failed = code !== 0 && !sawOutput && !sawTurnEnd
-      // A CLI só escreve a chamada de uma ferramenta no stdout junto do resultado
-      // dela: a saída vazia não prova que nada rodou. Derrubada por sinal (o SIGHUP,
-      // o SIGINT e o SIGTERM ela trata, e sai com 128+n), conta como trabalho; saindo
-      // com outro erro, quem diz é o wire.jsonl.
-      const activity = !failed ? false : signal || SIGNAL_EXITS.has(code) ? 'unknown'
-        : await toolCalledSince(this.opts.projectPath, this.sessionId, spawnedAt, env.KIMI_CODE_HOME)
-      // Parada durante a leitura do wire: o stop() já publicou o fim, e não houve falha.
-      if (failed && this.stopping) return
-      if (activity !== false) this.emit('agentWork')
-      const reason = this.lastStderr || `kimi terminou com código ${code}`
-      const warning = activity === 'unknown' ? 'Kimi: execução incerta. Confira os efeitos antes de repetir o pedido. ' : ''
-      this.emit('event', {
-        kind: 'result' as const,
-        subtype: failed ? 'error' : 'success',
-        isError: failed,
-        resultText: failed ? warning + reason : parser.lastText(),
-        costUsd: 0,
-        raw: {},
-        tokens,
-      })
-      if (failed) { this.setStatus('dead'); this.emit('exit', code); return }
-      this.setStatus('needs_attention')
-      this.emit('exit', code)
-    })
-    this.proc.on('error', (err: NodeJS.ErrnoException) => {
-      if (err.code === 'ENOENT') {
-        const msg = `\`${bin}\` não encontrado no PATH — instale a CLI do Kimi (npm install -g @moonshot-ai/kimi-code) ou configure CLAUDINEI_KIMI_BIN`
-        this.stderrTail.push(msg)
-        this.emit('stderr', msg)
-      }
-      this.setStatus('dead')
-    })
+  protected defaultModel(){return config().defaultModel}
+  protected defaultEffort(){return config().efforts?.[this.acpModel??'']}
+  private compactResult?:boolean
+  protected observe(u:any){
+    if(!this.compactingSince||u.sessionUpdate!=='agent_message_chunk')return
+    const text=u.content?.text
+    if(/^Compaction completed/i.test(text))this.compactResult=true
+    if(/^Compaction (failed|cancelled)/i.test(text))this.compactResult=false
   }
-
-  markRead(): void { if (this.status === 'needs_attention') this.setStatus('idle') }
-
-  interrupt(): Promise<void> {
-    if (this.status === 'working' && this.proc) {
-      const p = this.proc
-      this.interrupting = true
-      p.kill('SIGTERM')
-      const t = setTimeout(() => { try { p.kill('SIGKILL') } catch { /* já morreu */ } }, 3000)
-      p.once('close', () => clearTimeout(t))
-    }
-    return Promise.resolve()
+  private wire(){
+    const dir=sessionDirOf(this.opts.projectPath,this.sid,this.home)
+    return dir?join(dir,'agents','main','wire.jsonl'):undefined
   }
-
-  setModel(model: string): Promise<void> { this.model = model || undefined; return Promise.resolve() }
-  setPermissionMode(_mode: string): Promise<void> { return Promise.resolve() } // headless: sem seletor
-  setEffort(_effort: string): Promise<void> { return Promise.resolve() } // effort vem do config.toml do usuário
-
-  async stop(): Promise<void> {
-    this.stopping = true
-    if (this.proc) {
-      const p = this.proc
-      p.kill('SIGTERM')
-      await new Promise<void>((resolve) => {
-        const t = setTimeout(() => { try { p.kill('SIGKILL') } catch { /* */ } resolve() }, 5000)
-        p.once('close', () => { clearTimeout(t); resolve() })
-      })
-    } else {
-      this.setStatus('stopped')
+  protected beforePrompt(text:string){
+    this.tokens=this.failure=undefined
+    this.usageRecorded=false
+    this.offset=0
+    const file=this.wire()
+    if(file)try{this.offset=statSync(file).size}catch{}
+    if(/^\/compact(?:\s|$)/.test(text)){this.compactResult=undefined;this.compactingSince=Date.now();this.state(this.status)}
+  }
+  compact(){this.send('/compact')}
+  // readline emite também a última linha sem LF. Só avançar depois do
+  // delimitador real, inclusive quando um caractere ocupa mais de um byte.
+  private async *completeLines(file:string,size:number){
+    let parts:Buffer[]=[]
+    for await(const chunk of createReadStream(file,{start:this.offset,end:size-1})){
+      let start=0
+      for(let i=chunk.indexOf(10);i>=0;i=chunk.indexOf(10,start)){
+        const tail=chunk.subarray(start,i)
+        const line=parts.length?Buffer.concat([...parts,tail]):tail
+        this.offset+=line.length+1
+        yield line.toString('utf8')
+        parts=[]
+        start=i+1
+      }
+      if(start<chunk.length)parts.push(chunk.subarray(start))
     }
   }
-
-  private setStatus(s: SessionStatus): void {
-    if (this.status === 'dead' || this.status === 'stopped') return
-    if (s !== this.status) { this.status = s; this.emit('status', s) }
+  private async outcome(){
+    const file=this.wire()
+    if(!file)return
+    const size=statSync(file).size
+    if(size<=this.offset)return
+    let reason:string|undefined, retry=false
+    for await (const line of this.completeLines(file,size)){
+      let entry
+      try{entry=JSON.parse(line)}catch{continue}
+      if(!entry)continue
+      if(retry&&entry.event?.type==='step.begin')this.event({kind:'system',subtype:'retry',raw:{}})
+      if(entry.event?.type==='step.end')retry=entry.event.finishReason==='error'
+      if(entry.type==='turn.step.retrying'||entry.event?.type==='step.retrying')
+        this.event({kind:'system',subtype:'retry',raw:{}})
+      // 0.38 registra o uso antes da ferramenta. Se ela for cancelada, não
+      // haverá uso no step.end. Em arquivos antigos pode haver só o step.end.
+      const end=entry.type==='context.append_loop_event'&&entry.event?.type==='step.end'
+      const u=entry.type==='usage.record'?entry.usage:end&&!this.usageRecorded?entry.event.usage:undefined
+      if(entry.type==='usage.record'&&u)this.usageRecorded=true
+      if(end||entry.event?.type==='step.begin')this.usageRecorded=false
+      if(u){
+        const t=this.tokens??={input:0,cachedInput:0,output:0,reasoning:0,total:0}
+        t.input+=(u.inputOther??0)+(u.inputCacheCreation??0)
+        t.cachedInput+=u.inputCacheRead??0
+        t.output+=u.output??0
+        t.total=t.input+t.output
+      }
+      if(entry.type==='turn.ended'){
+        reason=entry.reason
+        if(reason==='failed'){
+          const code=String(entry.error?.code??'')
+          this.failure='Kimi: '+(/^[\w.-]{1,80}$/.test(code)?code:'erro do provedor')+'. Confira a conversa antes de tentar de novo.'
+        }
+      }
+    }
+    return reason
   }
+  protected async complete(response:Promise<any>,text:string){
+    try{
+      let result
+      try{result=await response}
+      catch(error){
+        // Na falha de autenticação o ACP devolve erro de RPC em vez de
+        // stopReason. A escrita já aconteceu e pode ter havido ferramentas.
+        await this.outcome().catch(()=>undefined)
+        if(!this.failure)throw error
+        return {stopReason:'refusal'}
+      }
+      if(this.compactingSince&&result.stopReason==='end_turn'){
+        while(this.compactResult===undefined&&this.status==='working'&&this.rpc&&Date.now()-this.compactingSince<120000)await wait(100)
+        if(!this.compactResult){this.failure='Kimi não confirmou a compactação.';return {stopReason:'refusal'}}
+        this.event({kind:'system',subtype:'compact_boundary',raw:{}})
+        return result
+      }
+      if(/^\/[\w-]+(?:\s|$)/.test(text)&&this.acpOptions.commands.includes(text.slice(1).split(/\s/)[0]))return result
+      for(let attempt=0;attempt<10;attempt++){
+        const reason=await this.outcome().catch(()=>undefined)
+        if(reason==='completed'||result.stopReason!=='end_turn')return result
+        if(reason==='cancelled'||reason==='interrupted')return {stopReason:'cancelled'}
+        if(reason)break
+        await wait(50)
+      }
+      this.failure??='Kimi não confirmou o fim do turno. Confira a conversa antes de repetir.'
+      return {stopReason:'refusal'}
+    }finally{this.compactingSince=undefined}
+  }
+  protected resultFields(){
+    if(this.failure)this.event({kind:'system',subtype:'message_error',raw:{message:this.failure,
+      i18nKey:'chat.kimiFailed',i18nParams:{code:this.failure.match(/provider[.][\w.-]+/)?.[0]??'Kimi'}}})
+    return {inputExcludesRead:true,tokens:this.tokens,...(this.failure?{resultText:this.failure}:{})}
+  }
+}
+
+// O fork da CLI precisa enxergar a origem no índice do próprio home.
+// Preparar uma cópia independente e rebasear os caminhos internos do Kimi.
+function prepareSide(project:string,id:string,home:string){
+  const source=sessionDirOf(project,id)
+  const root=join(kimiHomeFor(project),'sessions')
+  if(!source||!/^session_[\w-]+$/.test(id)||basename(source)!==id||
+     !realpathSync(source).startsWith(realpathSync(root)+sep))throw Error('Origem Kimi inválida.')
+  const dest=join(home,'sessions',basename(dirname(source)),id)
+  cpSync(source,dest,{recursive:true,filter:path=>!lstatSync(path).isSymbolicLink()})
+  const file=join(dest,'state.json')
+  const state=JSON.parse(readFileSync(file,'utf8'))
+  for(const agent of Object.values<any>(state.agents)){
+    if(typeof agent.homedir!=='string'||!agent.homedir.startsWith(source+sep))throw Error('Origem Kimi inválida.')
+    agent.homedir=dest+agent.homedir.slice(source.length)
+  }
+  writeFileSync(file,JSON.stringify(state))
+  writeFileSync(join(home,'session_index.jsonl'),JSON.stringify({sessionId:id,sessionDir:dest,workDir:project})+'\n')
 }

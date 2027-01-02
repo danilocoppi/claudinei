@@ -96,8 +96,8 @@ export function portionWriter(db:Db) {
   function write(file:number,row:UsageRow|ClaudeDetail) {
     if(!row.native?.trim() || row.native.length>200) return
     const codex='engine' in row
-    if(codex && row.engine!=='codex') return
-    batch.add([file,row.hour,codex?'codex':'claude',row.native,row.model,row.flags??0,codex?row.origin??'unknown':row.kind],
+    if(codex && row.engine==='claude') return
+    batch.add([file,row.hour,codex?row.engine:'claude',row.native,row.model,row.flags??0,codex?row.origin??'unknown':row.kind],
       row.anchor?.length && row.anchor.length<=200?row.anchor:'',
       [row.input,row.output,row.cacheRead,codex?0:row.write5m,codex?0:row.write1h,
         codex?row.cacheWrite:row.writeUnknown??0,row.reasoning??0])

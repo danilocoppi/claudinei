@@ -86,6 +86,114 @@ describe('consumo no índice e relatório', () => {
     store: createUsageIndexStore(db), claudeProjectsDir: cc, codexSessionsDir: cx, sliceBytes, log: () => {},
   }).runPass()
   const report = () => buildUsageReport(db, { period: '24h', projects: [], tzOffsetMin: 0, now })
+  it.each([721,1931,32093])('máximos incrementais equivalem à releitura completa · %i',async seed=>{
+    const path=join(cc,'p','m.jsonl')
+    const other=join(cc,'p','n.jsonl')
+    const rnd=(n:number)=>Math.floor((seed=Math.imul(seed,1664525)+1013904223>>>0)/2**32*n)
+    const rows=()=>Array.from({length:40},()=>claude('id'+rnd(20),
+      {input_tokens:rnd(330000),output_tokens:rnd(500),cache_creation_input_tokens:rnd(50000)},
+      {sessionId:'chat'})).join('')
+    for(let i=0;i<4;i++){
+      appendFileSync(path,rows())
+      appendFileSync(other,rows())
+      await index(750)
+    }
+    const partial=report()
+    const store=createUsageIndexStore(db)
+    store.resetFile(path)
+    store.resetFile(other)
+    await index(100000)
+    expect(report()).toEqual(partial)
+  })
+  it('preserva arquivo v2 ausente, marca a regra antiga e retoma quando ele reaparece',async()=>{
+    const path=join(cc,'p','m.jsonl')
+    writeFileSync(path,claude('a'))
+    await index()
+    db.exec("UPDATE usage_v2_files SET plugin_v=2")
+    rmSync(path)
+    await index()
+    expect(report().normalized[0].quality.counting).toBe('estimated')
+    expect(report().totals.input).toBe(100)
+    await index()
+    writeFileSync(path,claude('a',{input_tokens:130}))
+    await index()
+    expect(report().totals.input).toBe(130)
+    expect(report().normalized[0].quality.counting).toBe('known')
+  })
+  it('Claude conserva máximos em arquivos e fatias, até com outro requestId e âncora tardia',async()=>{
+    const p=createProjectsService(db).create({name:'Teste',path:dir,engines:['claude']})
+    const tab=tabsFor(db,p.id)[0]
+    recordThread(db,p.id,'claude','chat',tab.tabId)
+    const x=join(cc,'p','x.jsonl'), y=join(cc,'p','y.jsonl')
+    writeFileSync(x,claude('a',{output_tokens:1,input_tokens:150},{sessionId:'chat'}))
+    await index()
+    appendFileSync(x,claude('a',{output_tokens:4000},{sessionId:'chat'}))
+    await index()
+    writeFileSync(y,claude('a',{output_tokens:5000},{sessionId:'chat',requestId:'r'}))
+    await index()
+    db.prepare("INSERT INTO usage_attempts VALUES(1,?,'claude',1,1,'try')").run(tab.tabId)
+    db.exec("INSERT INTO usage_anchors VALUES(1,'chat','a')")
+    expect(report().totals).toMatchObject({input:150,output:5000,spent:5170})
+    expect(report().byTab[0].parts).toMatchObject([{task:1,spent:5170}])
+    expect(db.prepare('SELECT SUM(output) FROM usage_v2_hourly').pluck().get()).toBe(5000)
+    writeFileSync(y,claude('b',{}, {sessionId:'chat'}))
+    await index()
+    expect(report().totals.output).toBe(4010)
+  })
+
+  it('Codex ignora o trecho recarimbado da cópia e retoma sem contar o saldo herdado',async()=>{
+    const fork=JSON.stringify({type:'session_meta',timestamp:stamp,payload:{id:'child',forked_from_id:'s'}})+'\n'
+    writeFileSync(file,meta('cli')+event(last,1200)+event(last,2400))
+    const copy=join(cx,'copy.jsonl')
+    writeFileSync(copy,fork+meta('cli')+event(last,1200,'2026-12-28T08:22:15.010Z'))
+    await index()
+    appendFileSync(copy,event(last,2400,'2026-12-28T08:22:15.030Z')+event(last,3600,'2026-12-28T08:22:17Z'))
+    await index()
+    expect(report().totals.output).toBe(600)
+    expect(db.prepare("SELECT native FROM usage_portions WHERE native='child'").pluck().get()).toBe('child')
+  })
+
+  it('compara apelidos do Claude pelo modelo da tentativa ou pelo único modelo da conversa',async()=>{
+    const p=createProjectsService(db).create({name:'Exemplo',path:dir,engines:['claude','codex']})
+    const tab=tabsFor(db,p.id).find(t=>t.engine==='claude')!.tabId
+    const message=(id:string,sessionId:string,model:string,sub=false)=>
+      claude(id,{}, {sessionId,isSidechain:sub}).replace('claude-opus-5-5',model)
+    writeFileSync(join(cc,'p','a.jsonl'),
+      message('a','mista','claude-opus-5-5')+message('b','mista','claude-opus-5-6')+
+      message('c','uma','claude-sonnet-4-6')+message('d','uma','claude-haiku-4-5',true)+
+      message('e','outra','claude-fable-5'))
+    await index()
+    executionLinks(db)
+    const insert=db.prepare(`INSERT INTO tasks(id,to_project_id,to_tab_id,description,status,to_engine,usage_json,updated_at)
+      VALUES(?,?,?,'exemplo','completed',?,?,'2026-12-28 08:40:00')`)
+    function task(id:number,model:string,conversation?:string,engine='claude'){
+      insert.run(id,p.id,tabsFor(db,p.id).find(t=>t.engine===engine)!.tabId,engine,JSON.stringify({model,costUsd:id}))
+      if(conversation)db.prepare("INSERT INTO task_execution_links VALUES (?,?,?,'claude',?,'local','g',?)")
+        .run(id,'tentativa'+id,p.id,tab,conversation)
+    }
+    task(1,'opus','mista')
+    task(2,'sonnet','uma')
+    task(3,'haiku','mista')
+    task(4,'fable')
+    task(5,'opus','mista')
+    task(6,'claude-opus-5-5')
+    task(7,'opus',undefined,'codex')
+    db.prepare("INSERT INTO usage_attempts VALUES(1,?,'claude',1,1,'tentativa1'),(2,?,'claude',5,5,'anterior')").run(tab,tab)
+    db.exec("INSERT INTO usage_anchors VALUES(1,'mista','b'),(2,'mista','a')")
+    const reader=createReportReader(db)
+    try{
+      const {compare}=await reader.summary({end:+now,period:'24h',tz:'UTC',rules:[]})
+      const rows=compare.filter(r=>r.engine==='claude')
+      expect(rows.filter(r=>r.model && !r.model.startsWith('claude-'))).toEqual([])
+      expect(rows.find(r=>r.model===null)).toMatchObject({tasks:6,priced:6,perTask:3.5,tokens:900})
+      expect(rows.find(r=>r.model==='claude-opus-5-6')).toMatchObject({tasks:1,perTask:1})
+      expect(rows.find(r=>r.model==='claude-sonnet-4-6')).toMatchObject({tasks:1,perTask:2})
+      expect(rows.find(r=>r.model==='claude-opus-5-5')).toMatchObject({tasks:1,perTask:6})
+      expect(rows.find(r=>r.model==='claude-haiku-4-5')?.tasks).toBe(0)
+      expect(rows.find(r=>r.model==='claude-fable-5')?.tasks).toBe(0)
+      expect(compare.find(r=>r.engine==='codex'&&r.model==='opus')?.tasks).toBe(1)
+    }finally{reader.close()}
+  })
 
   it('reconcilia duas abas Codex, Claude, tentativa, lateral e saldo sem prova sem usar a pasta',async()=>{
     const p=createProjectsService(db).create({name:'Loja',path:dir,engines:['codex','claude']})
@@ -497,4 +605,13 @@ describe('consumo no índice e relatório', () => {
       ])
     }
   })
+})
+
+it('bifurcação do Codex 0.179 mantém a sessão filha até quando copia a session_meta do pai',()=>{
+  const parser=createCodexParser()
+  for(const payload of [{id:'child',forked_from_id:'parent'},{id:'parent'}])
+    parser.feed(JSON.stringify({type:'session_meta',timestamp:stamp,payload}))
+  expect(parser.feed(event(last,1200))).toBeNull()
+  parser.feed(JSON.stringify({type:'event_msg',timestamp:stamp,payload:{type:'thread_settings_applied',thread_id:'child'}}))
+  expect(parser.feed(event(last,2400))?.native).toBe('child')
 })

@@ -1958,3 +1958,19 @@ it('D2 a prévia distingue Node ausente e a validação grava a versão do verif
     expect(service.get(race.id).lanes[1].copyRemoved).toBe(true)
   }finally{probe.mockRestore();run.mockRestore()}
 },30000)
+
+import {numberSession} from './helpers/acp-number.js'
+it('Race permite corrigir uma resposta ACP fora do intervalo',async()=>{
+  await service.close()
+  service=createRaces({db,makeSession:(_,opts)=>numberSession(opts)})
+  const race=await start()
+  await expect.poll(()=>race.lanes.every(l=>!!l.question),{timeout:4000}).toBe(true)
+  for(const [i,lane] of race.lanes.entries()){
+    const pending=lane.question!
+    const answer=(text:string)=>service.answer(race.id,i,{requestId:pending.toolUseId,answers:{[pending.questions[0].question]:text}})
+    expect(()=>answer('0')).toThrow(/intervalo/)
+    answer('2')
+  }
+  await ready(race)
+  expect(race.lanes.every(l=>l.status==='completed')).toBe(true)
+})

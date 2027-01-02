@@ -1,3 +1,4 @@
+import {workflowTask} from '../workflowTask'
 import { CodexWaitNotice } from './CodexWaitNotice'
 import { localStamp } from '../chat/times'
 import {sameAccess} from '../sameAccess'
@@ -72,8 +73,16 @@ function TaskList() {
   const [board,showBoard] = useState(false)
   const [filter,search] = useState('')
   const [pair,compare] = useState<number[]>([])
+  const request=workflowTask()
+  const focusTask=request.owner===me?.id?request.id:undefined
+  const [initialTask]=useState(focusTask)
+  useEffect(()=>{
+    if(request.id===undefined)return
+    workflowTask.setState({id:undefined,owner:undefined})
+    if(focusTask){search('#'+focusTask);showBoard(false);expand(focusTask)}
+  },[focusTask,request])
   const selected = pair.flatMap(id=>tasks.filter(x=>x.id===id))
-  const filtered = tasks.filter(task=>[task.toProjectName,task.fromProjectName,task.description,task.fromEngine,task.toEngine ?? task.requestedEngine,'#'+task.id]
+  const filtered = tasks.filter(task=>/^#\d+$/.test(filter)?'#'+task.id===filter:[task.toProjectName,task.fromProjectName,task.description,task.fromEngine,task.toEngine ?? task.requestedEngine,'#'+task.id]
     .join(' ').toLowerCase().includes(filter.toLowerCase().trim()))
   const [expanded, expand] = useState<number>()
   const [loading, setLoading] = useState(true)
@@ -84,6 +93,12 @@ function TaskList() {
     let live=true
     const before=new Set(useStore.getState().tasks)
     fetchTasks()
+      .then(async rows=>{
+        if(!initialTask||rows.some(r=>r.id===initialTask)||!live||!sameAccess(useStore.getState().me,me))return rows
+        // Tarefas mais antigas que a lista recente passam pela mesma rota de acesso.
+        const older=await req<Task[]>('/api/orchestrator/tasks?id='+initialTask)
+        return [...older.filter(r=>r.id===initialTask),...rows]
+      })
       .then(rows=>{
         if (!live || !sameAccess(useStore.getState().me,me)) return
         const updates=useStore.getState().tasks.filter(t=>!before.has(t))
@@ -93,12 +108,13 @@ function TaskList() {
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false))
     return ()=>{live=false}
-  }, [me,setTasks])
+  }, [me,setTasks,initialTask])
 
   return (
     <div className="project-home task-home">
-      <h2 style={{ marginTop: 0 }}>{t('tasks.title')}</h2>
+      <h2 className="page-title" style={{ marginTop: 0 }}>{t('tasks.title')}</h2>
       <SilentTasks tasks={tasks}/>
+      {!loading&&!error&&initialTask&&filter==='#'+initialTask&&!filtered.length&&<p role="status">{t('execution.missing')}</p>}
       {!loading && <UnavailableGuidance visible={new Set(tasks.map(x=>x.id))}/>}
       <div className="studio studio-box">
         <div className="studio-row">
@@ -151,6 +167,7 @@ function TaskList() {
             {task.status === 'queued' && <CodexWaitNotice projectId={task.toProjectId} tabId={task.requestedTabId} engine={task.requestedEngine}/>}
             <TalkToExecutor task={task}/>
             <TaskEvidence task={task}/>
+            {filter==='#'+task.id && <ExecutorLink task={task} inspect/>}
             {task.result && (!board || selected.includes(task) ? (
               <div
                 style={{

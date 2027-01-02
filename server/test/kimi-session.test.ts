@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KimiSession } from '../src/engine/kimi/kimi-session.js'
+import { KimiSession } from './legacy-kimi.js'
 import { kimiHomeFor } from '../src/engine/kimi/kimi-home.js'
 import type { AgentEvent } from '../src/engine/types.js'
 
@@ -157,4 +157,26 @@ it('dois processos Kimi na mesma pasta herdam cada um sua aba sem gravá-la no M
   expect(outputs).toEqual(ids)
   const {readFileSync} = await import('node:fs')
   expect(readFileSync(join(kimiHomeFor(PROJ),'mcp.json'),'utf8')).not.toContain('CLAUDINEI_TAB_ID')
+})
+
+it('Kimi interrompido registra o passo concluído sem deduzir a leitura de novo',async()=>{
+  const {mkdirSync,writeFileSync}=await import('node:fs')
+  const {taskSpent}=await import('../src/delegate/usage.js')
+  const s=new KimiSession({projectPath:PROJ,resumeSessionId:'s',binOverride:process.execPath,extraArgsOverride:[FAKE]})
+  process.env.KIMI_FAKE_HANG='1'
+  const events:AgentEvent[]=[]
+  s.on('event',e=>events.push(e))
+  s.start();s.send('x')
+  const home=kimiHomeFor(PROJ),sessionDir=join(home,'sessions','s')
+  mkdirSync(join(sessionDir,'agents/main'),{recursive:true})
+  writeFileSync(join(home,'session_index.jsonl'),JSON.stringify({sessionId:'s',sessionDir,workDir:PROJ}))
+  writeFileSync(join(sessionDir,'agents/main/wire.jsonl'),[
+    {type:'turn.prompt',time:Date.now()},
+    {type:'context.append_loop_event',event:{type:'step.end',usage:{inputOther:1000,inputCacheRead:3000,output:200}}}
+  ].map(o=>JSON.stringify(o)).join('\n')+'\n')
+  await s.interrupt()
+  await waitFor(()=>s.status==='idle')
+  const r=events.find(e=>e.kind==='result')
+  expect(r?.subtype).toBe('interrupted')
+  expect(taskSpent(r!)).toBe(1200)
 })

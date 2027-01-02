@@ -406,7 +406,7 @@ describe('agentOps: diálogo pendente', () => {
     page.emit('dialog', fakeDialog('confirm', 'certeza?'))
     expect(await p).toBe("clicked 'Enviar'")
     expect(tab.baton.state()).toEqual({ kind: 'free' })
-    expect(statusLine(tab)).toContain('Notice: dialog pending: confirm "certeza?"')
+    expect(statusLine(tab)).toContain('Notice: Page data "dialog pending: confirm \\"certeza?\\""')
     // A resposta solta o clique do Playwright, que não regrava a última ação.
     await ops.act({ action: 'dialog', accept: true })
     page.releaseActs()
@@ -499,8 +499,8 @@ describe('agentOps: wait, screenshot, console, navigate, open e close', () => {
     page.emit('pageerror', new Error('boom'))
     const out = ops.console()
     expect(out).toHaveLength(50)
-    expect(out[0]).toEqual({ type: 'log', text: 'm11' })
-    expect(out.at(-1)).toEqual({ type: 'pageerror', text: 'boom' })
+    expect(out[0]).toMatchObject({ type: 'log', text: 'm11' })
+    expect(out.at(-1)).toMatchObject({ type: 'pageerror', text: 'boom' })
   })
 
   it('navigate com url e com ação de histórico; open com url navega', async () => {
@@ -586,10 +586,10 @@ describe('statusLine', () => {
     tab.pushNotice('só para a coluna', false)
     const first = statusLine(tab)
     expect(first.split('\n')).toEqual([
-      'Browser: http://127.0.0.1:5173/ |  | control: free',
-      'Notice: download blocked: a.pdf, from http://x/a.pdf',
+      'Browser: Page data "http://127.0.0.1:5173/" | Page data "" | 1280×800 | control: free',
+      'Notice: Page data "download blocked: a.pdf, from http://x/a.pdf"',
     ])
-    expect(statusLine(tab)).toBe('Browser: http://127.0.0.1:5173/ |  | control: free')
+    expect(statusLine(tab)).toBe('Browser: Page data "http://127.0.0.1:5173/" | Page data "" | 1280×800 | control: free')
   })
 
   it('o comando aparece como free, agent ou operator (<nome>)', async () => {

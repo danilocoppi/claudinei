@@ -119,3 +119,27 @@ it('autorizar uma sessão não concede a outra do mesmo motor e projeto', async 
   expect((await phone(token,{action:'send',id:'a',text:'oi'})).statusCode).toBe(403)
   expect(send).not.toHaveBeenCalled()
 })
+
+it('uma decisão da automação exige autorização própria e só um aparelho pode confirmar',async()=>{
+  const post=(payload:object)=>app.inject({method:'POST',url:'/api/projects/1/workflows',payload,
+    headers:{authorization:'Bearer '+admin,origin:'http://localhost'}})
+  const plan={name:'Noite',steps:[{kind:'ask',text:'Continuar?',choices:['Sim','Não'],success:0,failure:0}],budget:10,cron:''}
+  const saved=await post({action:'save',plan,enabled:true})
+  const {id}=saved.json().flows[0]
+  const r=(await post({action:'start',id,revision:1,operation:crypto.randomUUID()})).json().runs[0]
+  const key=await pair(await start())
+  expect((await phone(key,read)).json().automations).toBeUndefined()
+  const payload={action:'workflow',id:'a',run:r.id,revision:r.revision,name:'#1',choice:'answer',value:'Sim'}
+  expect((await phone(key,payload)).statusCode).toBe(403)
+  const access=await manage({action:'start',ids:['a'],hours:1,automations:true})
+  const token=await pair(access.json().invite)
+  const rows=(await phone(token,read)).json().automations
+  expect(rows).toMatchObject([{title:'Continuar?',choices:['Sim','Não']}])
+  expect(JSON.stringify(rows)).not.toMatch(/project|owner|steps|budget/)
+  expect((await phone(token,{...payload,id:'c'})).statusCode).toBe(403)
+  expect((await phone(token,{...payload,choice:'retry'})).statusCode).toBe(400)
+  const results=await Promise.all([phone(token,payload),post({...payload,action:'decide',id:r.id,run:undefined})])
+  expect(results.map(x=>x.statusCode).sort()).toEqual([200,409])
+  expect((await phone(token,read)).json().automations).toEqual([])
+  expect(send).not.toHaveBeenCalled()
+})

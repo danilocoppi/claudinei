@@ -10,10 +10,11 @@ export const exceedsAnswerLimit=(answers:Record<string,string>)=>
 
 const target = { id: z.string().min(1) }
 const delivery={operationId:z.string().uuid().optional(),conversationRevision:z.string().min(1).max(128).optional()}
-export const controlRequests = [
+export const controlRequests = () => [
   z.object({ ...target, ...delivery, action: z.literal('compact') }),
   z.object({ ...target, action: z.literal('interrupt'), turn: z.number().int() }),
   z.object({ ...target, action: z.literal('question'), draftId: z.string().length(64).optional(), toolUseId: z.string().min(1),
+    groups:z.array(z.array(z.string()).max(128)).max(128).optional(),
     answers: z.record(z.string(), z.string().trim().min(1)).optional() }),
   z.object({ ...target, action: z.literal('permission'), requestId: z.string().min(1), decision: z.enum(['once', 'deny']) }),
   z.object({ ...target, action: z.literal('model'), model: z.string().max(250), effort: z.string().max(40).optional() }),
@@ -62,7 +63,7 @@ export function phoneControls(manager: SessionManager, id: string, session: Engi
   return controls
 }
 
-export async function runPhoneControl(manager: SessionManager, body: z.infer<typeof controlRequests[number]>,
+export async function runPhoneControl(manager: SessionManager, body: z.infer<ReturnType<typeof controlRequests>[number]>,
   controls: RemoteControls, engine: string) {
   const id = body.id
   switch (body.action) {
@@ -74,7 +75,10 @@ export async function runPhoneControl(manager: SessionManager, body: z.infer<typ
       if (!controls.question || body.toolUseId !== controls.question.toolUseId ||
           (controls.question.expiresAt != null && controls.question.expiresAt <= Date.now())) return false
       if (body.answers && exceedsAnswerLimit(body.answers)) return false
-      if (body.answers) manager.answerQuestion(id, body.answers)
+      if(body.answers&&body.groups){
+        if(body.groups.flat().join('').length>8000||body.groups.length!==controls.question.questions.length)return false
+        manager.answerQuestion(id,body.answers,body.groups)
+      }else if (body.answers) manager.answerQuestion(id, body.answers)
       else manager.dismissQuestion(id)
       break
     case 'permission':

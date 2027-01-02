@@ -29,7 +29,7 @@ node scripts/ensaiar-migracao.mjs BANCO
 
 Reserve no destino sete vezes a soma dos tamanhos do banco e do arquivo de alterações pendentes (`-wal`), mais 128 MiB. Se houver `-wal`, a ferramenta também precisa do índice `-shm`. Ela recusa a presença de `-journal`. Sem WAL, verifica se o arquivo mudou durante a cópia.
 
-**A cópia guardada é confidencial e não serve para restaurar o serviço.** Na cópia, os projetos apontam para pastas vazias, as sessões ficam paradas e as tarefas em andamento ou na fila ficam marcadas como falhas. A ferramenta desativa agendas, acesso remoto e retomada automática. Cada subida usa uma rede isolada com a porta 9198 interna. A consulta periódica do Codex fica desligada. Os quatro motores e o Hermes são simulados.
+**A cópia guardada é confidencial e não serve para restaurar o serviço.** Na cópia, os projetos apontam para pastas vazias, as sessões ficam paradas e as tarefas em andamento ou na fila ficam marcadas como falhas. A ferramenta desativa agendas, acesso remoto e retomada automática. Cada subida usa uma rede isolada com a porta 9196 interna. A consulta periódica do Codex fica desligada. Os quatro motores e o Hermes são simulados.
 
 ## Como ler o resultado
 
@@ -56,3 +56,22 @@ node --import tsx scripts/medir-consumo.mjs 8352 --volume
 Troque `8352` para mudar a semente. A comparação exige os mesmos valores e a mesma ordem, com tolerância inferior a US$ 0,0000001 apenas nos valores em dólar por aba devido à ordem das somas. O ensaio mede primeiro o espaço de 8.830 grupos sem tarefas, com teto de 25 MB. Depois distribui 427.244 mensagens em 19.267 grupos e 38.392 blocos. Mede os casos sem tarefas, com 15% das mensagens vinculadas em cerca de 87% das conversas e com todas as mensagens vinculadas.
 
 `preparoMs` inclui a primeira consulta de 90 dias e a atualização dos contadores por tentativa das conversas alteradas. Os tempos por período medem a função direta com esses contadores em dia, sem cache do relatório. Os preços são calculados a cada consulta. `bytes` inclui os contadores derivados e os índices das porções.
+
+### Correções na contagem
+
+Com `--conversas`, a ferramenta relê os históricos na caixa de ensaio até a última linha indexada. A comparação usa três ajustes em tokens.
+
+- `correcaoClaude` é a variação ao trocar o primeiro registro da mensagem pelos maiores contadores observados. Inclui repetições com identificadores de pedido diferentes no mesmo arquivo.
+- `correcaoCopiasClaude` desconta as cópias entre arquivos que a versão anterior contava separadamente porque o identificador do pedido mudou ou faltava. Duas cópias de 16 e 19 tokens, nessa ordem, dão −19 aqui e +3 em `correcaoClaude`. Assim, 35 tokens passam a 19.
+- `correcaoCodex` desconta o trecho de histórico copiado para uma conversa derivada.
+
+Os ajustes vêm dos eventos, sem usar a diferença entre os totais como justificativa. Uma perda fora deles continua dando saída 2. Sem arquivos, essas correções ficam em zero. Uma cópia em arquivo alterado pode fornecer o contador máximo ou receber a mensagem que antes pertencia a um arquivo estável. O ensaio considera esse vínculo sem incluir o restante do arquivo alterado na comparação. O tempo dessa verificação adicional fica fora de `publicacaoMs`.
+
+### Medir a base financeira
+
+```sh
+node --import tsx scripts/medir-consumo.mjs 721 --f1
+node --import tsx scripts/medir-consumo.mjs 721 --f1 --volume
+```
+
+A opção `--f1` compara com `cbaa98e`, usando as mesmas tarifas nos dois lados. O teste de volume escreve 427 mil mensagens sintéticas no índice em memória e mede o tempo e o tamanho lógico do banco, sem incluir leitura do disco ou decodificação do JSONL. Num segundo conjunto, com 427.244 mensagens, a coluna de 90 dias mostra a mediana de cinco pares em ordem alternada. As demais colunas mostram uma consulta. Veja também as [regras de contagem e preço](consumo-financeiro.md).

@@ -35,6 +35,14 @@ export default defineConfig({
       }
     },
   }],
+  // Agrupa módulos pequenos para reduzir pedidos na abertura.
+  build: { rollupOptions: { output: {
+    experimentalMinChunkSize: 6000,
+    // Um link do celular só precisa do visualizador quando a pessoa o abre, e nunca da
+    // configuração de VPS: sem isto, por serem pequenos, voltariam para a abertura.
+    manualChunks(id) { return /\/components\/(RemotePopup|VpsSetup)\.tsx$/.exec(id)?.[1] },
+    onlyExplicitManualChunks: true,
+  } } },
   customLogger: logger,
   server: {
     port: 9100,

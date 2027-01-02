@@ -571,3 +571,17 @@ it('D4 a revisão aberta acompanha o fim dos testes sem aceitar resultado de out
   checking=false
   await waitFor(()=>expect(apply.hasAttribute('disabled')).toBe(false),{timeout:3500})
 })
+
+it('Uso abre pelo id exato um Race antigo fora da primeira página em vez da competição ativa',async()=>{
+ const old={...race,id:'antiga',prompt:'Duas propostas antigas',status:'discarded'}
+ const prev=useStore.getState()
+ const fetch=vi.spyOn(globalThis,'fetch').mockImplementation(async u=>
+   Response.json(u==='/api/races'?[race]:u==='/api/races/antiga'?old:race))
+ try{
+   useStore.getState().openRace(1,'antiga')
+   render(<RaceView projectId={1}/>)
+   expect(await screen.findByText('Duas propostas antigas',{selector:'pre'})).toBeTruthy()
+   expect((screen.getByRole('combobox',{name:/histórico/i}) as HTMLSelectElement).value).toBe('antiga')
+   expect(fetch.mock.calls.some(([u])=>u==='/api/races/a')).toBe(false)
+ }finally{useStore.setState(prev,true)}
+})

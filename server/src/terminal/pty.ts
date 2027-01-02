@@ -1,3 +1,4 @@
+import { agentEnv } from '../agent-env.js'
 import { spawn as ptySpawn, type IPty } from 'node-pty'
 import { resolveBin } from '../engine/available.js'
 import { TERMINAL_MARKER_VAR, withMarker } from '../local-servers/marker.js'
@@ -34,7 +35,7 @@ export type PtyFactory = (
  * (e seriam paráveis) no terminal errado.
  */
 export function ptyEnv(extra: Record<string, string> | undefined, base: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  return { ...withMarker(base, undefined), ...extra } as Record<string, string>
+  return agentEnv({ ...withMarker(base, undefined), ...extra }) as Record<string, string>
 }
 
 export const nodePtyFactory: PtyFactory = (file, args, opts) => {

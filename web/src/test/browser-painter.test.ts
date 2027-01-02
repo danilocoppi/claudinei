@@ -43,6 +43,20 @@ function canvasFalso() {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('painter', () => {
+  it('desenha sem ampliar o fluxo reduzido e recupera a densidade do quadro nítido', async () => {
+    const {canvas,ctx}=canvasFalso()
+    const p=createPainter(canvas,{createImageBitmap:async b=>({
+      width:b.size*512,height:b.size*320,close:vi.fn()
+    } as unknown as ImageBitmap)})
+    for(const n of [1,5,1]){
+      p.push(blob('x'.repeat(n)),header(p.lastSeq()+1))
+      await vi.waitFor(() => expect(ctx.drawImage).toHaveBeenCalled())
+      expect([canvas.width,canvas.height]).toEqual([512*n,320*n])
+      expect(ctx.drawImage).toHaveBeenLastCalledWith(expect.anything(),0,0,512*n,320*n)
+      ctx.drawImage.mockClear()
+    }
+  })
+
   it('três push durante uma decodificação → só o primeiro e o último são decodificados', async () => {
     const d = decoder()
     const { canvas, ctx } = canvasFalso()

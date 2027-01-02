@@ -1,3 +1,4 @@
+import * as privacy from '../src/browser/login-privacy.js'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { BrowserContext, Page } from 'playwright-core'
 import { encodeFrame, decodeFrame } from '../src/browser/frame.js'
@@ -117,6 +118,23 @@ describe('espectadores', () => {
     expect(sc.stops).toBe(2)
   })
 
+  it('não retransmite o quadro pendente enquanto o endereço recebe a tarja', async () => {
+    const sink = fakeSink()
+    sink.bufferedAmount = 600 * 1024
+    vs.add(viewer({sink}))
+    vs.broadcastFrame(jpeg('antes'), V1280)
+    const guard = vi.spyOn(privacy, 'coveringAddress').mockReturnValue(Promise.resolve())
+    try {
+      sink.bufferedAmount = 0
+      await vi.advanceTimersByTimeAsync(100)
+      expect(sink.frames()).toEqual([])
+    } finally { guard.mockRestore() }
+    await vi.advanceTimersByTimeAsync(100)
+    expect(sink.frames()).toEqual([])
+    vs.broadcastFrame(jpeg('depois'), V1280)
+    expect(sink.frames().map(f=>f.image.toString())).toEqual(['depois'])
+  })
+
   it('bufferedAmount 600 KB: três quadros viram um só envio (o último) quando cai para 0', async () => {
     const sink = fakeSink()
     sink.bufferedAmount = 600 * 1024
@@ -163,27 +181,27 @@ describe('espectadores', () => {
     expect(s1.frames()[0].header.seq).toBe(1)
   })
 
-  it('viewport segue o dono do bastão; sem bastão, a última coluna que abriu; sem nenhuma, 1280×800', async () => {
+  it('ajuste explícito só do dono, com limites e persistência ao fechar', async () => {
     expect(vs.desiredViewport()).toEqual(V1280)
     const a = vs.add(viewer({ userId: 1, size: { width: 800, height: 600 } }))
-    await vi.advanceTimersByTimeAsync(1)
     const b = vs.add(viewer({ userId: 2, size: { width: 1000, height: 700 } }))
-    expect(vs.desiredViewport()).toEqual({ width: 1000, height: 700 })
     tab.baton.operatorAct({ userId: 1, name: 'ana' })
-    expect(vs.desiredViewport()).toEqual({ width: 800, height: 600 })
+    vs.fit(b.id)
+    expect(vs.desiredViewport()).toEqual(V1280)
+    vs.fit(a.id)
     await settle()
     expect(tab.state().viewport).toEqual({ width: 800, height: 600 })
     tab.baton.release()
-    expect(vs.desiredViewport()).toEqual({ width: 1000, height: 700 })
-    // Fora da faixa: grampeado.
     vs.update(b.id, { size: { width: 5000, height: 100 } })
+    expect(vs.desiredViewport()).toEqual({ width: 800, height: 600 })
+    tab.baton.operatorAct({ userId: 2, name: 'bia' })
+    vs.fit(b.id)
+    await settle()
     expect(vs.desiredViewport()).toEqual({ width: 1920, height: 240 })
     vs.remove(b.id)
-    expect(vs.desiredViewport()).toEqual({ width: 800, height: 600 })
     vs.remove(a.id)
-    expect(vs.desiredViewport()).toEqual(V1280)
     await settle()
-    expect(tab.state().viewport).toEqual(V1280)
+    expect(tab.state().viewport).toEqual({ width: 1920, height: 240 })
   })
 
   it('espectador que ainda não mandou o tamanho não volta o viewport a 1280×800', async () => {
@@ -194,6 +212,8 @@ describe('espectadores', () => {
     // A coluna sem tamanho ainda não leva o viewport a 1280×800 e de volta.
     expect(tab.state().viewport).toEqual({ width: 800, height: 600 })
     vs.update(a.id, { size: { width: 900, height: 700 } })
+    tab.baton.operatorAct({ userId: 1, name: 'ana' })
+    vs.fit(a.id)
     await settle()
     expect(tab.state().viewport).toEqual({ width: 900, height: 700 })
   })
@@ -202,10 +222,14 @@ describe('espectadores', () => {
     const real = tab.setViewport.bind(tab)
     const spy = vi.spyOn(tab, 'setViewport').mockImplementationOnce(() => new Promise(() => {}))
     const a = vs.add(viewer({ size: { width: 800, height: 600 } }))
+    tab.baton.operatorAct({ userId: 1, name: 'ana' })
+    vs.fit(a.id)
     await settle()
     expect(spy).toHaveBeenCalledTimes(1)
     spy.mockImplementation(real)
     vs.update(a.id, { size: { width: 900, height: 700 } })
+    tab.baton.operatorAct({ userId: 1, name: 'ana' })
+    vs.fit(a.id)
     await vi.advanceTimersByTimeAsync(4_999)
     expect(spy).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
@@ -330,11 +354,13 @@ describe('Review Focus 4: dois espectadores com tamanhos diferentes e o bastão 
     const s2 = fakeSink()
     const frame = (id: number) => cdp.emit('Page.screencastFrame', { data: Buffer.from(`f${id}`).toString('base64'), sessionId: id, metadata: {} })
 
-    vs.add(viewer({ userId: 1, name: 'ana', sink: s1, size: { width: 800, height: 600 } }))
+    const a = vs.add(viewer({ userId: 1, name: 'ana', sink: s1, size: { width: 800, height: 600 } }))
     await vi.advanceTimersByTimeAsync(5)
-    vs.add(viewer({ userId: 2, name: 'bia', sink: s2, size: { width: 1000, height: 700 } }))
+    const b = vs.add(viewer({ userId: 2, name: 'bia', sink: s2, size: { width: 1000, height: 700 } }))
     await vi.advanceTimersByTimeAsync(5)
-    // Sem bastão: a última coluna que abriu (bia).
+    tab.baton.operatorAct({ userId: 2, name: 'bia' })
+    vs.fit(b.id)
+    await settle()
     expect(tab.state().viewport).toEqual({ width: 1000, height: 700 })
     expect(cdp.calls('Page.startScreencast').at(-1)).toMatchObject({ maxWidth: 1000, maxHeight: 700 })
     frame(1)
@@ -344,6 +370,7 @@ describe('Review Focus 4: dois espectadores com tamanhos diferentes e o bastão 
     restart.mockClear()
     const mark = new Map([[s1, s1.sent.length], [s2, s2.sent.length]])
     tab.baton.operatorAct({ userId: 1, name: 'ana' })
+    vs.fit(a.id)
     // Quadros do tamanho antigo ainda em trânsito (antes e durante o restart).
     frame(2)
     await Promise.resolve()
@@ -372,6 +399,7 @@ describe('Review Focus 4: dois espectadores com tamanhos diferentes e o bastão 
     // O bastão passa para bia: volta a 1000×700 do mesmo jeito.
     const mark2 = s1.sent.length
     tab.baton.operatorAct({ userId: 2, name: 'bia' })
+    vs.fit(b.id)
     frame(6)
     await vi.advanceTimersByTimeAsync(200)
     frame(7)
@@ -384,13 +412,40 @@ describe('Review Focus 4: dois espectadores com tamanhos diferentes e o bastão 
 })
 
 describe('viewersFor', () => {
+  it('transmite na maior escala visível sem mudar coordenadas nem reduzir a gravação', async () => {
+    const {context, tab} = await makeTab()
+    const vs = viewersFor(tab)
+    const sink = fakeSink()
+    const small = vs.add(viewer({sink, size: {width: 512, height: 600}}))
+    const check = async (maxWidth: number, maxHeight: number) => {
+      await vi.advanceTimersByTimeAsync(10)
+      expect(context.cdpSessions[0].calls('Page.startScreencast').at(-1)).toMatchObject({maxWidth, maxHeight})
+      expect(tab.state().viewport).toEqual(V1280)
+    }
+    await check(512, 320)
+    context.cdpSessions[0].emit('Page.screencastFrame', {data:jpeg('a').toString('base64'),sessionId:1})
+    expect(sink.frames()[0].header).toMatchObject(V1280)
+    vs.update(small.id, {density:2})
+    await check(1024,640)
+    const wide = vs.add(viewer({size:V1280}))
+    await check(1280,800)
+    vs.update(wide.id,{visible:false})
+    await check(1024,640)
+    vs.recorder({since:Date.now(),frame:vi.fn()})
+    await check(1280,800)
+    vs.recorder()
+    await check(1024,640)
+  })
+
   it('um conjunto por aba; a sessão CDP nasce no primeiro espectador visível e se religa na página recriada', async () => {
     const { context, page, tab } = await makeTab()
     const vs = viewersFor(tab)
     expect(viewersFor(tab)).toBe(vs)
     expect(context.cdpSessions).toHaveLength(0)
     const sink = fakeSink()
-    vs.add(viewer({ sink, size: { width: 640, height: 480 } }))
+    const v = vs.add(viewer({ sink, size: { width: 640, height: 480 } }))
+    tab.baton.operatorAct({userId: 1, name:'ana'})
+    vs.fit(v.id)
     await vi.advanceTimersByTimeAsync(10)
     expect(context.cdpSessions).toHaveLength(1)
     const first = context.cdpSessions[0]
@@ -416,4 +471,40 @@ describe('viewersFor', () => {
     await tab.close('closed_by_user')
     expect(second.detached).toBe(true)
   })
+})
+
+it('dois tamanhos, inclusive do mesmo usuário: assistir, clicar e fechar preservam o layout até ajuste explícito', async () => {
+  const {tab} = await makeTab()
+  const vs = createViewers({tab, screencast:fakeScreencast()})
+  const wide = vs.add(viewer({size:V1280}))
+  const phone = vs.add(viewer({size:{width:360,height:560}}))
+  await settle()
+  expect(tab.state().viewport).toEqual(V1280)
+  tab.baton.operatorAct({ userId:1,name:'ana' })
+  await settle()
+  expect(tab.state().viewport).toEqual(V1280)
+  vs.fit(phone.id)
+  await settle()
+  vs.remove(phone.id); vs.remove(wide.id)
+  await settle()
+  expect(tab.state().viewport).toEqual({width:360,height:560})
+})
+
+it('só a coluna de origem acompanha a largura e a medida fixa sobrevive a todas as saídas',async()=>{
+  const {tab}=await makeTab()
+  const vs=createViewers({tab,screencast:fakeScreencast()})
+  vs.followFirstColumn()
+  const a=vs.add(viewer({size:{width:400,height:690}}))
+  const b=vs.add(viewer({size:V1280}))
+  await settle()
+  expect(tab.state().viewport.width).toBe(400)
+  vs.update(a.id,{size:{width:420,height:690}})
+  await settle()
+  expect(tab.state().viewport.width).toBe(420)
+  await vs.choose({mode:'tablet'},b.id)
+  vs.remove(a.id);vs.remove(b.id)
+  vs.add(viewer({size:V1280}))
+  await settle()
+  expect(tab.state().viewport).toEqual({width:768,height:1024})
+  expect(tab.touch).toBe(true)
 })

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, screen, within } from '@testing-library/react'
+import { fireEvent, render, cleanup, screen, within } from '@testing-library/react'
 import { UsagePage } from '../components/UsagePage'
+import { useBudgetNotices } from '../components/BudgetNotices'
 import { useStore } from '../store'
 
 const T = (input: number, output: number, cacheRead: number, cacheWrite: number) =>
@@ -34,6 +35,50 @@ beforeEach(() => {
   useStore.setState({ view: 'dashboard', activeLocalId: undefined, sessions: {}, projects: [], engines: [] })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+describe('UsagePage: o que pede atenção', () => {
+  const full = { rateIds: [], knownUsd: 1000, estimatedUsd: 0, knownTokens: 4, estimatedTokens: 0, zeroTokens: 0, unpricedTokens: 0, incompleteCounters: false, partial: false, coverage: 1 }
+  const pricing = { ...full, revision: 'r', rates: [], parts: [], grossReadUsd: 1, writeUsd: 1, netUsd: null, hypothesis: 'all-input-fresh-same-output' }
+  const Sync = () => { useBudgetNotices(true); return null }
+
+  it('limite atingido aparece no alto, com o período por extenso, e leva ao orçamento', async () => {
+    const finance = { zone: 'UTC', days: 3, coverage: 1, alerts: [], compare: [], plans: [], forecast: null, budgets: [
+      { kind: 'budget', id: 'b', name: 'Teto', limit: 100, unit: 'USD', period: 'week', cycle: '2026-12-28', zone: 'UTC', value: 120, block: true, held: true, partial: false },
+      { kind: 'budget', id: 'c', name: 'Folga', limit: 100, unit: 'USD', period: 'month', cycle: '2027-01', zone: 'UTC', value: 85, block: false, held: false, partial: false }] }
+    useStore.setState({ authStatus: 'ready', me: { setupRequired: false, id: 1, username: 'u', isAdmin: true } } as never)
+    vi.stubGlobal('fetch', vi.fn(async (u: RequestInfo | URL) => json(String(u).startsWith('/api/usage/report') ? report({ pricing })
+      : String(u).endsWith('/alerts') ? [{ id: 'b', name: 'Teto', cycle: '2026-12-28', level: 100, decision: true }] : String(u).startsWith('/api/usage/finance') ? finance : { limits: [] })))
+    render(<><Sync /><UsagePage /></>)
+    const alert = (await screen.findByText('Teto atingiu 100% do limite')).closest('.sx-state')!
+    expect(alert.textContent).toContain('Semana de 28/12/2026')
+    fireEvent.click(await within(alert as HTMLElement).findByText('Ver orçamento'))
+    expect(document.activeElement?.closest('details')?.className).toContain('finance')
+    const cards = (await screen.findByText(/Folga ·/)).closest('.finance-budgets')!.querySelectorAll('section')
+    expect([...cards].map((c) => [c.querySelector('progress')!.dataset.level, /Restam/.test(c.textContent!)])).toEqual([['err', false], ['warn', true]])
+    expect(cards[1].textContent).toMatch(/janeiro de 2027.*85\s?%.*Restam US\$\s*15,00/)
+  })
+
+  it('a falha oferece tentar de novo, e o novo relatório tira o aviso', async () => {
+    let down = true
+    vi.stubGlobal('fetch', vi.fn(async (u: RequestInfo | URL) => String(u).startsWith('/api/usage/report') ? down ? new Response('{"error":"fora do ar"}', { status: 503 }) : json(report()) : json({ limits: [] })))
+    render(<UsagePage />)
+    const box = await screen.findByRole('alert')
+    down = false
+    fireEvent.click(within(box).getByText('Tentar de novo'))
+    await screen.findByTestId('usage-total-cost')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('a explicação da cobertura só entra na linha quando há o que explicar', async () => {
+    const base = report().terminals
+    body = () => report({ pricing, terminals: [{ ...base[0], coverage: full }, { ...base[1], coverage: { ...full, unpricedTokens: 2, coverage: .5 } }] })
+    render(<UsagePage />)
+    await screen.findByTestId('usage-total-cost')
+    const [beta, alfa] = screen.getAllByTestId('usage-term-row')
+    expect(alfa.textContent).not.toMatch(/Cobertura/)
+    expect(beta.textContent).toMatch(/Cobertura 50%/)
+  })
+})
 
 describe('UsagePage com custo', () => {
   it('custo em US$ com aviso de estimativa e a divisão em percentuais', async () => {

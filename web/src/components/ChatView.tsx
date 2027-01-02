@@ -1,5 +1,7 @@
 import { deferred } from '../deferred'
 import {sameAccess} from '../sameAccess'
+import { createPortal } from 'react-dom'
+import { useTelaEstreita } from '../useTelaEstreita'
 import { Fragment, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Virtuoso, type Components, type ContextProp, type ListProps } from 'react-virtuoso'
@@ -34,6 +36,8 @@ import { GoalNotice } from './GoalNotice'
 import { QuestionPanel } from './QuestionPanel'
 import { ContextAlertBanner } from './ContextAlertBanner'
 import { PermissionCard } from './PermissionCard'
+import { ChatDock } from './ChatDock'
+import { useTabLine } from '../tabDirectory'
 import { currentRows, type ChatRow as ChatNode } from '../chat/rows'
 import { useChatRows } from '../chat/useChatRows'
 import { StepHeader } from './StepHeader'
@@ -63,7 +67,7 @@ import { ProgressButton } from './ProgressColumn'
 import { hhmm } from './SideColumn'
 import { useSideRead } from '../branch/sideStore'
 import { RightColumn } from '../browser/RightColumn'
-import { BrowserButton } from '../browser/BrowserButton'
+import { BrowserButton, ChatLogin, SideButton } from '../browser/BrowserButton'
 import { useChatLayoutClass } from '../browser/columnStore'
 import { useUndoStore } from '../undo/undoStore'
 import { followupPreview } from '../chat/fileCitations'
@@ -75,6 +79,7 @@ import { useChatPages } from '../pages/useChatPages'
 import { PageFullscreenHost } from './PageFullscreen'
 import type { RewindTarget, TurnDto } from '../../../shared/undo'
 
+export const PrivateCards = deferred(() => import('./PrivateCards').then(m=>m.PrivateCards))
 const UndoDialog = deferred(() => import('./undo/UndoDialog').then(m => m.UndoDialog))
 const ChangesPanel = deferred(() => import('./undo/ChangesPanel').then(m => m.ChangesPanel))
 const EditFromHereDialog = deferred(() => import('./undo/EditFromHereDialog').then(m => m.EditFromHereDialog))
@@ -229,6 +234,7 @@ const tabPositions=new Map<string,NonNullable<ReturnType<typeof anchor>>>()
 export function RawButton({session,parallel=false}:{session:SessionInfo;parallel?:boolean}){
   const { t } = useTranslation()
   const ws = useContext(WsContext)
+  const acp=useStore(s=>s.engines.find(e=>e.id===session.engine)?.acp)
   const openTerminal=useStore(s=>s.openTerminal)
   function current(){
     const s=useStore.getState()
@@ -252,6 +258,7 @@ export function RawButton({session,parallel=false}:{session:SessionInfo;parallel
       openTerminal(session.localId)
   }, [pending,session.status,session.localId])
 
+  if (acp) return null
   // A aba pode estar aguardando a primeira mensagem, ainda sem conversa nativa.
   const canOpenTerminal =
     session?.status === 'idle' || session?.status === 'needs_attention' ||
@@ -299,6 +306,7 @@ export function useVisibleItems(id?:string){
 }
 
 export function ChatView() {
+  const cardOwner=useStore(s=>s.me?.isAdmin && s.view==='chat' ? s.me.id : undefined)
   const { t } = useTranslation()
   const activeLocalId = useStore((s) => s.activeLocalId)
   const session = useStore((s) => activeLocalId ? s.sessions[activeLocalId] : undefined)
@@ -774,10 +782,33 @@ export function ChatView() {
     onFooterGrow,
   } : null, [session?.localId, session?.status, backgroundOnly, session?.backgroundTasks, session?.compactingSince, items, hasStreaming, space, edge, loadOlder, onFooterGrow])
 
+  // Na tela estreita as ações da conversa moram na barra do alto, ao lado do nome.
+  // Com duas conversas, não: a barra não diria de qual das duas elas são.
+  const narrow = useTelaEstreita()
+  const split = useStore(s => !!s.beside)
+  const from = useTabLine(activeLocalId)
+  const [topbar, setTopbar] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => { setTopbar(narrow && !split ? document.getElementById('topbar-actions') : null) }, [narrow, split])
+
   if (!session || !project || !listContext) return <div style={{ padding: 24 }}>{t('chat.select')}</div>
 
   // O acompanhamento de tarefas longas é do terminal: projeto + motor da aba.
   const engine = session.engine
+  const moreButton = (
+    <button className="ghost chat-header__more" title={t('sidebar.options')} aria-label={t('sidebar.options')}
+            onClick={(e) => {
+              const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+              setMenuAt({ x: r.left, y: r.bottom + 6 })
+            }}>
+      <MoreIcon size={14} />
+    </button>
+  )
+  const viewButtons = <>
+    <ProgressButton projectId={session.projectId} engine={engine} sessionStatus={session.status} />
+    <SideButton projectId={session.projectId} engine={engine} />
+    <BrowserButton projectId={session.projectId} engine={engine} tabId={session.extraTab ? session.tabId : undefined} />
+    <RawButton key={JSON.stringify([session.localId,session.generation,session.engineSessionId])} session={session}/>
+  </>
 
   return (
     <div className={layoutClass}>
@@ -788,13 +819,7 @@ export function ChatView() {
         {/* O mesmo menu do cartão da lista, aqui no título: quem está lendo a
             conversa não devia ter que voltar à barra lateral para renomear o
             terminal ou abrir a pasta dele. */}
-        <button className="ghost chat-header__more" title={t('sidebar.options')}
-                onClick={(e) => {
-                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-                  setMenuAt({ x: r.left, y: r.bottom + 6 })
-                }}>
-          <MoreIcon size={14} />
-        </button>
+        {!topbar && moreButton}
         {/* Ícone + nome num só bloco para o celular poder escondê-los: lá a topbar
             já mostra o nome do projeto, e repeti-lo custava uma linha inteira
             de um cabeçalho que precisa caber em uma. */}
@@ -818,10 +843,9 @@ export function ChatView() {
         {session.status === 'dead' && session.detail && (
           <span style={{ color: 'var(--err)' }}>{session.detail.slice(0, 140)}</span>
         )}
-        <ProgressButton projectId={session.projectId} engine={engine} sessionStatus={session.status} />
-        <BrowserButton projectId={session.projectId} engine={engine} />
-        <RawButton key={JSON.stringify([session.localId,session.generation,session.engineSessionId])} session={session}/>
+        {!topbar && viewButtons}
       </div>
+      {topbar && createPortal(<>{viewButtons}{moreButton}</>, topbar)}
       {menuAt && <TerminalMenu project={project} localId={session.localId} x={menuAt.x} y={menuAt.y} onDone={() => setMenuAt(null)}
         onDelivery={!visiting && lastDelivery ? () => setUndoPanel(lastDelivery.state === 'no_git'
           ? { declared: [], deliveryId: lastDelivery.id } : { turnId: lastDelivery.id }) : undefined} />}
@@ -877,42 +901,45 @@ export function ChatView() {
       </div>
       {/* Arquivo aberto INLINE: dockado aqui (fora da rolagem do chat) para
           continuar visível enquanto o operador digita e a conversa anda. */}
-      {/* Credencial expirada: sem isto a sessão só empilha erros de API e o
-          operador precisa lembrar sozinho de rodar /login no terminal. */}
-      {/* Pergunta do agente (AskUserQuestion): o painel mora aqui, acima da caixa,
-          como o diálogo no terminal. Some sozinho quando o status chega sem ela. */}
-      {session.pendingQuestion && session.status !== 'in_terminal' && (
-        <QuestionPanel localId={session.localId} pending={session.pendingQuestion} />
-      )}
-      {/* Pedidos de licença: no mesmo lugar, empilhados do mais antigo ao mais novo.
-          Cópia antes do sort: a lista é estado do store. A key pelo requestId zera
-          o estado do cartão (botões travados, motivo) a cada pedido novo. */}
-      {!!session.pendingPermissions?.length && session.status !== 'in_terminal' && (
-        <div className="pcard-stack">
-          {[...session.pendingPermissions].sort((a, b) => a.createdAt - b.createdAt).map((p) => (
-            <PermissionCard key={p.requestId} localId={session.localId} pending={p} />
-          ))}
-        </div>
-      )}
-      <ReauthBanner localId={session.localId} expired={session.authExpired} />
       <InlineFileView localId={session.localId} />
-      {/* Avisos do plugin "You should know" do Claude: logo acima do campo, como no terminal. */}
-      <HeadsUpBand localId={session.localId} />
-      <DelegatedTasks id={session.localId}/>
-      {/* Trabalho interrompido pelo reinício do Claudinei, do terminal desta aba. */}
-      <InterruptedNotice projectId={session.projectId} engine={engine} />
-      {/* Limite de uso que o terminal desta aba bateu. */}
-      <UsageLimitNotice projectId={session.projectId} engine={engine} />
-      {/* Tarefas que este terminal delegou terminaram, com ele parado: Continuar/×. */}
-      <TaskResultNotice projectId={session.projectId} engine={engine} />
-      {/* Pedidos deste terminal a outros que estão offline: "posso acordar?". */}
-      <WakeRequestCards projectId={session.projectId} engine={engine} />
-      {/* Goal pausado ou no teto: o motivo, com Retomar/Encerrar (`/goal resume`/`stop`). */}
-      <GoalNotice projectId={session.projectId} engine={engine} localId={session.localId} sessionStatus={session.status} />
-      {/* Conversa cara de manter: passou de um limite de contexto em tokens. */}
-      <ContextAlertBanner session={session} />
-      {/* Fila do operador do terminal: logo acima do campo, à vista também no Zen. */}
-      <QueuePanel projectId={session.projectId} engine={engine} tabId={session.tabId} extraTab={session.extraTab} />
+      {/* De cima para baixo: o que o agente pediu e só anda com a resposta; o que parou a
+          sessão; o que só informa; e, junto do campo, a fila das mensagens do operador. */}
+      <ChatDock>
+        {/* Pergunta do agente (AskUserQuestion), como o diálogo no terminal. Some sozinha
+            quando o status chega sem ela. */}
+        {session.pendingQuestion && session.status !== 'in_terminal' && (
+          <QuestionPanel localId={session.localId} pending={session.pendingQuestion} from={from} />
+        )}
+        {/* Pedidos de licença: do mais antigo ao mais novo. Cópia antes do sort: a lista é
+            estado do store. A key pelo requestId zera o estado do cartão (botões travados,
+            motivo) a cada pedido novo. */}
+        {session.status !== 'in_terminal' && [...session.pendingPermissions ?? []].sort((a, b) => a.createdAt - b.createdAt).map((p) => (
+          <PermissionCard key={p.requestId} localId={session.localId} pending={p} from={from} />
+        ))}
+        {/* Pedidos deste terminal a outros que estão offline: "posso acordar?". */}
+        <WakeRequestCards projectId={session.projectId} engine={engine} />
+        {cardOwner && session.generation && <PrivateCards
+          key={JSON.stringify([cardOwner,session.localId,session.generation])} session={session}/>}
+        {cardOwner && <ChatLogin projectId={session.projectId} engine={engine} tabId={session.extraTab ? session.tabId : undefined} />}
+        {/* Credencial expirada: sem isto a sessão só empilha erros de API e o
+            operador precisa lembrar sozinho de rodar /login no terminal. */}
+        <ReauthBanner localId={session.localId} expired={session.authExpired} />
+        {/* Trabalho interrompido pelo reinício do Claudinei, do terminal desta aba. */}
+        <InterruptedNotice projectId={session.projectId} engine={engine} />
+        {/* Limite de uso que o terminal desta aba bateu. */}
+        <UsageLimitNotice projectId={session.projectId} engine={engine} />
+        {/* Tarefas que este terminal delegou terminaram, com ele parado: Continuar/×. */}
+        <TaskResultNotice projectId={session.projectId} engine={engine} />
+        {/* Goal pausado ou no teto: o motivo, com Retomar/Encerrar (`/goal resume`/`stop`). */}
+        <GoalNotice projectId={session.projectId} engine={engine} localId={session.localId} sessionStatus={session.status} />
+        {/* Conversa cara de manter: passou de um limite de contexto em tokens. */}
+        <ContextAlertBanner session={session} />
+        {/* Avisos do plugin "You should know" do Claude, como no terminal. */}
+        <HeadsUpBand localId={session.localId} />
+        <DelegatedTasks id={session.localId}/>
+        {/* Fila do operador do terminal: à vista também no Zen. */}
+        <QueuePanel projectId={session.projectId} engine={engine} tabId={session.tabId} extraTab={session.extraTab} />
+      </ChatDock>
       {session.status === 'in_terminal' ? (
         <div className="notice-info">
           <span aria-hidden="true">🖥️</span>

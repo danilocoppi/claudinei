@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { buildTurnArgs, buildTerminalArgs } from '../src/engine/kimi/kimi-args.js'
+import { buildTurnArgs } from './legacy/args.js'
+import { buildTerminalArgs } from '../src/engine/kimi/kimi-args.js'
 
 describe('kimi args', () => {
   it('turno novo: prompt como valor de -p e stream-json', () => {

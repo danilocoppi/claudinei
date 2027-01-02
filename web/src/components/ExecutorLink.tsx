@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { useTranslation } from 'react-i18next'
 import { req, fetchTasks, type Task } from '../api'
 import { useStore, type FindState } from '../store'
+import { held } from '../browser/leaving'
 import type { HistoryPage, SessionInfo } from '../types'
 import { reducePage } from '../chat/reconcile'
 import { MessageBlock } from './MessageBlock'
@@ -30,10 +31,11 @@ export function ExecutorReturn() {
     }
   },[here,visit])
   if (!here) return null
-  return <button className="ghost execution-nav" onClick={()=>{
+  const back=()=>{
     useStore.setState({view:'tasks',activeLocalId:undefined,find:visit.find})
     requestAnimationFrame(()=>visit.anchor?.focus({preventScroll:true}))
-  }}>‹ {t('execution.back')}</button>
+  }
+  return <button className="ghost execution-nav" onClick={()=>{if(!held(back))back()}}>‹ {t('execution.back')}</button>
 }
 
 type Live = NonNullable<Task['executor']> & {kind:'live';conversation:string|null;question?:string;permission?:string}

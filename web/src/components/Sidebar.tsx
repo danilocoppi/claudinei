@@ -24,7 +24,6 @@ import { InteractionInfo } from './InteractionInfo'
 import { UserMenu } from './UserMenu'
 import { IconPicker } from './IconPicker'
 import { ColorField } from './ColorField'
-import { AppearancePanel } from './AppearancePanel'
 import { Icon } from './Icon'
 import { mascotFor } from '../appearance'
 import { installSidebarCanvas } from '../mascots/sidebar'
@@ -32,13 +31,15 @@ import { AgentFace, faceStateOf } from './AgentFace'
 import { InterruptedCardMarker } from './InterruptedNotice'
 import { TaskResultCardMarker } from './TaskResultNotice'
 import { UsageLimitCardMarker } from './UsageLimitNotice'
-import { MoreIcon, GearIcon, StarIcon, SearchIcon, BoltIcon } from './MenuIcons'
+import { MoreIcon, GearIcon, StarIcon, SearchIcon, BoltIcon, ChatSearchIcon } from './MenuIcons'
 import { TerminalMenu } from './TerminalMenu'
 import { BrandMark } from './BrandMark'
 import { WorkingStrip, WorkingRail } from './WorkingStrip'
 import { AwaySummary } from './AwaySummary'
 import { DecisionShortcut } from './Decisions'
+import { arrowNav, pressable } from '../press'
 
+const AppearancePanel = deferred(() => import('./AppearancePanel').then(m => m.AppearancePanel))
 const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
 
 const TerminalSearch=lazy(()=>import('./TerminalSearch').then(m=>({default:m.TerminalSearch})))
@@ -99,6 +100,32 @@ const RailGuides = ({ guides }: { guides: RailGuide[] }) => (
     ))}
   </span>
 )
+
+/**
+ * O nome de quem está em foco na régua, para quem navega pelo teclado: na largura dela
+ * só cabem rosto e ícone, e a dica do navegador pede o mouse. Ao lado da linha e fora do
+ * fluxo, sem empurrar nada. O leitor de tela já tem o mesmo texto no nome da linha.
+ */
+function RailTip() {
+  const here = useRef<HTMLSpanElement>(null)
+  const [tip, show] = useState<{ name: string; rest: string; top: number; left: number } | null>(null)
+  useEffect(() => {
+    const rail = here.current!.parentElement!
+    const update = () => {
+      const row = document.activeElement?.closest<HTMLElement>('.rail-row')
+      if (!row || !rail.contains(row) || !row.matches(':focus-visible')) return show(null)
+      const r = row.getBoundingClientRect(), name = row.dataset.name ?? row.title
+      show({ name, rest: row.getAttribute('aria-label')!.slice(name.length + 3), top: r.top + r.height / 2, left: r.right + 4 })
+    }
+    const hide = () => show(null)
+    rail.addEventListener('focusin', update)
+    rail.addEventListener('focusout', hide)
+    rail.addEventListener('scroll', update)
+    return () => { rail.removeEventListener('focusin', update); rail.removeEventListener('focusout', hide); rail.removeEventListener('scroll', update) }
+  }, [])
+  return <><span ref={here} hidden />{tip && createPortal(
+    <div className="rail-tip" aria-hidden="true" style={{ top: tip.top, left: tip.left }}><strong>{tip.name}</strong>{tip.rest && <span>{tip.rest}</span>}</div>, document.body)}</>
+}
 
 const Sonar = () => <span className="sonar" aria-hidden="true"><i /><i /></span>
 
@@ -505,7 +532,8 @@ export function Sidebar() {
     const inPinned = where === 'pinned'
     const s = sessionOf(p)
     const live = liveSessionsOf(p.id, projectSessions(p))
-    const active = !!s && s.localId === activeLocalId && (view === 'chat' || view === 'terminal')
+    // Qualquer aba do terminal: com três abertas, a da tela nem sempre é a principal.
+    const active = !!activeLocalId && sessions[activeLocalId]?.projectId === p.id && (view === 'chat' || view === 'terminal')
     const canOpen = !!s && s.status !== 'stopped' && s.status !== 'dead'
     const revivable = !!s && (s.status === 'stopped' || s.status === 'dead')
     // Qualquer engine viva esperando acende o chamado: olhar só a sessão principal
@@ -575,7 +603,9 @@ export function Sidebar() {
           <AgentFace canvas={useCanvas} projectId={p.id} mascot={mascotFor(mascot, p.id)} state={faceStateOf(s)} size={20}
                      title={s ? t(`status.${displayStatusKey(s)}` as 'status.in_terminal') : t('sidebar.noSession')} />
           <Icon className="term-card__icon" value={p.icon} size={15} />
-          <span className="term-card__name">{p.name}</span>
+          <span className="term-card__name" title={p.name} data-nav="" {...pressable} aria-disabled={!canOpen || undefined}
+                aria-current={active ? 'page' : undefined}
+                aria-label={`${p.name} · ${s ? t(`status.${displayStatusKey(s)}` as 'status.in_terminal') : t('sidebar.noSession')}`}>{p.name}</span>
           {/* Colapsado, a bolinha sobe para a linha do nome: o modo compacto não
               pode virar um jeito de perder o aviso de "esperando você". */}
           {isCollapsed && live.length > 1 && (
@@ -728,9 +758,10 @@ export function Sidebar() {
           {isCollapsed && anyWaiting(items) && <Sonar />}
           <svg className={`term-group__caret ${isCollapsed ? '' : 'open'}`} width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 4.5v15a1 1 0 0 0 1.52.86l12.2-7.5a1 1 0 0 0 0-1.72L9.52 3.64A1 1 0 0 0 8 4.5Z" /></svg>
           <Icon className="term-group__icon" value={g.icon ?? '🗂️'} size={14} />
-          <span className="term-group__name">{g.name}</span>
+          <span className="term-group__name" title={g.name} data-nav="" {...pressable} aria-expanded={!isCollapsed}>{g.name}</span>
           <span className="term-group__count">{filtering || items.length !== total ? `${items.length}/${total}` : total}</span>
-          <UnreadBadge ids={items.flatMap(idsOf)} />
+          {/* Aberto, o contador já está no cartão de quem tem mensagem nova. */}
+          {isCollapsed && <UnreadBadge ids={items.flatMap(idsOf)} />}
           {isCollapsed && (
             <span className="term-group__dots">
               {items.slice(0, 6).map((p) => {
@@ -807,9 +838,9 @@ export function Sidebar() {
           {isCollapsed && anyWaiting(shown) && <Sonar />}
           <svg className={`term-group__caret ${isCollapsed ? '' : 'open'}`} width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 4.5v15a1 1 0 0 0 1.52.86l12.2-7.5a1 1 0 0 0 0-1.72L9.52 3.64A1 1 0 0 0 8 4.5Z" /></svg>
           <Icon className="term-sector__icon" value={sec.icon ?? '🏢'} size={14} />
-          <span className="term-sector__name">{sec.name}</span>
+          <span className="term-sector__name" title={sec.name} data-nav="" {...pressable} aria-expanded={!isCollapsed}>{sec.name}</span>
           <span className="term-group__count">{filtering || shown.length !== total ? `${shown.length}/${total}` : total}</span>
-          <UnreadBadge ids={shown.flatMap(idsOf)} />
+          {isCollapsed && <UnreadBadge ids={shown.flatMap(idsOf)} />}
           {isCollapsed && (
             <span className="term-group__dots">
               {shown.slice(0, 6).map((p) => {
@@ -893,9 +924,13 @@ export function Sidebar() {
       const live = liveSessionsOf(p.id, projectSessions(p))
       const principal = sessionOf(p)
       const esperando = live.some(isWaitingForYou)
+      const aberto = abertoEm === p.id && (view === 'chat' || view === 'terminal')
       return (
-        <div key={key} title={p.name}
-             className={`rail-row ${abertoEm === p.id && (view === 'chat' || view === 'terminal') ? 'active' : ''}`}
+        <div key={key} title={p.name} data-nav="" {...pressable}
+             aria-label={[p.name, ...(principal ? [withSibling(engineOf(principal)?.label ?? principal.engine, tabs[p.id], principal.engine, principal.tabId),
+               t(`status.${displayStatusKey(principal)}` as 'status.in_terminal')] : [t('sidebar.noSession')])].join(' · ')}
+             aria-current={aberto ? 'page' : undefined}
+             className={`rail-row ${aberto ? 'active' : ''}`}
              onClick={() => (principal ? openSession(principal.localId) : setStartFor(p))}>
           <RailGuides guides={guides} />
           <span className="rail-body">
@@ -916,7 +951,7 @@ export function Sidebar() {
     }
 
     return (
-      <div className="rail" data-testid="rail">
+      <div className="rail" data-testid="rail" onKeyDown={arrowNav}>
         {/* Fixados no topo, depois os ícones da faixa Trabalhando, depois a árvore.
             O bloco dos Fixados fica montado mesmo vazio, como as seções largas. */}
         <div className="rail-pinned" data-testid="rail-pinned"
@@ -928,7 +963,7 @@ export function Sidebar() {
           if (l.kind !== 'project') {
             const c = l.group!
             return (
-              <div key={l.key} className="rail-row" title={c.name}
+              <div key={l.key} className="rail-row" title={c.name} data-nav="" {...pressable} aria-label={c.name} aria-expanded={!l.collapsed}
                    onClick={() => (l.kind === 'sector' ? toggleSector(c.id) : toggleGroup(c.id))}>
                 <RailGuides guides={l.guides} />
                 <span className="rail-body">
@@ -942,6 +977,7 @@ export function Sidebar() {
           }
           return linhaDoTerminal(l.project!, l.key, l.guides)
         })}
+        <RailTip />
       </div>
     )
   }
@@ -950,7 +986,7 @@ export function Sidebar() {
     <div className={`sidebar ${railMode ? 'rail-mode' : ''}`}>
       {useCanvas && <canvas className="sidebar-faces" aria-hidden="true" ref={surface} width={0} height={0} />}
       <div className="sidebar__top">
-        <div className="sidebar__logo" onClick={openDashboard} title={t('sidebar.overview')}>
+        <div className="sidebar__logo" onClick={openDashboard} title={t('sidebar.overview')} {...pressable}>
           <BrandMark /> <span className="sidebar__logo-text">Claudinei</span>
         </div>
         <div className="sidebar__top-actions">
@@ -965,7 +1001,7 @@ export function Sidebar() {
       </div>
 
       {across&&<Suspense fallback={<Loading />}><TerminalSearch close={()=>searchAcross(false)}/></Suspense>}
-      <DecisionShortcut />
+      <DecisionShortcut list={!railMode} />
       <AwaySummary shortcut />
       {railMode ? renderRail() : (<>
       {/* O cabeçalho "Terminais" é a zona de drop do TOPO: terminal sai do grupo,
@@ -978,23 +1014,18 @@ export function Sidebar() {
       >
         <span className="eyebrow">{t('sidebar.terminals')}</span>
         <div className="term-header__filters">
-          <label className="switch switch--sm term-header__filter" title={t('sidebar.activeOnlyHint')}>
+          <label className="term-chip" title={t('sidebar.activeOnlyHint')}>
             <input type="checkbox" checked={activeOnly} onChange={toggleActiveOnly} aria-label={t('sidebar.activeOnly')} />
-            <span className="track" />
-            <span className="thumb" />
+            <span>{t('sidebar.filterActive')}</span>
           </label>
-          <label className="term-header__favorite-filter" title={t('sidebar.pinnedOnlyHint')}>
-            <StarIcon size={13} filled={favoritesOnly} />
-            <span className="switch switch--sm term-header__filter">
-              <input type="checkbox" checked={favoritesOnly} onChange={toggleFavoritesOnly} aria-label={t('sidebar.pinnedOnly')} />
-              <span className="track" />
-              <span className="thumb" />
-            </span>
+          <label className="term-chip term-chip--pinned" title={t('sidebar.pinnedOnlyHint')}>
+            <input type="checkbox" checked={favoritesOnly} onChange={toggleFavoritesOnly} aria-label={t('sidebar.pinnedOnly')} />
+            <StarIcon size={12} filled={favoritesOnly} /><span className="term-chip__text">{t('sidebar.sectionPinned')}</span>
           </label>
         </div>
-        <button className="ghost term-header__icon" title={t('sidebar.collapseAll')}
+        <button className="ghost term-header__icon" title={t('sidebar.collapseAll')} aria-label={t('sidebar.collapseAll')}
                 onClick={() => collapseAll(true)}>⌃</button>
-        <button className="ghost term-header__icon" title={t('sidebar.expandAll')}
+        <button className="ghost term-header__icon" title={t('sidebar.expandAll')} aria-label={t('sidebar.expandAll')}
                 onClick={() => collapseAll(false)}>⌄</button>
         {isAdmin && (
           <button className="ghost term-header__icon term-header__scratch" type="button"
@@ -1012,6 +1043,7 @@ export function Sidebar() {
 
       {projects.length > 0 && (
         <>
+        <div className="term-search-row">
         <div className="term-search" role="search">
           <SearchIcon size={13} />
           <input
@@ -1037,12 +1069,14 @@ export function Sidebar() {
                     onClick={() => { setQuery(''); searchRef.current?.focus() }}>×</button>
           )}
         </div>
-        <button type="button" className="ghost open-wide-search" onClick={()=>searchAcross(true)}>{t('globalSearch.title')}</button>
+        <button type="button" className="ghost open-wide-search" title={t('globalSearch.title')} aria-label={t('globalSearch.title')}
+                onClick={()=>searchAcross(true)}><ChatSearchIcon size={16} /></button>
+        </div>
         </>
       )}
 
-      <div className="term-list">
-        {/* De cima para baixo: Trabalhando, Fixados, a árvore, Adiados, Assentados.
+      <div className="term-list" onKeyDown={arrowNav}>
+        {/* De cima para baixo: Sua vez e Trabalhando, Fixados, a árvore, Adiados, Assentados.
             Cada uma num contêiner fixo nesta ordem — trocar de seção é trocar de
             pai, então só a triagem (nunca o status de uma sessão) faz isso. */}
         <WorkingStrip />
@@ -1057,7 +1091,8 @@ export function Sidebar() {
             diria a coisa errada aqui. */}
         {projects.length > 0 && filtering && visibleEntries.length === 0 && (
           <div className="term-list__empty">{searching
-            ? t(activeOnly || favoritesOnly ? 'sidebar.searchEmptyFiltered' : 'sidebar.searchEmpty', { query: query.trim() })
+            ? <>{t(activeOnly || favoritesOnly ? 'sidebar.searchEmptyFiltered' : 'sidebar.searchEmpty', { query: query.trim() })}
+              <button type="button" className="ghost" onClick={()=>searchAcross(true)}>{t('globalSearch.title')}</button></>
             : t(activeOnly && favoritesOnly ? 'sidebar.emptyFiltered' : activeOnly ? 'sidebar.emptyActive' : 'sidebar.emptyPinned')}</div>
         )}
         {/* zona de drop do FIM da lista (mandar pro final) — só da árvore */}
@@ -1090,10 +1125,10 @@ export function Sidebar() {
             <span aria-hidden="true">🏁</span><span>{t('race.title')}</span>
           </button>}
           <div className="sidebar__footer-rows">
-            <div className={`sidebar__footer-row ${view === 'board' ? 'active' : ''}`} onClick={openBoard}>
+            <div className={`sidebar__footer-row ${view === 'board' ? 'active' : ''}`} onClick={openBoard} {...pressable}>
               <span>📌</span><span>{t('sidebar.board')}</span>
             </div>
-            <div className={`sidebar__footer-row ${view === 'tasks' ? 'active' : ''}`} onClick={openTasks}>
+            <div className={`sidebar__footer-row ${view === 'tasks' ? 'active' : ''}`} onClick={openTasks} {...pressable}>
               <span>🗂️</span><span>{t('sidebar.tasks')}</span>
             </div>
           </div>
@@ -1101,7 +1136,8 @@ export function Sidebar() {
       </div>
 
       {menuFor && (
-        <TerminalMenu project={menuFor.p} x={menuFor.x} y={menuFor.y} onDone={() => setMenuFor(null)} />
+        <TerminalMenu project={menuFor.p} x={menuFor.x} y={menuFor.y} onDone={() => setMenuFor(null)}
+          card={{ collapsed: collapsedCards.includes(menuFor.p.id), toggle: () => toggleCard(menuFor.p.id) }} />
       )}
 
       {groupMenuFor && createPortal(

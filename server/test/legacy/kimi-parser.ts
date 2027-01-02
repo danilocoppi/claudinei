@@ -6,8 +6,8 @@
 //   {"role":"meta","type":"session.resume_hint","session_id":"session_..."}
 // Não há deltas de texto nem usage — daí não emitirmos partials nem tokens
 // (mesma situação do Claude, que também não expõe tokens por turno aqui).
-import type { AgentEvent } from '../types.js'
-import type { ApiMessage, ContentBlock } from '../../claude/events.js'
+import type { AgentEvent } from '../../src/engine/types.js'
+import type { ApiMessage, ContentBlock } from '../../src/claude/events.js'
 
 const assistant = (content: ContentBlock[], raw: unknown): AgentEvent =>
   ({ kind: 'assistant', message: { role: 'assistant', content } as ApiMessage, raw })

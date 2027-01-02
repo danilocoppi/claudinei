@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream'
+import { historyContent } from '../history-content.js'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Db } from '../db.js'
 import type { SessionInfo, SessionManager } from '../claude/manager.js'
@@ -40,6 +42,45 @@ export function registerHistoryWindow(app: FastifyInstance, deps: { db: Db; mana
   const { guardSession, historyConversationId } = helpers
   const projects = createProjectsService(deps.db)
   const users = createUsersService(deps.db)
+  app.get('/api/sessions/:localId/history/content', async (req,reply)=>{
+    reply.header('Cache-Control','no-store').header('X-Content-Type-Options','nosniff')
+    const {localId}=req.params as {localId:string}
+    const info=guardSession(req,reply,localId)
+    if(!info)return
+    const {ref}=req.query as {ref?:string}
+    if(typeof ref!=='string'||!/^[a-f0-9]{32}$/.test(ref))return reply.code(400).send()
+    const project=projects.get(info.projectId)
+    const engine=getEngine(info.engine)
+    if(!project||forkPending(deps.db,info,project.path))return reply.code(404).send()
+    const id=historyConversationId(deps.db,info,project.path,engine)
+    if(!id)return reply.code(404).send()
+    const controller=new AbortController()
+    const abort=()=>controller.abort()
+    reply.raw.once('close',abort)
+    try {
+      const value=await historyContent(engine,project.path,id,ref,controller.signal)
+      const current=guardSession(req,reply,localId)
+      if(!current)return
+      if(req.authUser?.kind==='user'){
+        const user=users.get(req.authUser.id)
+        if(!user||!req.accessAllowed?.()||(!user.isAdmin&&!user.projectIds.includes(info.projectId)))return reply.code(403).send()
+      }
+      if(!value||current.projectId!==info.projectId||current.engine!==engine.id||
+        projects.get(info.projectId)?.path!==project.path||forkPending(deps.db,current,project.path)||
+        historyConversationId(deps.db,current,project.path,engine)!==id)return reply.code(404).send()
+      // Uma leitura do registro, com contrapressão e sem partir pares UTF-16.
+      function* chunks(text:string) {
+        for(let i=0;i<text.length;){
+          let end=Math.min(text.length,i+65536)
+          if(end<text.length&&/[\uD800-\uDBFF]/.test(text[end-1]))end--
+          yield Buffer.from(text.slice(i,end))
+          i=end
+        }
+      }
+      return reply.type('text/plain; charset=utf-8').send(Readable.from(chunks(value)))
+    } catch { return reply.code(404).send() }
+    finally { reply.raw.off('close',abort) }
+  })
   app.get('/api/sessions/:localId/history/window', async (req, reply) => {
     reply.header('Cache-Control', 'no-store')
     const { localId } = req.params as { localId: string }

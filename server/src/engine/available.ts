@@ -70,3 +70,5 @@ export function binAvailableCached(bin: string): boolean {
   cache.set(bin, { at: Date.now(), ok })
   return ok
 }
+
+export function clearAvailability(){ cache.clear() }

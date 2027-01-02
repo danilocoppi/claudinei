@@ -10,14 +10,17 @@ import { useTranslation } from 'react-i18next'
  * celular ficava sem nenhum caminho de volta ÓBVIO, e o relato foi exatamente
  * esse — "não tem como voltar para a lista".
  */
-export function MobileTopbar({ open, onToggle, title, onBack }: {
+export function MobileTopbar({ open, onToggle, title, level = 2, onBack }: {
   open: boolean
   onToggle: () => void
   title: string
+  /** No celular este é o título da tela; o da página (`.page-title`) sai, e este toma o nível dele. */
+  level?: 1 | 2
   /** Só nas visões de detalhe. Presente = o ☰ vira "voltar". */
   onBack?: () => void
 }) {
   const { t } = useTranslation()
+  const Title = `h${level}` as const
   // Gaveta aberta manda no ícone: ali o que resolve é fechar, não voltar.
   const voltar = !open && !!onBack
   return (
@@ -35,7 +38,10 @@ export function MobileTopbar({ open, onToggle, title, onBack }: {
             : <path d="M4 6h16M4 12h16M4 18h16" />}
         </svg>
       </button>
-      <span className="mobile-topbar__title">{title}</span>
+      <Title className="mobile-topbar__title">{title}</Title>
+      {/* A conversa aberta põe aqui as ações dela (ver ChatView): na altura desta barra
+          elas não custam uma linha inteira da leitura. */}
+      <div className="mobile-topbar__actions" id="topbar-actions" />
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, onTestFinished, it, expect, afterEach } from 'vitest'
 import { OpenCodeSession } from '../src/engine/opencode/opencode-session.js'
 import type { AgentEvent } from '../src/engine/types.js'
 import { fileURLToPath } from 'node:url'
@@ -6,12 +6,17 @@ import { join } from 'node:path'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const FAKE = join(__dirname, 'fake-opencode.mjs')
-const mk = () => new OpenCodeSession({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [FAKE] })
+function tracked(opts:ConstructorParameters<typeof OpenCodeSession>[0]){
+  const s=new OpenCodeSession(opts)
+  onTestFinished(()=>s.stop())
+  return s
+}
+const mk = () => tracked({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [FAKE] })
 const waitFor = (c: () => boolean, ms = 5000) => new Promise<void>((res, rej) => {
   const t0 = Date.now(); const i = setInterval(() => { if (c()) { clearInterval(i); res() } else if (Date.now() - t0 > ms) { clearInterval(i); rej(new Error('timeout')) } }, 10)
 })
 
-describe('OpenCodeSession (turn-based)', () => {
+describe('OpenCodeSession (serve)', () => {
   it('start() não spawna; idle', () => { const s = mk(); s.start(); expect(s.status).toBe('idle') })
 
   it('send() roda um turno: init(sessionId)+assistant+result; needs_attention', async () => {
@@ -26,7 +31,7 @@ describe('OpenCodeSession (turn-based)', () => {
     expect(result?.tokens?.total).toBe(5)
   })
 
-  it('2º send usa -s <id> (resume) e mantém a sessão', async () => {
+  it('2º send usa o servidor aberto e mantém a sessão', async () => {
     const s = mk(); s.start()
     s.send('one'); await waitFor(() => s.status === 'needs_attention')
     const evs: AgentEvent[] = []; s.on('event', (e) => evs.push(e))
@@ -43,7 +48,7 @@ describe('OpenCodeSession (turn-based)', () => {
     afterEach(() => { delete process.env.OPENCODE_FAKE_HANG })
 
     it('cancela o turno sem matar a sessão: volta a idle, preserva sessionId, aceita novo send sem zumbi', async () => {
-      const s = new OpenCodeSession({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [FAKE] })
+      const s = tracked({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [FAKE] })
       process.env.OPENCODE_FAKE_HANG = '1'
       s.start(); s.send('go'); await waitFor(() => s.status === 'working' && !!s.sessionId)
 
@@ -58,21 +63,21 @@ describe('OpenCodeSession (turn-based)', () => {
       expect(s.sessionId).toBe('ses_FAKE')
     })
 
-    it('não emite um evento result durante o interrupt', async () => {
-      const s = new OpenCodeSession({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [FAKE] })
+    it('um resultado interrompido preserva o consumo sem sinalizar sucesso', async () => {
+      const s = tracked({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [FAKE] })
       process.env.OPENCODE_FAKE_HANG = '1'
       const evs: AgentEvent[] = []; s.on('event', (e) => evs.push(e))
       s.start(); s.send('go'); await waitFor(() => s.status === 'working' && !!s.sessionId)
 
       await s.interrupt(); await waitFor(() => s.status === 'idle')
 
-      expect(evs.some((e) => e.kind === 'result')).toBe(false)
+      expect(evs.filter(e=>e.kind==='result')).toMatchObject([{subtype:'interrupted'}])
       delete process.env.OPENCODE_FAKE_HANG
     })
   })
 
   it('injeta o MCP hermes via OPENCODE_CONFIG_CONTENT quando a sessão recebe opts.hermes', async () => {
-    const s = new OpenCodeSession({
+    const s = tracked({
       projectPath: '/tmp',
       binOverride: process.execPath,
       extraArgsOverride: [FAKE],
@@ -145,7 +150,7 @@ describe('OpenCodeSession (turn-based)', () => {
 
 describe('binário ausente (engine não instalada)', () => {
   it('send com bin inexistente → dead; result de erro explica a causa', async () => {
-    const s = new OpenCodeSession({ projectPath: '/tmp', binOverride: '/nao/existe/opencode' })
+    const s = tracked({ projectPath: '/tmp', binOverride: '/nao/existe/opencode' })
     s.start()
     const evs: AgentEvent[] = []; s.on('event', (e) => evs.push(e))
     s.send('oi')

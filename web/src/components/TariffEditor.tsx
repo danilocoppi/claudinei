@@ -8,7 +8,7 @@ import { RateInfo, tariffDate, categories, categoryLabel, costText } from './Usa
 const url = '/api/usage/tariffs'
 const nextHour = () => new Date((Math.floor(Date.now()/3600000)+1)*3600000).toISOString().slice(0,16)
 
-export function TariffEditor({ period, refresh }: { period: UsagePeriod; refresh: () => void }) {
+export function TariffEditor({ period, refresh, initial }: { period: UsagePeriod; refresh: () => void; initial?:{engine:string;model:string} }) {
   const { t, i18n } = useTranslation()
   const [catalog, setCatalog] = useState<TariffCatalog>()
   const [busy, setBusy] = useState(false)
@@ -42,7 +42,7 @@ export function TariffEditor({ period, refresh }: { period: UsagePeriod; refresh
         maxInput:field('max') ? Number(field('max')) : undefined,
         prices:Object.fromEntries(categories.filter(c => field(c)).map(c => [c, Number(field(c))])) }
       show(await req<TariffPreview>(url + '/preview', { method:'POST', body:JSON.stringify({
-        period, tz:new Date().getTimezoneOffset(), revision:catalog!.revision, rate:draft,
+        period, timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone, tz:new Date().getTimezoneOffset(), revision:catalog!.revision, rate:draft,
       }) }))
     })
   }
@@ -55,7 +55,9 @@ export function TariffEditor({ period, refresh }: { period: UsagePeriod; refresh
     notify('saved')
     refresh()
   })
-  return <details className="usage-page__block tariff-editor" onToggle={event => {
+  const model=initial?.model.replace(/^(openai|anthropic)\//,'')
+  const provider=initial&&(initial.model.includes('/')?initial.model.split('/')[0]:initial.engine==='codex'?'openai':'anthropic')
+  return <details open={initial?true:undefined} className="usage-page__block tariff-editor" onToggle={event => {
     if (event.currentTarget.open && !catalog && !busy) void load()
   }}>
     <summary>{t('billing.rates')}</summary>
@@ -72,17 +74,17 @@ export function TariffEditor({ period, refresh }: { period: UsagePeriod; refresh
       {rate && <RateInfo rate={rate}/>}
       <p>{t('billing.unit')}</p>
       <fieldset key={base} disabled={busy}>
-        <label>{t('billing.provider')}<select name="provider" defaultValue={rate?.provider}>
+        <label>{t('billing.provider')}<select name="provider" defaultValue={rate?.provider??provider}>
           <option value="anthropic">Anthropic</option><option value="openai">OpenAI</option>
         </select></label>
         {(['model','revision','source'] as const).map(name => <label key={name}>
           {t(`billing.${name}`)}
           <ReviewedInput pasteField="tariff" reviewKey={base+name} name={name} required
-            maxLength={name==='model'?120:name==='revision'?100:1024} defaultValue={name==='revision'?'':rate?.[name]}
+            maxLength={name==='model'?120:name==='revision'?100:1024} defaultValue={name==='revision'?'':rate?.[name]??(name==='model'?model:undefined)}
             inputMode={name==='source'?'url':'text'}/>
         </label>)}
         <label>{t('billing.date')}<input type="date" name="date" defaultValue={rate?.consultedOn} required/></label>
-        <label>{t('billing.from')}<input type="datetime-local" name="from" defaultValue={nextHour()} required/></label>
+        <label>{t('billing.from')}<input type="datetime-local" name="from" defaultValue={initial?new Date(Math.floor((Date.now()-Number.parseInt(period)*(period==='24h'?1:24)*3600000)/3600000)*3600000).toISOString().slice(0,16):nextHour()} required/></label>
         <label>{t('billing.max')}<input type="number" name="max" min="1" defaultValue={rate?.maxInput}/></label>
         {categories.map(c => <label key={c}>{categoryLabel(t,c)}
           <input name={c} type="number" step="any" min="0" defaultValue={rate?.prices[c]}/></label>)}

@@ -1,3 +1,4 @@
+import { usePrivatePending } from '../privateState'
 import { deferred } from '../deferred'
 import {sameAccess} from '../sameAccess'
 import { useResumeModel } from './ResumeModel'
@@ -5,7 +6,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { canOpenBeside, openBeside, progressKey, useStore } from '../store'
-import { isLive, sessionForEngine, startOrReviveEngine, displayStatusKey, dotClassOf } from '../engineSession'
+import { isLive, isWaitingForYou, sessionForEngine, startOrReviveEngine, displayStatusKey, dotClassOf } from '../engineSession'
+import { arrowNav } from '../press'
 import { hiddenEngines, listedOf, tabEngines } from '../terminalEngines'
 import { TabDialog, type TabDialogAction } from './TabDialog'
 import { multi, tabName, tabsUrl, refreshChoices, type TabLabel } from '../tabDirectory'
@@ -19,6 +21,9 @@ import { ActionPopup, type PopupItem } from './ActionPopup'
 import { HandoffMenu } from './HandoffMenu'
 import { StopServersDialog } from '../browser/StopServersDialog'
 import { serversOf, stopAll, type EngineServer } from '../browser/serversOnStop'
+
+// Lugar do aviso de abas fora da faixa: 30 px e o vão (ver .engine-tabs__edge no CSS).
+const EDGE = 34
 
 const TransferDialog = deferred(() => import('./TransferDialog').then(m => m.TransferDialog))
 const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
@@ -85,6 +90,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   const [transfer,setTransfer]=useState<{source:SessionInfo;button:HTMLElement|null}>()
   const resumeModel=useResumeModel()
   const directory=useStore(s=>s.tabs[projectId])
+  const privatePending=usePrivatePending()
   const admin=useStore(s=>s.me?.isAdmin!==false)
   const create=useStore(s=>s.extraTabs) && admin
   const managed=!!(create || directory?.some(t=>t.extra || t.name!==t.engine))
@@ -111,6 +117,26 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   // aqui mesmo, o mesmo do ⋮ → Editar.
   const [editOpen, setEditOpen] = useState(false)
   const strip = useRef<HTMLDivElement>(null)
+  // Quantas abas estão fora da faixa antes e depois, e se alguma espera você: "1,2,1".
+  // Vazio, todas cabem e o aviso não existe.
+  const [hiddenTabs, setHiddenTabs] = useState('')
+  // O operador rolou a faixa para olhar as outras: a aberta só volta à vista ao trocar de aba.
+  const wandering = useRef(false)
+  const wander = () => { wandering.current = true }
+  const measure = () => {
+    const row = strip.current
+    if (!row) return
+    const shown = row.parentElement!.childElementCount > 1
+    const left = row.scrollLeft, right = left + row.clientWidth
+    const before: Element[] = [], after: Element[] = []
+    for (const e of row.querySelectorAll<HTMLElement>('.engine-tab')) {
+      const cut = e.offsetLeft < left - 8 ? before : e.offsetLeft + e.offsetWidth > right + 8 ? after : null
+      cut?.push(e)
+    }
+    // O próprio aviso ocupa lugar: sem ele, as abas caberiam?
+    setHiddenTabs(row.scrollWidth <= row.clientWidth + (shown ? EDGE : 0) + 1 ? ''
+      : [before.length, after.length, [...before, ...after].some(e => e.classList.contains('engine-tab--waiting')) ? 1 : 0].join())
+  }
   const selected = useRef<HTMLDivElement>(null)
   // Os servidores que o motor deixou no ar: consultados depois do "Encerrar"
   // e antes do stopSession. Com algum, a pergunta "Parar também?".
@@ -213,6 +239,8 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
       session:sessionForEngine(projectId,e.id,sessions,tab?.tabId),
     }))
   }).sort((a,b)=>managed ? (directory?.indexOf(a.tab!)??0)-(directory?.indexOf(b.tab!)??0) : 0)
+  const waiting = rows.filter(r => r.session && r.session.localId !== activeLocalId && isWaitingForYou(r.session)).length
+  const listLabel = waiting ? t('tabs.list')+' · '+t('tabs.waiting',{count:waiting}) : t('tabs.list')
   const order = rows.map(e => (e.tab?.tabId ?? e.id)+e.label).join(',')
   const activity=rows.map(e=>isLive(e.session)?e.session?.localId:'').join(',')
   useEffect(()=>{
@@ -230,22 +258,33 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   }
   // O aviso pode sair e voltar entre duas medições do ResizeObserver.
   // Cada mudança da largura útil precisa revelar também o ⋮ da aba.
+  const reveal = () => {
+    const row = strip.current
+    const tab = selected.current
+    if (!row || !tab) return
+    const left = tab.offsetLeft
+    const right = left + tab.offsetWidth
+    if (left < row.scrollLeft || tab.offsetWidth >= row.clientWidth) row.scrollLeft = left
+    else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth + 1
+    measure()
+  }
   useLayoutEffect(() => {
     const row = strip.current
     const tab = selected.current
     if (!row || !tab) return
-    const reveal = () => {
-      const left = tab.offsetLeft
-      const right = left + tab.offsetWidth
-      if (left < row.scrollLeft || tab.offsetWidth >= row.clientWidth) row.scrollLeft = left
-      else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth + 1
-    }
     reveal()
-    const resize = new ResizeObserver(reveal)
+    // Uma vizinha que muda de largura empurra a aberta, e ela volta à vista.
+    wandering.current = false
+    const resize = new ResizeObserver(entries => {
+      if (!wandering.current || entries.some(e => e.target === row || e.target === tab)) reveal()
+      else measure()
+    })
     resize.observe(row)
-    resize.observe(tab)
+    for (const e of row.children) resize.observe(e)
     return () => resize.disconnect()
-  }, [activeLocalId, order, shared])
+  }, [activeLocalId, order, shared, !!hiddenTabs])
+  // Quem passou a esperar muda só a cor do aviso: a faixa fica onde o operador a deixou.
+  useLayoutEffect(measure, [waiting])
   // Há para onde levar a conversa: outro motor instalado na lista do terminal.
   const canSwapFrom = (from: string) => engines.some((e) => e.id !== from && e.available !== false && listed.includes(e.id))
   // Nenhum motor da lista do terminal está instalado (um id que o catálogo não
@@ -294,8 +333,10 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
         transfer.button?.focus({preventScroll:true})
         setTransfer(undefined)
       }}/>}
-      {managed && <button className="engine-tabs__add" title={t('tabs.list')} aria-label={t('tabs.list')} onClick={()=>show({kind:'list'})}>☰</button>}
-      <div className="engine-tabs" ref={strip} role="tablist" aria-label={t('session.engine')}>
+      {managed && <button className="engine-tabs__add" title={listLabel} aria-label={listLabel} onClick={()=>show({kind:'list'})}>☰{
+        waiting>0 && <span className="engine-tabs__waiting" aria-hidden="true">{waiting}</span>}</button>}
+      <div className="engine-strip">
+      <div className="engine-tabs" ref={strip} role="tablist" aria-label={t('session.engine')} onScroll={measure} onWheel={wander} onTouchMove={wander} onKeyDown={e=>{wander();arrowNav(e,['ArrowLeft','ArrowRight'])}}>
         {rows.map((e,index) => {
           const {tab,session:tabSession}=e
           const live = isLive(tabSession)
@@ -318,12 +359,14 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
             }
           }
           return (
-            <div key={tab?.tabId ?? e.id} ref={active ? selected : undefined} className={`engine-tab${active ? ' active' : ''}`}>
-              <button type="button" className="engine-tab__main" role="tab" aria-selected={active}
+            <div key={tab?.tabId ?? e.id} ref={active ? selected : undefined} className={`engine-tab${active ? ' active' : ''}${tabSession && isWaitingForYou(tabSession) ? ' engine-tab--waiting' : ''}`}>
+              <button type="button" className="engine-tab__main" role="tab" data-nav="" aria-selected={active}
                       title={missing ? undefined : hint} disabled={!live && (!managed || missing)}
-                      onClick={() => { if (live && tabSession) switchTo(tabSession); else void handleStartEngine(e.id,tab?.tabId) }}>
+                      onClick={() => { if (active) reveal(); if (live && tabSession) switchTo(tabSession); else void handleStartEngine(e.id,tab?.tabId) }}>
                 <span className="engine-tab__name">
                   <EngineIcon className="engine-tab__icon" icon={e.icon} />
+                  {admin && tabSession?.generation && privatePending[tabSession.localId]===tabSession.generation &&
+                    <strong title={t('privateCard.title')} aria-label={t('privateCard.title')}>1</strong>}
                   <span className="engine-tab__label">{e.label}</span>
                 </span>
                 <span className="engine-tab__info">
@@ -366,6 +409,16 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
           </div>
         )}
       </div>
+      {hiddenTabs && (() => {
+        const [before, after, calls] = hiddenTabs.split(',').map(Number)
+        const title = t('sidebar.showMore', { count: before + after })
+        // Anda para a frente; no fim, volta ao começo. Fora do Tab: pelo teclado, as setas já andam por todas.
+        return <button type="button" tabIndex={-1} title={title} aria-label={title}
+          className={`engine-tabs__edge${calls ? ' engine-tabs__edge--waiting' : ''}`}
+          onClick={() => { wander(); const row = strip.current!; row.scrollLeft = after ? row.scrollLeft + row.clientWidth * .8 : 0 }}>
+          {before > 0 && '‹'}{before + after}{after > 0 && '›'}</button>
+      })()}
+      </div>
       {resumeModel.dialog}
       {dialog && <TabDialog key={dialog.kind} action={dialog} close={()=>show(undefined)} projectId={projectId} start={handleStartEngine}>
         {create && engines.some(e=>e.available!==false) && <button onClick={()=>show({kind:'create'})}>+ {t('tabs.create')}</button>}
@@ -395,7 +448,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
           aria-label={t(create?'tabs.create':'chat.addEngine')}
           aria-haspopup="menu"
           aria-expanded={addOpen}
-          onClick={() => { if(create) show({kind:'list'}); else {setAddError(''); setAddOpen(true)} }}
+          onClick={() => { if(create) show({kind:'create'}); else {setAddError(''); setAddOpen(true)} }}
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"
                strokeLinecap="round" aria-hidden="true">

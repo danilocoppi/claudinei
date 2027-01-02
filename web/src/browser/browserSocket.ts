@@ -1,11 +1,12 @@
 import { tabQuery } from '../tabScope'
-import type { BrowserClientMsg, BrowserStateMsg, FrameHeader } from '../../../shared/browser'
+import type { BrowserClientMsg, BrowserStateMsg, FrameHeader, PickReply } from '../../../shared/browser'
 import { parseFrame } from './frame'
 
 /** As esperas antes de cada nova tentativa; depois da última, ela se repete. */
 const RETRY_MS = [1000, 2000, 5000, 10000]
 
 export interface BrowserSocketHandlers {
+  onPick?(reply:PickReply):void
   onState(s: BrowserStateMsg): void
   onFrame(f: { header: FrameHeader; image: Blob }): void
   /** Uma conexão abriu (a primeira ou uma nova tentativa): os quadros dela recomeçam a contagem. */
@@ -53,8 +54,9 @@ export function connectBrowser(projectId: number, engine: string, h: BrowserSock
     sock.onmessage = (e: MessageEvent) => {
       if (stopped) return
       if (typeof e.data === 'string') {
-        let msg: BrowserStateMsg
+        let msg: BrowserStateMsg | PickReply
         try { msg = JSON.parse(e.data) } catch { return }
+        if (msg?.type === 'picked') { h.onPick?.(msg); return }
         if (msg?.type !== 'state') return
         if (msg.closed) closedState = true
         h.onState(msg)

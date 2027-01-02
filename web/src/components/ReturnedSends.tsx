@@ -1,9 +1,10 @@
+import {Evidence,evidence,joinEvidenceDrafts} from '../browser/Evidence'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from '../store'
 import { isCommand, removeReturn, useReturns, watchReturns } from '../chat/restoreSend'
 import { useRefChips, expandRefs } from '../chat/refChips'
-import { joinDrafts, type Draft } from '../speech/dictation'
+import { type Draft } from '../speech/dictation'
 
 export function ReturnedSends({ localId, draft, uploading, restore, focus }: {
   localId: string
@@ -27,7 +28,7 @@ export function ReturnedSends({ localId, draft, uploading, restore, focus }: {
         if (put && blocked) return
         if (!removeReturn(item)) { setError(item.id); return }
         if (put) {
-          restore(joinDrafts(item.draft, draft))
+          restore(joinEvidenceDrafts(item.draft, draft))
           useRefChips.getState().restore(localId, item.refs)
         }
         focus()
@@ -35,7 +36,7 @@ export function ReturnedSends({ localId, draft, uploading, restore, focus }: {
       return <li key={item.id}>
         <div className="returned-sends__detail">
           <strong>{t(item.reason === 'uncertain' ? 'chat.returns.uncertain' : 'chat.returns.unsent')}</strong>
-          <div className="queue-panel__text" title={preview}>{preview}</div>
+          <div className="queue-panel__text" title={evidence(preview).plain}>{evidence(preview).plain}<Evidence text={preview}/></div>
           {item.volatile && <div>{t('chat.returns.temporary')}</div>}
           {blocked && <div id={'blocked-' + item.id}>{t(uploading ? 'chat.returns.uploading' : 'chat.returns.blocked')}</div>}
           {error === item.id && <div role="alert">{t('chat.returns.removeFailed')}</div>}

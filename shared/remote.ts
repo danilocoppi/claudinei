@@ -35,6 +35,7 @@ export interface RemoteTarget {
   blocked: boolean
 }
 export interface RemoteState {
+  automations?:import('./workflows.js').FlowDecision[]
   serverNow?:number
   controls?: RemoteControls
   expires: number
@@ -46,6 +47,7 @@ export interface RemoteState {
   lines?: RemoteLine[]
 }
 export interface RemoteAdmin {
+  automations?:boolean
   decisions?: boolean
   setup?: "local" | "unavailable" | "localhost"
   tunnelAvailable?: boolean

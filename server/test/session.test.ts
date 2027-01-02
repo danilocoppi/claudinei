@@ -270,3 +270,35 @@ it('só acusa escrita depois de escrever e recusa ao parar',async()=>{
   expect(()=>session.send('texto',r)).toThrow()
   expect(signals).toEqual(['write','reject'])
 })
+
+it('processa o último result da CLI mesmo quando stdout fecha sem LF',async()=>{
+  const s=new ClaudeSession({projectPath:__dirname,claudeBin:process.execPath,extraArgsOverride:['-e',
+    'process.stdout.write(JSON.stringify({type:"result",result:"última 🧪"}))']})
+  const events:ClaudeEvent[]=[]
+  s.on('event',e=>events.push(e))
+  s.start()
+  await waitFor(s,'dead')
+  expect(events).toContainEqual(expect.objectContaining({kind:'result',resultText:'última 🧪'}))
+})
+it('processa uma ferramenta com anexo maior que 16 MiB',async()=>{
+  const {createLineParser}=await import('../src/claude/parser.js')
+  const kinds:string[]=[]
+  const feed=createLineParser(e=>kinds.push(e.kind))
+  feed('{"type":"user","message":{"content":[{"type":"tool_result","content":"')
+  for(let i=0;i<18;i++)feed('a'.repeat(1024*1024))
+  feed('"}]}}\n')
+  expect(kinds).toEqual(['user'])
+})
+
+it('registro acima de 64 MiB encerra a ferramenta e o turno com erro',async()=>{
+  const s=new ClaudeSession({projectPath:__dirname,claudeBin:process.execPath,extraArgsOverride:['-e',`
+    console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',id:'aberta'}]}}))
+    for(let n=0;n<65;n++)process.stdout.write('x'.repeat(1024*1024))
+  `]})
+  const events:ClaudeEvent[]=[]
+  s.on('event',e=>events.push(e))
+  s.start()
+  await waitFor(s,'dead')
+  expect(events).toContainEqual(expect.objectContaining({kind:'result',isError:true}))
+  expect(events.find(e=>e.kind==='user')).toMatchObject({message:{content:[{tool_use_id:'aberta',is_error:true}]}})
+})

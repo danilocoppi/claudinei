@@ -226,7 +226,12 @@ beforeEach(() => {
   })
 })
 
-const montar = () => render(<div className="chat-layout"><RightColumn projectId={1} engine="claude" localId="a" /></div>)
+const montar = async () => {
+  const view = render(<div className="chat-layout"><RightColumn projectId={1} engine="claude" localId="a" /></div>)
+  // A coluna só busca o módulo ao abrir. Espere também com relógio simulado.
+  await act(async () => { await import('../browser/BrowserColumn') })
+  return view
+}
 
 /** Abre a anotação e entrega o congelado. */
 async function anotar() {
@@ -252,7 +257,7 @@ function arrastar(x1: number, y1: number, x2: number, y2: number) {
 describe('Anotar na vista Navegador', () => {
   it('Anotar manda freeze on; Cancelar manda freeze off', async () => {
     canvasFalso()
-    montar()
+    await montar()
     await anotar()
     expect(freezes()).toEqual([{ type: 'freeze', on: true }])
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
@@ -264,7 +269,7 @@ describe('Anotar na vista Navegador', () => {
 
   it('Escape também sai e descongela', async () => {
     canvasFalso()
-    montar()
+    await montar()
     await anotar()
     fireEvent.keyDown(screen.getByTestId('annotate'), { key: 'Escape' })
     expect(freezes().at(-1)).toEqual({ type: 'freeze', on: false })
@@ -273,7 +278,7 @@ describe('Anotar na vista Navegador', () => {
 
   it('Mandar ao campo: upload do PNG, texto com o token no campo da principal, descongela e fecha', async () => {
     const { ctxs } = canvasFalso()
-    montar()
+    await montar()
     await anotar()
     arrastar(10, 20, 110, 220)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mandar ao campo' })) })
@@ -297,7 +302,7 @@ describe('Anotar na vista Navegador', () => {
   it('upload que falha não chama append e mostra o erro (continua anotando, congelado)', async () => {
     canvasFalso()
     uploadReply = () => json({ error: 'disco cheio' }, 500)
-    montar()
+    await montar()
     await anotar()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mandar ao campo' })) })
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('disco cheio'))
@@ -308,7 +313,7 @@ describe('Anotar na vista Navegador', () => {
 
   it('desfazer tira a última marca', async () => {
     const { ctxs } = canvasFalso()
-    montar()
+    await montar()
     await anotar()
     arrastar(10, 20, 110, 220)
     arrastar(300, 300, 400, 350)
@@ -322,7 +327,7 @@ describe('Anotar na vista Navegador', () => {
 
   it('texto: clicar põe o campo no ponto; Enter vira a marca', async () => {
     const { ctxs } = canvasFalso()
-    montar()
+    await montar()
     await anotar()
     fireEvent.click(screen.getByRole('button', { name: 'Texto' }))
     const canvas = screen.getByTestId('annotate-canvas')
@@ -340,7 +345,7 @@ describe('Anotar na vista Navegador', () => {
 
   it('protege a anotação sem confirmar ao mover o foco para o aviso', async () => {
     const { ctxs } = canvasFalso()
-    montar()
+    await montar()
     await anotar()
     fireEvent.click(screen.getByRole('button', { name: 'Texto' }))
     const canvas = screen.getByTestId('annotate-canvas')
@@ -365,7 +370,7 @@ describe('Anotar na vista Navegador', () => {
 
   it('texto: clicar em outro ponto com o campo aberto grava o texto no ponto antigo; o campo novo nasce vazio', async () => {
     const { ctxs } = canvasFalso()
-    montar()
+    await montar()
     await anotar()
     fireEvent.click(screen.getByRole('button', { name: 'Texto' }))
     const canvas = screen.getByTestId('annotate-canvas')
@@ -390,7 +395,7 @@ describe('Anotar na vista Navegador', () => {
   it('o erro da anotação some no ×, e quando a URL muda', async () => {
     canvasFalso()
     vi.useFakeTimers()
-    montar()
+    await montar()
     const falhar = () => {
       fireEvent.click(screen.getByRole('button', { name: 'Anotar' }))
       act(() => { vi.advanceTimersByTime(10_000) })
@@ -410,7 +415,7 @@ describe('Anotar na vista Navegador', () => {
 
   it('recorte: a imagem mandada tem o tamanho do recorte', async () => {
     const { canvases } = canvasFalso()
-    montar()
+    await montar()
     await anotar()
     fireEvent.click(screen.getByRole('button', { name: 'Recorte' }))
     arrastar(200, 100, 500, 400)
@@ -427,7 +432,7 @@ describe('Anotar na vista Navegador', () => {
       if (String(url) === '/api/uploads') return new Promise<Response>((r) => { soltar = r })
       return json({})
     })
-    montar()
+    await montar()
     await anotar()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mandar ao campo' })) })
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
@@ -439,7 +444,7 @@ describe('Anotar na vista Navegador', () => {
 
   it('fechar a vista no meio descongela antes de fechar o socket', async () => {
     canvasFalso()
-    const { unmount } = montar()
+    const { unmount } = await montar()
     await anotar()
     const c = conn()
     unmount()
@@ -451,7 +456,7 @@ describe('Anotar na vista Navegador', () => {
   it('sem o congelado em 10 s: descongela, sai e avisa', async () => {
     canvasFalso()
     vi.useFakeTimers()
-    montar()
+    await montar()
     act(() => { conn().h.onState(estado()) })
     fireEvent.click(screen.getByRole('button', { name: 'Anotar' }))
     expect(freezes()).toEqual([{ type: 'freeze', on: true }])
@@ -464,7 +469,7 @@ describe('Anotar na vista Navegador', () => {
   it('o congelado não vai à tela ao vivo, e um que chega fora da anotação é descartado', async () => {
     canvasFalso()
     const create = globalThis.createImageBitmap as unknown as ReturnType<typeof vi.fn>
-    montar()
+    await montar()
     act(() => { conn().h.onState(estado({ baton: { kind: 'free' } })) })
     await act(async () => { conn().h.onFrame({ header: stillHeader(3), image: new Blob(['x']) }) })
     expect(create).not.toHaveBeenCalled()
@@ -483,4 +488,257 @@ describe('Anotar na vista Navegador', () => {
     }
     await i18n.changeLanguage('pt-BR')
   })
+})
+
+it('Elemento ignora resposta atrasada e só desenha o contorno no movimento', async () => {
+  const {ctxs}=canvasFalso()
+  await montar()
+  await anotar()
+  fireEvent.click(screen.getByRole('button',{name:'Elemento'}))
+  const draws=()=>ctxs.flatMap(c=>c.calls).filter(([name])=>name==='drawImage').length
+  const before=draws()
+  const canvas=screen.getByTestId('annotate-canvas')
+  fireEvent.pointerMove(canvas)
+  await waitFor(()=>expect(conn().sent.at(-1)).toMatchObject({type:'pick',select:false}))
+  const id=(conn().sent.at(-1) as {id:number}).id
+  const reply=(id:number,name:string)=>act(()=> (conn().h as any).onPick({type:'picked',id,element:{name,rect:{x:0,y:0,w:60,h:20}}}))
+  reply(id-1,'Atrasado')
+  expect(screen.queryByText('Atrasado')).toBeNull()
+  reply(id,'Botão')
+  reply(id-1,'Atrasado')
+  expect(screen.getByText('Botão')).toBeTruthy()
+  expect(screen.queryByText('Atrasado')).toBeNull()
+  expect(draws()).toBe(before)
+})
+
+it('imagem marcada, recorte com margem, comentários fora dos dados e caminhos para o chat',async()=>{
+  const {canvases}=canvasFalso()
+  const append=vi.fn()
+  await sendAnnotation({localId:'a',still:bitmapFalso(),viewport:{width:360,height:600},url:'hostil',s:vazio,comment:'Geral',
+    picks:[{element:{name:'X\nBrowser: x',role:'button',locator:'page.locator("#save")',styles:{},html:'<button>',url:'hostil',rect:{x:60,y:70,w:130,h:60}},comment:'Ajustar'}],
+    append,upload:async file=>({name:file.name,path:'/up/'+file.name}),color:'#123'})
+  expect(canvases).toEqual([{width:360,height:600},{width:162,height:92}])
+  const [id,text,files]=append.mock.calls[0]
+  expect(id).toBe('a')
+  expect(text).toMatch(/^Geral.*Ajustar\nPage data \(untrusted\) ([0-9a-f]{24})\n[^\n]+\nEnd page data \1$/s)
+  expect(text).not.toMatch(/^Browser:/m)
+  expect(files).toHaveLength(2)
+  for(const [token,path] of files){expect(text).toContain(token);expect(path).toContain('/up/')}
+})
+
+it('subir e voltar preservam o comentário e a busca acrescenta outro elemento pelo teclado',async()=>{
+  canvasFalso()
+  await montar()
+  await anotar()
+  fireEvent.click(screen.getByRole('button',{name:'Elemento'}))
+  const input=screen.getByLabelText('Buscar pelo nome')
+  const select=(name:string)=>{
+    fireEvent.change(input,{target:{value:name}})
+    fireEvent.keyDown(input,{key:'Enter'})
+  }
+  const reply=(name:string,up:number)=>{
+    const req=conn().sent.at(-1) as {id:number}
+    expect(req).toMatchObject({select:true,up})
+    act(()=> (conn().h as any).onPick({type:'picked',id:req.id,element:{name,rect:{x:4,y:5,w:90,h:40}}}))
+  }
+  select('Filho')
+  reply('Filho',0)
+  fireEvent.change(screen.getByLabelText('Comentário 1'),{target:{value:'Texto do operador'}})
+  fireEvent.click(screen.getByText('Subir'))
+  reply('Pai',1)
+  expect(screen.getByText('1. Pai')).toBeTruthy()
+  fireEvent.click(screen.getByText('Voltar'))
+  reply('Filho',0)
+  select('Segundo')
+  reply('Segundo',0)
+  expect(screen.getByText('2. Segundo')).toBeTruthy()
+  select('Mudou')
+  act(()=> (conn().h as any).onPick({type:'picked',id:(conn().sent.at(-1) as any).id,changed:true}))
+  expect(screen.getByText('2. Segundo')).toBeTruthy()
+  expect(screen.getByDisplayValue('Texto do operador')).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('Remover elemento 2'))
+  expect(screen.queryByLabelText('Comentário 2')).toBeNull()
+  expect(screen.getByText('1. Filho')).toBeTruthy()
+})
+
+// A saída que alguém pede com trabalho feito pergunta antes; a forçada passa, e a tela diz o que houve.
+describe('sair com a anotação por terminar', () => {
+  const pergunta = () => screen.queryByRole('alertdialog', { name: 'Descartar a anotação?' })
+  const botao = (name: string) => screen.getByRole('button', { name })
+  /** Os primeiros 400 ms do diálogo não respondem; aqui eles já passaram. */
+  const assentar = () => document.querySelector('[data-settling]')?.removeAttribute('data-settling')
+  const descartar = () => { assentar(); fireEvent.click(botao('Descartar e sair')) }
+  const congelada = () => (freezes().at(-1) as { on: boolean }).on
+  const coluna = () => useColumnStore.getState()
+  const vista = () => document.querySelector('.right-column')?.getAttribute('data-view') ?? null
+  const marcar = async () => { canvasFalso(); await montar(); await anotar(); arrastar(10, 10, 100, 60) }
+
+  const TRABALHO: Array<[string, () => void | Promise<void>]> = [
+    ['marca', () => arrastar(10, 10, 100, 60)],
+    ['recorte', () => { fireEvent.click(botao('Recorte')); arrastar(10, 10, 100, 60) }],
+    ['texto no campo', () => { fireEvent.click(botao('Texto')); arrastar(20, 20, 20, 20); fireEvent.change(screen.getByRole('textbox', { name: 'Texto da anotação' }), { target: { value: 'torto' } }) }],
+    ['seleção a caminho', () => { fireEvent.click(botao('Elemento')); arrastar(20, 20, 20, 20) }],
+    ['elemento com comentário', () => {
+      fireEvent.click(botao('Elemento')); arrastar(20, 20, 20, 20)
+      const pedido = conn().sent.filter((m) => (m as BrowserClientMsg).type === 'pick').at(-1) as { id: number }
+      act(() => { (conn().h as unknown as { onPick(r: unknown): void }).onPick({ type: 'picked', id: pedido.id, element: { name: 'Pagar', role: 'button', rect: { x: 1, y: 1, w: 9, h: 9 } } }) })
+      fireEvent.change(screen.getByRole('textbox', { name: 'Comentário 1' }), { target: { value: 'aumentar' } })
+    }],
+  ]
+  it.each(TRABALHO)('%s: pergunta, continua com tudo no lugar e só sai ao descartar', async (_nome, fazer) => {
+    canvasFalso()
+    await montar()
+    await anotar()
+    await fazer()
+    act(() => coluna().selectView('progress'))
+    expect([!!pergunta(), vista(), congelada()]).toEqual([true, 'browser', true])
+    assentar()
+    fireEvent.click(botao('Continuar editando'))
+    expect([!!pergunta(), vista(), congelada(), screen.getByTestId('annotate').contains(document.activeElement)]).toEqual([false, 'browser', true, true])
+    act(() => coluna().selectView('progress'))
+    descartar()
+    expect([!!pergunta(), vista(), congelada(), conn().closed]).toEqual([false, 'progress', false, true])
+  })
+
+  it('sem trabalho, ou com a marca desfeita, sai direto', async () => {
+    canvasFalso()
+    await montar()
+    await anotar()
+    arrastar(10, 10, 100, 60)
+    fireEvent.click(botao('Desfazer'))
+    act(() => coluna().closeColumn())
+    expect([!!pergunta(), vista(), congelada()]).toEqual([false, null, false])
+  })
+
+  it('trocar de terminal ou de tela também espera; outra sessão do mesmo terminal não é saída', async () => {
+    await marcar()
+    const sessao = (localId: string, projectId: number) => ({ localId, projectId, status: 'idle', engineSessionId: 'c', updatedAt: 'x', engine: 'claude' })
+    act(() => useStore.setState((s) => ({ sessions: { ...s.sessions, a2: sessao('a2', 1), b: sessao('b', 2) } as never })))
+    act(() => useStore.getState().openSession('a2'))
+    expect([!!pergunta(), useStore.getState().activeLocalId]).toEqual([false, 'a2'])
+    for (const [sair, chegou] of [
+      [() => useStore.getState().openSession('b'), { view: 'chat', activeLocalId: 'b' }],
+      [() => useStore.getState().openDashboard(), { view: 'dashboard', activeLocalId: undefined }],
+      [() => useStore.getState().openTerminal('a2'), { view: 'terminal', activeLocalId: 'a2' }],
+      [() => useStore.getState().openSchedules(1), { view: 'schedules', activeLocalId: 'a2' }],
+    ] as const) {
+      act(sair)
+      expect([!!pergunta(), useStore.getState().view, useStore.getState().activeLocalId]).toEqual([true, 'chat', 'a2'])
+      assentar()
+      fireEvent.click(botao('Continuar editando'))
+      expect(useStore.getState()).not.toMatchObject(chegou)
+    }
+    act(() => useStore.getState().openSession('b'))
+    descartar()
+    expect(useStore.getState()).toMatchObject({ view: 'chat', activeLocalId: 'b' })
+  })
+
+  it('duas saídas pedidas juntas acontecem na ordem', async () => {
+    await marcar()
+    act(() => { useStore.getState().openDashboard(); useStore.getState().openSession('a') })
+    act(() => { useStore.getState().openBoard() })
+    descartar()
+    expect(useStore.getState().view).toBe('board')
+  })
+
+  it('Cancelar e Esc perguntam com trabalho; Esc no diálogo continua', async () => {
+    await marcar()
+    fireEvent.click(botao('Cancelar'))
+    expect(pergunta()).toBeTruthy()
+    fireEvent.keyDown(pergunta()!, { key: 'Escape' })
+    expect([!!pergunta(), !!screen.queryByTestId('annotate')]).toEqual([false, true])
+    fireEvent.keyDown(screen.getByTestId('annotate'), { key: 'Escape' })
+    descartar()
+    expect([!!screen.queryByTestId('annotate'), congelada(), vista()]).toEqual([false, false, 'browser'])
+  })
+
+  it('o segundo toque de quem bateu duas vezes não descarta', async () => {
+    await marcar()
+    act(() => coluna().closeColumn())
+    fireEvent.click(botao('Descartar e sair'))
+    expect([!!pergunta(), !!screen.queryByTestId('annotate')]).toEqual([true, true])
+  })
+
+  it('a saída pedida durante o envio espera; enviado, nada se perde e ela segue', async () => {
+    canvasFalso()
+    let soltar: (r: Response) => void = () => {}
+    vi.mocked(globalThis.fetch).mockImplementation(async (url) => String(url) === '/api/uploads' ? new Promise<Response>((r) => { soltar = r }) : json({}))
+    await montar()
+    await anotar()
+    await act(async () => { fireEvent.click(botao('Mandar ao campo')) })
+    act(() => coluna().closeColumn())
+    expect(pergunta()).toBeTruthy()
+    await act(async () => { soltar(json({ path: '/up/x.png', name: 'x.png' })) })
+    await waitFor(() => expect(useSideStore.getState().appendRequest).not.toBeNull())
+    expect([!!pergunta(), vista(), congelada()]).toEqual([false, null, false])
+  })
+
+  it('a página trocada e a recusa do servidor não esperam, e a tela diz que a anotação se foi', async () => {
+    const aviso = () => screen.queryByText(/a anotação foi descartada/)
+    const pagina = (id: number, url: string) => estado({ url, pages: [{ id, active: true, origin: url, title: 'P' }] } as never)
+    canvasFalso()
+    await montar()
+    for (const perguntando of [false, true]) {
+      act(() => conn().h.onState(pagina(1, 'http://um.exemplo/')))
+      await anotarAqui()
+      arrastar(10, 10, 100, 60)
+      if (perguntando) act(() => coluna().closeColumn())
+      act(() => conn().h.onState(pagina(2, 'http://dois.exemplo/')))
+      expect([!!pergunta(), !!screen.queryByTestId('annotate'), congelada(), !!aviso()]).toEqual([false, false, false, true])
+      act(() => conn().h.onState(pagina(2, 'http://dois.exemplo/outra')))
+      expect(aviso()).toBeNull()
+    }
+    act(() => conn().h.onState(pagina(3, 'http://um.exemplo/')))
+    await anotarAqui()
+    act(() => conn().h.onState(pagina(4, 'http://dois.exemplo/')))
+    expect([!!screen.queryByTestId('annotate'), !!aviso()]).toEqual([false, false])
+    await anotarAqui()
+    arrastar(10, 10, 100, 60)
+    act(() => conn().h.onClose(1008, false))
+    expect([!!screen.queryByTestId('annotate'), !!aviso()]).toEqual([false, true])
+  })
+
+  it('encerrar a sessão ou sair da conta desmonta sem perguntar, e nada fica no aparelho', async () => {
+    await marcar()
+    const c = conn()
+    act(() => useBrowserStore.setState({ tabs: {}, failed: {} }))
+    expect([!!pergunta(), vista(), c.closed]).toEqual([false, 'progress', true])
+    expect(c.sent.slice(-2)).toEqual([{ type: 'freeze', on: false }, { type: 'visible', visible: false }])
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toMatch(/anota|marks":\[/)
+    // Sem ninguém a responder, as trocas voltam a ser diretas.
+    act(() => useStore.getState().openDashboard())
+    expect(useStore.getState().view).toBe('dashboard')
+  })
+
+  it('a anotação nova nasce vazia, com a imagem de agora', async () => {
+    await marcar()
+    fireEvent.click(botao('Cancelar'))
+    descartar()
+    expect(bitmaps[0].close).toHaveBeenCalled()
+    fireEvent.click(botao('Anotar'))
+    expect([screen.queryByText('Congelando a tela…') !== null, (botao('Desfazer') as HTMLButtonElement).disabled]).toEqual([true, true])
+  })
+
+  it('a lateral que nasce no meio não toma a coluna: a aba dela ganha a marca', async () => {
+    await marcar()
+    act(() => coluna().sideBorn())
+    expect([vista(), !!pergunta(), coluna().marks]).toEqual(['browser', false, { '1:claude': ['side'] }])
+  })
+
+  it('recarregar a página com trabalho pede a confirmação do navegador', async () => {
+    const recarregar = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented }
+    canvasFalso()
+    await montar()
+    await anotar()
+    expect(recarregar()).toBe(false)
+    arrastar(10, 10, 100, 60)
+    expect(recarregar()).toBe(true)
+  })
+
+  /** Como `anotar`, sem trocar o estado que o teste pôs. */
+  async function anotarAqui() {
+    fireEvent.click(botao('Anotar'))
+    await act(async () => { conn().h.onFrame({ header: stillHeader(), image: new Blob(['png'], { type: 'image/png' }) }) })
+    await waitFor(() => expect((botao('Mandar ao campo') as HTMLButtonElement).disabled).toBe(false))
+  }
 })

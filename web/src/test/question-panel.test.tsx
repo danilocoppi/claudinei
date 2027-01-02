@@ -45,7 +45,7 @@ describe('QuestionPanel', () => {
     fireEvent.click(enviar())
     // múltipla escolha: rótulos separados por ", " — como a CLI faz
     expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's1', toolUseId: DUAS.toolUseId,
-      answers: { 'Qual cor você prefere?': 'Verde', 'Quais frutas você gosta?': 'Maçã, Banana' } })
+      groups:[['Verde'],['Maçã','Banana']], answers: { 'Qual cor você prefere?': 'Verde', 'Quais frutas você gosta?': 'Maçã, Banana' } })
   })
 
   it('"Outra resposta…" abre o campo e o texto digitado vira a resposta', () => {
@@ -124,7 +124,7 @@ describe('QuestionPanel', () => {
     fireEvent.change(campo2, { target: { value: 'Uva' } })
     fireEvent.keyDown(campo2, { key: 'Enter' })
     expect(send).toHaveBeenCalledWith({ type: 'answer_question', localId: 's1', toolUseId: DUAS.toolUseId,
-      answers: { 'Qual cor você prefere?': 'Roxo', 'Quais frutas você gosta?': 'Uva' } })
+      groups:[['Roxo'],['Uva']], answers: { 'Qual cor você prefere?': 'Roxo', 'Quais frutas você gosta?': 'Uva' } })
   })
 
   it('a dica sob a pergunta diz se é escolha única ou múltipla', () => {
@@ -142,4 +142,12 @@ describe('QuestionPanel', () => {
     expect(answerOf({ picked: new Set(['Maçã', '__other__']), other: 'Uva' }, true)).toBe('Maçã, Uva')
     expect(answerOf({ picked: new Set(['Maçã', 'Banana']), other: '' }, true)).toBe('Maçã, Banana')
   })
+})
+
+it('envia opções separadas sem partir a vírgula do rótulo',()=>{
+ const send=mount({toolUseId:'multi',questions:[{...DUAS.questions[1],options:[{label:'A, B',description:''},{label:'C',description:''}]}]})
+ fireEvent.click(screen.getByLabelText(/A, B/))
+ fireEvent.click(screen.getByLabelText(/^C$/))
+ fireEvent.click(enviar())
+ expect(send.mock.calls[0][0].groups).toEqual([['A, B','C']])
 })

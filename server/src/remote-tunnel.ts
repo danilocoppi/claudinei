@@ -1,3 +1,4 @@
+import { agentEnv } from './agent-env.js'
 import {boundPhoneRequest} from './phone-deadline.js'
 import type { TunnelIssue } from '../../shared/remote.js'
 import Fastify, { type FastifyInstance } from 'fastify'
@@ -124,7 +125,7 @@ export function openTunnel(config: TunnelConfig, origin: string, webDist: string
     const address = await server.listen({ host: '127.0.0.1', port: 0 })
     if (closed) throw Error('cancelled')
     const args = sshArgs(config, Number(new URL(address).port))
-    ssh = spawn('/usr/bin/setpriv', ['--pdeathsig', 'TERM', '/usr/bin/ssh', ...args], { stdio: 'ignore', cwd: config.knownHosts ? dirname(config.knownHosts) : undefined })
+    ssh = spawn('/usr/bin/setpriv', ['--pdeathsig', 'TERM', '/usr/bin/ssh', ...args], { env: agentEnv(), stdio: 'ignore', cwd: config.knownHosts ? dirname(config.knownHosts) : undefined })
     ssh.once('error', lost)
     ssh.once('exit', lost)
     // Confirm the public hostname, certificate and proxy reach this exact listener.

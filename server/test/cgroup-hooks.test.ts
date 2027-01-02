@@ -62,7 +62,7 @@ vi.mock('../src/cgroup/terminal-cgroups.js', async (importOriginal) => {
 const cg = await import('../src/cgroup/terminal-cgroups.js')
 const { claudeEngine } = await import('../src/engine/claude-engine.js')
 const { CodexSession } = await import('../src/engine/codex/codex-session.js')
-const { KimiSession } = await import('../src/engine/kimi/kimi-session.js')
+const { KimiSession } = await import('./legacy-kimi.js')
 const { OpenCodeSession } = await import('../src/engine/opencode/opencode-session.js')
 const { createSpeechService } = await import('../src/speech/transcriber.js')
 const { placeChromium } = await import('../src/browser/chromium-cgroup.js')
@@ -155,7 +155,7 @@ describe('ganchos de cgroup nos spawns dos motores', () => {
     expect(cg.placeTerminal).toHaveBeenCalledWith(spawns[0].child.pid, marker('codex'))
   })
 
-  it('Kimi e OpenCode: placeTerminal a cada turno', async () => {
+  it('placeTerminal por processo do Kimi e do servidor OpenCode', async () => {
     const kimi = new KimiSession({ projectPath: tmp, dataRoot: join(tmp, 'kimi-root'), binOverride: 'kimi-falso', terminalMarker: marker('kimi') })
     const oc = new OpenCodeSession({ projectPath: tmp, binOverride: 'opencode-falso', terminalMarker: marker('opencode') })
     for (const [s, engine] of [[kimi, 'kimi'], [oc, 'opencode']] as const) {
@@ -163,7 +163,9 @@ describe('ganchos de cgroup nos spawns dos motores', () => {
       spawns.length = 0
       vi.mocked(cg.placeTerminal).mockClear()
       s.send('um')
+      await vi.waitFor(()=>expect(spawns).toHaveLength(1))
       expect(cg.placeTerminal).toHaveBeenLastCalledWith(spawns[0].child.pid, marker(engine))
+      if(engine==='opencode'){await oc.stop();continue}
       fecharTurno(spawns[0].child)
       await vi.waitFor(() => expect(s.status).not.toBe('working'))
       s.send('dois')

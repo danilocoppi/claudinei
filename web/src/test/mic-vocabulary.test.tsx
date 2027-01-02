@@ -324,3 +324,18 @@ it('O1 soma a marca de ditado antes de liberar o envio no celular',async()=>{
   expect(screen.queryByRole('alert')).toBeNull()
   expect(document.querySelector<HTMLButtonElement>('.rc-primary')?.disabled).toBe(false)
 })
+
+import {wrapEvidence,evidence} from '../browser/Evidence'
+import {readDraft,saveDraft} from '../drafts'
+it.each(['','antes'])('dita antes do cartão preservando o prefixo %j e a marca de voz',async prefix=>{
+  const card=wrapEvidence('captura')
+  saveDraft('a',evidence(card).join(prefix))
+  mount()
+  field().setSelectionRange(prefix.length,prefix.length)
+  await record()
+  const value=(prefix?prefix+' ':'')+'API-'+userId
+  await waitFor(()=>expect(field().value).toBe(value))
+  expect(evidence(readDraft('a'))).toMatchObject({plain:value,cards:[card]})
+  fireEvent.keyDown(field(),{key:'Enter'})
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({dictated:true,text:evidence(card).join(value)}))
+})

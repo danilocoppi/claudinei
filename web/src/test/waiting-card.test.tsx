@@ -70,7 +70,7 @@ beforeEach(() => {
   vi.mocked(delegateWaiting).mockReset()
   useStore.setState({ projects: [], engines: [], tasks: [] })
   useSideStore.setState({ sides: {} })
-  useColumnStore.setState({ view: 'progress', previous: null, fullscreen: false })
+  useColumnStore.setState({ view: 'progress', previous: null, fullscreen: false, phone: false, front: null })
   useStore.setState({ progressOpen: true, progress: {}, marks: {}, sessions: { c1: sess() }, activeLocalId: 'c1', fieldRequests: {} })
   for (const fn of [openSide, sendSide, fetchProgress, clearProgress, createMark, patchMark, deleteMark, clearDoneMarks, gotoMessage]) vi.mocked(fn).mockReset()
   vi.mocked(createMark).mockResolvedValue(feitoDoAgente())
@@ -227,6 +227,7 @@ describe('explicar uma pendência do agente', () => {
 
   it('no chat principal, cita só a pendência escolhida e usa a fila, mesmo durante o turno', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    useColumnStore.setState({ phone: true })
     useStore.setState({ sessions: { c1: sess({ status: 'working' }) } })
     const chosen = 'Autorizar a publicação?\nInclui o site'
     await abre(andamento({ waiting: [ITEM, chosen] }))
@@ -798,6 +799,7 @@ describe('cartão Esperando você: ir à mensagem com a coluna na frente do chat
 
   it('tela estreita: fecha a coluna e depois vai à mensagem', async () => {
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(max-width: 768px)', media: q }))
+    useColumnStore.setState({ phone: true })
     useStore.setState({ progressOpen: true })
     const visto = naIda()
     await abre(null, [marca({ quote: 'ancorada' })])

@@ -27,6 +27,25 @@ describe('screencast ritmado', () => {
     size: () => size,
     onFrame: (jpeg, s) => frames.push({ jpeg, size: s }),
   })
+  it('descarta o quadro recebido sob proteção mesmo se a tarja terminar antes da entrega reduzida',async()=>{
+    let protegido=false
+    const sc=createScreencast({
+      cdp:cdp as unknown as CdpLike,size:()=>size,scale:()=>0.5,
+      blocked:()=>protegido,onFrame:(jpeg,size)=>frames.push({jpeg,size}),
+    })
+    await sc.start()
+    frame(cdp,1)
+    frame(cdp,2)
+    protegido=true
+    frame(cdp,3,'privado')
+    protegido=false
+    await vi.advanceTimersByTimeAsync(100)
+    expect(frames).toHaveLength(2)
+    expect(cdp.calls('Page.screencastFrameAck')).toHaveLength(3)
+    frame(cdp,4,'limpo')
+    expect(frames.at(-1)?.jpeg.toString()).toBe('limpo')
+  })
+
 
   it('start manda Page.startScreencast com jpeg, 55 e o tamanho', async () => {
     const sc = make()
@@ -60,8 +79,24 @@ describe('screencast ritmado', () => {
     expect(acks).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(acks).toEqual([{ at: 0, id: 1 }, { at: 100, id: 2 }])
-    // Os dois quadros foram entregues na hora; só o ack espera.
+    // O segundo quadro também chega no primeiro intervalo.
     expect(frames).toHaveLength(2)
+  })
+
+  it('reinício descarta a espera anterior e rajada não acumula mais de um intervalo', async () => {
+    const sc = make()
+    await sc.start()
+    frame(cdp, 1)
+    frame(cdp, 2)
+    await sc.restart()
+    frame(cdp, 3)
+    expect(cdp.calls('Page.screencastFrameAck')).toEqual([{ sessionId: 1 }, { sessionId: 3 }])
+    frame(cdp, 4)
+    frame(cdp, 6, "superado")
+    frame(cdp, 5, 'último')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(cdp.calls('Page.screencastFrameAck')).toHaveLength(5)
+    expect(frames.map(f => f.jpeg.toString())).toEqual(["jpg", "jpg", "jpg", "jpg", "último"])
   })
 
   it('quadros contínuos (o Chromium manda o próximo a cada ack): no máximo 10 acks em 1 s', async () => {

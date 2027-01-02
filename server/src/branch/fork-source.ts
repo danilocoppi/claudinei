@@ -67,9 +67,9 @@ export function parseForkSource(raw: string | null | undefined): ForkSource | nu
  * - Claude: `--resume <origem> --fork-session` (com `--resume-session-at` se houver
  *   corte) e o `--session-id` escolhido;
  * - Codex: `thread/fork` com o `lastTurnId`;
- * - OpenCode: `--fork` só se o original não andou desde o corte (`nativeOk`);
- *   senão, o pacote (`seed`) vai junto da primeira mensagem;
- * - Kimi e outros: nada (não há cópia nativa).
+ * - OpenCode: /fork até a mensagem marcada. Sem corte, o pacote
+ *   acompanha a primeira mensagem se não houver cópia segura;
+ * - Kimi ocioso: session/fork sem corte.
  */
 export function forkPlanOf(src: ForkSource, projectPath: string): Pick<EngineSessionOptions, 'forkFrom' | 'sessionId'> {
   // A fonte também pode vir de código (o `start` do ramo): mesma defesa do parse.
@@ -80,13 +80,16 @@ export function forkPlanOf(src: ForkSource, projectPath: string): Pick<EngineSes
       return { forkFrom: { sourceId: src.sourceId, ...(cut ? { cut } : {}) }, sessionId: src.sessionId }
     case 'codex':
       return { forkFrom: { sourceId: src.sourceId, ...(cut ? { cut } : {}) } }
+    case 'kimi':
+      return cut ? {} : { forkFrom: { sourceId:src.sourceId } }
     case 'opencode':
       return {
         forkFrom: {
           sourceId: src.sourceId,
+          ...(cut?{cut}:{}),
           ...(src.seed !== undefined ? { seed: src.seed } : {}),
-          // O `--fork` copia a conversa toda: só vale se a última mensagem da
-          // origem ainda é o corte. Sem corte (o `/fork` no meio do turno), nunca.
+          // Só consultar esta condição se não houver corte explícito.
+          // Uma cópia inteira durante o turno poderia incluir texto parcial.
           nativeOk: async () => src.cut != null && (await openCodeLastMessageId(projectPath, src.sourceId)) === src.cut,
         },
       }

@@ -1,3 +1,4 @@
+import {getEngine} from '../engine/index.js'
 import type {GuidanceHold,GuidanceSource,GuidanceTarget,QueuedGuidance} from '../../../shared/guidance.js'
 import type {Db} from '../db.js'
 import type {SessionManager} from '../claude/manager.js'
@@ -56,7 +57,7 @@ export function guidanceQueue(db:Db,store:OperatorQueueStore,manager:Pick<Sessio
     if(result!=='ready' && result!=='wait')return hold(result)
     if(!allow || result==='wait')return 'blocked'
     const id=link.localId
-    const steer=link.engine==='codex' && link.target==='executor'
+    const steer=link.target==='executor' && (getEngine(link.engine).chat?.steerReceipt || manager.get(id)?.acpOptions?.steer)
     sending.set(item.id,id)
     let synchronous=true
     book.complete(r.id,'uncertain')

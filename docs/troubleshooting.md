@@ -2,6 +2,11 @@
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
+| OpenCode reports an incompatible database migration | A 2.x binary or package was detected | Use a compatible 1.x CLI and the original database. If another application has already converted it, restore a compatible backup before using 1.x. |
+| OpenCode cannot start a private session | Missing Linux setpriv, incompatible HTTP routes or a busy database | Check the configured executable, its version and the availability of setpriv. Wait for database maintenance to finish. Do not stop unrelated servers. |
+| OpenCode shows uncertain delivery | The final step could not be verified | Reopen the conversation and check files and command output before sending again. |
+| No models after a failed OpenCode query | The CLI returned no usable list | Fix provider configuration and reopen the selector. Failed lookups do not start a five-minute cache period. |
+| A long message stays in the composer | The serialized request exceeds the channel or queue limit | Attach the content as a file. See [message limits](revisao-chats-kimi-opencode.md). |
 | `EADDRINUSE 127.0.0.1:9105` on startup | a backend is already running (another terminal, systemd, background) | `pkill -f "tsx.*src/index.ts"` (or `systemctl --user stop claudinei-server`) and start again |
 | Embedded terminal errors on open | node-pty without a compiled binary (Linux, old g++) | **Linux → [the compiler gotcha](install.md#2-the-compiler-gotcha-important)** section |
 | 🎤 says "transcription model not installed" | voice setup never ran | `cd server && npm run setup:speech` — see [Voice transcription](install.md#3-voice-transcription-optional-recommended) |

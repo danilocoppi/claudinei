@@ -1,15 +1,16 @@
+import {checkVersion,incompatible,packageVersion,unsupported,migrationWarning} from './version.js'
+import { agentEnv } from '../../agent-env.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import Database from 'better-sqlite3'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Engine, EngineSession, EngineSessionOptions, EngineCapabilities, AgentEvent } from '../types.js'
-import type { ApiMessage, ContentBlock } from '../../claude/events.js'
-import { eventTime, withTime } from '../event-time.js'
+import {partEvents} from './parts.js'
 import { OpenCodeSession } from './opencode-session.js'
 import { OPENCODE_EFFORTS } from './opencode-args.js'
 
-const SLASH = ['new', 'sessions', 'models', 'share', 'compact', 'undo', 'redo', 'init']
+const SLASH = ['compact']
 
 function bin(): string { return process.env.CLAUDINEI_OPENCODE_BIN ?? 'opencode' }
 
@@ -19,21 +20,20 @@ const execFileP = promisify(execFile)
 // refresh é ASSÍNCRONO e em background: `opencode models` pode levar até 5 s e a
 // versão síncrona congelava o GET /api/engines (e o event loop inteiro) — na
 // primeira chamada devolve [] e a lista aparece na recarga seguinte.
-let modelsCache: { at: number; models: string[] } | null = null
+let modelsCache: { at: number; file:string; models: string[] } | undefined
 let modelsRefreshing = false
 function listModels(): string[] {
-  const fresh = modelsCache && Date.now() - modelsCache.at < 300_000
-  if (!fresh && !modelsRefreshing) {
-    modelsRefreshing = true
-    execFile(bin(), ['models'], { timeout: 5000, encoding: 'utf8' }, (err, out) => {
-      modelsRefreshing = false
-      const models = err
-        ? (modelsCache?.models ?? []) // falha → mantém cache anterior ou [] (não quebra a rota)
-        : ['', ...out.split('\n').map((l) => l.trim()).filter(Boolean)]
-      modelsCache = { at: Date.now(), models }
-    })
+  const file=bin()
+  if(modelsCache?.file!==file) modelsCache=undefined
+  if ((!modelsCache || Date.now()-modelsCache.at>=300_000) && !modelsRefreshing) {
+    modelsRefreshing=true
+    void checkVersion(file).then(()=>execFileP(file,['models'],{env:agentEnv(),timeout:5000,encoding:'utf8'}))
+      .then(({stdout})=>{
+        const models=stdout.split('\n').map(s=>s.trim()).filter(s=>/^[\w.-]+\/[^\s]+$/.test(s))
+        if(models.length)modelsCache={file,at:Date.now(),models:['',...models]}
+      }).catch(()=>{}).finally(()=>{modelsRefreshing=false})
   }
-  return modelsCache?.models ?? []
+  return modelsCache?.models??[]
 }
 
 // latestConversationId agora lê direto do SQLite do opencode (read-only, sem
@@ -90,31 +90,15 @@ export function parseExport(json: string, strict = false): AgentEvent[] {
   }
   if (strict && !Array.isArray(d?.messages)) throw new Error('invalid_export')
   const events: AgentEvent[] = []
-  for (const m of Array.isArray(d.messages) ? d.messages : []) {
-    const role = m.info?.role ?? m.role
-    const parts = Array.isArray(m.parts) ? m.parts : []
-    for (const p of parts) {
-      // A resposta vale quando terminou, como ao vivo, onde ela chega inteira. A
-      // parte do operador vem sem hora própria: vale a da mensagem.
-      const fim = role === 'assistant' && p.type === 'text' ? eventTime({ time: p.time?.end }) : undefined
-      const push = (e: AgentEvent) => events.push(withTime(e, fim ?? eventTime(p) ?? eventTime(m.info)))
-      if (p.type === 'text' && p.text) {
-        push({ kind: role === 'assistant' ? 'assistant' : 'user', message: { role: role === 'assistant' ? 'assistant' : 'user', content: [{ type: 'text', text: p.text }] } as ApiMessage, raw: p })
-      } else if (p.type === 'tool' && p.state) {
-        // Espelha EXATAMENTE o caso `tool_use` de classifyOpenCodeLine: emite o par
-        // assistant tool_use + user tool_result. Sem o tool_result casado, o
-        // frontend (applyEvent.ts/ToolCallCard.tsx) renderiza a tool call histórica
-        // como "running" para sempre ao recarregar o histórico.
-        push({ kind: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: p.callID, name: p.tool, input: p.state.input ?? {} } as ContentBlock] } as ApiMessage, raw: p })
-        push({ kind: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: p.callID, content: p.state.output ?? '', is_error: (p.state.metadata?.exit ?? 0) !== 0 || p.state.status === 'error' } as ContentBlock] } as ApiMessage, raw: p })
-      }
-    }
+  for (const m of Array.isArray(d?.messages)?d.messages:[]) {
+    for(const p of Array.isArray(m?.parts)?m.parts:[])events.push(...partEvents(p,m.info??m))
   }
   return events
 }
 
 export const openCodeEngine: Engine = {
   id: 'opencode',
+  chat: { rest: true, steerReceipt: true },
   historyWindow: 'index',
   bin,
   createSession(opts: EngineSessionOptions): EngineSession { return new OpenCodeSession(opts) },
@@ -122,7 +106,9 @@ export const openCodeEngine: Engine = {
     // Async: o export pode levar até 8 s — a versão síncrona congelava o event
     // loop inteiro (WS/PTYs de todos) a cada carga de histórico.
     try {
-      const { stdout } = await execFileP(bin(), ['export', sessionId], { timeout: 8000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, signal })
+      const file=bin()
+      await checkVersion(file)
+      const { stdout } = await execFileP(file, ['export', sessionId], { env: agentEnv(), timeout: 8000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, signal })
       return parseExport(stdout, !!signal)
     } catch (err) {
       if (signal) throw err
@@ -130,6 +116,7 @@ export const openCodeEngine: Engine = {
     }
   },
   latestConversationId(projectPath: string, exclude?: ReadonlySet<string>): string | null {
+    if(incompatible(packageVersion(bin())))return null
     // Lê direto do SQLite do opencode (read-only, sem subprocesso). Antes rodava
     // `opencode session list` + até 12 `opencode export` SÍNCRONOS dentro do
     // handler HTTP de histórico — pior caso ~56s congelando o servidor INTEIRO
@@ -153,26 +140,28 @@ export const openCodeEngine: Engine = {
       if (k === projectPath || k.startsWith(`${projectPath}\u0000`)) latestConversationIdCache.delete(k)
     }
   },
-  terminalCommand(opts: { resumeSessionId?: string | null; projectPath: string; bin?: string }) {
+  terminalCommand(opts: { resumeSessionId?: string | null; projectPath: string; bin?: string; permissionMode?:string|null }) {
     const file = opts.bin ?? bin()
-    return opts.resumeSessionId
-      ? { file, args: ['--session', opts.resumeSessionId, '--auto'] }
-      : { file, args: ['--auto'] }
+    if(incompatible(packageVersion(file)))throw unsupported()
+    return {file,args:[...(opts.resumeSessionId?['--session',opts.resumeSessionId]:[]),...(opts.permissionMode==='default'?[]:['--auto'])]}
   },
   transcriptRef(_projectPath: string, id: string): string | null {
     // A conversa vive no SQLite do OpenCode; a referência legível é o comando que a exporta.
     return `opencode export ${id}`
   },
   capabilities(): EngineCapabilities {
+    const blocked=incompatible(packageVersion(bin()))
     return {
-      models: listModels(),
+      models: blocked?[]:listModels(),
       efforts: OPENCODE_EFFORTS,
-      permissions: [],
+      permissions: ['bypassPermissions','default'],
+      midTurnInput:true,
+      contextManagement:true,
       slashSource: 'curated',
       label: 'OpenCode',
       icon: '◇',
       slashCommands: SLASH,
-      installHint: 'npm install -g opencode-ai',
+      installHint: blocked?migrationWarning:'npm install -g opencode-ai@1',
       fork: 'native',
     }
   },
@@ -182,6 +171,7 @@ export const openCodeEngine: Engine = {
 // opencode export. Bancos incompatíveis ou grandes demais ficam indisponíveis.
 export function readSearchIndex(projectPath: string, id: string, signal: AbortSignal) {
   signal.throwIfAborted()
+  if(incompatible(packageVersion(bin())))throw unsupported()
   const db = new Database(opencodeDbPath(), { readonly: true, fileMustExist: true, timeout: 20 })
   try {
     return db.transaction(() => {

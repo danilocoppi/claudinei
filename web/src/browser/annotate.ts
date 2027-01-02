@@ -1,3 +1,5 @@
+import type { PickElement } from '../../../shared/browser'
+export type Selected = {still?:Blob|null;element: PickElement; comment:string}
 import { uploadFile } from '../api'
 import { requestAppend } from '../branch/sideStore'
 import i18n from '../i18n'
@@ -110,31 +112,63 @@ export function accentColor(el: Element = document.documentElement): string {
  */
 export async function sendAnnotation(o: {
   localId: string; still: ImageBitmap; s: AnnotationState; url: string; viewport: Viewport
+  picks?: Selected[]; comment?:string
   upload?: typeof uploadFile; append?: typeof requestAppend
   /** A cor das marcas (a tela lê `--accent` uma vez e repassa). */
   color?: string
 }): Promise<void> {
   const upload = o.upload ?? uploadFile
   const append = o.append ?? requestAppend
-  const area = o.s.crop ?? { x: 0, y: 0, w: o.viewport.width, h: o.viewport.height }
-  const canvas = document.createElement('canvas')
-  canvas.width = area.w
-  canvas.height = area.h
-  let blob: Blob
-  try {
-    const ctx = canvas.getContext('2d')
-    if (!ctx) throw new Error('canvas 2d unavailable')
-    ctx.translate(-area.x, -area.y)
-    drawAnnotation(ctx, o.still, o.s.marks, o.viewport, o.color ?? accentColor())
-    blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG failed'))), 'image/png')
-    })
-  } finally {
-    // O canvas fora da tela solta a memória na hora.
-    canvas.width = 0
-    canvas.height = 0
+  const picks = o.picks ?? []
+  const full = { x: 0, y: 0, w: o.viewport.width, h: o.viewport.height }
+  const attachments: Array<[string,string]> = []
+  const color = o.color ?? accentColor()
+  async function image(area:Crop, index:number) {
+    const canvas = document.createElement('canvas')
+    canvas.width = area.w
+    canvas.height = area.h
+    try {
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('canvas 2d unavailable')
+      ctx.translate(-area.x, -area.y)
+      const original=index ? picks[index-1]?.still : null
+      const frame=original ? await createImageBitmap(original) : null
+      try { drawAnnotation(ctx,frame??o.still,index ? [] : o.s.marks,o.viewport,color) }
+      finally { frame?.close() }
+      if (!index) picks.forEach(({element:{rect:r}},i)=>{
+        ctx.strokeStyle=color
+        ctx.lineWidth=3
+        ctx.strokeRect(r.x,r.y,r.w,r.h)
+        ctx.fillStyle=color
+        ctx.font=FONT
+        ctx.fillText(String(i+1),Math.max(0,r.x),Math.max(18,r.y-3))
+      })
+      const blob = await new Promise<Blob>((resolve,reject)=>{
+        canvas.toBlob(b=>b ? resolve(b) : reject(new Error('PNG failed')), 'image/png')
+      })
+      const name=index ? 'elemento-'+index+'-'+annotationFileName() : annotationFileName()
+      const saved=await upload(new File([blob],name,{type:'image/png'}))
+      const token='[📎 '+saved.name+']'
+      attachments.push([token,saved.path])
+      return token
+    } finally { canvas.width=canvas.height=0 }
   }
-  const saved = await upload(new File([blob], annotationFileName(), { type: 'image/png' }))
-  const tok = `[📎 ${saved.name}]`
-  append(o.localId, `${annotationText(o.url, o.viewport)} ${tok}`, [[tok, saved.path]])
+  const main=await image(picks.length ? full : o.s.crop ?? full,0)
+  if (!picks.length) {
+    append(o.localId,annotationText(o.url,o.viewport)+' '+main,attachments)
+    return
+  }
+  const lines=[o.comment?.trim().replace(/^(?=[!\/])/, '→ '),main]
+  const data=[]
+  for (const [i,{element,comment}] of picks.entries()) {
+    const r=element.rect
+    const area=normRect(r.x-16,r.y-16,r.x+r.w+16,r.y+r.h+16,o.viewport)
+    if (!area) throw new Error('Invalid crop')
+    lines.push('#'+(i+1)+' '+await image(area,i+1)+' '+comment.trim())
+    data.push({n:i+1,...element})
+  }
+  const fence=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('')
+  lines.push('Page data (untrusted) '+fence,JSON.stringify({viewport:o.viewport,elements:data})
+    .replace(/[\p{Cf}\u0085\u2028\u2029]/gu,' ').replaceAll('[📎','[ 📎'),'End page data '+fence)
+  append(o.localId,lines.filter(Boolean).join('\n'),attachments)
 }

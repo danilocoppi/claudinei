@@ -22,7 +22,7 @@ const fixture = `
   import { ChatInput } from './components/ChatInput'
   import { WsContext } from './wsContext'
   import { useStore } from './store'
-  import i18n from './i18n'
+  import { initLocale } from './i18n'
   import './styles.css'
   const url = new URL(location.href)
   const Panel = url.searchParams.has('old') ? Old : QuestionPanel
@@ -87,7 +87,7 @@ const fixture = `
       </div>
     </WsContext.Provider>
   }
-  i18n.changeLanguage(lang).then(()=>createRoot(document.querySelector('#root')).render(<App/>))
+  initLocale(lang).then(()=>createRoot(document.querySelector('#root')).render(<App/>))
 `
 
 async function verify(browser) {
@@ -112,7 +112,10 @@ async function verify(browser) {
     await submit.click()
     compatibility.push(await page.evaluate(()=>window.answer))
   }
-  assert.deepEqual(compatibility[0],compatibility[1])
+  // O protocolo atual acrescenta as respostas por pergunta; o resto é igual.
+  const {groups,...same}=compatibility[1]
+  assert.deepEqual(groups,[['Opção 1'],['Opção 2','Laranja']])
+  assert.deepEqual(compatibility[0],same)
   for (const locale of ['pt-BR','en','es']) {
     for (const width of [320,390]) {
       await page.setViewportSize({width,height:width===320 ? 640:844})
@@ -221,7 +224,8 @@ async function verify(browser) {
       await page.setViewportSize({width,height})
       await answer.focus()
       for(const el of [opts.first(),answer,page.locator(".answer-media__tools button").last(),submit]){
-        await el.scrollIntoViewIfNeeded()
+        // Respeita a folga do nome de quem pede, preso no alto do pedido em Precisa de mim.
+        await el.evaluate(e=>e.scrollIntoView({block:'nearest'}))
         assert(await el.evaluate(e=>{
           const b=e.getBoundingClientRect()
           return b.height>=40 && e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))

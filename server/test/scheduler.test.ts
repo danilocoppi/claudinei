@@ -620,3 +620,22 @@ it('401 desperta no prazo da sessão, sem esperar outro ciclo do agendador',asyn
     expect(calls.sent).toHaveLength(1)
   } finally {service.stop();vi.useRealTimers()}
 })
+
+it('uma agenda que não pode ser recalculada não bloqueia a seguinte',async()=>{
+ const a=store.create(projectId,base),b=store.create(projectId,{...base,name:'Segunda'})
+ overdue(a.id,2);overdue(b.id)
+ vi.spyOn(store,'reschedule').mockImplementationOnce(()=>{throw Error('bad')})
+ const {manager,calls}=fakeManager()
+ await createScheduler({db,store,manager}).tick()
+ expect(calls.sent.map(x=>x.text)).toEqual([expect.stringContaining('Segunda')])
+ expect(store.listRuns(a.id,1)[0].status).toBe('error')
+})
+it('cadência corrompida não impede ler a próxima agenda',async()=>{
+ const a=store.create(projectId,base),b=store.create(projectId,{...base,name:'Segunda'})
+ overdue(a.id,2);overdue(b.id)
+ db.prepare("UPDATE schedules SET cadence='{' WHERE id=?").run(a.id)
+ const {manager,calls}=fakeManager()
+ await createScheduler({db,store,manager}).tick()
+ expect(calls.sent).toHaveLength(1)
+ expect(store.listRuns(a.id,1)[0].status).toBe('error')
+})

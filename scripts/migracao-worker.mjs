@@ -33,55 +33,141 @@ function disable(db,tables) {
   })()
 }
 
-// Uma cópia pode ganhar a deduplicação na segunda leitura. Se apenas um
-// dono é estável, descontar dele só as mensagens comprovadamente transferidas.
-// Chaves de hora e detalhe são independentes e têm 64 bits no SQLite.
-async function moves(db,tables) {
-  db.exec(`CREATE TEMP TABLE adjustments(side, detail, hour, model, kind, cold, input, output, rd, wr, long)`)
-  if(!tables.has('usage_index_keys') || !tables.has('usage_v2_keys')) return 0
-  db.exec(`CREATE TEMP TABLE moved AS
-    SELECT a.key, o.path AS src, n.path AS dst, s.old IS NOT NULL AS oldStable, t.live IS NOT NULL AS newStable
-    FROM usage_index_keys a JOIN usage_v2_keys b USING(key)
-    JOIN usage_index_files o ON o.id=a.file JOIN usage_live_files n ON n.id=b.file
-    LEFT JOIN stable s ON s.old=a.file LEFT JOIN stable t ON t.live=b.file
-    WHERE o.path<>n.path`)
-  const count=get(db,'SELECT count(*) FROM (SELECT src FROM moved UNION SELECT dst FROM moved)')
-  if(!count || !process.env.CLAUDE_CONFIG_DIR) return count
-  const files=new Map()
-  for(const m of db.prepare('SELECT CAST(key AS TEXT) AS id,* FROM moved WHERE oldStable<>newStable').iterate()) {
-    const path=m.oldStable?m.src:m.dst
-    if(!files.has(path)) files.set(path,new Map())
-    files.get(path).set(m.id,m.oldStable?'old':'live')
-  }
-  if(!files.size) return count
-  const {readClaudeLine}=await import('./server/src/usage-index/readers.ts')
+// O índice antigo guardava duas chaves por pedido (hora e detalhe). O novo
+// escolhe um único arquivo por message.id e usa os maiores contadores de
+// todas as emissões. Consultar apenas a titularidade, nunca o saldo do índice.
+async function claudeReplay(db,delta){
   const {usageKeyHash}=await import('./server/src/usage-index/store.ts')
-  const save=db.prepare('INSERT INTO adjustments VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-  const root=join(process.env.CLAUDE_CONFIG_DIR,'projects')+'/'
-  for(const [path,keys] of files) {
-    if(!path.startsWith(root) || !path.endsWith('.jsonl') || realpathSync(path)!==path) throw Error()
-    let seen=false
-    const input=createReadStream(path)
-    try {
-      for await(const line of createInterface({input,crlfDelay:Infinity})) {
-        const hit=readClaudeLine(line)
-        if(!hit) continue
-        const r=hit.row
-        for(const detail of [0,1]) {
-          const key=String(usageKeyHash(detail?'claude:'+hit.key:hit.key))
-          const side=keys.get(key)
-          if(!side) continue
-          keys.delete(key)
-          const kind=side==='old'?(path.includes('/subagents/')?'sub':'main'):r.origin
-          const cold=Number(kind==='main' && seen && r.cacheWrite>=30000 && r.cacheWrite>r.cacheRead)
-          save.run(side,detail,r.hour,r.model,kind,cold,-r.input,-r.output,-r.cacheRead,-r.cacheWrite,-hit.write1h)
-        }
-        if(!keys.size) break
-        seen=true
-      }
-    } finally { input.destroy() }
+  const {readClaudeLine}=await import('./server/src/usage-index/readers.ts')
+  const old=db.prepare('SELECT file FROM usage_index_keys WHERE key=?').pluck()
+  const live=db.prepare('SELECT file FROM usage_v2_keys WHERE key=?').pluck()
+  const destinations=new Map(db.prepare('SELECT id,path FROM usage_live_files').all().map(r=>[r.id,r.path]))
+  const paths=new Map(db.prepare('SELECT id,path FROM usage_index_files').all().map(r=>[r.id,r.path]))
+  // Só mensagens compartilhadas precisam atravessar a fronteira de um arquivo.
+  const shared=new Set(db.prepare('SELECT DISTINCT key FROM usage_copies').safeIntegers().pluck().iterate())
+  const copies=new Map(),moved=new Set()
+  const adjust=db.prepare('INSERT INTO adjustments VALUES(?,?,?,?,?,?,?,?,?,?)')
+  function apply(detail,record,counts,sign){
+    const [i,o,rd,wr,long]=counts
+    const cold=Number(record.kind==='main' && record.afterFirst && wr>=30000 && wr>rd)
+    adjust.run(detail,record.hour,record.model,record.kind,cold,sign*i,sign*o,sign*rd,sign*wr,sign*long)
   }
-  return count
+  const tokens=([i,o,rd,wr])=>i+o+rd+wr
+  function reconcile(group){
+    const {winner,counts}=group
+    if(!winner)return
+    for(const detail of [0,1]){
+      const records=group.old[detail]
+      if(!records.length && !group.transferred[detail])continue
+      // Nenhuma correção para a mensagem comum sem repetição ou mudança.
+      if(group.hits===1 && !group.transferred[detail])continue
+      for(const row of records)apply(detail,row,row.counts,-1)
+      if(winner.stable)apply(detail,winner,counts,1)
+      if(detail)continue
+      const first=records[0]
+      if(first && winner.stable)delta.correcaoClaude+=tokens(counts)-tokens(first.counts)
+      for(const extra of records.slice(1)){
+        if(extra.path===first.path)delta.correcaoClaude-=tokens(extra.counts)
+        else delta.correcaoCopiasClaude-=tokens(extra.counts)
+      }
+    }
+  }
+  return {
+    file(file){
+      const local=new Map(), seen=new Set()
+      let afterFirst=false
+      return {
+        feed(line,hit){
+          const current=readClaudeLine(line)
+          if(!current)return
+          const r=hit.row
+          const hash=usageKeyHash('claude:'+current.row.anchor)
+          const groups=shared.has(hash)?copies:local
+          let g=groups.get(hash)
+          // Chaves ficam como bigint. Number arredondaria os 64 bits.
+          if(!g){
+            g={owner:live.get(hash),hits:0,old:[[],[]],transferred:[false,false],counts:[0,0,0,0,0],short:0}
+            groups.set(hash,g)
+          }
+          const row={hour:r.hour,model:r.model,path:file.path,afterFirst,stable:file.stable}
+          afterFirst=true
+          if(!g.winner && g.owner===file.id)g.winner={...row,kind:current.row.origin}
+          g.hits++
+          const counts=[r.input,r.output,r.cacheRead,r.cacheWrite,hit.write1h]
+          g.short=Math.max(g.short,current.write5m)
+          g.counts=g.counts.map((n,i)=>Math.max(n,counts[i]))
+          g.counts[3]=Math.max(g.counts[3],g.short+g.counts[4])
+          if(seen.has(hit.key))return
+          seen.add(hit.key)
+          for(const detail of [0,1]){
+            const owner=old.get(usageKeyHash(detail?'claude:'+hit.key:hit.key))
+            if(owner==null)continue
+            const src=paths.get(owner)
+            if(src===file.path && file.stable){
+              g.old[detail].push({...row,counts,kind:file.path.includes('/subagents/')?'sub':'main'})
+            }
+            const dst=destinations.get(g.owner)
+            if(src && dst && src!==dst){
+              g.transferred[detail]=true
+              moved.add(src)
+              moved.add(dst)
+            }
+          }
+        },
+        finish(){for(const g of local.values())reconcile(g)}
+      }
+    },
+    finish(){
+      for(const g of copies.values())reconcile(g)
+      delta.arquivosComTroca=moved.size
+    }
+  }
+}
+
+async function replayCorrections(db){
+  const delta={correcaoClaude:0,correcaoCopiasClaude:0,correcaoCodex:0,arquivosComTroca:0}
+  db.exec(`CREATE TEMP TABLE adjustments(detail, hour, model, kind, cold, input, output, rd, wr, long);
+    CREATE TEMP TABLE fork_delta(hour,model,i,o,rd,wr,thinking)`)
+  if(!process.env.CLAUDE_CONFIG_DIR)return delta
+  const old=await import('/ensaio/anterior/server/src/usage-index/readers.ts')
+  const {createCodexParser}=await import('./server/src/usage-index/readers.ts')
+  const claude=await claudeReplay(db,delta)
+  // Um arquivo alterado não entra nos totais comparados, mas pode ser o
+  // destino de uma cópia ou conter seu último contador. Ler só até o cursor.
+  const files=db.prepare(`SELECT n.id,n.path,n.engine,n.offset,s.live IS NOT NULL AS stable
+    FROM usage_live_files n LEFT JOIN stable s ON s.live=n.id
+    WHERE n.identity IS NOT 'archive' AND (n.engine='claude' OR (n.engine='codex' AND s.live IS NOT NULL))`).all()
+  const fork=db.prepare('INSERT INTO fork_delta VALUES(?,?,?,?,?,?,?)')
+  for(const file of files.sort((a,b)=>a.path<b.path?-1:1)){
+    const {path,engine,offset}=file
+    if(!offset)continue
+    const replay=engine==='claude'?claude.file(file):null
+    const base=replay?join(process.env.CLAUDE_CONFIG_DIR,'projects'):join(process.env.CODEX_HOME,'sessions')
+    if(!path.startsWith(base+'/')||!path.endsWith('.jsonl')||realpathSync(path)!==path)throw Error()
+    const input=createReadStream(path,{end:offset-1})
+    const previous=old.createCodexParser(),current=createCodexParser()
+    let copy=false
+    try{
+      for await(const line of createInterface({input,crlfDelay:Infinity})){
+        if(replay){
+          const hit=old.readClaudeLine(line)
+          if(hit)replay.feed(line,hit)
+          continue
+        }
+        if(line.includes('"session_meta"')&&line.includes('"forked_from_id"'))copy=true
+        const a=previous.feed(line)
+        const b=current.feed(line)
+        if(!copy||!a)continue
+        if(b){copy=false;continue}
+        const i=Math.max(0,a.input-a.cacheWrite)
+        fork.run(a.hour,a.model,-i,-a.output,-a.cacheRead,-a.cacheWrite,-a.reasoning)
+        delta.correcaoCodex-=i+a.output+a.cacheRead+a.cacheWrite
+      }
+      replay?.finish()
+    }finally{input.destroy()}
+  }
+  claude.finish()
+  return delta
 }
 
 // As tabelas antigas permanecem na cópia. Comparar por caminho, jamais por
@@ -103,12 +189,13 @@ async function compareUsage(db,tables) {
            (SELECT count(*) FROM (SELECT * FROM b EXCEPT SELECT * FROM a))`)
   // O Codex anterior incluía a escrita no input. O raciocínio do Claude
   // passou a ser descrito à parte, mas já estava incluído na saída.
-  const arquivosComTroca=await moves(db,tables)
+  const corrections=await replayCorrections(db)
   const hourly=side=>`SELECT engine,hour,model,sum(i),sum(o),sum(rd),sum(wr),sum(thinking) FROM (
       SELECT engine,hour,model,${side==='old'?"iif(engine='codex',max(0,input-cache_write),input)":'input'} AS i,
         output AS o,cache_read AS rd,cache_write AS wr,iif(engine='codex',reasoning,0) AS thinking
       FROM usage_${side==='old'?'index':'live'}_hourly JOIN stable ON file=${side}
-      UNION ALL SELECT 'claude',hour,model,input,output,rd,wr,0 FROM adjustments WHERE side='${side}' AND detail=0)
+      UNION ALL SELECT 'codex',* FROM fork_delta WHERE '${side}'='old'
+      UNION ALL SELECT 'claude',hour,model,input,output,rd,wr,0 FROM adjustments WHERE '${side}'='old' AND detail=0)
     GROUP BY engine,hour,model HAVING sum(i) OR sum(o) OR sum(rd) OR sum(wr) OR sum(thinking)`
   const divergenciasConsumo=diff(hourly('old'),hourly('live'))
     +get(db,'SELECT count(*) FROM usage_index_files o LEFT JOIN usage_live_files n USING(path) WHERE n.id IS NULL')
@@ -117,10 +204,10 @@ async function compareUsage(db,tables) {
       SELECT hour,model,${side==='old'?"CASE WHEN kind IN ('main','sub') THEN kind ELSE 'unknown' END":'kind'} AS origin,
         cold,input AS i,output AS o,cache_read AS rd,write_5m${side==='old'?'':'+write_unknown'} AS short,write_1h AS long
       FROM usage_${side==='old'?'index':'live'}_claude JOIN stable ON file=${side}
-      UNION ALL SELECT hour,model,kind,cold,input,output,rd,wr-long,long FROM adjustments WHERE side='${side}' AND detail=1)
+      UNION ALL SELECT hour,model,kind,cold,input,output,rd,wr-long,long FROM adjustments WHERE '${side}'='old' AND detail=1)
     GROUP BY hour,model,origin,cold HAVING sum(i) OR sum(o) OR sum(rd) OR sum(short) OR sum(long)`
   const divergenciasOrigem=tables.has('usage_index_claude') ? diff(details('old'),details('live')) : 0
-  return {arquivosComTroca,arquivosComparados,arquivosAlterados,arquivosRelidos,divergenciasConsumo,divergenciasOrigem}
+  return {...corrections,arquivosComparados,arquivosAlterados,arquivosRelidos,divergenciasConsumo,divergenciasOrigem}
 }
 
 async function inspect() {
@@ -165,7 +252,21 @@ async function inspect() {
   }
   for(const [name,cols] of Object.entries(fields)) if(tables.has(name)) {
     for(const row of db.prepare('SELECT '+cols+' FROM '+name+' ORDER BY 1,2,3').raw().iterate())
+    {
+      if(name==='tasks' && row[6]){
+        // Normalizar só a movimentação de costUsd para o campo de legado.
+        try{
+          const data=JSON.parse(row[6])
+          if(data.legacyCumulativeUsd!=null && data.costUnknown===true && data.costUsd==null){
+            data.costUsd=data.legacyCumulativeUsd
+            delete data.legacyCumulativeUsd
+            delete data.costUnknown
+          }
+          row[6]=Object.entries(data).sort(([a],[b])=>a.localeCompare(b))
+        }catch{}
+      }
       hash.update(name).update(JSON.stringify(row))
+    }
   }
   const source=migrated?'usage_live_hourly':'usage_index_hourly'
   // A geração velha somava a escrita Codex duas vezes. Compare as mesmas parcelas.
@@ -230,8 +331,8 @@ if(action==='relatorio') {
   Server.prototype.listen=function(...args) {
     this.once('listening',async()=>{
       const ms=Math.round(process.uptime()*1000)
-      if(this.address().port!==9198) process.exit(1)
-      const res=await fetch('http://127.0.0.1:9198/api/projects')
+      if(this.address().port!==9196) process.exit(1)
+      const res=await fetch('http://127.0.0.1:9196/api/projects')
       if(![200,401,403].includes(res.status)) process.exit(1)
       await res.body.cancel()
       const db=open()

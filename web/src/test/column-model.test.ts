@@ -21,6 +21,13 @@ describe('modelo da coluna', () => {
     expect(foi.previous).toBeNull()
   })
 
+  it('sideBorn com trabalho por terminar na coluna: a vista fica, e a aba da lateral ganha a marca uma vez', () => {
+    const antes = estado({ open: true, view: 'browser' })
+    const nasceu = sideBorn(antes, true)
+    expect(nasceu).toEqual({ ...antes, marked: ['side'] })
+    expect(sideBorn(nasceu, true)).toBe(nasceu)
+  })
+
   it('sideBorn com coluna em browser → side; sideGone → volta a browser', () => {
     const nasceu = sideBorn(estado({ open: true, view: 'browser' }))
     expect(nasceu).toMatchObject({ open: true, view: 'side', previous: 'browser' })

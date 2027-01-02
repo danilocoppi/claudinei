@@ -1,3 +1,6 @@
+import {checkPrompt} from '../engine/prompt-size.js'
+import { recordReported, recordActivity } from '../usage-index/reported.js'
+import { touchBrowserShots } from '../uploads.js'
 import { codexMetadata, type CodexWait } from '../engine/codex/codex-metadata.js'
 import { checkSelection, transientSelection } from '../engine/selection.js'
 import { ensureDefault } from '../tabs/store.js'
@@ -40,6 +43,8 @@ const contextOverflow = (text?: string) => typeof text === 'string' &&
   /^(?:API Error:\s*)?(?:prompt is too long\b|context_length_exceeded\b|your input exceeds the context window\b|this model's maximum context length\b)/i.test(text.trim())
 
 export interface SessionInfo {
+  acpModels?: string[]
+  acpOptions?:import("../../../shared/engine-options.js").AcpOptions
   tabId?: string
   extraTab?: boolean
   generation?: string
@@ -105,6 +110,7 @@ export interface TerminalLauncherOpts {
 }
 
 interface Deps {
+  uploadsDir?: string
   db: Db
   // Sintaxe de método (não arrow-property): checagem bivariante do parâmetro
   // permite que os testes injetem `(opts: SessionOptions) => ClaudeSession`
@@ -526,11 +532,12 @@ export function createSessionManager(deps: Deps) {
     let opts = min ? { ...base, permissionTimeoutMs: () => min() * 60_000 } : base
     const subagentModel = engineId === 'claude' ? subagentModelOf(deps.db, projectId) : undefined
     if (subagentModel) opts = { ...opts, subagentModel }
-    return deps.sessionFactory ? deps.sessionFactory(opts) : getEngine(engineId).createSession(opts)
+    return deps.sessionFactory ? deps.sessionFactory(opts) : getEngine(engineId).createSession({...opts,uploadsDir:deps.uploadsDir,...(engineId==='claude'&&{usageDb:deps.db})})
   }
   /** Todo envio (menos o /compact) passa pelo observador, que pode pôr uma nota na frente; o que ele lança sobe. */
   const executionEpoch = new WeakMap<EngineSession, number>()
   const sendVia = (entry: { projectId: number; engine: EngineId }, localId: string, text: string, origin: InputOrigin, doSend: (t: string) => void): void => {
+    if(entry.engine==='opencode'||entry.engine==='kimi')checkPrompt(text,entry.engine)
     // O processo da reabertura está saindo: o stdin dele já não lê nada.
     notSwapping(localId)
     const current = live.get(localId)
@@ -538,6 +545,7 @@ export function createSessionManager(deps: Deps) {
       const saved = deps.db.prepare('SELECT model,effort FROM sessions WHERE local_id=?').get(localId) as SessionInfo
       checkSelection(entry.engine, saved, {epoch:executionEpoch.get(current.session)})
     }
+    if (deps.uploadsDir) touchBrowserShots(deps.uploadsDir, text)
     deps.turnObserver ? deps.turnObserver.onInput({ localId, projectId: entry.projectId, engine: entry.engine }, text, origin, doSend) : doSend(text)
   }
   /** O terminal dono de uma entrada viva (askAgent e dispatchTask escolhem a entrada, não o id). */
@@ -974,7 +982,7 @@ export function createSessionManager(deps: Deps) {
         status: over.status ?? session.status,
         engineSessionId: over.engineSessionId !== undefined ? over.engineSessionId : effectiveEngineSessionId(localId, session),
         detail: over.detail,
-        model: info?.model ?? null, permissionMode: info?.permissionMode, effort: info?.effort ?? null,
+        model: info?.model ?? null, acpModels: info?.acpModels, acpOptions:info?.acpOptions, permissionMode: info?.permissionMode, effort: info?.effort ?? null,
         backgroundOnly: info?.backgroundOnly,
         codexWait: info?.codexWait,
         backgroundTasks: info?.backgroundTasks ?? [], authExpired: info?.authExpired ?? false,
@@ -1133,6 +1141,13 @@ export function createSessionManager(deps: Deps) {
         if (event.kind !== 'result' || finalResults.get(localId) !== ticket) return
         finalResults.delete(localId)
       }
+      if (deps.uploadsDir && (event.kind === 'assistant' || event.kind === 'user')) {
+        const content = event.message?.content
+        if (typeof content === 'string') touchBrowserShots(deps.uploadsDir, content)
+        else if (Array.isArray(content)) {
+          for (const block of content) if (block.type === 'text') touchBrowserShots(deps.uploadsDir, block.text)
+        }
+      }
       const own = wired
       const wasCompact = !!own?.compactTurn
       // A CLI às vezes envia o motivo só no assistant sintético e um result
@@ -1182,6 +1197,12 @@ export function createSessionManager(deps: Deps) {
           if (persist(localId, session.status, event.sessionId) === false) return
           deps.broadcast(statusMsg({ engineSessionId: heldEngineId.has(localId) ? undefined : event.sessionId }))
         }
+      }
+      if(event.kind==='result'){
+        try { recordActivity(deps.db,engine,projectId,wired.tabId) } catch {}
+      }
+      if (event.kind === 'result' && event.reported) {
+        try { recordReported(deps.db, engine, event.reported,new Date(),{project:projectId,tab:wired.tabId}) } catch {}
       }
       if (event.kind === 'result' && event.tokens) {
         // Métrica nunca derruba o processo: isto roda dentro do handler de
@@ -1396,7 +1417,9 @@ export function createSessionManager(deps: Deps) {
       status: (liveEntry?.session.status ?? row.status) as SessionStatus,
       engineSessionId: (heldEngineId.has(localId) ? undefined : liveEntry?.session.sessionId) ?? row.claude_session_id,
       updatedAt: row.updated_at,
-      model: row.model ?? null,
+      model: liveEntry?.session.acpModel ?? row.model ?? null,
+      acpModels: liveEntry?.session.acpModels,
+      acpOptions:liveEntry?.session.acpOptions,
       permissionMode: (row.permission_mode ?? DEFAULT_PERMISSION_MODE) as PermissionMode,
       effort: row.effort ?? null,
       backgroundOnly: liveEntry?.session.backgroundOnly,
@@ -1488,7 +1511,7 @@ export function createSessionManager(deps: Deps) {
       // regra é uniforme para todos os cards da pasta, sem card privilegiado —
       // privilegiar o mais antigo não funcionaria, porque assim que o vizinho
       // conversa é a conversa DELE que o --continue traria.
-      const shared = !!opts?.tabId || isSharedPath(deps.db, project.id, engine)
+      const shared = !!opts?.tabId || !!getEngine(engine).acp || isSharedPath(deps.db, project.id, engine)
       // O ramo (`/fork`) abre como cópia da origem: nem retoma nem continua.
       const forkSource = opts?.forkSource
       const forkPlan = forkSource ? forkPlanOf(forkSource, project.path) : undefined
@@ -1496,7 +1519,7 @@ export function createSessionManager(deps: Deps) {
       const sharedResume = shared && !forkSource && opts?.continueLatest
         ? ownResume(project.id, engine, project.path, tab?.tabId)
         : undefined
-      const permissionMode = opts?.permissionMode ?? DEFAULT_PERMISSION_MODE
+      const permissionMode = getEngine(engine).acp ? 'default' : opts?.permissionMode ?? DEFAULT_PERMISSION_MODE
       // Perfil do terminal: modelo e effort só das conversas Claude NOVAS que não pedem outro.
       // Continuar (--continue), retomar a própria da pasta compartilhada ou copiar um ramo
       // abre uma conversa que já existe: trocar o modelo dela (Opus de 400k para Haiku, por
@@ -1588,7 +1611,7 @@ export function createSessionManager(deps: Deps) {
           opts.delivery.deferred=entry.engine==='codex'||!entry.responded
           if(!entry.responded && entry.engine!=='codex')(entry.firstReply??=[]).push(opts.delivery)
         }
-        if (entry.engine === 'codex' && opts?.onSteer)
+        if (opts?.onSteer && (getEngine(entry.engine).chat?.steerReceipt || entry.session.acpOptions?.steer))
           entry.session.send(t, {echoToClients:opts.echo, onSteer:opts.onSteer})
         else if (entry.engine === 'codex' && opts?.onModelResult)
           entry.session.send(t, { echoToClients: opts.echo, onModelResult: opts.onModelResult, ...(opts.delivery && {onWritten:opts.delivery.written}) })
@@ -1712,17 +1735,17 @@ export function createSessionManager(deps: Deps) {
       }
     },
 
-    async restIdleCodex(minutes: number, enabledAt: number): Promise<void> {
+    async restIdleCodex(minutes: number, enabledAt: number, engine='codex'): Promise<void> {
       if (shuttingDown || minutes <= 0) return
       const cutoff = Date.now() - minutes * 60_000
       if (enabledAt > cutoff) return
       const pending: Promise<void>[] = []
       for (const [id, entry] of live) {
         const s = entry.session
-        if (entry.engine !== 'codex' || s.status !== 'idle' || s.resting || !s.sessionId ||
+        if (entry.engine!==engine || !s.rest || s.status !== 'idle' || s.resting || !s.sessionId ||
             entry.idleSince === undefined || entry.idleSince > cutoff || s.runningTool ||
             s.subagentProgress?.length || s.compactingSince || s.backgroundOnly ||
-            hasPendingCodexWork(deps.db, entry.projectId, entry.tabId)) continue
+            hasPendingCodexWork(deps.db, entry.projectId, entry.tabId, entry.engine)) continue
         // A operação testa a sessão de novo no mesmo tick, antes de parar
         // o RPC. Uma sessão ocupada pode tentar de novo na próxima rodada.
         pending.push(this.rest(id))
@@ -1733,7 +1756,7 @@ export function createSessionManager(deps: Deps) {
     async rest(localId: string): Promise<void> {
       notSwapping(localId)
       const entry = live.get(localId)
-      if (shuttingDown || !entry?.session.rest || entry.engine !== 'codex' || entry.compactPending ||
+      if (shuttingDown || !entry?.session.rest || entry.compactPending ||
           heldEngineId.has(localId) || entry.session.pendingQuestion || entry.session.pendingPermissions?.length ||
           entry.session.backgroundTasks?.length || entry.session.status !== 'idle')
         throw new UserError('session_busy', 'Aguarde a conclusão das operações do terminal.')
@@ -1782,11 +1805,11 @@ export function createSessionManager(deps: Deps) {
     },
 
     /** Responde a pergunta (AskUserQuestion) que a sessão está esperando — só Claude. */
-    answerQuestion(localId: string, answers: Record<string, string>): void {
+    answerQuestion(localId: string, answers: Record<string, string>, groups?:string[][]): void {
       const session = live.get(localId)?.session
       if (!session) throw new UserError('session_not_active', `sessão ${localId} não está ativa`)
       if (!session.answerQuestion) throw new UserError('engine_no_questions', 'esta engine não faz perguntas estruturadas')
-      session.answerQuestion(answers)
+      session.answerQuestion(answers,groups)
     },
 
     /** Nega a pergunta pendente: o operador vai responder em prosa pela caixa de mensagem. */
@@ -1892,7 +1915,7 @@ export function createSessionManager(deps: Deps) {
       return infoOf(localId)!
     },
 
-    async setSessionOptions(localId: string, opts: { model?: string; permissionMode?: PermissionMode; effort?: string; contextCap?: number }): Promise<SessionInfo> {
+    async setSessionOptions(localId: string, opts: { acp?:{id:string;value:string}; model?: string; permissionMode?: PermissionMode; effort?: string; contextCap?: number }): Promise<SessionInfo> {
       const row = deps.db.prepare('SELECT * FROM sessions WHERE local_id=?').get(localId) as any
       if (!row) throw new UserError('session_not_found', `sessão ${localId} não existe`)
       // Antes de qualquer escrita: uma troca no meio da reabertura iria a um
@@ -1905,6 +1928,12 @@ export function createSessionManager(deps: Deps) {
        * sessão reabre na mesma conversa (relaunch com --resume), já no modo novo.
        * Reabrir mata o processo e, com ele, o que roda em background: aí recusa.
        */
+      if (opts.permissionMode && opts.permissionMode !== "default" && getEngine(row.engine ?? DEFAULT_ENGINE_ID).acp && !entry?.session.acpOptions?.modes.includes(opts.permissionMode))
+        throw new UserError('invalid_permission_mode','O agente ACP controla o próprio modo de permissão.')
+      if(opts.acp){
+        if(!entry?.session.setConfig)throw new UserError("session_busy","O agente não aceita esta opção.")
+        await entry.session.setConfig(opts.acp.id,opts.acp.value)
+      }
       const reopen = !!entry && !!opts.permissionMode && asksPermission(opts.permissionMode) && !!entry.session.spawnedInBypass
       if (reopen || opts.model !== undefined || opts.effort !== undefined) {
         checkSelection(row.engine ?? DEFAULT_ENGINE_ID, {
@@ -1981,7 +2010,7 @@ export function createSessionManager(deps: Deps) {
       // operador enquanto a CLI ainda está bloqueada esperando resposta.
       deps.broadcast({
         type: 'session_status', tabId: info.tabId, generation: info.generation, localId, projectId: row.project_id, engine: info.engine, status: info.status,
-        engineSessionId: info.engineSessionId, model: info.model, permissionMode: info.permissionMode, effort: info.effort,
+        engineSessionId: info.engineSessionId, model: info.model, acpModels: info.acpModels, acpOptions:info.acpOptions, permissionMode: info.permissionMode, effort: info.effort,
         backgroundOnly: info.backgroundOnly,
         backgroundTasks: info.backgroundTasks, authExpired: info.authExpired, contextTokens: info.contextTokens, contextWindow: info.contextWindow,
         pendingQuestion: info.pendingQuestion, pendingPermissions: info.pendingPermissions, contextCap: info.contextCap, resting: info.resting, compactingSince: info.compactingSince,
@@ -2037,6 +2066,7 @@ export function createSessionManager(deps: Deps) {
       if (resumeId && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(resumeId)) {
         throw new Error('id de sessão inválido')
       }
+      if(engineId==='opencode')await (await import('../engine/opencode/version.js')).checkVersion(getEngine(engineId).bin())
       const { file, args, env } = getEngine(engineId).terminalCommand({
         resumeSessionId: resumeId,
         projectPath: project.path,
@@ -2085,6 +2115,7 @@ export function createSessionManager(deps: Deps) {
           // O modelo dos subagentes do perfil vai junto, como no chat (só o Claude).
           env: {
             ...env,
+            ...(engineId==='kimi'&&row.tab_id?{CLAUDINEI_TAB_ID:row.tab_id,CLAUDINEI_PROJECT_ID:String(row.project_id),CLAUDINEI_API:deps.hermes?.apiUrl}:{}),
             ...(subagentModel ? { [SUBAGENT_MODEL_VAR]: subagentModel } : {}),
             [TERMINAL_MARKER_VAR]: terminalMarker(row.project_id, engineId,undefined,row.tab_id),
           },
@@ -2335,7 +2366,7 @@ export function createSessionManager(deps: Deps) {
       description: string,
       onComplete: (status: 'completed' | 'failed', result: string, spent?: number) => void,
       timeoutMs?: number,
-      opts?: TaskTarget & { kind?: 'task' | 'question'; onStillborn?: (reason: string) => void; onDeferred?: (reason: string) => void },
+      opts?: TaskTarget & { flowLabel?:string; kind?: 'task' | 'question'; onStillborn?: (reason: string) => void; onDeferred?: (reason: string) => void },
     ): EngineId | null {
       const target = freeTargets(toProjectId, opts).next().value?.entry
       if (!target) {
@@ -2348,7 +2379,7 @@ export function createSessionManager(deps: Deps) {
         onDeferred: opts?.onDeferred,
         stillborn: opts?.onStillborn && { unanswered: () => !target.responded, on: opts.onStillborn },
       })
-      const seal = question ? `[Question from agent of ${fromLabel}]` : `[Task from ${fromLabel}]`
+      const seal = opts?.flowLabel ? '['+opts.flowLabel+']' : question ? `[Question from agent of ${fromLabel}]` : `[Task from ${fromLabel}]`
 
       try {
         // echoToClients: a UI não tem como saber desta mensagem sozinha (o CLI não

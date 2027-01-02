@@ -127,7 +127,10 @@ exposing anything to the internet.
 ## Agent permissions
 
 Claude Code can ask for approval through chat cards outside bypass mode. Kimi and
-OpenCode run unattended. Codex keeps its full-access default for existing installations.
+OpenCode run unattended by default. In prompting mode OpenCode asks for
+shell and edit operations. Session approvals stay in Claudinei memory. The
+local HTTP channel uses a per-process password. Processes running as the
+same operating-system user may have access to its environment. Codex keeps its full-access default for existing installations.
 Set `CLAUDINEI_CODEX_SANDBOX=read-only` or `workspace-write` for more restrictive
 shell execution. Per-folder overrides use `CLAUDINEI_CODEX_PROJECT_SANDBOX` in
 [Configuration](configuration.md). They apply to new and resumed Codex processes,
@@ -138,6 +141,70 @@ provide isolation between operating system users.
 On Unix, startup restricts the default data and upload directories to their owner
 (0700) and the default database and its WAL and SHM files to 0600. New uploads use
 0600. Administrators manage custom storage directories and Windows ACLs separately.
+
+## Private credential cards
+
+An administrator approves a specific operation over HTTPS or trusted loopback.
+The phone grant cannot approve it. Agents request an operation, never a secret
+value. Enter values and vault references only in the card. Do not put them in
+arguments, labels, URLs or task descriptions. The metadata detector is heuristic.
+
+Ordinary child environments omit 1Password service and Connect settings,
+session variables, Claudinei vault settings, service tokens and private key
+paths. Engine logins, proxies and explicit Hermes configuration remain available.
+Private commands start with a minimal environment, a terminal marker and the
+approved fields. Input can also arrive on stdin or through a temporary 0600 file.
+The server removes the file when the command finishes and kills its process group
+on cancellation, timeout, session end or orderly shutdown. An abrupt system or
+server failure can leave a file or process behind. Check the host before retrying.
+
+**Approving a command means trusting that command.** Service and agents run as
+the same OS user. A malicious agent with shell access can inspect other processes,
+change a script or deliberately transmit data. Repeated permission binds the
+arguments, resolved working directory, timeout and field bindings. It also
+checks SHA-256 for regular project files directly addressed by the arguments.
+This check cannot prevent concurrent replacement after validation. It does not
+inspect shell code, interpreter dependencies or executables outside the project. Values
+remain in server memory during the permission window. Revocation stops reuse,
+not actions already performed.
+
+The command inherits the system user's home, account names, temporary directory,
+runtime directory and SSH agent socket when available. Review access to existing
+logins before approving. On Linux an execution marker helps terminate detached
+descendants. A process that removes it may survive. The server stops waiting for
+open pipes 200 ms after the leader exits and warns on forced closure.
+
+The output filter checks raw values, meaningful lines, JSON escapes, common
+percent encodings, hexadecimal and Base64 variants across chunk boundaries.
+It covers embedded Base64 aligned at any byte, JSON string leaves, URL passwords
+and environment assignments. Extracted parts require six characters. JSON keys
+and the public service account type marker are excluded to preserve structure.
+It cannot recognize arbitrary transformations. Treat returned output as
+untrusted data. The service keeps at most 1,000 audit records including time,
+administrator ID, project, tab, engine, checked argument list or repository,
+field names, source types, result and duration. The audit excludes values, vault
+references and process output. An interrupted execution leaves an uncertain
+receipt. See the [operator guide](automacoes-e-credenciais.md).
+
+### 1Password trust boundary
+
+Only administrators can configure the provider or browse names. Use a trusted
+binary and service PATH. The service passes a token only to the selected CLI
+through its environment. Temporary settings and resolved values never go into
+application storage. Named bindings persist their reference, label, name and
+accepted fields in SQLite. References may expose sensitive item names. Prefer
+IDs. A single read includes the reference in the CLI arguments. Multiple reads
+use [inject](https://www.1password.dev/cli/reference/commands/inject) with a private
+temporary template containing references and random delimiters only. The
+resolved values travel through stdout. The CLI runs without a shell or its
+cache, with a single 45-second deadline.
+
+[Item details](https://www.1password.dev/cli/reference/management-commands/item)
+can include values. The picker retains only names and identifiers for up to
+five minutes. The CLI's raw JSON and error output stay out of API responses and
+logs. The provider trusts the CLI to label metadata accurately. Administrators
+share service settings. This integration has only been tested with a simulated
+CLI, without a real 1Password account.
 
 ## Rendered HTML previews
 
@@ -340,3 +407,11 @@ verifies the complete HTTPS path before the QR code is shown. The grant ends on
 SSH loss during use, failed restoration after bounded retries, revocation,
 expiry or removal of the last session. Idle cleanup runs every 15 seconds. Each request also checks
 expiry. To reconnect after SSH exits, explicitly start a new tunnel.
+
+### Limite do OpenCode local
+
+O OpenCode recebe a senha temporária do servidor local em `OPENCODE_SERVER_PASSWORD`.
+Os comandos que o próprio OpenCode executa podem herdar essa variável e obter
+controle da sessão. Um complemento que altera o ambiente do shell não garante
+a remoção em todas as ferramentas. Autorize comandos apenas em projetos
+confiáveis. A confirmação de ferramentas não isola processos do mesmo usuário.

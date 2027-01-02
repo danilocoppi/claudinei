@@ -8,192 +8,22 @@ import {phoneOperations,type PhoneOutcome} from '../phoneOperation'
 import {beginDecision,successor,phoneDecisions,type Plan} from '../decisionQueue'
 import type {Begin} from '../decisionFlow'
 import {createQuestionChannel} from '../questionChannel'
-import {withSibling} from '../../../shared/terminal-tabs'
 import { RemoteComposer } from './RemoteComposer'
 import { QuestionNotice } from './QuestionPanel'
 import { reconcileRemote } from '../questionDrafts'
 import { RemoteActions } from './RemoteActions'
 import { RemoteMessage, type Destination } from './RemoteMessages'
-import { remoteHours } from '../../../shared/remote'
 import type { Draft } from '../speech/dictation'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { QRCodeSVG } from 'qrcode.react'
-import type { RemoteAdmin, RemoteState } from '../../../shared/remote'
-import { displayStatusKey } from '../engineSession'
-import { useStore } from '../store'
-import { copyText } from '../clipboard'
-import { VpsSetup } from './VpsSetup'
+import type { RemoteState } from '../../../shared/remote'
+import { post, request, time } from '../remoteApi'
 import './remote.css'
 import { deferred } from '../deferred'
+import { context, hold, sight } from '../sight'
 
+const FlowAnswerCard=deferred(()=>import('./WorkflowDecision').then(m=>m.FlowAnswerCard))
 const RemotePopup = deferred(() => import('./RemotePopup').then(m => m.RemotePopup))
-
-async function request(body: object, token?: string, signal?: AbortSignal) {
-  const phone = token !== undefined
-  const response = await fetch('/api/remote/' + (phone ? 'phone' : 'manage'), {
-    method: 'POST', credentials: phone ? 'omit' : 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...(phone ? { 'X-Remote-Token': token } : {}) },
-    body: JSON.stringify(body), redirect: 'error',
-    signal: signal && AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : signal ?? AbortSignal.timeout(16000),
-  })
-  if (!response.ok) {
-    if (!phone && response.status === 502) throw (await response.json()).error
-    throw response.status
-  }
-  return response
-}
-async function post<T>(body: object, token?: string, signal?: AbortSignal): Promise<T> {
-  return (await request(body, token, signal)).json()
-}
-
-function httpsOrigin(value: string) {
-  try {
-    const u = new URL(value)
-    if (u.protocol === 'https:' && !u.username && !u.password && u.href === u.origin + '/') return u.origin
-  } catch { /* incomplete input */ }
-  return ''
-}
-const time = (ts: number) => new Date(ts).toLocaleString(document.documentElement.lang || undefined, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
-
-export function RemoteDialog({ projectId, localId, close }: { projectId: number; localId?: string; close: () => void }) {
-  const { t, i18n } = useTranslation()
-  const projects = useStore(s => s.projects)
-  const tabs=useStore(s=>s.tabs)
-  const sessions = useStore(s => s.sessions)
-  const options = Object.values(sessions).filter(s => ['starting', 'idle', 'working', 'needs_attention'].includes(s.status))
-    .sort((a, b) => Number(b.projectId === projectId) - Number(a.projectId === projectId))
-  const projectName = (id: number) => projects.find(p => p.id === id)?.name ?? ''
-  const [filter, setFilter] = useState<string>()
-  const query = filter ?? projectName(projectId)
-  const visible = options.filter(s => filter === undefined ? s.projectId === projectId
-    : projectName(s.projectId).toLowerCase().includes(query.trim().toLowerCase()))
-  const initial = options.filter(s => s.projectId === projectId)
-  const [selected, select] = useState<string[]>(localId ? [localId] : initial.length === 1 ? [initial[0].localId] : [])
-  const [hours, duration] = useState(4)
-  const [decisions, allowDecisions] = useState(false)
-  const [state, set] = useState<RemoteAdmin>()
-  const [setup, configure] = useState(false)
-  const [address, edit] = useState<string>()
-  const [busy, wait] = useState(false)
-  const [error, fail] = useState(false)
-  const [opening, openingTunnel] = useState(false)
-  const [tunnelError, showTunnelError] = useState('')
-  const [copied, copy] = useState(false)
-  const seq = useRef(0)
-  async function update(action: string, id?: string, tunnel = false) {
-    const n = ++seq.current
-    wait(true)
-    openingTunnel(tunnel)
-    if (action !== 'status') showTunnelError('')
-    try {
-      const next = await post<RemoteAdmin>({ action, id, hours, ids, tunnel, decisions })
-      if (seq.current !== n) return
-      if (state?.tunnelActive && !next.tunnelActive && action === 'status') showTunnelError('tunnelError')
-      if (action === 'start' || !next.expires) allowDecisions(false)
-      set(prev => ({ ...next, invite: next.invite ?? (!next.paired && next.expires === prev?.expires ? prev?.invite : undefined) }))
-      fail(false)
-      if (action !== 'status') copy(false)
-    } catch (issue) {
-      if (seq.current === n) {
-        if (tunnel) showTunnelError(typeof issue === 'string' && issue !== 'tunnel_failed' ? issue : 'tunnelError')
-        else fail(true)
-      }
-    } finally {
-      if (seq.current === n) { wait(false); openingTunnel(false) }
-    }
-  }
-  useEffect(() => {
-    void update('status')
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
-    window.addEventListener('keydown', key)
-    return () => { seq.current++; window.removeEventListener('keydown', key) }
-  }, [])
-  useEffect(() => {
-    if (!busy && state?.expires) {
-      const timer = setTimeout(() => void update('status'), 3000)
-      return () => clearTimeout(timer)
-    }
-  }, [busy, state])
-  const origin = state?.tunnelActive ? state.origin! : address ?? (state?.tunnelAvailable ? undefined : state?.origin) ?? httpsOrigin(location.origin)
-  const ids = selected.filter(id => options.some(s => s.localId === id))
-  const picker = <header><span>{t('remote.duration')}</span>
-    <select aria-label={t('remote.duration')} value={hours} onChange={e => duration(Number(e.target.value))}>
-      {remoteHours.map(n => <option key={n} value={n}>
-        {n > 24 && n % 24 === 0 ? t('remote.durationDays', { days: n / 24 }) : `${n} h`}
-      </option>)}
-    </select></header>
-  const hidden = ids.filter(id => !visible.some(s => s.localId === id))
-  const link = state?.invite && httpsOrigin(origin) && httpsOrigin(origin) + '/remote#' + state.invite + '.' + i18n.language
-  return createPortal(<div className="rc-overlay" onClick={close}>
-    <section className="rc rc-dialog" role="dialog" aria-modal aria-label={t('remote.title')} onClick={e => e.stopPropagation()}>
-      <header><strong>{t('remote.title')}</strong><button onClick={close}>{t('common.close')}</button></header>
-      {error && <p role="alert">{t('remote.error')}</p>}
-      {tunnelError && <p role="alert">{t('remote.' + tunnelError, { origin: state?.origin, defaultValue: t('remote.tunnelError') })}</p>}
-      {setup ? <VpsSetup back={changed => {
-        configure(false)
-        if (changed) { edit(undefined); showTunnelError(''); set(undefined); void update('status') }
-      }} /> : state?.expires ? <>
-        {state.tunnelActive && <strong className="rc-online">{t('remote.tunnelOn')}</strong>}
-        {state.decisions && <small>{t('remote.decisions')}</small>}
-        <p>{t(state.paired ? 'remote.connected' : 'remote.scan', { time: time(state.expires) })}</p>
-        {link && <div className="rc-code">
-          <QRCodeSVG value={link} size={196} marginSize={4} />
-          <small>{origin}</small>
-          <button onClick={async () => copy(await copyText(link))}>{t(copied ? 'common.copied' : 'remote.copy')}</button>
-        </div>}
-        {state.targets.map(s => <header key={s.localId}>
-          <span>{s.name} · {s.engine}</span>
-          <button disabled={busy} onClick={() => update('remove', s.localId)}>{t('remote.remove')}</button>
-        </header>)}
-        {state.paired && <>
-          {picker}
-          <button disabled={busy || state.expires >= Date.now() + hours * 3600000} onClick={() => update('extend')}>
-            {t('remote.extend', { time: time(Date.now() + hours * 3600000) })}
-          </button>
-        </>}
-        <button className="rc-danger" disabled={busy} onClick={() => update('stop')}>{t('remote.stop')}</button>
-      </> : state ? <>
-        <p>{t('remote.choose')}</p>
-        <div className="rc-filter">
-          <input aria-label={t('remote.filter')} placeholder={t('remote.filter')} value={query}
-            onChange={e => setFilter(e.target.value)} />
-          {query && <button type="button" aria-label={t('remote.clearFilter')} onClick={() => setFilter('')}>×</button>}
-        </div>
-        {hidden.length > 0 && <button type="button" onClick={() => setFilter('')}>{t('remote.hidden', { count: hidden.length })}</button>}
-        <div className="rc-options">
-          {visible.map(s => <label key={s.localId}>
-            <input type="checkbox" checked={selected.includes(s.localId)} onChange={e => select(e.target.checked
-              ? [...selected, s.localId] : selected.filter(i => i !== s.localId))} />
-            <span>{withSibling(projectName(s.projectId),tabs[s.projectId],s.engine,s.tabId)} · {s.engine}</span>
-            <small>{t('status.' + displayStatusKey(s), { defaultValue: s.status })}</small>
-          </label>)}
-          {!visible.length && <p>{t(options.length ? 'remote.noMatch' : 'remote.inactive')}</p>}
-        </div>
-        {picker}
-        <label className="rc-decisions"><input type="checkbox" role="switch" checked={decisions}
-          onChange={e => allowDecisions(e.target.checked)} />{t('remote.decisions')}</label>
-        <small>{t('remote.decisionHint')}</small>
-        <small>{t('remote.resume')}</small>
-        <strong>{t('remote.tunnelOff')}</strong>
-        {state.tunnelAvailable ? <>
-          <small>{state.origin}</small>
-          <button className="rc-primary" disabled={busy || !ids.length || ids.length > 12}
-            onClick={() => update('start', undefined, true)}>{t(opening ? 'remote.opening' : 'remote.tunnelStart')}</button>
-        </> : null}
-        {state.setup === 'local' ? <button disabled={busy} onClick={() => configure(true)}>{t('remote.setup')}</button>
-          : <small>{t(state.setup === 'localhost' ? 'remote.localOnly' : 'remote.tunnelSetup')}</small>}
-        <details open={!state.tunnelAvailable}><summary>{t('remote.direct')}</summary>
-        <label>{t('remote.address')}<input type="url" value={origin} onChange={e => edit(e.target.value.trim())} placeholder="https://…" /></label>
-        <p>{t('remote.network')}</p>
-        <button className="rc-primary" disabled={busy || !httpsOrigin(origin) || !ids.length || ids.length > 12}
-          onClick={() => update('start')}>{t('remote.start')}</button>
-        </details>
-      </> : !error && t('common.loading')}
-    </section>
-  </div>, document.body)
-}
 
 // Exchange once, even across StrictMode's development remount.
 const storageKey = 'claudinei.remote'
@@ -224,6 +54,17 @@ function connect() {
   return pairing
 }
 
+/** Sair apaga o que está no aparelho e pede outro QR: nunca num toque só, ao lado de trocar de terminal. */
+function Leave({ media, close, leave }: { media: boolean; close: () => void; leave: () => void }) {
+  const { t } = useTranslation()
+  const box = useRef<HTMLDialogElement>(null)
+  useEffect(() => { const e = box.current!; e.showModal(); hold(e); return () => e.close() }, [])
+  return <dialog className="rc-popup rc-controls" ref={box} aria-label={t('remote.leave')} onCancel={close} onClick={e => { if (e.target === e.currentTarget) close() }}>
+    <div><p>{t('remote.leaveHint')} {media && t('phoneMedia.leave')}</p>
+      <footer><button onClick={close}>{t('common.cancel')}</button><button className="rc-danger" onClick={leave}>{t('remote.leave')}</button></footer></div>
+  </dialog>
+}
+
 let phoneInstance = 0
 export function RemotePhone() {
   const [instance] = useState(() => ++phoneInstance)
@@ -237,6 +78,10 @@ export function RemotePhone() {
   const [switching, switchTo] = useState(false)
   const [ended, end] = useState(false)
   const [offline, disconnect] = useState(false)
+  // Voltou agora: dizer isso vale mais que só tirar o aviso vermelho.
+  const [back, returned] = useState(false)
+  const [leaving, askLeave] = useState(false)
+  const [saved, showSaved] = useState(0)
   const [draft, edit] = useState<Record<string, Draft & {revision?:string;decision?:string;review?:boolean}>>({})
   const box=useRef<DeviceQueue>()
   useTemporaryText('phone', !ended && Object.values(draft).some(d => !!d.text))
@@ -316,7 +161,7 @@ export function RemotePhone() {
       // Não mostrar o histórico ou as decisões de outro terminal.
       const id=wanted.current
       if(last && last.targets.some(t=>t.localId===id)){
-        set(id===last.selected?last:{...last,selected:id,lines:[],controls:undefined})
+        set(id===last.selected?last:{...last,selected:id,lines:[],controls:undefined,automations:undefined})
         switchTo(false)
         open(undefined)
       }
@@ -438,14 +283,17 @@ export function RemotePhone() {
     if (scroll.current && stick.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }
   useLayoutEffect(bottom, [state?.lines])
+  useEffect(() => sight(main.current!, '.rc-controls, .flow-answer', context), [])
   useEffect(() => {
     const vv = window.visualViewport
     function fit() {
       if (!vv || !main.current) return
-      main.current.toggleAttribute('data-short-viewport',vv.height<520)
-      main.current.style.setProperty('--phone-height', vv.height + 'px')
-      main.current.style.setProperty('--phone-top', vv.offsetTop + 'px')
-      main.current.toggleAttribute('data-keyboard',vv.height<=440)
+      // Com zoom de pinça a área também encolhe, mas por escolha de quem olha: a tela não se refaz.
+      const zoom=vv.scale>1.01, height=zoom?Math.round(vv.height*vv.scale):vv.height
+      main.current.toggleAttribute('data-short-viewport',height<520)
+      main.current.style.setProperty('--phone-height', height + 'px')
+      main.current.style.setProperty('--phone-top', (zoom?0:vv.offsetTop) + 'px')
+      main.current.toggleAttribute('data-keyboard',height<=440)
       bottom()
     }
     fit()
@@ -462,6 +310,15 @@ export function RemotePhone() {
     observer.observe(scroll.current)
     return () => observer.disconnect()
   }, [state?.selected])
+  const wasOffline=useRef(false)
+  useEffect(()=>{
+    if(offline){wasOffline.current=true;returned(false);return}
+    if(!wasOffline.current)return
+    wasOffline.current=false
+    returned(true)
+    const timer=setTimeout(()=>returned(false),6000)
+    return ()=>clearTimeout(timer)
+  },[offline])
   const id = state?.selected || ''
   const current = state?.targets.find(s => s.localId === id)
   const decisions=phoneDecisions(state?.targets??[])
@@ -499,6 +356,11 @@ export function RemotePhone() {
   const queue=box.current
   const waiting=queue?.rows.some(r=>r.target===id && (holdsPlace(r)||['waiting','sending','uncertain'].includes(r.state)))
   const [feedback,notify]=useState<{id:string;state:PhoneOutcome}>()
+  useEffect(()=>{
+    if(feedback?.state!=='confirmed')return
+    const timer=setTimeout(()=>notify(undefined),5000)
+    return ()=>clearTimeout(timer)
+  },[feedback])
   async function sendMessage(body:object){
     const key=token.current
     if(!submitMessage.pending(id) && queue){
@@ -549,32 +411,51 @@ export function RemotePhone() {
       else fail(true)
     } finally { inFlight.current=''; wait(false) }
   }
+  const choose=(next:string)=>{
+    switchTo(true)
+    requestPlan.current=confirmed.current=undefined
+    visiting.current=undefined
+    openNext(undefined)
+    announce(undefined)
+    wanted.current = next
+    if(offline && state){
+      set({...state,selected:next,lines:[],controls:undefined,automations:undefined})
+      switchTo(false)
+      open(undefined)
+    }
+    fail(false)
+    refresh.current()
+  }
+  const others=offline?[]:state?.targets.filter(s=>s.blocked&&s.localId!==id)??[]
+  async function store(){
+    if(queued.current||!queue||!current)return
+    queued.current=true
+    try{
+      await queue.add({...current,conversationRevision:value.revision??current.conversationRevision},text,!!value.spoken?.length,value.decision,
+        value.review||value.decision!==current.decisionRevision)
+      edit(prev=>prev[id]===value?{...prev,[id]:{text:''}}:prev)
+    }finally{queued.current=false}
+  }
+  // Sem poder enviar agora, o botão de enviar passa a guardar na fila: liberar continua um gesto à parte.
+  const later=!!queue && !!current?.conversationRevision && !current.blocked && !busy && !switching && !submitMessage.pending(id) && (offline||compacting||!!waiting)
+  const named=(s:{engine:string;status:string})=>s.engine+' · '+t('status.' + s.status, { defaultValue: s.status })
   return <main ref={main} className="rc rc-phone">
-    <header><div><strong>Claudinei</strong>
-      {state && <small className={offline ? '' : 'rc-online'}>{t('remote.connected', { time: time(state.expires) })}</small>}</div>
-      {state && hasMedia && <span className="rc-media-exit" id="rc-media-exit">{t('phoneMedia.leave')}</span>}
-      {state && <button aria-describedby={hasMedia?'rc-media-exit':undefined} disabled={busy} onClick={() => submit(true)}>{t('remote.leave')}</button>}</header>
+    <header>{state&&current&&!ended ? <label className="rc-switch" data-waits={current.blocked||undefined}>
+        <strong>{current.name}</strong><small>{named(current)}</small>
+        <select value={id} disabled={busy} aria-label={t('sidebar.terminals')} onChange={e => choose(e.target.value)}>
+          {state.targets.map(s => <option key={s.localId} value={s.localId}>{s.name} · {named(s)}</option>)}
+        </select>
+      </label> : <strong>Claudinei</strong>}
+      {state && <button disabled={busy} onClick={() => askLeave(true)}>{t('remote.leave')}</button>}</header>
+    {state && !offline && <div className="rc-net">
+      <small role="status" data-back={back || undefined}>{back ? t('remote.online') : t('remote.connected', { time: time(state.expires) })}</small>
+      {others[0] && <button type="button" disabled={busy} onClick={()=>choose(others[0].localId)}>
+        <span>{others[0].name} · {t('status.' + others[0].status, { defaultValue: others[0].status })}</span>{others.length>1 && ' +'+(others.length-1)} ›</button>}
+    </div>}
     <QuestionNotice owner={state?.targets[0]?.questionOwner} />
-    {offline && <p role="alert">{t('remote.offline')} {queue&&t('outbox.offline')}</p>}
+    {offline && <p role="alert">{t('remote.offline')} {queue&&<span>{t('outbox.offline')}</span>}</p>}
+    {leaving && state && <Leave media={hasMedia} close={()=>askLeave(false)} leave={()=>void submit(true)}/>}
     {ended ? <p>{t('remote.ended')}</p> : !state || !current ? <p>{t('common.loading')}</p> : <>
-      <select value={id} disabled={busy} aria-label={t('sidebar.terminals')} onChange={e => {
-        switchTo(true)
-        requestPlan.current=confirmed.current=undefined
-        visiting.current=undefined
-        openNext(undefined)
-        announce(undefined)
-        wanted.current = e.target.value
-        if(offline){
-          const selected=wanted.current
-          set({...state,selected,lines:[],controls:undefined})
-          switchTo(false)
-          open(undefined)
-        }
-        fail(false)
-        refresh.current()
-      }}>
-        {state.targets.map(s => <option key={s.localId} value={s.localId}>{s.name} · {s.engine} · {t('status.' + s.status, { defaultValue: s.status })}</option>)}
-      </select>
       <div className="rc-chat" ref={scroll} onScroll={e => {
         const el = e.currentTarget
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
@@ -585,18 +466,32 @@ export function RemotePhone() {
       </div>
       {away && <button className="rc-bottom" aria-label={t('remote.latest')} onClick={() => { stick.current = true; bottom(); setAway(false) }}>↓</button>}
       {notice && <p role="status">{t(`advance.${notice}`,{count:decisions.length})}</p>}
-      {state.controls && <RemoteActions decide={decision?decide:undefined} activate={!!decision && decision.id===auto && !switching}
-        onActivated={()=>openNext(undefined)} key={'actions:' + id} id={id} controls={state.controls} disabled={disabled} perform={perform}
-        channel={createQuestionChannel({token:token.current,refresh:()=>void refresh.current(),
-          voice:state.speech?(body,signal)=>post({...body,id},token.current,signal):undefined})} />}
+      {!!state.automations?.length&&<details className="rc-flow" key={'flows/'+id}>
+        <summary>{t('flows.title')} · {t('dashboard.decisions',{count:state.automations.length})}</summary>
+        {state.automations.map(item=><details key={JSON.stringify([item.run,item.name])}>
+          <summary>{item.label} · {item.title}</summary>
+          <FlowAnswerCard decision={item} disabled={disabled} send={async body=>{
+            if(!token.current||id!==wanted.current||latest.current?.selected!==id)throw 409
+            const key=token.current
+            try{await post({action:'workflow',id,...body},key)}
+            finally{if(token.current===key)void refresh.current()}
+          }}/>
+        </details>)}
+      </details>}
       {current.blocked && !state.controls?.question && !state.controls?.permission && <p>{t('remote.blocked')}</p>}
       {error && <p role="alert">{t('remote.failed')}</p>}
       {waiting&&!offline&&!submitMessage.pending(id)&&<p role="status">{t('outbox.behind')}</p>}
       {compacting&&<p role="status">{t('outbox.compacting')}</p>}
+      {busy&&inFlight.current===id&&<p role="status">{t('outbox.sending')}…</p>}
       {feedback?.id===id && <p role="status">{t(`phoneDelivery.${feedback.state}`)}
         {feedback.state==='review' && <button disabled={busy} onClick={()=>{submitMessage.release(id);notify(undefined)}}>
           {t('phoneDelivery.release')}</button>}</p>}
       <RemoteComposer key={'composer:' + id} origin={instance + ':' + id} draft={value}
+        tools={state.controls && <RemoteActions decide={decision?decide:undefined} activate={!!decision && decision.id===auto && !switching}
+        onActivated={()=>openNext(undefined)} key={'actions:' + id} id={id} controls={state.controls} disabled={disabled} perform={perform}
+        channel={createQuestionChannel({token:token.current,refresh:()=>void refresh.current(),
+          voice:state.speech?(body,signal)=>post({...body,id},token.current,signal):undefined})} />}
+        later={later?()=>run(async()=>{await store();showSaved(n=>n+1)}):undefined}
         change={d => edit(prev=>({...prev,[id]:{...d,revision:prev[id]?.text?prev[id].revision:current.conversationRevision,
           decision:prev[id]?.text?prev[id].decision:current.decisionRevision,
           review:current.blocked||!!current.questionDraftId||!!current.permissionRef||!!(prev[id]?.text&&prev[id].review)}}))}
@@ -626,15 +521,7 @@ export function RemotePhone() {
           }}
           hasText={!!text}
           post={body=>post(body,token.current)}
-          save={async()=>{
-            if(queued.current)return
-            queued.current=true
-            try{
-              await queue.add({...current,conversationRevision:value.revision??current.conversationRevision},text,!!value.spoken?.length,value.decision,
-                value.review||value.decision!==current.decisionRevision)
-              edit(prev=>prev[id]===value?{...prev,[id]:{text:''}}:prev)
-            }finally{queued.current=false}
-          }}/> : undefined}
+          saved={saved} save={store}/> : undefined}
         disabled={disabled || current.blocked || compacting || !!waiting && !submitMessage.pending(id)} send={() => void submit(false)}
         speech={!!state.speech} request={(body, signal) => post({ ...body, id }, token.current, signal)}/>
       {link && <RemotePopup link={link} close={() => open(undefined)}

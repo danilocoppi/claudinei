@@ -1,3 +1,4 @@
+import {useEngineOrder} from '../engineOrder'
 import { refreshChoices } from '../tabDirectory'
 import { useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -64,7 +65,9 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
   const engines = useStore((s) => s.engines)
   // Terminal que existe oferece só os motores da lista dele; o rascunho ainda
   // não tem lista, então oferece todos.
-  const offered = create ? engines : pickableEngines(engines, listedOf(project as Project))
+  const {order,hidden,more,expand}=useEngineOrder()
+  const all=order(create ? engines : pickableEngines(engines, listedOf(project as Project)))
+  const offered=all.filter(e=>more||(!hidden.includes(e.id)&&(!create||e.available!==false)))
   const initialEngineId = () => {
     const wanted = recall(LAST_ENGINE_KEY) || 'claude'
     return resolveEngine(offered, wanted)?.id ?? wanted
@@ -138,7 +141,7 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
     <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div
         className="glass"
-        style={{ width: 460, maxWidth: 'calc(100vw - 32px)', borderRadius: 16, padding: 22, cursor: 'default' }}
+        style={{ width: 460, maxHeight: '92dvh', overflowY: 'auto', maxWidth: 'calc(100vw - 32px)', borderRadius: 16, padding: 22, cursor: 'default' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -159,6 +162,7 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 20 }}>
+          {all.length>offered.length&&<button type="button" className="ghost" onClick={()=>expand(true)}>{t('motors.more')}</button>}
           {offered.length > 0 && (
             <div className="engine-picker" role="group" aria-label={t('session.engine')}>
               {offered.map((e) => (
@@ -174,7 +178,7 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
                 >
                   <span className="engine-picker__id">
                     <EngineIcon className="engine-picker__icon" icon={e.icon} />
-                    <span>{e.label}</span>
+                    <span>{e.label}{e.acp ? ' · ACP · '+t('motors.unverified') : ''}</span>
                   </span>
                   {e.available === false && <span className="engine-picker__missing">{t('chat.engineNotInstalled')}</span>}
                 </button>
@@ -188,7 +192,7 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
               {tabs.map(tab=><option key={tab.tabId} value={tab.tabId}>{tab.name}</option>)}
             </select>
           </label>}
-          <label className="option-row">
+          {engine?.acp ? <small>{t('chat.acpIntro')}</small> : <label className="option-row">
             <div className="opt-text">
               <div className="opt-title">{t('session.model')}</div>
               <div className="opt-desc">{t('session.modelDesc')}</div>
@@ -208,7 +212,7 @@ export function StartSessionModal({ project, create, onClose }: Target & { onClo
                 <option key={m || 'default'} value={m}>{MODEL_KEY[m] ? t(MODEL_KEY[m] as any) : modelDisplayName(engine, m)}</option>
               ))}
             </select>
-          </label>
+          </label>}
 
           {issue && <small style={{overflowWrap:'anywhere'}}>CLI · {issue.model} · {t(issue.reason === 'not_listed' ? 'studio.notListed' : 'studio.unconfirmed')}</small>}
           <label className="option-row">

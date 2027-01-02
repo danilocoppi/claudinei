@@ -7,7 +7,8 @@ export interface Price { input: number; output: number; cacheRead: number }
 const categories: RateCategory[] = ['input', 'output', 'cacheRead', 'write5m', 'write1h']
 const claudeSource = 'https://platform.claude.com/docs/en/about-claude/pricing'
 const openaiSource = 'https://developers.openai.com/api/docs/pricing.md'
-const consultedOn = '2026-12-30'
+const consultedOn = '2026-12-31'
+const correction = 'retificacao-2026-12-31'
 // A primeira publicação de preços longos não recalcula dias anteriores.
 // Em bancos existentes, ensureTariffs também respeita a próxima hora cheia.
 const longFrom = '2026-12-31T00:00:00Z'
@@ -18,7 +19,7 @@ const longRevision = { longFrom, consultedOn:'2026-12-31', revision:'standard-co
 function claude(model: string, input: number, output: number, cacheRead: number,
   legacyEstimates?: RateCategory[], maxInput?: number): UsageTariff {
   return {
-    provider: 'anthropic', model: 'claude-' + model, revision: 'claude-compat-2026-12-10',
+    provider: 'anthropic', model: 'claude-' + model, revision: ['fable-5-1','mythos-5-1','opus-4','opus-4-1'].includes(model) ? correction : 'claude-compat-2026-12-10',
     effectiveFrom: '1970-01-01T00:00:00Z', unit: 'USD/1M', source: claudeSource, consultedOn,
     fallback: true, prices: { input, output, cacheRead, write5m: input * 1.25, write1h: input * 2 },
     legacyEstimates, maxInput,
@@ -38,10 +39,10 @@ function codex(model: string, input: number, output: number, cacheRead: number,
 }
 
 const builtins: UsageTariff[] = [
-  claude('fable-5-2', 8, 40, 0.2), claude('fable-5-1', 10, 50, 1, ['cacheRead']), claude('fable-5', 10, 50, 1),
-  claude('mythos-5-2', 8, 40, 0.2), claude('mythos-5-1', 10, 50, 1, ['cacheRead']),
+  claude('fable-5-2', 8, 40, 0.2), claude('fable-5-1', 10, 50, 0.25), claude('fable-5', 10, 50, 1),
+  claude('mythos-5-2', 8, 40, 0.2), claude('mythos-5-1', 10, 50, 0.25),
   claude('opus-5-6', 4, 20, 0.2), claude('opus-5-5', 4, 20, 0.2), claude('opus-5', 5, 25, 0.5),
-  claude('opus-4', 5, 25, 0.5, categories), claude('opus-4-1', 5, 25, 0.5, categories),
+  claude('opus-4', 15, 75, 1.5), claude('opus-4-1', 15, 75, 1.5),
   ...[5, 6, 7, 8].map(v => claude('opus-4-' + v, 5, 25, 0.5)),
   claude('sonnet-5-6', 2, 10, 0.1), claude('sonnet-5-5', 2, 10, 0.1),
   claude('sonnet-5', 2, 10, 0.2), claude('sonnet-4-6', 3, 15, 0.3),
@@ -114,7 +115,8 @@ export function ensureTariffs(db: Db) {
       if (rates.some(r => r.provider === t.provider && r.aliases?.includes(t.model))) continue
       const from = Date.parse(t.effectiveFrom)
       const newRevision = same.some(r => Date.parse(r.effectiveFrom) <= nextHour)
-      const row = newRevision && from < nextHour ? { ...t, effectiveFrom: new Date(nextHour).toISOString() } : t
+      // Erro de transcrição, não reajuste. Mantém a linha antiga para auditoria.
+      const row = t.revision !== correction && newRevision && from < nextHour ? { ...t, effectiveFrom: new Date(nextHour).toISOString() } : t
       validate(row)
       insert.run(JSON.stringify(row))
     }
@@ -161,12 +163,17 @@ export function tariffResolver(catalog: Catalog) {
   const from = new Map(catalog.rates.map(t => [t, Date.parse(t.effectiveFrom)]))
   const names = new Map<string, { exact?: Rate[]; canonical?: Rate[] }>()
   return (engine: UsageEngine, model: string, utcHour: number) => {
-    if (engine !== 'claude' && engine !== 'codex') return { reason: 'missingModel' as const }
-    const prefix = engine === 'claude' ? 'anthropic/' : 'openai/'
-    const key = prefix + model
+    const key = engine + '/' + model
     let lists = names.get(key)
     if (!lists) {
-      lists = { exact: index.get(prefix + model.trim().toLowerCase()), canonical: index.get(prefix + modelId(engine, model)) }
+      // Provedor declarado pelo modelo tem precedência. Sem qualificador,
+      // só os dois leitores nativos conhecem a origem de seus identificadores.
+      const id = model.trim().toLowerCase()
+      const slash = id.indexOf('/')
+      const name = slash < 0 ? id : id.slice(slash+1)
+      const provider = slash >= 0 ? id.slice(0,slash) : engine === 'claude' ? 'anthropic' : engine === 'codex' ? 'openai' : ''
+      const prefix = provider + '/'
+      lists = { exact: index.get(prefix + name), canonical: index.get(prefix + modelId(provider==='anthropic'?'claude':'', name)) }
       names.set(key, lists)
     }
     const { exact, canonical } = lists

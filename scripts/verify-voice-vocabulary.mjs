@@ -16,13 +16,13 @@ const fixture = `
   import { correctDictation } from '../../shared/dictation-vocabulary'
   import { AppearancePanel } from './components/AppearancePanel'
   import { useStore } from './store'
-  import i18n from './i18n'
+  import { initLocale } from './i18n'
   import './styles.css'
 
   const s = { localId: 's', projectId: 1, engine: 'claude', status: 'idle', engineSessionId: 'c', updatedAt: 'x' }
   useStore.setState({ me: { id: 11, isAdmin: true }, projects: [{ id: 1, name: 'Café' }],
     sessions: { s }, activeLocalId: 's', view: 'chat' })
-  i18n.changeLanguage('pt-BR').then(() => {
+  initLocale('pt-BR').then(() => {
     if (location.hash === '#capture') {
       const pcm = new Float32Array(16000).fill(.1)
       window.correct = correctDictation

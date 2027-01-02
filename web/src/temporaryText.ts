@@ -1,7 +1,7 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react'
 
 // Só marcas de presença. Não copiar texto nem publicar mudanças a cada tecla.
-type Field = 'search' | 'side' | 'project' | 'phone' | 'dictionary'
+type Field = 'workflow' | 'search' | 'side' | 'project' | 'phone' | 'dictionary'
 const pending = new Map<object | string, {field: Field; owner?: number}>()
 const listeners = new Set<() => void>()
 let revision = 0
@@ -16,6 +16,9 @@ function mark(key: object | string, field: Field, dirty: boolean, owner?: number
   revision++
   for (const listener of listeners) listener()
 }
+
+/** Um texto que continua em memória com o campo fora da tela: quem o guarda também o desmarca. */
+export const markText = (origin: string, field: Field, dirty: boolean) => mark(origin, field, dirty)
 
 // O dicionário mantém a edição em memória mesmo ao sair do painel.
 export function markDictionary(origin: string, userId: number, dirty: boolean) {

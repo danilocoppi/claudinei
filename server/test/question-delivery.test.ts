@@ -311,3 +311,39 @@ it('B4 se .question for substituída por um link depois do envio, não move nem 
   expect(answerQuestion).not.toHaveBeenCalled()
   expect(readFileSync(join(real,id),'utf8')).toBe('dados')
 })
+
+import {numberSession} from './helpers/acp-number.js'
+it.each(['web','celular'])('ACP %s preserva a pergunta após erro de intervalo ou formato',async kind=>{
+  const target=Fastify()
+  const s=numberSession({projectPath:dir})
+  const phone=kind==='celular'
+  try{
+    s.start()
+    s.send('perguntar')
+    await vi.waitFor(()=>expect(s.pendingQuestion).toBeTruthy(),{timeout:3000})
+    const who={...binding,user:0,toolUseId:s.pendingQuestion!.toolUseId,draftId:'d'}
+    const mount=registerQuestions(target,{
+      get:()=>({...info,engine:'acp-test'}),liveSession:()=>s,
+      answerQuestion:(_:string,map:Record<string,string>)=>s.answerQuestion(map),dismissQuestion:()=>s.dismissQuestion()
+    } as never,dir)
+    mount(target,()=>({user:1,draftId:'d',grant:'g'}),()=>true)
+    const act=(value?:string)=>target.inject({method:'POST',url:phone?'/api/remote/phone/questions':url,
+      payload:{binding:who,operationId:randomUUID(),...(value===undefined?{action:'dismiss'}:
+        {action:'answer',answers:[{text:value,picked:[],files:[],dictated:false}]})}})
+    for(const [text,reason] of [['0','answer_range'],['a','answer_format']]){
+      expect((await act(text)).json()).toMatchObject({state:'rejected',reason})
+      expect(s.pendingQuestion?.toolUseId).toBe(who.toolUseId)
+    }
+    expect((await act(phone?undefined:'2')).json().state).toMatch(/accepted|confirmed/)
+    await vi.waitFor(()=>expect(s.status).toBe('needs_attention'))
+    expect(JSON.parse(readFileSync(join(dir,'recebido'),'utf8'))).toEqual(phone?{action:'decline'}:{action:'accept',content:{quantidade:2}})
+  }finally{await target.close();await s.stop()}
+})
+it.each(['claude','codex'])('entrega de texto de %s não aplica o esquema ACP',async engine=>{
+  info.engine=engine
+  const cmd=send([],'0')
+  cmd.answers[0].dictated=false
+  cmd.answers[0].picked=[-1]
+  expect((await post(cmd)).json().state).toBe('accepted')
+  expect(answerQuestion.mock.calls[0][1]).toEqual({'Cor?':'0'})
+})

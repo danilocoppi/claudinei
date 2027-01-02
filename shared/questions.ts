@@ -7,6 +7,8 @@ export interface AnswerCapabilities {
 }
 
 export interface Question {
+  optional?: boolean
+  booleanChoice?:boolean
   question: string
   header: string
   options: { label: string; description: string }[]
@@ -15,6 +17,8 @@ export interface Question {
 }
 
 export interface PendingQuestion {
+  elicitation?: boolean
+  url?: string
   transport?: boolean
   toolUseId: string
   questions: Question[]

@@ -50,7 +50,7 @@ describe('bastão', () => {
     expect(err).toBeInstanceOf(OperatorInControlError)
     expect((err as OperatorInControlError).code).toBe('operator_in_control')
     expect((err as Error).message).toBe(TEXTS.OPERATOR_IN_CONTROL)
-    expect((err as Error).message).toBe("The operator is controlling the browser. Do not retry in a loop; read-only tools still work; ask the operator to click 'Return to agent' if you need it")
+    expect((err as Error).message).toBe("The operator is controlling the browser. Wait at least 60 seconds, then check control with browser_open without a URL. Do not retry in a loop; read-only tools still work; ask the operator to click 'Return to agent' if you need it")
     // A recusa não conta como ação em curso: depois de devolver, o bastão fica livre.
     baton.release()
     expect(baton.state()).toEqual({ kind: 'free' })
@@ -220,4 +220,28 @@ describe('bastão', () => {
     expect(notices).toEqual(['control returned to the agent'])
     expect(fn).toHaveBeenCalledTimes(3)
   })
+})
+
+it('espera do agente avisa antes, respeita edição e só devolve após inatividade', async () => {
+  vi.useFakeTimers()
+  let protectedField = false
+  const baton = createBaton({onNotice:()=>{}, protectedInput:async()=>protectedField})
+  try {
+    baton.operatorAct(ANA)
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(baton.state().kind).toBe('operator')
+    expect(()=>baton.beginAgent()).toThrow(/60/)
+    await vi.advanceTimersByTimeAsync(50_000)
+    expect(baton.waiting()).toMatchObject({warning:true})
+    baton.operatorAct(ANA)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(baton.waiting()).toMatchObject({warning:false})
+    protectedField = true
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(baton.state().kind).toBe('operator')
+    protectedField = false
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(baton.state().kind).toBe('free')
+    expect(baton.waiting()).toBeUndefined()
+  } finally { baton.dispose(); vi.useRealTimers() }
 })

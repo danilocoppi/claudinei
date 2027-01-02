@@ -32,6 +32,7 @@ export function timeoutError(ms: number): Error {
 
 /** Um quadro do dublê (o principal ou um iframe): a aba compara por identidade com `page.mainFrame()`. */
 export class FakeFrame {
+  locator(selector:string) { return this.owner.locator(selector) }
   /** Com true, `evaluate` nunca responde (a thread da página presa num laço). */
   hang = false
   /** Os valores de senha deste quadro; sem eles, os da página (`page.passwordValues`). */
@@ -291,6 +292,8 @@ export class FakeCDPSession extends Emitter {
 }
 
 export class FakeContext extends Emitter {
+  async route() {}
+  async addInitScript(_script:string) {}
   closed = false
   readonly pages: FakePage[] = []
   readonly cdpSessions: FakeCDPSession[] = []

@@ -26,7 +26,7 @@ it('compõe em modo avião, segura a colagem e retoma apenas o item liberado',as
   fireEvent.paste(area,{clipboardData:{getData:()=>secret,files:[]}})
   expect(area.value).toBe('')
   fireEvent.keyDown(area,{key:'Escape'})
-  fireEvent.click(screen.getByText(/Fila neste aparelho/,{selector:'summary'}))
+  fireEvent.click(screen.getByText(/^Fila/,{selector:'summary'}))
   for(const text of ['Primeira frase','Segunda frase']){
     fireEvent.change(area,{target:{value:text}})
     fireEvent.click(screen.getByText('Guardar rascunho'))
@@ -62,7 +62,7 @@ it('um novo QR limpa o acesso e as mensagens anteriores sem os apresentar',async
   expect(document.body.innerText??'').not.toContain('texto de outro QR')
   expect(sessionStorage.getItem('claudinei.remote')).toBe('novo')
 })
-it('a fila segura o envio direto e Compactar com explicação, sem perder o campo',async()=>{
+it('a fila segura o envio direto e Compactar com explicação, e guarda o texto do campo sem liberar',async()=>{
   sessionStorage.setItem('claudinei.remote','ativo')
   const sent:string[]=[]
   const serverNow=Date.now()
@@ -75,17 +75,21 @@ it('a fila segura o envio direto e Compactar com explicação, sem perder o camp
   })
   render(<RemotePhone/>)
   const field=await screen.findByRole('textbox') as HTMLTextAreaElement
-  fireEvent.click(screen.getByText(/Fila neste aparelho/,{selector:'summary'}))
+  fireEvent.click(screen.getByText(/^Fila/,{selector:'summary'}))
   fireEvent.change(field,{target:{value:'Fila'}})
   fireEvent.click(screen.getByText('Guardar rascunho'))
   fireEvent.click(await screen.findByText('Liberar envio'))
   await screen.findByText(/Há mensagens na fila/)
   fireEvent.change(field,{target:{value:'Direta'}})
-  fireEvent.submit(field.form!)
+  // Com mensagem na frente, o botão do campo guarda em vez de enviar. Liberar continua um gesto à parte.
+  expect(field.form!.querySelector('button:last-of-type')!.getAttribute('aria-label')).toBe('Guardar rascunho')
   fireEvent.click(screen.getByText(/Compactar agora/))
   await act(async()=>{})
+  fireEvent.submit(field.form!)
+  await screen.findByText('Direta',{selector:'.rc-outbox-text'})
+  expect(screen.getAllByText('Liberar envio')).toHaveLength(1)
   expect(sent).toEqual(['Fila'])
-  expect(field.value).toBe('Direta')
+  expect(field.value).toBe('')
 })
 
 it('sem rede alterna entre os destinos já autorizados sem copiar linhas, cartões ou rascunhos',async()=>{
@@ -109,7 +113,7 @@ it('sem rede alterna entre os destinos já autorizados sem copiar linhas, cartõ
   expect(screen.queryByText('chat a')).toBeNull()
   expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
   fireEvent.change(screen.getByRole('textbox'),{target:{value:'texto B'}})
-  fireEvent.click(screen.getByText(/Fila neste aparelho/,{selector:'summary'}))
+  fireEvent.click(screen.getByText(/^Fila/,{selector:'summary'}))
   fireEvent.click(screen.getByText('Guardar rascunho'))
   await screen.findByText('Liberar envio')
   fireEvent.change(select,{target:{value:'a'}})

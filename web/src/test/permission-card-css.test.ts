@@ -7,7 +7,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '..', 'styles.css'), 'utf8')
 /** O corpo de todas as regras cujo seletor é exatamente `sel`, juntos. */
 const regra = (sel: string) => {
-  const esc = sel.replace(/[.,:]/g, (c) => `\\${c}`).replace(/ /g, '\\s*')
+  const esc = sel.replace(/[.,:()]/g, (c) => `\\${c}`).replace(/ /g, '\\s*')
   return [...css.matchAll(new RegExp(`(?:^|\\n)${esc}\\s*\\{([^}]*)\\}`, 'g'))].map((m) => m[1]).join(';')
 }
 
@@ -23,9 +23,19 @@ describe('cartão de licença numa tela baixa', () => {
     expect(regra('.pcard')).toMatch(/flex-direction:\s*column/)
   })
 
-  it('cartão sozinho encolhe até caber na pilha', () => {
-    expect(regra('.pcard:only-child')).toMatch(/flex-shrink:\s*1/)
-    expect(regra('.pcard:only-child')).toMatch(/min-height:\s*0/)
+  /**
+   * Sobre o campo quem rola é a área dos cartões (ChatDock): um cartão com teto e rolagem
+   * próprios dentro dela seria a rolagem aninhada que escondia os botões. Ali o título e
+   * as decisões ficam presos às bordas da área, e `clip` não cria outra rolagem.
+   */
+  it('na área dos cartões, só ela rola, e título e decisões ficam presos às bordas', () => {
+    expect(regra('.chat-dock__list')).toMatch(/overflow-y:\s*auto/)
+    expect(regra('.chat-dock .chat-dock__list > :is(.qpanel, .pcard)')).toMatch(/max-height:\s*none;\s*overflow:\s*clip/)
+    expect(regra('.chat-dock .qpanel__head')).toMatch(/position:\s*sticky;\s*top/)
+    expect(regra('.chat-dock .qpanel__foot')).toMatch(/position:\s*sticky;\s*bottom/)
+    expect(regra('.chat-dock .browser-login > legend')).toMatch(/position:\s*sticky;\s*top/)
+    expect(regra('.chat-dock .browser-login footer')).toMatch(/position:\s*sticky;\s*bottom/)
+    expect(regra('.chat-dock .qpanel__body')).toMatch(/overflow:\s*visible/)
   })
 
   it('o corpo é a única rolagem dentro do cartão; o rodapé não encolhe', () => {

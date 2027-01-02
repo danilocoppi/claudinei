@@ -47,11 +47,11 @@ describe('acesso ao painel', () => {
    * fica preso na coluna — foi exatamente o que aconteceu. Os outros modais do app
    * escapam pelo mesmo caminho (portal para o body).
    */
-  it('o painel nasce fora da sidebar, no body', () => {
+  it('o painel nasce fora da sidebar, no body', async () => {
     stubFetch()
     const { container } = render(<Sidebar />)
     fireEvent.click(screen.getByTitle(/aparência/i))
-    const panel = screen.getByTestId('appearance-panel')
+    const panel = await screen.findByTestId('appearance-panel')
     expect(container.querySelector('.sidebar')?.contains(panel)).toBe(false)
     expect(panel.closest('.modal-overlay')?.parentElement).toBe(document.body)
   })

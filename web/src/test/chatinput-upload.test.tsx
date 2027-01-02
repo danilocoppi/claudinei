@@ -117,3 +117,46 @@ it('desmontar o campo depois do upload preserva o caminho no rascunho remontado'
     expect(renderInput().textarea.value).toBe('olhe /ups/foto.png')
   }finally{spy.mockRestore()}
 })
+
+import {wrapEvidence,evidence} from '../browser/Evidence'
+import {readDraft,saveDraft} from '../drafts'
+it('conserva as quebras digitadas nos editores com mais de um cartão',()=>{
+  const cards=[wrapEvidence('um'),wrapEvidence('dois')]
+  for(const plain of ['','\n','texto\n','texto\n\n\n']){
+    const text=evidence(cards.join('\n\n')).join(plain)
+    expect(evidence(text)).toMatchObject({plain,cards})
+  }
+})
+it.each(['','linha 1\n'])('anexo, quebra de linha e cartão usam o texto visível %j',async plain=>{
+  const card=wrapEvidence('captura')
+  saveDraft('s1',evidence(card).join(plain))
+  const spy=vi.spyOn(globalThis,'fetch').mockResolvedValue(okUpload('extra.txt'))
+  try{
+    const {textarea}=renderInput()
+    expect(textarea.value).toBe(plain)
+    textarea.setSelectionRange(plain.length,plain.length)
+    fireEvent.paste(textarea,{clipboardData:{files:[new File(['x'],'extra.txt')]}})
+    await vi.waitFor(()=>expect(textarea.value).toContain('extra.txt'))
+    expect(textarea.value).toBe(plain+'[📎 extra.txt]')
+    expect(document.querySelectorAll('.browser-evidence')).toHaveLength(1)
+    fireEvent.change(textarea,{target:{value:textarea.value+'\n'}})
+    expect(textarea.value.endsWith('\n')).toBe(true)
+    cleanup()
+    expect(evidence(readDraft('s1'))).toMatchObject({plain:plain+'/ups/extra.txt\n',cards:[card]})
+  }finally{spy.mockRestore()}
+})
+it('anexo tardio entra antes do cartão no rascunho original',async()=>{
+  const card=wrapEvidence('imagem')
+  saveDraft('s1',card)
+  useStore.setState({sessions:{s1:{localId:'s1',engine:'claude',tabId:'s1',status:'idle',projectId:1,engineSessionId:null,updatedAt:'x'}}})
+  let resolve!:(value:Response)=>void;const upload={promise:new Promise<Response>(r=>{resolve=r})}
+  const spy=vi.spyOn(globalThis,'fetch').mockReturnValue(upload.promise)
+  try{
+    const {textarea}=renderInput()
+    fireEvent.paste(textarea,{clipboardData:{files:[new File(['x'],'extra.txt')]}})
+    cleanup()
+    resolve(okUpload('extra.txt'))
+    await vi.waitFor(()=>expect(readDraft('s1')).toContain('/ups/extra.txt'))
+    expect(evidence(readDraft('s1'))).toMatchObject({plain:'> /ups/extra.txt',cards:[card]})
+  }finally{spy.mockRestore()}
+})

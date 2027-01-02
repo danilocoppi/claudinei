@@ -42,7 +42,13 @@ it('isola dez clientes, rejeita credencial ou projeto inválido e relê token ap
           capabilities: {},
           clientInfo: { name: 'test', version: '1' },
         })
-        expect((await call('tools/list')).tools).toHaveLength(19)
+        const tools = (await call('tools/list')).tools.map((t:{name:string})=>t.name)
+        expect(tools).toHaveLength(32)
+        expect(tools).toEqual(expect.arrayContaining([
+          'request_secret','secret_status','list_credentials','browser_resize','browser_record_start','browser_record_stop',
+          'browser_login','browser_login_status','browser_network','browser_pages','browser_upload',
+          'propose_workflow','workflow_runs',
+        ]))
         const post = async () =>
           call('tools/call', { name: 'post_to_board', arguments: { title: String(i + 1), content: 'hello' } })
         await post()

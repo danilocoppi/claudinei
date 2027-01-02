@@ -844,3 +844,65 @@ acompanha a função de realce e o nó já pintado enquanto chegam novos fragmen
 O modo `chunks --seed=6136` troca a distribuição servida com a página aberta,
 derruba a rede e verifica a recuperação, o envio e os rascunhos no chat e
 no acesso por celular em 320, 390 e 1280 px.
+
+## Anel de quem espera, pintado uma vez — 2027-01-01
+
+Com quarenta terminais, a primeira tela da lateral passou a mostrar cartões com
+rostinho e anel. A conversa parada subiu de cerca de 40 para mais de 150 ms de
+CPU por segundo sem GPU. O custo não era do rostinho: era do anel.
+
+### Causa
+
+O anel é um `box-shadow` animado. Essa propriedade não anda no compositor, e o
+Chrome refaz estilo, pintura e camadas da página a cada um dos 60 quadros por
+segundo, embora o desenho só mude 20 vezes. Por segundo, no perfil da conversa
+parada com dez anéis à vista: 60 atualizações de camadas, 200 pinturas e 210
+blocos rasterizados. Sem os anéis, a pintura e a rasterização somem.
+
+### O que foi testado
+
+| Tentativa | Resultado |
+|---|---|
+| Transparência dentro da cor, sem `opacity` | Página de 85 para 68 ms/s; continua a 60 quadros. Descartada. |
+| Uma camada por cartão (`will-change` e `contain`) | Sem ganho. Descartada. |
+| Quadros pintados uma vez numa tira que só se desloca | Zero pintura e zero rasterização. Adotada (`sonarFilm.ts`). |
+| A tira com `border-radius: inherit` nos quadros | 155 ms/s só de estilo: a herança explícita recalcula todos. Trocada por variável. |
+| Todos os passos na mesma grade de 50 ms | Telas compostas por segundo de 60 para 20. Adotada. |
+| Ler `scrollTop` uma vez por rolagem, e não por quadro | Some um recálculo de estilo por passo do canvas. Adotada. |
+| Reaproveitar quadros já medidos de indicadores iguais | Três primeiros segundos de 286 para 252 ms. Adotada. |
+| `content-visibility` nos cartões de projeto | Sem ganho acima do ruído. Descartada. |
+| Brilho do rostinho guardado em imagem | De 6 a 11 ms/s, mas reamostra ao crescer e muda o desenho. Descartada. |
+
+Os dois anéis do cartão ficam na mesma tira, com 20 quadros. Cada quadro fica a
+um múltiplo de 64 pontos do anterior, porque a suavização dos cantos muda com a
+posição do desenho no bloco que o Chrome rasteriza. Em densidade acima de 1,5 e
+em cartões muito grandes, o anel continua como era.
+
+### Medida
+
+`scripts/profile-many-terminals.mjs`, Chrome 159 sem GPU, 1280 × 860, seis
+rodadas alternadas com dados inventados. CPU de todos os processos do Chrome, em
+ms por segundo: mediana, menor e maior.
+
+| Quarenta terminais | `df0496c4` | Antes da tira | Com a tira |
+|---|---:|---:|---:|
+| Como abre, parada | 42 (37 a 55) | 174 (139 a 216) | 100 (82 a 149) |
+| Como abre, recebendo texto | 87 (70 a 117) | 236 (182 a 333) | 149 (132 a 167) |
+| Cartões no alto, parada | 214 (179 a 412) | 274 (219 a 351) | 125 (112 a 159) |
+| Cartões no alto, recebendo texto | 264 (214 a 502) | 374 (294 a 415) | 199 (167 a 244) |
+
+A carga da máquina variou de 0,3 a 6,2. Com os mesmos cartões à vista, o consumo
+fica abaixo do de `df0496c4`. Como abre, ainda fica acima: a primeira tela tem
+sete rostinhos onde antes havia um, e eles são desenhados 20 vezes por segundo.
+
+A medida usa os temporizadores reais. O relógio do Playwright intercepta
+`setTimeout` e dispara 75 por segundo onde a página usa 20. Os totais mudaram
+pouco com a troca: 40 e 169 antes, 42 e 174 agora, para as duas primeiras colunas.
+
+### Desenho
+
+`scripts/verify-sonar-film.mjs` compara a tira com o anel do CSS ponto a ponto,
+nos 40 passos. Em densidade 1 e posição inteira, a maior diferença é 3 de 255, o
+arredondamento de somar duas transparências. Em posição de meio ponto, menos de
+um ponto de canto por cartão em cada quadro varia, até 16 de 255. Em densidade
+1,25, cerca de cinco, até 31.

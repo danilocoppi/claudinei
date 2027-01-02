@@ -26,13 +26,15 @@ const exceptions = {
   'components/QuestionPanel input writing': 'Marcador de outra resposta, radio ou checkbox',
   'components/ReauthBanner input code': 'Código de autenticação',
   'components/ParallelChat input query': 'Busca da segunda conversa, sem envio ao agente',
-  'components/RemoteControl input query': 'Filtro local dos terminais',
-  'components/RemoteControl input origin': 'Endereço de configuração remota',
+  'components/RemoteDialog input query': 'Filtro local dos terminais',
+  'components/RemoteDialog input origin': 'Endereço de configuração remota',
   'components/SessionControls input stepsText': 'Limiares numéricos de contexto',
+  'components/SettingsSearch input value': 'Busca local de configurações',
   'components/Sidebar input query': 'Filtro local dos projetos',
   'components/Sidebar input groupRename': 'Nome do grupo de projetos',
   'components/TabDialog input name': 'Nome de exibição da aba, não enviado como instrução ao agente',
   'components/TariffEditor input date': 'Data da consulta oficial',
+  'components/PriceCandidates input from': 'Vigência futura da tarifa em UTC, sem envio para agentes',
   'components/TariffEditor input from': 'Início de vigência em UTC',
   'components/TasksPanel input filter': 'Filtro local de tarefas',
   'components/TerminalMenu input newGroupName': 'Nome do grupo de terminais',
@@ -44,8 +46,10 @@ const exceptions = {
   'components/VpsSetup input domain': 'Domínio do acesso remoto',
   'components/VpsSetup textarea hostKey': 'Chave do acesso remoto',
   'components/Worktree input name': 'Nome de branch',
-  'browser/BrowserColumn input addr ?? st?.url ?? \'\'': 'Navegação do operador',
+  'browser/AddressField textarea value': 'Navegação do operador',
   'browser/BrowserColumn input v': 'Diálogo da página visitada',
+  'browser/NetworkPanel input query': 'Filtro local dos eventos de rede e console',
+  'browser/BrowserFiles input path': 'Caminho relativo para troca de arquivo pelo operador, sem envio ao agente',
   'browser/BrowserScreen textarea keysRef': 'Teclado da página visitada',
 }
 const sources = import.meta.glob(['../**/*.{tsx,jsx}', '!../test/**'], { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
@@ -91,7 +95,7 @@ it('toda entrada de texto no JSX tem proteção ou exceção individual document
   expect(result.gaps).toEqual([])
   expect(result.remaining).toEqual([])
   expect(result.fields).toEqual(('input textarea chat side racePrompt raceAnswer raceMessage question denial queueEdit queueAdd edit ' +
-    'condition delegation delegation target scheduleName scheduleTask scheduleCron brief brief criterion evidence adjustment decisions dossier remote remote files icons annotation tariff guidance').split(' ').sort())
+    'condition delegation delegation target flowTask flowName flowName flowCron flowTask flowTask flowName flowTask flowTask scheduleName scheduleTask scheduleCron brief brief criterion evidence adjustment decisions dossier remote remote files icons annotation annotation annotation annotation tariff guidance finance finance finance finance finance').split(' ').sort())
   expect(result.composerKeys).toEqual(["'composer:' + id"])
 })
 

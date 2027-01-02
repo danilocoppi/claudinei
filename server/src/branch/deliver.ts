@@ -225,10 +225,11 @@ export function createBranchDelivery(deps: {
    * Devolve true se algo saiu (a sessão ficou ocupada).
    */
   const send = (localId: string, projectId: number, engine: string, items: DeliveryItem[]): boolean => {
-    const oneByTurn = !acceptsMidTurn(engine)
+    const oneByTurn = engine === 'opencode' || !acceptsMidTurn(engine)
     for (let i = 0; i < items.length; i++) {
       const rest = items.slice(i)
-      // Kimi e OpenCode recusariam ("turno em andamento"): o resto sai no fim do turno.
+      // O OpenCode aceita orientação depois da escrita, mas a criação da cópia
+      // ainda está em curso. A pergunta precisa vir depois do pacote.
       if (oneByTurn && statusOf(localId) === 'working') {
         park(localId, projectId, engine, rest, false)
         return i > 0

@@ -37,7 +37,7 @@ export function origin(p: PendingQuestion, localId:string, user?:number, s?:Sess
 export const keyOf = (o:Origin) => JSON.stringify(o)
 export const expired = (o:Origin) => o.expires != null && o.expires <= Date.now()
 type Delivery = 'ready' | 'sending' | 'error' | 'confirmed'
-export type DeliveryResult='confirmed'|'uncertain'|'rejected'|'length'
+export type DeliveryResult='answer_format'|'answer_range'|'confirmed'|'uncertain'|'rejected'|'length'
 type Sheet = { origin: Origin; answers: Record<number,AnswerDraft>; tab:number; delivery:Delivery; sendId?:number; dismiss?:boolean; operationId?:string; reason?:DeliveryResult }
 type Notice = 'obsolete' | 'uncertain' | 'storage'
 type Recovery = {user?:number; questionOwner?:string; text:string}

@@ -102,6 +102,19 @@ describe('GET /api/usage/report', () => {
     await app.close()
   })
 
+  it('a amostra só pode ser pedida pelo administrador',async()=>{
+    let count=0
+    const stub={...statusFalso(),async audit(){count++;return [{engine:'kimi',files:2,delta:0}]}}
+    const app=await montar(stub)
+    try{
+      const url='/api/usage/audit'
+      expect((await app.inject({url,cookies:anaCookie})).statusCode).toBe(403)
+      expect(count).toBe(0)
+      expect((await app.inject({url,cookies:adminCookie})).json()).toEqual([{engine:'kimi',files:2,delta:0}])
+      expect(count).toBe(1)
+    }finally{await app.close()}
+  })
+
   it('não admin recebe 403', async () => {
     const app = await montar(statusFalso())
     const res = await app.inject({ method: 'GET', url: '/api/usage/report?period=7d', cookies: anaCookie })
@@ -225,4 +238,81 @@ describe('publicação de tarifas', () => {
     expect((await get()).rates.slice(-3).map((r:any) => r.prices.output)).toEqual([5,7,5])
     await app.close()
   })
+})
+
+it('configuração, consumo e alertas são administrativos, e o bloqueio recusa só novas delegações',async()=>{
+  const app=await montar()
+  try{
+    const url='/api/usage/finance'
+    const payload={action:'add',rule:{name:'Tudo',zone:'UTC',kind:'budget',period:'month',unit:'tokens',limit:1,block:true}}
+    for(const p of ['?period=7d&zone=UTC','/alerts'])
+      expect((await app.inject({url:url+p,cookies:anaCookie})).statusCode).toBe(403)
+    expect((await app.inject({method:'POST',url,cookies:anaCookie,payload})).statusCode).toBe(403)
+    db.prepare("INSERT INTO usage_v2_hourly(file,hour,engine,cwd,model,input) VALUES(1,?,'codex',?,'unknown',2)").run(new Date().toISOString().slice(0,13),projPath)
+    expect((await app.inject({method:'POST',url,cookies:adminCookie,payload})).statusCode).toBe(200)
+    const alerts=(await app.inject({url:url+'/alerts',cookies:adminCookie})).json()
+    expect(alerts.filter((a:any)=>a.decision)).toHaveLength(1)
+    const result=await app.inject({method:'POST',url:'/api/orchestrator/dispatch',cookies:adminCookie,
+      payload:{toProjectName:'Alfa',description:'synthetic'}})
+    expect(result.json()).toMatchObject({refused:true,reason:'financeLimit'})
+    expect(db.prepare('SELECT COUNT(*) FROM tasks').pluck().get()).toBe(0)
+  }finally{await app.close()}
+})
+
+it('as propostas começam desligadas e só o administrador pode consultar ou habilitar fontes',async()=>{
+  const app=await montar()
+  try{
+    const url='/api/usage/candidates'
+    expect((await app.inject({url,cookies:anaCookie})).statusCode).toBe(403)
+    expect((await app.inject({method:'POST',url,cookies:anaCookie,payload:{action:'enable',on:true}})).statusCode).toBe(403)
+    expect((await app.inject({url,cookies:adminCookie})).json()).toMatchObject({enabled:false,items:[],checked:null})
+    expect((await app.inject({method:'POST',url,cookies:adminCookie,payload:{action:'refresh',url:'https://example.invalid'}})).statusCode).toBe(400)
+  }finally{await app.close()}
+})
+
+it('editar pelo Uso preserva o id, exige administrador e recusa versão antiga',async()=>{
+  const app=await montar()
+  try{
+    const url='/api/usage/finance'
+    const rule={kind:'plan',name:'Plano',zone:'UTC',amount:10,currency:'BRL',renew:7,engines:['claude'],from:'2025-01-01'}
+    const save=(payload:object,cookies=adminCookie)=>app.inject({method:'POST',url,cookies,payload})
+    const read=async()=>(await app.inject({url:url+'?period=7d&zone=UTC',cookies:adminCookie})).json().plans
+    expect((await save({action:'add',rule})).statusCode).toBe(200)
+    const [{id,version}]=await read()
+    const edit={action:'edit',rule:{...rule,amount:11},id,version}
+    expect((await save(edit,anaCookie)).statusCode).toBe(403)
+    expect((await save(edit)).statusCode).toBe(200)
+    expect((await save(edit)).statusCode).toBe(409)
+    expect(await read()).toMatchObject([{id,version:2,amount:11}])
+  }finally{await app.close()}
+})
+
+it('liga títulos curtos ao trabalho exato sem partilhar a automação no cache entre administradores',async()=>{
+  auth.users.create({username:'bia',password:'abcd1234',isAdmin:true})
+  const app=await montar()
+  try{
+    const bia=cookieOf(await app.inject({method:'POST',url:'/api/auth/login',payload:{username:'bia',password:'abcd1234'}}))
+    const p=db.prepare("SELECT id FROM projects WHERE name='Alfa'").pluck().get()
+    const owner=db.prepare("SELECT id FROM users WHERE username='root'").pluck().get()
+    const task=db.prepare("INSERT INTO tasks(to_project_id,to_engine,description,status,spent_tokens) VALUES(?,'codex',?,'completed',10)")
+    const id=task.run(p,'Revisar o menu\n'+'longo '.repeat(18)+'fim privado').lastInsertRowid
+    const step=task.run(p,'pedido da etapa').lastInsertRowid
+    db.prepare("INSERT INTO flow_plans(id,owner,project,revision,definition,enabled) VALUES('f',?,?,2,'{}',1)").run(owner,p)
+    db.prepare("INSERT INTO flow_runs(id,flow,owner,project,revision,active,snapshot,pin) VALUES('exec','f',?,?,1,0,?,'abc')")
+      .run(owner,p,JSON.stringify({plan:{name:'Conferir despesas'},state:'completed',spent:10,started:Date.now(),updated:Date.now()}))
+    db.prepare("INSERT INTO flow_effects VALUES(?,'exec','etapa')").run(step)
+    const r={id:'r',projectId:p,prompt:'Comparar versões',lanes:[{engine:'codex',tokens:19}],created:Date.now(),status:'discarded'}
+    db.prepare("INSERT INTO races VALUES('r',?,?,'discarded',?,?)").run(p,r.created,JSON.stringify(r),JSON.stringify(r))
+    const read=async(cookies:Record<string,string>)=>(await app.inject({url:'/api/usage/report?period=7d',cookies})).json().engines
+    const data=await read(adminCookie)
+    expect(data.targets?.['task/'+id]?.title).toMatch(/^Revisar o menu/)
+    expect(data.targets['task/'+id].title.length).toBeLessThanOrEqual(52)
+    expect(data.targets['workflow/exec']).toEqual({title:'Conferir despesas',projectId:p})
+    expect(data.targets['race/r']).toEqual({title:'Comparar versões',projectId:p})
+    expect(JSON.stringify(data)).not.toMatch(/fim privado|pedido da etapa/)
+    const other=await read(bia)
+    expect(other.targets['workflow/exec']).toBeUndefined()
+    expect(JSON.stringify(other)).not.toContain('Conferir despesas')
+    expect((await read(adminCookie)).targets).toEqual(data.targets)
+  }finally{await app.close()}
 })

@@ -1,3 +1,4 @@
+import { agentEnv } from '../../agent-env.js'
 import { spawnSync } from 'node:child_process'
 import type { Engine, EngineSession, EngineSessionOptions, EngineCapabilities, AgentEvent } from '../types.js'
 import { CodexSession } from './codex-session.js'
@@ -32,13 +33,14 @@ const CAPABILITIES: Omit<EngineCapabilities, 'models' | 'efforts'> = {
  */
 function supportsNoDaemon(file: string, subcommand: string[]): boolean {
   const help = spawnSync(file, [...subcommand, '--help'], {
-    encoding: 'utf8', timeout: 5000, env: { ...process.env, PKG_EXECPATH: '' },
+    encoding: 'utf8', timeout: 5000, env: { ...agentEnv(), PKG_EXECPATH: '' },
   })
   return help.status === 0 && /--no-daemon\b/.test(help.stdout ?? '')
 }
 
 export const codexEngine: Engine = {
   id: 'codex',
+  chat: { interactive: false, rest: true, steerReceipt: true },
   bin(): string {
     return process.env.CLAUDINEI_CODEX_BIN ?? 'codex'
   },
@@ -47,7 +49,7 @@ export const codexEngine: Engine = {
   },
   async readHistory(_projectPath: string, threadId: string): Promise<AgentEvent[]> {
     const file = findRollout(sessionsRoot(), threadId)
-    return file ? parseRollout(file) : []
+    return file ? parseRollout(file, 'chat') : []
   },
   async historyWindow(_projectPath, id, signal, mode) {
     // A busca sequencial deve usar o mesmo arquivo que readHistoryPage, sem
@@ -58,7 +60,7 @@ export const codexEngine: Engine = {
   async readHistoryPage(_projectPath: string, threadId: string, opts: HistoryPageOptions): Promise<HistoryPage> {
     // Com memória do caminho: cada página e cada fatia da busca passam por aqui.
     const file = await findRolloutCached(sessionsRoot(), threadId)
-    return file ? readRolloutPage(file, opts) : { events: [], start: 0, atStart: true }
+    return file ? readRolloutPage(file, opts, 'chat') : { events: [], start: 0, atStart: true }
   },
   latestConversationId(projectPath: string, exclude?: ReadonlySet<string>): string | null {
     return latestThreadForCwd(sessionsRoot(), projectPath, exclude)

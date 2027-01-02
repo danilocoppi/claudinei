@@ -169,3 +169,15 @@ describe('manager → onEngineUsage (integração leve)', () => {
     expect(engineUsage.all().codex).toEqual({ total: expected, today: expected })
   })
 })
+
+it('hoje segue a meia-noite da pessoa mesmo na mudança de data UTC',()=>{
+  const db=openDb(':memory:')
+  let now=new Date('2026-12-30T23:59Z')
+  const svc=createEngineUsageService(db,()=>now)
+  svc.record('kimi',{input:3,output:2,reasoning:0,cachedInput:0,total:5})
+  now=new Date('2026-12-31T01:30Z')
+  expect(svc.all('America/Sao_Paulo').kimi.today.total).toBe(5)
+  now=new Date('2026-12-31T03:00Z')
+  expect(svc.all('America/Sao_Paulo').kimi.today.total).toBe(0)
+  db.close()
+})

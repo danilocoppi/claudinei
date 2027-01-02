@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder'
 import type { ClaudeEvent } from './events.js'
 import { eventTime, withTime } from '../engine/event-time.js'
 
@@ -28,7 +29,7 @@ export function classifyLine(line: string): ClaudeEvent | null {
   try {
     obj = JSON.parse(trimmed)
   } catch {
-    return { kind: 'parse_error', line: trimmed }
+    return { kind: 'parse_error', line: trimmed.slice(0,1024) }
   }
   if (obj === null || typeof obj !== 'object') return { kind: 'raw', raw: obj }
   switch (obj.type) {
@@ -61,15 +62,33 @@ export function classifyLine(line: string): ClaudeEvent | null {
 }
 
 export function createLineParser(onEvent: (e: ClaudeEvent) => void) {
-  let buffer = ''
-  return (chunk: Buffer | string) => {
-    buffer += chunk.toString()
-    let idx: number
-    while ((idx = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, idx)
-      buffer = buffer.slice(idx + 1)
-      const evt = classifyLine(line)
-      if (evt) onEvent(evt)
+  const decoder = new StringDecoder('utf8')
+  const limit = 64 * 1024 * 1024
+  let fragments: string[] = []
+  let bytes = 0
+  let skipping = false
+  function read(text: string) {
+    let start = 0
+    while (start < text.length) {
+      const end = text.indexOf('\n', start)
+      if (!skipping) {
+        const part = text.slice(start, end === -1 ? undefined : end)
+        bytes += Buffer.byteLength(part)
+        if (bytes > limit) {
+          skipping = true
+          fragments = []
+          onEvent({ kind: 'parse_error', line: 'Claude: registro maior que 64 MiB' })
+        } else fragments.push(part)
+      }
+      if (end === -1) return
+      const event = skipping ? null : classifyLine(fragments.join(''))
+      fragments = []
+      skipping = false
+      bytes = 0
+      if (event) onEvent(event)
+      start = end + 1
     }
   }
+  const feed = (chunk: Buffer | string) => read(typeof chunk === 'string' ? chunk : decoder.write(chunk))
+  return Object.assign(feed, { end: () => read(decoder.end() + '\n') })
 }

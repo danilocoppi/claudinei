@@ -66,10 +66,10 @@ export function GoalNotice({ projectId, engine, localId, sessionStatus }: {
     : pause ? t('goal.noticePaused', { reason: t(`goal.pause.${pause}`) }) : t('goal.noticePausedPlain')
 
   return (
-    <div className="restart-notice goal-notice" role="status">
+    <div className="restart-notice goal-notice" role="status" data-dock="🎯" data-word={t('goal.title')}>
       <div className="restart-notice__head">
         <span aria-hidden="true">🎯</span>
-        <span className="restart-notice__text">{message}</span>
+        <span className="restart-notice__text dock-title">{message}</span>
         {canSend && (
           <>
             <button type="button" disabled={busy} title={t('goal.resumeHint')}

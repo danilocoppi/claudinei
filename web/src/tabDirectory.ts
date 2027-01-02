@@ -6,6 +6,18 @@ import { useStore } from './store'
 export type { TabLabel }
 export const tabsUrl = (id:number) => '/api/projects/'+id+'/tabs'
 export const multi = (tabs?:TabLabel[]) => tabs?.some(t=>t.extra && !t.archived)
+/** O nome que a pessoa deu à aba da sessão. Vazio quando a aba só leva o nome do motor. */
+export const ownTabName = (tabs:TabLabel[]|undefined,session?:{tabId?:string;engine:string}) => {
+  const name=session?.tabId ? tabs?.find(t=>t.tabId===session.tabId)?.name : undefined
+  return name && name!==session?.engine ? name : ''
+}
+/** De quem é um pedido, numa linha: "Executor · Codex", ou só o motor quando a aba não tem nome próprio. */
+export const useTabLine = (localId?:string) => useStore(s=>{
+  const session=localId ? s.sessions[localId] : undefined
+  if(!session)return ''
+  const own=ownTabName(s.tabs[session.projectId],session), engine=s.engines.find(e=>e.id===session.engine)?.label??session.engine
+  return own ? own+' · '+engine : engine
+})
 export const tabName = (tab:TabLabel,label:string) => tab.name===tab.engine ? label : tab.name
 
 // Um 409 não autoriza repetir o envio. Atualiza as escolhas para uma decisão explícita.

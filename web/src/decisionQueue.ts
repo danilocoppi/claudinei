@@ -6,12 +6,13 @@ import type {SessionInfo,TerminalState,WakeCard} from './types'
 import type {RemoteTarget} from '../../shared/remote'
 
 export type Decision = {
-  type: 'question' | 'permission' | 'waiting' | 'wake'
+  type: 'private' | 'question' | 'permission' | 'waiting' | 'wake'
   id: string
   restricted?:boolean
   revision?:string
   /** Ausente só no `wake` de um terminal sem sessão guardada: a linha abre o cartão. */
   localId?: string
+  projectId: number
   project: string
   engine: string
   /** No `wake`, o texto sai do cartão. */
@@ -23,11 +24,11 @@ export type Decision = {
 }
 
 type Source=Pick<ReturnType<typeof useStore.getState>,'sessions'|'projects'|'engines'|'decisions'|'me'>
-  & {tabs?:ReturnType<typeof useStore.getState>['tabs'];terminalStates?:Record<string,TerminalState>}
+  & {privatePending?:Record<string,string>;tabs?:ReturnType<typeof useStore.getState>['tabs'];terminalStates?:Record<string,TerminalState>}
 export function decisionRows(source:Source,waking=Object.values(source.terminalStates??{})) {
   const {sessions,projects,decisions,engines,me}=source
   const names = new Map(projects.filter(p=>me?.isAdmin!==false || me.projectIds?.includes(p.id)).map(p => [p.id, p.name]))
-  const rows: Decision[] = []
+  const rows: Decision[] = [], cards:Decision[]=[]
   const byTerminal = new Map<string, SessionInfo>()
   for (const session of Object.values(sessions)) {
     if (!isLive(session) || session.status === 'in_terminal' || !names.has(session.projectId)) continue
@@ -36,7 +37,9 @@ export function decisionRows(source:Source,waking=Object.values(source.terminalS
     if (!actual || actual.updatedAt < session.updatedAt) byTerminal.set(key, session)
     const { localId, projectId, engine, pendingQuestion, pendingPermissions } = session
     const owner=[me?.id,projectId,session.tabId,localId,session.generation]
-    const base = { localId, project: names.get(projectId)!, engine: withSibling(engines.find(e=>e.id===engine)?.label??engine,source.tabs?.[projectId],engine,session.tabId) }
+    const base = { localId, projectId, project: names.get(projectId)!, engine: withSibling(engines.find(e=>e.id===engine)?.label??engine,source.tabs?.[projectId],engine,session.tabId) }
+    if(me?.isAdmin && session.generation && source.privatePending?.[localId]===session.generation)
+      cards.push({...base,type:'private',id:JSON.stringify([...owner,'private'])})
     for (const p of pendingPermissions ?? []) {
       rows.push({ ...base, type: 'permission', permission: p, id: JSON.stringify([...owner,'p',p.requestId]),
         preview: [p.toolName, p.description || p.blockedPath].filter(Boolean).join(' · '), expiresAt: p.expiresAt })
@@ -48,6 +51,7 @@ export function decisionRows(source:Source,waking=Object.values(source.terminalS
   }
   // Licenças mais próximas do vencimento primeiro. As perguntas vêm em seguida.
   rows.sort((a,b)=>a.type===b.type ? (a.expiresAt??Infinity)-(b.expiresAt??Infinity) : a.type==='permission'?-1:1)
+  rows.push(...cards)
   // Pedidos a um terminal offline: esperam o operador mesmo com quem pediu parado.
   for (const { projectId, engine, tabId, wakeRequests } of waking) {
     if (!names.has(projectId)) continue
@@ -58,7 +62,7 @@ export function decisionRows(source:Source,waking=Object.values(source.terminalS
       const ids=card.requests.map(r=>r.id).sort((a,b)=>a-b)
       const restricted=!!card.restricted || card.projectId==null || !names.has(card.projectId)
       rows.push({type:'wake',restricted,id:JSON.stringify([me?.id,projectId,engine,tabId,'wake',card.projectId,
-        card.requestedTabId,card.requestedEngine,ids,card.revision]),localId:local?.localId,
+        card.requestedTabId,card.requestedEngine,ids,card.revision]),localId:local?.localId,projectId,
         project: names.get(projectId)!, engine: withSibling(engines.find(e=>e.id===engine)?.label??engine,source.tabs?.[projectId],engine,local?.tabId??tabId),
         wake: { from: { projectId, engine,tabId:local?.tabId??tabId }, card:restricted?{...card,restricted:true,projectName:undefined}:card } })
     }
@@ -69,7 +73,7 @@ export function decisionRows(source:Source,waking=Object.values(source.terminalS
     for (const text of new Set(state.waiting)) {
       if (state.done.includes(text)) continue
       const revision=state.itemIds?.[state.waiting.indexOf(text)]??state.revision
-      rows.push({ type: 'waiting', id: JSON.stringify([me?.id,key,'w',localId,sessions[localId]?.generation,text,revision??state.waiting]), revision,localId, preview: text,
+      rows.push({ type: 'waiting', id: JSON.stringify([me?.id,key,'w',localId,sessions[localId]?.generation,text,revision??state.waiting]), revision,localId,projectId, preview: text,
         project: names.get(projectId)!, engine: withSibling(engines.find(e=>e.id===engine)?.label??engine,source.tabs?.[projectId],engine,sessions[localId]?.tabId) })
     }
   }

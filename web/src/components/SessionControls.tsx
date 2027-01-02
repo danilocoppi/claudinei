@@ -1,3 +1,4 @@
+import { sessionAddress } from '../tabScope'
 import { ControlsTrigger } from './SessionButton'
 import {sendTracked} from '../chat/restoreSend'
 import { CompetitionButton } from './EnginePickerMenu'
@@ -14,6 +15,9 @@ import { useCompactNow } from './useCompactNow'
 import { useStore, useEngineFor, useSessionSlashCommands, progressKey } from '../store'
 import { ExecutionProfiles } from './ExecutionProfiles'
 import { MODE_KEY, MODE_COLOR } from '../permissionLabels'
+import { useDialogKeys } from './undo/useDialogKeys'
+import { useTabLine } from '../tabDirectory'
+import { arrowNav } from '../press'
 import { suggestedEffort, effortsForModel, modelDisplayName } from '../../../shared/engine-options'
 
 /** Chaves i18n dos rótulos de modelo conhecidos (hoje só os do Claude). Modelos
@@ -38,12 +42,34 @@ function GlobalSetting({ label, hint, children }: { label: string; hint: string;
   </>
 }
 
-function CodexAutoRest() {
+/**
+ * Uma escolha entre várias: botão de verdade, com a atual marcada. Indisponível no turno em
+ * andamento, segue à vista e no foco, para a dica dizer por quê, mas não responde.
+ */
+function Choice({ on, off, hint, onPick, children }: { on: boolean; off?: boolean; hint?: string; onPick: () => void; children: ReactNode }) {
+  return <button type="button" data-nav="" aria-pressed={on} aria-disabled={off || undefined} title={off ? hint : undefined}
+    className={`sess-pop__item ${on ? 'active' : ''}${off ? ' sess-pop__item--off' : ''}`} onClick={() => { if (!off) onPick() }}>
+    {children}{on && <span className="sess-pop__check" aria-hidden="true">✓</span>}
+  </button>
+}
+
+function Toggle({ label, hint, on, flip }: { label: string; hint: string; on: boolean; flip: () => void }) {
+  return <label className="sess-pop__item sess-pop__item--row" title={hint}>
+    <span style={{ flex: 1 }}>{label}</span>
+    <span className="switch switch--sm">
+      <input type="checkbox" checked={on} onChange={flip} aria-label={label} />
+      <span className="track" />
+      <span className="thumb" />
+    </span>
+  </label>
+}
+
+function AutoRest({id,label}:{id:string;label:string}) {
   const { t } = useTranslation()
   const [minutes, setMinutes] = useState<number>()
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
-  const endpoint = '/api/codex-auto-rest'
+  const endpoint = '/api/'+id+'-auto-rest'
   useEffect(() => {
     let active = true
     void req<{ minutes: number }>(endpoint).then(value => {
@@ -52,7 +78,7 @@ function CodexAutoRest() {
     return () => { active = false }
   }, [])
   return <>
-    <GlobalSetting label={t('studio.autoRest')} hint={t('studio.autoRestHint')}>
+    <GlobalSetting label={t('studio.autoRest',{engine:label})} hint={t('studio.autoRestHint',{engine:label})}>
       <select className="sess-pop__select" disabled={saving || minutes === undefined}
         value={minutes ?? ''} onChange={async e => {
           const next = Number(e.target.value)
@@ -79,9 +105,9 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
   const addLocalUserText = useStore((st) => st.addLocalUserText)
   const effort = useStore((st) => st.sessionEffort[session.localId] ?? session.effort ?? 'auto')
   const engine = useEngineFor(session)
-  const models = engine?.models ?? []
-  const efforts = effortsForModel(engine, session.model)
-  const permissions = engine?.permissions ?? []
+  const models = session.acpModels?.length ? ["",...session.acpModels] : engine?.acp ? [] : engine?.models ?? []
+  const efforts = session.acpOptions?.efforts ?? effortsForModel(engine, session.model)
+  const permissions = session.acpOptions?.modes ?? engine?.permissions ?? []
   // Lista de slash da sessão (protocolo do Claude ou curada de outra engine) — decide
   // se o /effort é enviado como mensagem de chat, sem hardcode por engine.
   const slashCommands = useSessionSlashCommands(session)
@@ -100,12 +126,11 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
   const mode = (session.permissionMode ?? 'bypassPermissions') as PermissionMode
   const model = session.model ?? ''
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  // Fechar, por qualquer caminho, devolve o foco à engrenagem.
+  const close = () => { setOpen(false); ref.current?.focus({ preventScroll: true }) }
+  const box = useRef<HTMLDivElement>(null)
+  const onKeys = useDialogKeys(box, close, open)
+  const from = useTabLine(session.localId)
 
   // Sem control_request para effort no protocolo — quando a sessão tem 'effort' na
   // lista de slash (protocolo do Claude traz; curada de outras engines pode não
@@ -168,7 +193,7 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
   }
   const compactNow = () => {
     sendCompact()
-    setOpen(false)
+    close()
   }
   // Faixas do aviso de contexto (globais): texto livre ("200k, 400k, 1M") salvo ao
   // confirmar (Enter ou Salvar), como o prazo das licenças. O store só muda com a
@@ -235,47 +260,27 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
       <ControlsTrigger ref={ref} session={session} flash={flash}
         toggle={position => { setPos(position); setOpen(value => !value) }} />
       {open && createPortal(
-        <div className="sess-pop__overlay" onClick={() => setOpen(false)} onKeyDown={e=>{
-          if(e.key==='Escape'&&!e.defaultPrevented){
-            e.preventDefault()
-            e.stopPropagation()
-            setOpen(false)
-            ref.current?.focus()
-          }
-        }}>
-          <div className="sess-pop sess-pop--controls glass" style={{
+        <div className="sess-pop__overlay" onClick={close}>
+          <div className="sess-pop sess-pop--controls glass" ref={box} tabIndex={-1} role="group" aria-label={`${t('controls.title')} · ${from}`} style={{
             '--pill-bottom': `${pos.bottom}px`, '--pill-right': `${pos.right}px`,
-          } as CSSProperties} onClick={(e) => e.stopPropagation()}>
-            {session.engine === 'codex' && session.engineSessionId && (
-              session.resting ? <p className="sess-pop__hint">{t('studio.resting')}</p> :
-              <button className="sess-pop__item ghost" type="button" disabled={parking || session.status !== 'idle' || !!session.compactingSince}
-                title={t('studio.resting')} onClick={async () => {
-                  park(true)
-                  setError(null)
-                  try {
-                    await req('/api/sessions/' + encodeURIComponent(session.localId) + '/rest', {method:'POST'})
-                    setOpen(false)
-                  } catch { setError(t('studio.restBusy')) } finally { park(false) }
-                }}>☾ {t('studio.rest')}</button>)}
-            {isAdmin && <CompetitionButton session={session} prepare={racePrompt}
-              disabled={uploading} close={()=>setOpen(false)}/>}
-            {isAdmin && session.engine === 'codex' && <CodexAutoRest />}
-            {engine && <ExecutionProfiles key={session.localId} prompt={draft.trim() || phase} model={model} engine={engine} busy={busy || !!session.authExpired || engine.available===false} apply={async choice => {
-              await setSessionOptions(session.localId, { ...choice, catalogRevision:engine.catalogRevision, ...(session.contextCap && choice.contextCap === undefined ? {contextCap:0} : {}) })
-              if (slashCommands.includes('effort') && ws) {
-                const text = '/effort ' + choice.effort
-                sendTracked(ws,session.localId,text)
-                addLocalUserText(session.localId, text)
-              }
-              setFlash(true); setTimeout(() => setFlash(false), 1200)
-              setOpen(false)
-            }} />}
+          } as CSSProperties} onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { onKeys(e); if (!e.defaultPrevented) { arrowNav(e); arrowNav(e, ['ArrowLeft', 'ArrowRight']) } }}>
+            {/* De quem são estes controles: com duas conversas abertas há duas engrenagens. */}
+            <div className="sess-pop__head"><strong>{t('controls.title')}</strong><span>{from}</span></div>
+            {error && <div className="sess-pop__error" role="alert">⚠ {error}</div>}
+            {engine?.chat?.interactive===false&&<p className="sess-pop__hint">{t('chat.noCards')}</p>}
+            {session.acpOptions?.resume===false&&<p className="sess-pop__hint">{t('chat.noRest')}</p>}
+            {engine?.acp&&session.acpOptions&&!session.acpOptions.steer&&<p className="sess-pop__hint">{t('chat.noSteer')}</p>}
+            {session.engine==='kimi'&&session.acpOptions&&!session.acpOptions.steer&&<p className="sess-pop__hint">{t('chat.kimiQueue',{version:session.acpOptions.version})}</p>}
+            {engine?.acp && <p className="sess-pop__hint">{t('chat.acpMode')}</p>}
+
+            {/* ESTA CONVERSA: modelo, esforço, permissão e contexto, nesta ordem de uso. */}
             <div className="sess-pop__eyebrow">
               {t('controls.model')}
               {busy && <span className="sess-pop__hint"> · {t('controls.workingHint')}</span>}
             </div>
             {engine?.configuredIssue && <small style={{overflowWrap:'anywhere'}}>CLI · {engine.configuredIssue.model} · {t(engine.configuredIssue.reason === 'not_listed' ? 'studio.notListed' : 'studio.unconfirmed')}</small>}
-            {model && model !== engine?.configuredIssue?.model && !models.includes(model) && <small style={{overflowWrap:'anywhere'}}>
+            {!engine?.acp && model && model !== engine?.configuredIssue?.model && !models.includes(model) && <small style={{overflowWrap:'anywhere'}}>
               {model} · {t(engine?.catalogConfirmed ? 'studio.notListed' : 'studio.unconfirmed')}
             </small>}
             {proposal && proposal.id===session.localId && proposal.revision===engine?.catalogRevision && <div role="alert">
@@ -284,76 +289,116 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
                 {t('tabs.applyModel',{model:proposal.model || t('studio.default'),effort:proposal.effort})}
               </button>
             </div>}
+            {engine?.acp && !models.length && <small>{model || t('session.modelDefault')}</small>}
             {models.map((m) => (
-              <div key={m || 'default'}
-                   className={`sess-pop__item ${m === model ? 'active' : ''}${busy ? ' sess-pop__item--off' : ''}`}
-                   title={busy ? t('controls.workingHint') : undefined}
-                   onClick={() => { if (!busy) void apply({ model: m }) }}>
-                <span>{MODEL_KEY[m] ? t(MODEL_KEY[m] as any) : modelDisplayName(engine, m)}</span>{m === model && <span className="sess-pop__check">✓</span>}
-              </div>
+              <Choice key={m || 'default'} on={m === model} off={busy} hint={t('controls.workingHint')} onPick={() => void apply({ model: m })}>
+                <span>{engine?.acp && m ? m : MODEL_KEY[m] ? t(MODEL_KEY[m] as any) : modelDisplayName(engine, m)}</span>
+              </Choice>
             ))}
-            <div className="sess-pop__eyebrow">{t('controls.effort')}</div>
-            {efforts.map((lvl) => (
-              <div key={lvl} className={`sess-pop__item ${lvl === effort ? 'active' : ''}`} onClick={() => applyEffort(lvl)}>
-                <span style={{ flex: 1 }}>{lvl === 'auto' ? t('session.effortAuto') : lvl}</span>
-                {lvl === effort && <span className="sess-pop__check">✓</span>}
-              </div>
-            ))}
+            {session.acpOptions?.extra.map(opt=><label key={opt.id} className="sess-pop__item">{opt.name}
+              <select disabled={busy} value={opt.value} onChange={e=>void setSessionOptions(session.localId,{acp:{id:opt.id,value:e.target.value}}).catch(err=>setError(err.message))}>
+                {opt.options.map(item=><option key={item.value} value={item.value}>{item.name}</option>)}
+              </select>
+            </label>)}
+            {efforts.length>0 && <div className="sess-pop__eyebrow">{t('controls.effort')}</div>}
+            {efforts.length>0 && <div className="sess-pop__choices">{efforts.map((lvl) => (
+              <Choice key={lvl} on={lvl === effort} onPick={() => applyEffort(lvl)}><span>{lvl === 'auto' ? t('session.effortAuto') : lvl}</span></Choice>
+            ))}</div>}
+            {effort === 'ultracode' && <div className="sess-pop__warn">{t('session.effortUltracodeHint')}</div>}
             {permissions.length > 0 && (
               <>
                 <div className="sess-pop__eyebrow">
                   {t('controls.permission')}
                   {busy && <span className="sess-pop__hint"> · {t('controls.workingHint')}</span>}
                 </div>
-                {permissions.map((m) => (
-                  <div key={m}
-                       className={`sess-pop__item ${m === mode ? 'active' : ''}${busy ? ' sess-pop__item--off' : ''}`}
-                       title={busy ? t('controls.workingHint') : undefined}
-                       onClick={() => { if (!busy) void apply({ permissionMode: m as PermissionMode }) }}>
+                <div className="sess-pop__choices">{permissions.map((m) => (
+                  <Choice key={m} on={m === mode} off={busy} hint={t('controls.workingHint')} onPick={() => void apply({ permissionMode: m as PermissionMode })}>
                     <span className="sess-pill__dot" style={{ background: MODE_COLOR[m as PermissionMode] }} />
-                    <span style={{ flex: 1 }}>{t(MODE_KEY[m as PermissionMode] as any)}</span>{m === mode && <span className="sess-pop__check">✓</span>}
-                  </div>
-                ))}
+                    <span>{t(MODE_KEY[m as PermissionMode] as any)}</span>
+                  </Choice>
+                ))}</div>
+                {mode !== 'bypassPermissions' && <div className="sess-pop__warn">{t('session.permWarning', { n: permTimeout })}</div>}
               </>
             )}
-            {effort === 'ultracode' && <div className="sess-pop__warn">{t('session.effortUltracodeHint')}</div>}
+            {engine && !engine.acp && <ExecutionProfiles key={session.localId} prompt={draft.trim() || phase} model={model} engine={engine} busy={busy || !!session.authExpired || engine.available===false} apply={async choice => {
+              await setSessionOptions(session.localId, { ...choice, catalogRevision:engine.catalogRevision, ...(session.contextCap && choice.contextCap === undefined ? {contextCap:0} : {}) })
+              if (slashCommands.includes('effort') && ws) {
+                const text = '/effort ' + choice.effort
+                sendTracked(ws,session.localId,text)
+                addLocalUserText(session.localId, text)
+              }
+              setFlash(true); setTimeout(() => setFlash(false), 1200)
+              close()
+            }} />}
             {supportsContext && (
               <>
                 <div className="sess-pop__eyebrow">{t('controls.context')}{session.contextCap ? ' · '+session.contextCap.toLocaleString()+' tokens' : ''}</div>
-                <div className={`sess-pop__item${!canCompact ? ' sess-pop__item--off' : ''}`}
-                     data-testid="compact-now"
+                <button type="button" data-nav="" className={`sess-pop__item${!canCompact ? ' sess-pop__item--off' : ''}`}
+                     data-testid="compact-now" aria-disabled={!canCompact || undefined}
                      title={busy ? t('controls.workingHint') : t('controls.compactHint')}
                      onClick={() => { if (canCompact) compactNow() }}>
                   <span>{t('controls.compactNow')}</span>
-                </div>
-                {isAdmin && autoCompact !== null && (
-                  <>
-                    <GlobalSetting label={t('controls.autoCompact')} hint={t('controls.autoCompactHint')}>
-                      <select className="sess-pop__select" data-testid="auto-compact-select"
-                              disabled={savingCompact} aria-busy={savingCompact}
-                              value={autoCompact.native ? 'native' : autoCompact.pct}
-                              onChange={(e) => void changeAutoCompact(e.target.value)}>
-                        <option value="native">{t('controls.autoCompactNative')}</option>
-                        <option value={0}>{t('controls.autoCompactOff')}</option>
-                        {[...new Set([60, 70, 80, 90, autoCompact.pct])].filter(Boolean).sort((a, b) => a - b)
-                          .map((p) => <option key={p} value={p}>{p}%</option>)}
-                      </select>
-                    </GlobalSetting>
-                    {(savingCompact || session.compactingSince != null) && <div className="sess-pop__hint" role="status">
-                      {savingCompact && t('controls.autoCompactSaving')}
-                      {session.compactingSince != null && <> {t('controls.autoCompactRunning')}</>}
-                    </div>}
-                    {compactError && <div className="sess-pop__error" role="alert">{compactError}</div>}
-                    {!!autoCompact.failed && <div className="sess-pop__warn" role="alert">
-                      {t('controls.autoCompactFailed', { count: autoCompact.failed })}
-                      <button type="button" className="ghost" disabled={savingCompact}
-                              onClick={() => void changeAutoCompact(autoCompact.native ? 'native' : String(autoCompact.pct))}>
-                        {t('controls.autoCompactRetry')}
-                      </button>
-                    </div>}
-                  </>
+                </button>
+                {/* O que deu errado ou está em curso não espera a dobra dos ajustes gerais abrir. */}
+                {isAdmin && autoCompact !== null && <>
+                  {(savingCompact || session.compactingSince != null) && <div className="sess-pop__hint" role="status">
+                    {savingCompact && t('controls.autoCompactSaving')}
+                    {session.compactingSince != null && <> {t('controls.autoCompactRunning')}</>}
+                  </div>}
+                  {compactError && <div className="sess-pop__error" role="alert">{compactError}</div>}
+                  {!!autoCompact.failed && <div className="sess-pop__warn" role="alert">
+                    {t('controls.autoCompactFailed', { count: autoCompact.failed })}
+                    <button type="button" className="ghost" disabled={savingCompact}
+                            onClick={() => void changeAutoCompact(autoCompact.native ? 'native' : String(autoCompact.pct))}>
+                      {t('controls.autoCompactRetry')}
+                    </button>
+                  </div>}
+                </>}
+              </>
+            )}
+            {session.acpOptions?.resume!==false && (engine?.chat?.rest ?? (session.engine === 'codex'||session.engine === 'opencode'||!!session.acpOptions)) && session.engineSessionId && (
+              session.resting ? <p className="sess-pop__hint">{t('studio.resting')}</p> :
+              <button data-nav="" className="sess-pop__item" type="button" disabled={parking || session.status !== 'idle' || !!session.compactingSince}
+                title={t('studio.resting')} onClick={async () => {
+                  park(true)
+                  setError(null)
+                  try {
+                    await req('/api/sessions/' + encodeURIComponent(session.localId) + '/rest', {method:'POST',body:JSON.stringify(sessionAddress(session.localId))})
+                    close()
+                  } catch { setError(t('studio.restBusy')) } finally { park(false) }
+                }}>☾ {t('studio.rest',{engine:engine?.label ?? session.engine})}</button>)}
+            {isAdmin && <CompetitionButton session={session} prepare={racePrompt}
+              disabled={uploading} close={close}/>}
+
+            {/* ESTE TERMINAL: vale para as próximas conversas desta aba. */}
+            <div className="sess-pop__sep" />
+            <div className="sess-pop__eyebrow">{t('controls.terminal')}</div>
+            {tabEngine === 'claude' && <Toggle label={t('controls.headsUp')} hint={t('controls.headsUpHint')} on={headsUpOn} flip={toggleHeadsUp} />}
+            <Toggle label={t('controls.autostart')} hint={t('controls.autostartHint')} on={autostartOn} flip={() => toggleRestart({ autostart: !autostartOn })} />
+            <Toggle label={t('controls.autoResume')} hint={t('controls.autoResumeHint')} on={autoResumeOn} flip={() => toggleRestart({ autoResume: !autoResumeOn })} />
+            {tabEngine === 'claude' && <Toggle label={t('controls.autoResumeLimit')} hint={t('controls.autoResumeLimitHint')} on={autoResumeLimitOn} flip={() => toggleRestart({ autoResumeLimit: !autoResumeLimitOn })} />}
+
+            {/* TODOS OS TERMINAIS: ajustes gerais, só para quem administra. Dobrados: mudam
+                raramente, e quem mexe aqui precisa saber que não é só desta aba. */}
+            {isAdmin && (supportsContext || permissions.length > 0 || (['codex','kimi','opencode'].includes(session.engine) && session.acpOptions?.resume!==false)) && <>
+              <div className="sess-pop__sep" />
+              <details className="sess-pop__all">
+                <summary className="sess-pop__item sess-pop__scope" data-nav="">{t('controls.everywhere')}</summary>
+                {['codex','kimi','opencode'].includes(session.engine) && session.acpOptions?.resume!==false && <AutoRest key={session.engine} id={session.engine} label={engine?.label??(session.engine==='codex'?'Codex':session.engine)} />}
+                {supportsContext && autoCompact !== null && (
+                  <GlobalSetting label={t('controls.autoCompact')} hint={t('controls.autoCompactHint')}>
+                    <select className="sess-pop__select" data-testid="auto-compact-select"
+                            disabled={savingCompact} aria-busy={savingCompact}
+                            value={autoCompact.native ? 'native' : autoCompact.pct}
+                            onChange={(e) => void changeAutoCompact(e.target.value)}>
+                      <option value="native">{t('controls.autoCompactNative')}</option>
+                      <option value={0}>{t('controls.autoCompactOff')}</option>
+                      {[...new Set([60, 70, 80, 90, autoCompact.pct])].filter(Boolean).sort((a, b) => a - b)
+                        .map((p) => <option key={p} value={p}>{p}%</option>)}
+                    </select>
+                  </GlobalSetting>
                 )}
-                {isAdmin && (
+                {supportsContext && (
                   <>
                     <div className="sess-pop__item sess-pop__item--row" title={t('controls.ctxStepsHint')}>
                       <span style={{ flex: 1 }}>{t('controls.ctxSteps')}</span>
@@ -369,58 +414,20 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
                     {stepsInvalid && <div className="sess-pop__error" data-testid="ctx-steps-error">⚠ {t('controls.ctxStepsInvalid')}</div>}
                   </>
                 )}
-              </>
-            )}
-            {isAdmin && permissions.length > 0 && (
-              <div className="sess-pop__item sess-pop__item--row" title={t('controls.permTimeoutHint')}>
-                <span style={{ flex: 1 }}>{t('controls.permTimeout')}</span>
-                <input className="sess-pop__select" data-testid="permission-timeout-input" type="number" min={1} max={120} step={1}
-                       style={{ width: '4.5em' }} value={timeoutText} aria-label={t('controls.permTimeout')}
-                       onChange={(e) => setTimeoutDraft(e.target.value)}
-                       onKeyDown={(e) => { if (e.key === 'Enter') savePermTimeout() }} />
-                <button type="button" className="sess-pop__select" data-testid="permission-timeout-save"
-                        disabled={!timeoutValid || timeoutDraft === null || Number(timeoutText) === permTimeout}
-                        onClick={savePermTimeout}>{t('controls.permTimeoutSave')}</button>
-              </div>
-            )}
-            {(session.engine ?? 'claude') === 'claude' && (
-              <label className="sess-pop__item sess-pop__item--row" title={t('controls.headsUpHint')}>
-                <span style={{ flex: 1 }}>{t('controls.headsUp')}</span>
-                <span className="switch switch--sm">
-                  <input type="checkbox" checked={headsUpOn} onChange={toggleHeadsUp} aria-label={t('controls.headsUp')} />
-                  <span className="track" />
-                  <span className="thumb" />
-                </span>
-              </label>
-            )}
-            <label className="sess-pop__item sess-pop__item--row" title={t('controls.autostartHint')}>
-              <span style={{ flex: 1 }}>{t('controls.autostart')}</span>
-              <span className="switch switch--sm">
-                <input type="checkbox" checked={autostartOn} onChange={() => toggleRestart({ autostart: !autostartOn })} aria-label={t('controls.autostart')} />
-                <span className="track" />
-                <span className="thumb" />
-              </span>
-            </label>
-            <label className="sess-pop__item sess-pop__item--row" title={t('controls.autoResumeHint')}>
-              <span style={{ flex: 1 }}>{t('controls.autoResume')}</span>
-              <span className="switch switch--sm">
-                <input type="checkbox" checked={autoResumeOn} onChange={() => toggleRestart({ autoResume: !autoResumeOn })} aria-label={t('controls.autoResume')} />
-                <span className="track" />
-                <span className="thumb" />
-              </span>
-            </label>
-            {tabEngine === 'claude' && (
-              <label className="sess-pop__item sess-pop__item--row" title={t('controls.autoResumeLimitHint')}>
-                <span style={{ flex: 1 }}>{t('controls.autoResumeLimit')}</span>
-                <span className="switch switch--sm">
-                  <input type="checkbox" checked={autoResumeLimitOn} onChange={() => toggleRestart({ autoResumeLimit: !autoResumeLimitOn })} aria-label={t('controls.autoResumeLimit')} />
-                  <span className="track" />
-                  <span className="thumb" />
-                </span>
-              </label>
-            )}
-            {permissions.length > 0 && mode !== 'bypassPermissions' && <div className="sess-pop__warn">{t('session.permWarning', { n: permTimeout })}</div>}
-            {error && <div className="sess-pop__error">⚠ {error}</div>}
+                {permissions.length > 0 && (
+                  <div className="sess-pop__item sess-pop__item--row" title={t('controls.permTimeoutHint')}>
+                    <span style={{ flex: 1 }}>{t('controls.permTimeout')}</span>
+                    <input className="sess-pop__select" data-testid="permission-timeout-input" type="number" min={1} max={120} step={1}
+                           style={{ width: '4.5em' }} value={timeoutText} aria-label={t('controls.permTimeout')}
+                           onChange={(e) => setTimeoutDraft(e.target.value)}
+                           onKeyDown={(e) => { if (e.key === 'Enter') savePermTimeout() }} />
+                    <button type="button" className="sess-pop__select" data-testid="permission-timeout-save"
+                            disabled={!timeoutValid || timeoutDraft === null || Number(timeoutText) === permTimeout}
+                            onClick={savePermTimeout}>{t('controls.permTimeoutSave')}</button>
+                  </div>
+                )}
+              </details>
+            </>}
           </div>
         </div>,
         document.body,

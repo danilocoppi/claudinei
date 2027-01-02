@@ -117,3 +117,62 @@ describe('botão de copiar (comando/resultado)', () => {
     await vi.waitFor(() => expect(btn.className).toContain('copied'))
   })
 })
+
+describe('apresentação comum dos motores',()=>{
+  it.each(['exec_command','shell','Bash'])('%s mostra a mesma ação e o comando',name=>{
+    render(<ToolCallCard item={{kind:'tool_call',name,id:'a',input:{cmd:'printf ok'}}}/>)
+    expect(screen.getByRole('button',{name:/Comando.*printf ok/})).toBeTruthy()
+  })
+  it('edição com campos em camelCase usa a diferença',()=>{
+    render(<ToolCallCard item={{kind:'tool_call',name:'edit',id:'a',input:{filePath:'nota',oldString:'antes',newString:'depois'}}}/>)
+    fireEvent.click(screen.getByRole('button',{name:/Alterar.*nota/}))
+    expect(screen.getByText('+ depois')).toBeTruthy()
+  })
+  it('ferramenta desconhecida mostra campos, sem o objeto JSON',()=>{
+    render(<ToolCallCard item={{kind:'tool_call',name:'Outra',id:'a',input:{alvo:{nome:'Página'}}}}/>)
+    fireEvent.click(screen.getByRole('button'))
+    expect(document.querySelector('pre')?.textContent).toBe('alvo · nome — Página')
+  })
+})
+
+it('alteração recusada do Codex exibe o caminho, a falha e a proposta sem ficar em execução',()=>{
+  render(<ToolCallCard item={{kind:'tool_call',id:'r',name:'file_change',input:{status:'declined',
+    changes:[{path:'nota.md',kind:{type:'update'},diff:'- ontem\n+ hoje'}]}}}/>)
+  fireEvent.click(screen.getByRole('button',{name:/Falha.*nota.md/}))
+  expect(document.querySelector('pre')?.textContent).toBe('- ontem\n+ hoje')
+  expect(screen.queryByText(/executando/)).toBeNull()
+})
+
+it('Ver tudo substitui o trecho omitido só quando solicitado',async()=>{
+  const ref='b'.repeat(32)
+  const left='a'.repeat(48000),right='b'.repeat(12000)
+  const fetch=vi.fn(async(_url:string)=>new Response('tudo no meio'))
+  vi.stubGlobal('fetch',fetch)
+  try {
+    render(<ToolCallCard currentLocalId="abc" item={{kind:'tool_call',id:'x',name:'Read',input:{},result:left+'[… trecho omitido · '+ref+' …]'+right}}/>)
+    fireEvent.click(screen.getByText('Read'))
+    expect(fetch).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Ver tudo'))
+    expect(await screen.findByText(/atudo no meiob/)).toBeTruthy()
+    expect(String(fetch.mock.calls[0]?.at(0))).toContain('/abc/history/content?ref='+ref)
+  }finally{vi.unstubAllGlobals()}
+})
+
+import {useStore} from '../store'
+it('view_image resolve no projeto só no clique e não abre imagem fora do escopo',async()=>{
+  const fetch=vi.fn(async()=>new Response(JSON.stringify([{path:'a.png',kind:'image',exists:true,inScope:false}])))
+  vi.stubGlobal('fetch',fetch)
+  useStore.setState({sessions:{vis:{localId:'vis',engine:'codex',projectId:7,status:'idle',engineSessionId:'s',updatedAt:'x'}}})
+  try{
+    const {container}=render(<ToolCallCard currentLocalId="vis" item={{kind:'tool_call',id:'v',name:'view_image',input:{path:'a.png'},result:'a.png'}}/>)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(container.querySelector('img')).toBeNull()
+    const button=screen.getByRole('button',{name:'Abrir imagem'})
+    fireEvent.click(button)
+    await screen.findByRole('alert')
+    expect(useStore.getState().fileViewer).toBeFalsy()
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify([{path:'a.png',kind:'image',exists:true,inScope:true}])))
+    fireEvent.click(button)
+    await vi.waitFor(()=>expect(useStore.getState().fileViewer).toEqual({path:'a.png',kind:'image',projectId:7}))
+  }finally{vi.unstubAllGlobals();useStore.setState({sessions:{},fileViewer:null})}
+})

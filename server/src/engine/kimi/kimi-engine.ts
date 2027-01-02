@@ -1,34 +1,19 @@
-import { readFileSync } from 'node:fs'
+import { config, resetConfig } from './kimi-config.js'
 import { join } from 'node:path'
 import type { Engine, EngineSession, EngineSessionOptions, EngineCapabilities, AgentEvent } from '../types.js'
 import { KimiSession } from './kimi-session.js'
 import { buildTerminalArgs } from './kimi-args.js'
-import { ensureKimiHome, userKimiHome } from './kimi-home.js'
+import { ensureKimiHome } from './kimi-home.js'
 import { parseWireLines, latestSessionId, readHistory, readHistoryPage, sessionDirOf } from './kimi-history.js'
 import type { HistoryPage, HistoryPageOptions } from '../../history-page.js'
 
 function bin(): string { return process.env.CLAUDINEI_KIMI_BIN ?? 'kimi' }
 
-// Os modelos dependem do provider logado (o config.toml do usuário declara os
-// blocos [models."..."]). Lido do arquivo com cache curto — nada de subprocesso
-// no caminho do GET /api/engines. '' = usa o default_model do config.
-const MODELS_TTL_MS = 300_000
-let modelsCache: { at: number; models: string[] } | null = null
-
-export function listModels(): string[] {
-  if (modelsCache && Date.now() - modelsCache.at < MODELS_TTL_MS) return modelsCache.models
-  let models = ['']
-  try {
-    const toml = readFileSync(join(userKimiHome(), 'config.toml'), 'utf8')
-    const found = [...toml.matchAll(/^\s*\[models\."([^"]+)"\]/gm)].map((m) => m[1])
-    if (found.length) models = ['', ...found]
-  } catch { /* sem config.toml: só o default */ }
-  modelsCache = { at: Date.now(), models }
-  return models
-}
+export function listModels(){return config().models}
 
 export const kimiEngine: Engine = {
   id: 'kimi',
+  chat: { rest: true, steerReceipt: false },
   bin,
 
   createSession(opts: EngineSessionOptions): EngineSession { return new KimiSession(opts) },
@@ -67,17 +52,18 @@ export const kimiEngine: Engine = {
   capabilities(): EngineCapabilities {
     return {
       models: listModels(),
+      contextManagement:true,
       efforts: [],       // o effort vem do [thinking] do config.toml do usuário
-      permissions: [],   // headless (-p) roda sem aprovação; sem seletor
+      permissions: [],   // modos e esforços vêm da sessão ACP
       slashSource: 'none',
       label: 'Kimi Code',
       icon: '🌙',
       slashCommands: [],
       installHint: 'npm install -g @moonshot-ai/kimi-code',
-      fork: 'seed',      // sem cópia nativa: o Claudinei monta o pacote com o histórico
+      fork: 'seed',      // mínimo garantido durante um turno. Ocioso usa session/fork.
     }
   },
 }
 
 /** Só para testes: zera o cache de modelos entre casos. */
-export function __resetModelsCache(): void { modelsCache = null }
+export function __resetModelsCache(): void { resetConfig() }

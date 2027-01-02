@@ -66,7 +66,8 @@ function run(dir,src,action) {
   }
   const result=sandbox([...binds,'--chdir','/app','--setenv','HOME','/ensaio/home',
     '--setenv','PATH','/ensaio/bin:/bin','--setenv','CLAUDINEI_DB','/ensaio/copia.db',
-    '--setenv','CLAUDINEI_PORT','9198','--setenv','CLAUDINEI_HOST','127.0.0.1',
+    '--setenv','CLAUDINEI_PORT','9196','--setenv','CLAUDINEI_HOST','127.0.0.1',
+    '--setenv','CLAUDINEI_PRICE_SOURCES','0',
     '--setenv','CLAUDINEI_HERMES_COMMAND','/ensaio/bin/hermes',
     '--setenv','NO_COLOR','1','/bin/node','--import','tsx','worker.mjs',action])
   return JSON.parse(result)
@@ -138,12 +139,15 @@ function rehearse() {
       out.arquivosComparados=data.arquivosComparados
       out.arquivosAlterados=Math.max(out.arquivosAlterados,data.arquivosAlterados)
       out.arquivosComTroca=Math.max(out.arquivosComTroca,data.arquivosComTroca)
+      out.correcaoClaude=data.correcaoClaude??0
+      out.correcaoCopiasClaude=data.correcaoCopiasClaude??0
+      out.correcaoCodex=data.correcaoCodex??0
       out.arquivosRelidos=data.arquivosRelidos
       out.releituraEnsaiada=Number(roots.length>0 && data.arquivosRelidos>0)
       out.divergenciasConsumo=Math.max(out.divergenciasConsumo,data.divergenciasConsumo)
       out.divergenciasOrigem=Math.max(out.divergenciasOrigem,data.divergenciasOrigem)
       if(data.digest!==before.digest || data.orfas!==orfas || data.jsonInvalido!==jsonInvalido ||
-          data.divergenciasOrigem || data.divergenciasConsumo || (!data.arquivosAlterados && data.consumo!==consumo) || data.abasErradas || !data.migrado) out.divergencias++
+          data.divergenciasOrigem || data.divergenciasConsumo || (!data.arquivosAlterados && data.consumo!==consumo+out.correcaoClaude+out.correcaoCopiasClaude+out.correcaoCodex) || data.abasErradas || !data.migrado) out.divergencias++
     }
     const tables = new Set(phases.flatMap(x=>Object.keys(x.count)))
     for(const table of tables) {

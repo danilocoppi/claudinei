@@ -17,9 +17,8 @@ import {createRoot} from 'react-dom/client'
 import {ChatView} from './components/ChatView'
 import {TerminalView} from './components/TerminalView'
 import {useStore} from './store'
-import i18n from './i18n'
+import {initLocale} from './i18n'
 import './styles.css'
-void i18n.changeLanguage('pt-BR')
 const st=window.state=useStore.getState
 st().setAuth('ready',{id:1,isAdmin:true,username:'teste'})
 const tabs=[]
@@ -65,7 +64,7 @@ function App(){
   const view=useStore(s=>s.view)
   return <div style={{display:'flex',height:'100dvh'}}>{view==='chat'?<ChatView/>:<TerminalView/>}</div>
 }
-createRoot(document.querySelector('#root')).render(<App/>)
+void initLocale('pt-BR').then(()=>createRoot(document.querySelector('#root')).render(<App/>))
 `
 await build({root,logLevel:'error',build:{outDir},plugins:[{name:'fixture',enforce:'pre',load:id=>id===join(root,'src/main.tsx')?fixture:undefined}]})
 const app=createServer(async(req,res)=>{
@@ -100,7 +99,6 @@ try{
   const before=await top()
   assert(before)
   await button('Criar aba').click()
-  await p.locator('.tab-dialog').getByText('+ Criar aba').click()
   await p.locator('.tab-dialog input').fill(name)
   await p.locator('.tab-dialog select').nth(1).selectOption('modelo')
   await p.locator('.tab-dialog select').nth(2).selectOption('high')
@@ -126,6 +124,8 @@ try{
       await pick(5)
       assert.equal(await active(),name)
       assert.equal(await field.inputValue(),'outro texto')
+      // Criar fica à vista em qualquer largura, e a faixa diz quantas abas ficaram de fora.
+      assert.match(await p.locator('.engine-tabs__edge').innerText(),/^‹[1-5]$/)
       for (const el of [menu,button('Criar aba'),button('Opções · '+name)]) {
         const box=await el.boundingBox()
         assert(box.x>=0 && box.x+box.width<=width)

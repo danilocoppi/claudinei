@@ -11,11 +11,13 @@ vi.mock('../api', async (importOriginal) => ({
   editQueueItem: vi.fn(),
   reorderQueue: vi.fn(),
   removeQueueItem: vi.fn(),
+  stashQueueItem: vi.fn(),
   sendQueueItemNow: vi.fn(),
   pauseQueue: vi.fn(),
   resumeQueue: vi.fn(),
 }))
 
+import { readStash } from '../stash'
 import * as api from '../api'
 import { QueuePanel } from '../components/QueuePanel'
 import { useStore } from '../store'
@@ -36,9 +38,10 @@ const estado = (o: Partial<TerminalState> = {}): TerminalState => ({
   autoResumeLimit: false, usageLimit: null, taskResults: [], taskResultsHeld: false, wakeRequests: [], goal: null, ...o,
 })
 
-const mocks = [api.fetchQueue, api.addToQueue, api.editQueueItem, api.reorderQueue, api.removeQueueItem, api.sendQueueItemNow, api.pauseQueue, api.resumeQueue]
+const mocks = [api.fetchQueue, api.addToQueue, api.editQueueItem, api.reorderQueue, api.removeQueueItem, api.stashQueueItem, api.sendQueueItemNow, api.pauseQueue, api.resumeQueue]
 
 beforeEach(() => {
+  localStorage.clear()
   for (const m of mocks) { vi.mocked(m).mockReset(); vi.mocked(m).mockResolvedValue(fila({ items: [A, B] })) }
   // a leitura inicial não chega: o estado é o que o teste pôs no store
   vi.mocked(api.fetchQueue).mockImplementation(() => new Promise(() => {}))
@@ -348,11 +351,11 @@ describe('fila: Zen e erros do servidor', () => {
       .toBe('A fila já tem 20 mensagens.')
     for (const lng of ['en', 'es', 'pt-BR'] as const) {
       await i18n.changeLanguage(lng)
-      for (const code of ['queue_full', 'queue_item_too_large', 'queue_item_empty', 'queue_item_not_found', 'queue_order_mismatch']) {
+      for (const code of ['queue_full', 'queue_item_too_large', 'queue_item_empty', 'queue_item_not_found', 'queue_item_changed', 'queue_order_mismatch']) {
         expect(i18n.exists(`serverErrors.${code}`), `${code} em ${lng}`).toBe(true)
       }
       for (const k of ['queue.resume', 'queue.held', 'queue.placeholderPaused', 'queue.reason.dead',
-        'queue.orphan', 'queue.orphanLabel', 'queue.requeue', 'queue.discard'] as const) {
+        'queue.saveForLater', 'queue.stashFailed', 'queue.stashUnconfirmed', 'queue.orphan', 'queue.orphanLabel', 'queue.requeue', 'queue.discard'] as const) {
         expect(i18n.t(k), `${k} em ${lng}`).not.toBe(k)
       }
     }
@@ -365,6 +368,7 @@ it('F2a mostra o corpo da orientação retida, sem lápis, e permite enviar como
   abrir()
   const row=within(linha(/texto completo/))
   expect(row.queryByText('✎')).toBeNull()
+  expect(row.queryByRole('button', { name: 'Salvar para depois' })).toBeNull()
   fireEvent.click(row.getByText('Enviar como mensagem comum'))
   expect(api.sendQueueItemNow).toHaveBeenCalledWith(1,'claude',11)
 })
@@ -396,4 +400,72 @@ it('401 na aba espera com motivo e hora, sem afetar as demais',()=>{
   expect(screen.getByText(/Codex.*15:32/)).toBeTruthy()
   act(()=>useStore.setState({sessions:{}}))
   expect(screen.queryByText(/Codex.*15:32/)).toBeNull()
+})
+
+describe('Salvar para depois na fila', () => {
+  const button = () => screen.getByRole('button', { name: 'Salvar para depois' })
+  it('salva antes de remover, com o texto inteiro e a origem ditada, só na aba da mensagem', async () => {
+    const item = { ...A, dictated: true as const }
+    useStore.getState().setQueue(fila({ items: [item], tabId: 'extra' }))
+    vi.mocked(api.stashQueueItem).mockImplementation(async () => {
+      expect(readStash('1:claude:extra')).toMatchObject([{ text: A.text, spoken: [[0, A.text.length]] }])
+      return fila({ tabId: 'extra' })
+    })
+    render(<QueuePanel projectId={1} engine="claude" tabId="extra" extraTab />)
+    fireEvent.click(button())
+    await waitFor(() => expect(screen.queryByTestId('queue-panel')).toBeNull())
+    expect(api.stashQueueItem).toHaveBeenCalledWith(1, 'claude', item, 'extra')
+    expect(readStash('1:claude')).toEqual([])
+    expect(api.sendQueueItemNow).not.toHaveBeenCalled()
+  })
+
+  it('com armazenamento bloqueado, mantém o item e não pede remoção', () => {
+    poe(fila({ items: [A] }))
+    abrir()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
+    fireEvent.click(button())
+    expect(screen.getByRole('alert').textContent).toContain('armazenamento')
+    expect(linha(/^primeiro/)).toBeTruthy()
+    expect(api.stashQueueItem).not.toHaveBeenCalled()
+    expect(api.removeQueueItem).not.toHaveBeenCalled()
+  })
+
+  it('se o agente recebeu antes da remoção, avisa mesmo com a fila já vazia e mantém a cópia', async () => {
+    poe(fila({ items: [{ ...A, text: '!important veja /uploads/exemplo.png' }] }))
+    abrir()
+    vi.mocked(api.stashQueueItem).mockRejectedValueOnce(new Error('404'))
+    fireEvent.click(button())
+    act(() => poe(fila()))
+    expect((await screen.findByRole('alert')).textContent).toContain('conversa')
+    expect(readStash('1:claude').map(x => x.text)).toEqual([' !important veja /uploads/exemplo.png'])
+  })
+})
+
+it('tentar salvar de novo após falha de rede não duplica a cópia', async () => {
+  poe(fila({ items: [A] }))
+  abrir()
+  vi.mocked(api.stashQueueItem).mockRejectedValueOnce(new Error('rede')).mockResolvedValueOnce(fila())
+  const btn = screen.getByRole('button', { name: 'Salvar para depois' })
+  fireEvent.click(btn)
+  await screen.findByRole('alert')
+  fireEvent.click(btn)
+  await waitFor(() => expect(screen.queryByTestId('queue-panel')).toBeNull())
+  expect(api.stashQueueItem).toHaveBeenCalledTimes(2)
+  expect(readStash('1:claude').map(e => e.text)).toEqual([A.text])
+})
+
+it('mantém os passos separados na edição da fila e remove o pacote inteiro sob pedido',async()=>{
+  const k='1'.repeat(24)
+  const body='[Browser attachment '+k+']\nms|actor|action|by|target\n1|agent|click|test|abc\n[/Browser attachment '+k+']'
+  poe(fila({items:[{...A,text:'Reveja\n\n'+body}]}))
+  abrir()
+  const line=linha(/Reveja/)
+  expect(within(line).getByText(/Gravação/)).toBeTruthy()
+  fireEvent.click(within(line).getByRole('button',{name:'Editar'}))
+  const field=screen.getByRole('textbox') as HTMLTextAreaElement
+  expect(field.value).toBe('Reveja')
+  fireEvent.change(field,{target:{value:'Agora'}})
+  fireEvent.click(screen.getByRole('button',{name:'Remover anexo'}))
+  fireEvent.keyDown(field,{key:'Enter'})
+  await waitFor(()=>expect(api.editQueueItem).toHaveBeenCalledWith(1,'claude',11,'Agora'))
 })

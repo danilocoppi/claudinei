@@ -1,3 +1,4 @@
+import { agentEnv } from './agent-env.js'
 import { execFileSync, spawn } from 'node:child_process'
 import { posix, win32 } from 'node:path'
 import { binAvailableCached } from './engine/available.js'
@@ -65,6 +66,7 @@ const GRACE_MS = 900
  * que exista é do usuário, que não se mexe.
  */
 export function desktopEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  env = agentEnv(env)
   if (!(ORIG_LD in env)) return env
   const out = { ...env }
   const original = out[ORIG_LD]
@@ -155,7 +157,7 @@ const GRAPHICAL = ['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY'] as const
 export function graphicalEnv(deps: { run?: () => string; platform?: NodeJS.Platform } = {}): Record<string, string> {
   if ((deps.platform ?? process.platform) !== 'linux') return {}
   const run = deps.run ?? (() =>
-    execFileSync('systemctl', ['--user', 'show-environment'], { encoding: 'utf8', timeout: 2000 }))
+    execFileSync('systemctl', ['--user', 'show-environment'], { env: agentEnv(), encoding: 'utf8', timeout: 2000 }))
   try {
     const out: Record<string, string> = {}
     for (const linha of run().split('\n')) {

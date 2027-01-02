@@ -358,3 +358,34 @@ it.each(['icons', 'files'] as const)('%s não pesquisa a chave nem depois da esp
   expect(el.value).toBe('')
   expect(screen.getByRole('alert').textContent).toContain('GitHub')
 })
+
+import {wrapEvidence,evidence} from '../browser/Evidence'
+import {saveDraft} from '../drafts'
+it.each(['chat','queueEdit','edit','remote'] as const)('Shift+Enter conserva a quebra visível com cartão em %s',name=>{
+  const text=evidence(wrapEvidence('imagem')).join('primeira')
+  if(name==='queueEdit'){
+    useStore.setState({queues:{'1:claude':{...queue,items:[{...item,text}]}}})
+    editQueue(false)
+  }else if(name==='remote'){
+    function Mobile(){
+      const [draft,change]=useState<Draft>({text})
+      return <RemoteComposer draft={draft} change={change} send={send} disabled={false} speech={false} request={send}/>
+    }
+    mount(<Mobile/>)
+  }else if(name==='edit'){
+    mount(<EditFromHereDialog localId="a" target={{text,occurrence:1}} initialText={text} itemIndex={0} onClose={send}/>)
+  }else{
+    saveDraft('a',text)
+    cases.chat()
+  }
+  const el=field(name)
+  expect(el.value).toBe('primeira')
+  expect(fireEvent.keyDown(el,{key:'Enter',shiftKey:true})).toBe(true)
+  // JSDOM não produz o evento de entrada em resposta ao teclado.
+  fireEvent.change(el,{target:{value:'primeira\n'}})
+  expect(el.value).toBe('primeira\n')
+  fireEvent.change(el,{target:{value:el.value+'segunda'}})
+  expect(el.value).toBe('primeira\nsegunda')
+  expect(screen.getByRole('button',{name:'Remover anexo'})).toBeTruthy()
+  expect(send).not.toHaveBeenCalled()
+})

@@ -281,3 +281,26 @@ it('reabre a mensagem ditada com rótulo e texto limpo, inclusive depois de desf
     view.unmount()
   }
 })
+
+it('copia e edita o código original sem inserir o aviso no campo',async()=>{
+  const ref='a'.repeat(32), marker='[imagem embutida, 240 KB · '+ref+']'
+  const uri='data:image/png;base64,'+'x'.repeat(245760)
+  const writeText=vi.fn(async(_text:string)=>{}),edit=vi.fn()
+  const fetch=vi.fn(async()=>new Response(uri))
+  vi.stubGlobal('fetch',fetch)
+  const prev=Object.getOwnPropertyDescriptor(navigator,'clipboard')
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}})
+  try {
+    const {container}=render(<MessageBlock currentLocalId="local" item={{kind:'user_text',text:'url('+marker+')',key:'key'}} editable onEdit={edit}/>)
+    fireEvent.click(container.querySelector('.msg-edit')!)
+    await vi.waitFor(()=>expect(edit).toHaveBeenCalled())
+    expect(edit.mock.calls[0][0]==='url('+uri+')').toBe(true)
+    fireEvent.click(container.querySelector('.copy-btn')!)
+    await vi.waitFor(()=>expect(writeText).toHaveBeenCalled())
+    expect(writeText.mock.calls[0][0]==='url('+uri+')').toBe(true)
+  }finally{
+    if(prev)Object.defineProperty(navigator,'clipboard',prev)
+    else Reflect.deleteProperty(navigator,'clipboard')
+    vi.unstubAllGlobals()
+  }
+})

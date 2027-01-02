@@ -1,3 +1,4 @@
+import { usePrivatePending } from '../privateState'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { useAway, dismissAway, awayRows } from '../away'
@@ -6,6 +7,7 @@ import { progressKey, useStore } from '../store'
 export function AwaySummary({ shortcut = false }: {shortcut?: boolean}) {
   const { t } = useTranslation()
   const state = useAway()
+  const cards=usePrivatePending()
   const { sessions, projects, decisions, dashboard } = useStore(useShallow(s => ({
     sessions:s.sessions, projects:s.projects, decisions:s.decisions, dashboard:s.view === 'dashboard',
   })))
@@ -13,7 +15,7 @@ export function AwaySummary({ shortcut = false }: {shortcut?: boolean}) {
   const names = new Map(projects.map(p => [p.id,p.name]))
   const rows = awayRows(Object.values(sessions).filter(s => names.has(s.projectId)), state, s => {
     const d = decisions[progressKey(s.projectId,s.engine)]
-    return !!d?.waiting.some(w => !d.done.includes(w))
+    return (!!s.generation && cards[s.localId]===s.generation) || !!d?.waiting.some(w => !d.done.includes(w))
   })
   if (!rows.length) return null
   const title = t('studio.away')

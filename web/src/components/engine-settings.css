@@ -1,0 +1,40 @@
+.motor-card {
+  padding: 12px;
+  margin-block: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.motor-card summary, .motor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.motor-card summary { cursor: pointer; min-height: 40px; }
+.motor-card summary strong { flex: 1 1 145px; }
+.motor-card summary::after { content: '+'; margin-inline-start: auto; }
+.motor-card[open] summary::after { content: '−'; }
+.motor-card small { font-weight: normal; color: var(--text-soft); }
+.motor-card .motor-badge {
+  border-radius: var(--radius);
+  background: var(--surface-strong);
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.motor-card [data-used=true] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 55%, transparent); }
+.motor-card .engine-icon { font-size: 22px; }
+.motor-actions { margin-top: 12px; }
+.motor-card code { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .motor-card button { min-height: 44px; }
+}
+.motors { font-size: 13.5px; line-height: 1.5; }
+.motors p { margin: 8px 0 0; }
+.motors a { color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
+.motor-status { padding-inline: 14px; font-size: 13px; }
+.motor-status:not(:empty) { padding-top: 10px; }
+/* O comando inteiro numa linha dele e o Copiar sempre no mesmo lugar, à direita. */
+.motor-command { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.motor-command code { flex: 1 1 200px; min-width: 0; padding: 6px 10px; border-radius: var(--radius-xs); background: var(--surface-strong); font-size: 12.5px; }
+.pages-settings :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

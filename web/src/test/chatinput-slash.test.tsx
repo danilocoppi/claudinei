@@ -119,3 +119,17 @@ describe('autocomplete de slash por engine (SP-C Task 6)', () => {
     expect(items.some((t) => t?.includes('/approvals'))).toBe(false)
   })
 })
+
+import {wrapEvidence,evidence} from '../browser/Evidence'
+import {readDraft,saveDraft} from '../drafts'
+it('completa a barra sem substituir o cartão do navegador',()=>{
+  localStorage.clear()
+  const card=wrapEvidence('captura')
+  saveDraft('s1',card)
+  const {ta,send}=renderInput()
+  fireEvent.change(ta,{target:{value:'/co'}})
+  fireEvent.keyDown(ta,{key:'Enter'})
+  expect(send).not.toHaveBeenCalled()
+  expect(ta.value).toBe('/compact ')
+  expect(evidence(readDraft('s1'))).toMatchObject({plain:'/compact ',cards:[card]})
+})

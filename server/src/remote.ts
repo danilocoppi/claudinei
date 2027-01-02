@@ -24,7 +24,7 @@ import type { ProjectsService } from './projects.js'
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const savedGrant = z.object({
-  decisions: z.boolean().optional(),
+  automations:z.boolean().optional(), decisions: z.boolean().optional(),
   version: z.number().int(), expires: z.number().int(), token: z.string().regex(/^[a-f0-9]{64}$/),
   tunnel: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   feeds: z.array(z.object({
@@ -106,6 +106,7 @@ function transcript(session: EngineSession, engine: string, path: string, restor
 }
 
 interface Grant {
+  automations:boolean
   decisions: boolean
   binding?: string
   tunnel?: Tunnel
@@ -126,28 +127,37 @@ function tooSoon(f:Rate){
 }
 function sent(f:Rate){f.lastSend=Date.now();f.sentAt=performance.now()}
 
-const manage = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('status') }),
-  z.object({ action: z.literal('start'), decisions: z.boolean().optional(), tunnel: z.boolean().optional(), ids: z.array(z.string()).min(1).max(12), hours: z.literal(remoteHours) }),
-  z.object({ action: z.literal('extend'), hours: z.literal(remoteHours) }),
-  z.object({ action: z.literal('remove'), id: z.string() }),
-  z.object({ action: z.literal('stop') }),
-])
-const mobile = z.discriminatedUnion('action', [
-  ...controlRequests,
-  z.object({ action: z.literal('pair') }),
-  z.object({ action: z.literal('read'), id: z.string(), revision: z.number().int() }),
-  z.object({action:z.literal('closeMissing'),operationId:z.string().uuid(),id:z.string()}),
-  z.object({action:z.literal('receipt'),operationId:z.string().uuid(),id:z.string()}),
-  z.object({ action: z.literal('send'),decisionRevision:z.string().max(128).optional(),validUntil:z.number().int().optional(),operationId:z.string().uuid().optional(),conversationRevision:z.string().min(1).max(128).optional(), id: z.string(), dictated: z.boolean().optional(), text: z.string().trim().min(1).max(8000) }),
-  voiceRequest, voiceResult, voiceStatus, mediaChunk,mediaStatus,attachment,
-  z.object({ action: z.literal('file'), id: z.string(), path: z.string().min(1).max(2048) }),
-  z.object({ action: z.literal('leave') }),
-])
+function createSchemas() {
+  const manage = z.discriminatedUnion('action', [
+    z.object({ action: z.literal('status') }),
+    z.object({ action: z.literal('start'), automations:z.boolean().optional(), decisions: z.boolean().optional(), tunnel: z.boolean().optional(), ids: z.array(z.string()).min(1).max(12), hours: z.literal(remoteHours) }),
+    z.object({ action: z.literal('extend'), hours: z.literal(remoteHours) }),
+    z.object({ action: z.literal('remove'), id: z.string() }),
+    z.object({ action: z.literal('stop') }),
+  ])
+  const mobile = z.discriminatedUnion('action', [
+    ...controlRequests(),
+    z.strictObject({action:z.literal('workflow'),id:z.string(),run:z.string().max(100),revision:z.number().int().positive(),
+      name:z.string().max(80),choice:z.enum(['confirm','reject','signal','answer','approve','deny']),
+      signal:z.string().max(80).optional(),value:z.string().max(4000).optional()}),
+    z.object({ action: z.literal('pair') }),
+    z.object({ action: z.literal('read'), id: z.string(), revision: z.number().int() }),
+    z.object({action:z.literal('closeMissing'),operationId:z.string().uuid(),id:z.string()}),
+    z.object({action:z.literal('receipt'),operationId:z.string().uuid(),id:z.string()}),
+    z.object({ action: z.literal('send'),decisionRevision:z.string().max(128).optional(),validUntil:z.number().int().optional(),operationId:z.string().uuid().optional(),conversationRevision:z.string().min(1).max(128).optional(), id: z.string(), dictated: z.boolean().optional(), text: z.string().trim().min(1).max(8000) }),
+    voiceRequest, voiceResult, voiceStatus, mediaChunk,mediaStatus,attachment,
+    z.object({ action: z.literal('file'), id: z.string(), path: z.string().min(1).max(2048) }),
+    z.object({ action: z.literal('leave') }),
+  ])
+  return { manage, mobile }
+}
+let cached: ReturnType<typeof createSchemas> | undefined
+const schemas = () => cached ??= createSchemas()
 
 export function registerRemote(app: FastifyInstance, auth: AuthService, manager: SessionManager, projects: ProjectsService,
   defaultOrigin?: string, managedConfig?: TunnelConfig, webDist?: string, dbPath?: string, ownerId = 1, settings?: SettingsService, speech?: TranscribeDeps,
-  afterBoot?: (restore: () => void) => void, questions?:ReturnType<typeof registerQuestions>,queueFor?:(tabId?:string)=>OperatorQueueService) {
+  afterBoot?: (restore: () => void) => void, questions?:ReturnType<typeof registerQuestions>,queueFor?:(tabId?:string)=>OperatorQueueService,
+  workflows?:()=>ReturnType<typeof import('./workflows.js').createWorkflows>|undefined) {
   const enabled = !!webDist && !!dbPath && dbPath !== ':memory:' && process.platform === 'linux'
   const managed = (id: number) => !!managedConfig && id === ownerId
   function profileFor(id: number) {
@@ -168,7 +178,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
       ? [{ localId, projectId: f.projectId, path: f.path, engine: f.engine, conversation: f.id, revision:f.conversationRevision, decision:f.decision, tabId:f.tabId }]
       : [])
     settings.set(slot(g.owner), feeds.length ? JSON.stringify({
-      version: g.version, expires: g.expires, token: g.token, tunnel: g.binding, decisions: g.decisions, feeds,
+      version: g.version, expires: g.expires, token: g.token, tunnel: g.binding, decisions: g.decisions, automations:g.automations, feeds,
     }) : '')
   }
   function connection(owner: number) {
@@ -249,7 +259,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
           throw Error('expired')
         const dest = connection(owner)
         if (saved.tunnel && (saved.tunnel !== dest.binding || [...grants.values()].some(g => g.binding))) throw Error('changed')
-        const g: Grant = { owner, version: saved.version, token: saved.token, binding: saved.tunnel, decisions: !!saved.decisions,
+        const g: Grant = { owner, version: saved.version, token: saved.token, binding: saved.tunnel, decisions: !!saved.decisions,automations:!!saved.automations,
           expires: saved.expires, feeds: new Map(), voice: phoneSpeech(speech), hours: 0 }
         for (const f of saved.feeds) {
           try {
@@ -360,7 +370,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
     reply.header('Cache-Control', 'no-store')
     const user = req.authUser
     if (user?.kind !== 'user' || !user.isAdmin) return reply.code(403).send({})
-    const parsed = manage.safeParse(req.body)
+    const parsed = schemas().manage.safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({})
     const body = parsed.data
     if (shuttingDown()) return reply.code(503).send({})
@@ -389,7 +399,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         selected.set(id, { session, path: project.path, name: project.name, engine: info.engine, projectId: project.id })
       }
       if (g) stop(g)
-      g = { owner: user.id, decisions: !!body.decisions, version: auth.users.tokenVersion(user.id)!, feeds: new Map(), voice: phoneSpeech(speech),
+      g = { owner: user.id, decisions: !!body.decisions,automations:!!body.automations, version: auth.users.tokenVersion(user.id)!, feeds: new Map(), voice: phoneSpeech(speech),
         binding: body.tunnel ? dest.binding : undefined, expires: Date.now() + 300000, invite: secret(), hours: body.hours }
       for (const [id, s] of selected) {
         attach(g, id, s.session, { id: s.projectId, name: s.name, path: s.path }, s.engine)
@@ -412,7 +422,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
     else if (g && body.action === 'remove') remove(g, body.id)
     const list = g ? targets(g) : []
     return { setup, origin, tunnelAvailable, tunnelActive: !!(list.length && g?.tunnel), targets: list, expires: list.length ? g?.expires : undefined,
-      paired: !!g?.token, decisions: g?.decisions, invite: body.action === 'start' ? g?.invite : undefined }
+      paired: !!g?.token, decisions: g?.decisions, ...(g?.automations&&{automations:true}), invite: body.action === 'start' ? g?.invite : undefined }
   })
 
   registerPhone(app)
@@ -442,7 +452,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
       reply.header('Cache-Control', 'no-store')
       if (shuttingDown() || pending.size) return reply.code(503).send({})
       const key = req.headers['x-remote-token']
-      const parsed = mobile.safeParse(req.body)
+      const parsed = schemas().mobile.safeParse(req.body)
       if (!parsed.success) return reply.code(400).send({})
       const body = parsed.data
       const g = typeof key === 'string' && key.length === 43
@@ -457,6 +467,18 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
         g.token = digest(token)
         persist(g)
         return { token }
+      }
+      if(body.action==='workflow'){
+        const service=workflows?.(),f=g.feeds.get(body.id),live=manager.get(body.id)
+        if(!service||!g.automations||!f||!live||live.projectId!==f.projectId||live.tabId!==f.tabId||
+          live.generation!==f.generation||!list.some(t=>t.localId===body.id))return reply.code(403).send({})
+        const s={owner:g.owner,project:f.projectId}
+        try{
+          const matches=service.decisions.phone(s).some(d=>d.run===body.run&&d.revision===body.revision&&d.name===body.name)
+          if(!matches)return reply.code(409).send({})
+          service.decide(s,body.run,body.revision,body.choice,body)
+          return {ok:true}
+        }catch{return reply.code(409).send({})}
       }
       if (body.action === 'leave') {
         settings?.set(slot(g.owner), '')
@@ -633,6 +655,7 @@ export function registerRemote(app: FastifyInstance, auth: AuthService, manager:
       }
       return { targets: list, serverNow:Date.now(), ...(mediaEnabled()&&{media:true}), speech: g.voice.available(), expires: g.expires, selected, revision: f.revision,
         controls,
+        ...(g.automations&&{automations:workflows?.()?.decisions.phone({owner:g.owner,project:f.projectId})}),
         lines: body.id === selected && body.revision === f.revision ? undefined : f.snapshot() }
     })
   }

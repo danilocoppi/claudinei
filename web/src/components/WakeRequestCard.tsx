@@ -81,8 +81,8 @@ export function WakeRequestCard({ from, card, decide }: { from: { projectId: num
   }
 
   return (
-    <div className="restart-notice wake-card" role="status">
-      <div className="wake-card__title">{title}</div>
+    <div className="restart-notice wake-card" role="status" data-dock="☾" data-word={t('dashboard.wake')}>
+      <div className="wake-card__title dock-title">{title}</div>
       {canAct && (!card.requestedEngine || !suggested) && <div className="wake-card__engine-line">
         {!suggested ? t('wakeRequest.noEngine')
           : suggested.id === from.engine ? t('wakeRequest.sourceEngine', { engine: labelOf(suggested.id) })

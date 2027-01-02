@@ -57,7 +57,7 @@ export const closeSide = (projectId: number, engine: string) =>
 
 /** `/fork [nome]`: o terminal irmão com a cópia da conversa. Sem nome, o servidor escolhe "(ramo)". */
 export const forkTerminal = (projectId: number, engine: string, name?: string) =>
-  req<{ project: Project; session: SessionInfo }>(`/api/projects/${projectId}/fork`, post({
+  req<{ project: Project; session: SessionInfo }>(`/api/projects/${projectId}/fork` + tabQuery(projectId,engine), post({
     engine,
     ...(name !== undefined ? { name } : {}),
   }))

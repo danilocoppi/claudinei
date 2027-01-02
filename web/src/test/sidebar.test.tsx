@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, screen, fireEvent, within } from '@testing-library/react'
 import { Sidebar, sidebarSessions } from '../components/Sidebar'
 import { useStore } from '../store'
@@ -17,6 +17,10 @@ const CODEX: EngineMeta = {
   models: ['', 'gpt-5.6-sol'], efforts: ['low', 'medium', 'high', 'xhigh'], permissions: [],
   slashSource: 'curated', slashCommands: ['model', 'approvals', 'init', 'compact', 'review', 'diff', 'mcp', 'undo'],
 }
+
+// A janela do terminal só é buscada quando abre. Com a máquina cheia, essa primeira busca sozinha passa
+// de 1 s, o prazo de um `findBy`. A abertura continua sob demanda, com o módulo já lido.
+beforeAll(async () => { await import('../components/NewProjectModal') })
 
 beforeEach(() => {
   useStore.setState({

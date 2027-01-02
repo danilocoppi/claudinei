@@ -33,10 +33,13 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
+/** A pasta é da máquina, não da aparência de quem entrou: tem aba própria. */
+const openTerminals = () => { render(<AppearancePanel onClose={() => {}} />); fireEvent.click(screen.getByTestId('ap-tab-terminals')) }
+
 describe('pasta padrão nas configurações', () => {
   it('mostra a pasta em uso e grava na hora a que for escolhida', async () => {
     const spy = servidor({ path: null, effective: '/home/u', missing: false })
-    render(<AppearancePanel onClose={() => {}} />)
+    openTerminals()
     await waitFor(() => expect(screen.getByText('/home/u')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Escolher pasta padrão' }))
     await waitFor(() => screen.getByText('Selecionar esta pasta'))
@@ -47,7 +50,7 @@ describe('pasta padrão nas configurações', () => {
 
   it('voltar para a pasta pessoal limpa a configuração', async () => {
     const spy = servidor({ path: '/home/u/Projects', effective: '/home/u/Projects', missing: false })
-    render(<AppearancePanel onClose={() => {}} />)
+    openTerminals()
     await waitFor(() => screen.getByText('/home/u/Projects'))
     fireEvent.click(screen.getByRole('button', { name: 'Usar a pasta pessoal' }))
     await waitFor(() => expect(screen.getByText('/home/u')).toBeTruthy())
@@ -56,7 +59,7 @@ describe('pasta padrão nas configurações', () => {
 
   it('avisa quando a pasta guardada sumiu do disco', async () => {
     servidor({ path: '/home/u/sumiu', effective: '/home/u', missing: true })
-    render(<AppearancePanel onClose={() => {}} />)
+    openTerminals()
     await waitFor(() => expect(screen.getByText(/não existe mais/)).toBeTruthy())
     expect(screen.getByText(/\/home\/u\/sumiu/)).toBeTruthy()
   })

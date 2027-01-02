@@ -27,6 +27,7 @@ const CAPABILITIES: EngineCapabilities = {
 
 export const claudeEngine: Engine = {
   id: 'claude',
+  chat: { rest: false, steerReceipt: false },
 
   bin(): string {
     return process.env.CLAUDINEI_CLAUDE_BIN ?? 'claude'
@@ -35,6 +36,7 @@ export const claudeEngine: Engine = {
   createSession(opts: EngineSessionOptions): EngineSession {
     // Mapeia as opções genéricas para as SessionOptions do ClaudeSession.
     return new ClaudeSession({
+      usageDb:opts.usageDb,
       projectPath: opts.projectPath,
       resumeSessionId: opts.resumeSessionId,
       continueLatest: opts.continueLatest,

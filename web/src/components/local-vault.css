@@ -1,0 +1,26 @@
+/* Cofre */
+.private-dialog .vault-grid {
+  display:grid; gap:12px; min-width:0; grid-template-columns:minmax(0,1fr);
+}
+.private-dialog .vault-grid section {
+  padding:12px; border:1px solid var(--border); border-radius:var(--radius); background:var(--surface);
+}
+.private-dialog .vault-line { display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+.private-dialog .vault-line strong { overflow-wrap:anywhere; }
+.private-dialog .vault-grid fieldset { min-width:0; max-height:200px; overflow:auto; }
+.private-dialog .vault-grid :is(input:not([type=checkbox]),select,textarea) { width:100%; min-width:0; box-sizing:border-box; }
+.private-dialog .vault-grid label:not(.vault-check):not(fieldset label) { display:grid; gap:6px; }
+.private-dialog .vault-check { display:flex; align-items:center; gap:8px; }
+.private-dialog .vault-check input { width:auto; flex:none; }
+.vault-on { color:var(--ok); }
+.private-dialog .vault-grid textarea { color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:10px; resize:vertical; }
+.private-dialog .vault-grid :focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+@media (max-width:600px) {
+  .private-dialog .vault-grid fieldset label,.private-dialog .vault-check { min-height:40px; }
+}
+
+.vault-shortcuts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.vault-shortcuts button { min-height:40px; border:1px solid var(--border); }
+.vault-loss { margin:0; max-height:24dvh; overflow:auto; padding-left:20px; }
+.private-dialog .vault-grid fieldset label { overflow-wrap:anywhere; }
+.private-dialog .vault-path { overflow-wrap:anywhere; }

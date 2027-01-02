@@ -57,10 +57,10 @@ export function InterruptedNotice({ projectId, engine }: { projectId: number; en
 
   if (interruption.reason === 'queued') {
     return (
-      <div className="restart-notice restart-notice--queued" role="status">
+      <div className="restart-notice restart-notice--queued" role="status" data-dock="↻">
         <div className="restart-notice__head">
           <span aria-hidden="true">↻</span>
-          <span className="restart-notice__text">{t('restart.queued')}</span>
+          <span className="restart-notice__text dock-title">{t('restart.queued')}</span>
           {closeButton}
         </div>
         {errorLine}
@@ -75,10 +75,10 @@ export function InterruptedNotice({ projectId, engine }: { projectId: number; en
   const lost = interruption.reason === 'question' ? interruption.question ?? [] : []
 
   return (
-    <div className="restart-notice" role="status">
+    <div className="restart-notice" role="status" data-dock="↻">
       <div className="restart-notice__head">
         <span aria-hidden="true">↻</span>
-        <span className="restart-notice__text">{message}</span>
+        <span className="restart-notice__text dock-title">{message}</span>
         <button type="button" disabled={busy} onClick={() => void run('continue')}>{t('restart.continue')}</button>
         {closeButton}
       </div>

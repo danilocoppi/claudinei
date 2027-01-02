@@ -23,7 +23,7 @@ export function BoardPanel() {
 
   return (
     <div style={{ padding: 24, overflowY: 'auto' }}>
-      <h2 style={{ marginTop: 0 }}>📌 {t('board.title')}</h2>
+      <h2 className="page-title" style={{ marginTop: 0 }}>📌 {t('board.title')}</h2>
       {error && <p style={{ color: 'var(--err)' }}>{error}</p>}
       {!loading && board.length === 0 && !error && (
         <p style={{ color: 'var(--text-dim)' }}>{t('board.empty')}</p>

@@ -1,0 +1,199 @@
+.waiting-dialog.flows { width: min(590px, 100%); }
+.flows section {
+  display: grid; gap: 10px; grid-template-columns: minmax(0,1fr);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 12px;
+}
+.flows-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.flows-buttons label { flex: 1 1 120px; min-width: 0; }
+.flows summary { cursor: pointer; }
+.flows button { white-space: normal; min-height: 36px; }
+.flows-evidence { max-height: 24dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.flows { overflow-wrap: anywhere; }
+.flows section section { border-inline-start: 3px solid var(--border); }
+.flows :is(label, details, fieldset, select, pre) { min-width: 0; max-width: 100%; }
+.flows :is(button, input:not([type=checkbox]), select, summary) { min-height: 40px; }
+.flows details > label, .flows fieldset { display: grid; gap: 5px; margin-block: 8px; }
+.flows details > .flow-check { display: flex; align-items: center; min-height: 40px; }
+.flows .flow-check input { width: auto; }
+.flows pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.flows .flow-timeline { padding-inline-start: 1rem; }
+.flows .flow-timeline li { padding: 6px 10px; border-inline-start: 2px solid var(--border); }
+.flows .flow-timeline :is(strong, small) { display: block; }
+.flows .flow-timeline small { margin-block: 4px; }
+
+/* Edição de automações em TypeScript */
+.flows textarea.flow-source {
+  width: 100%; min-height: 12rem; max-height: 45dvh; resize: vertical;
+  font-family: monospace; line-height: 1.45; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.flows > label.flow-check { display: flex; gap: 10px; align-items: center; min-height: 40px; }
+.flows :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.flows .flow-event .flow-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+.flows section code { overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
+
+/* Página de automações. O chat continua montado, com a seleção e o rascunho. */
+/* A camada mede a área que o teclado deixa livre (useVisibleArea). */
+.waiting-overlay.flow-page { padding: var(--covered-top, 0px) 0 var(--covered-bottom, 0px); background: var(--surface-solid); container: flows / size; }
+.flow-page .waiting-dialog.flows {
+  width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; scroll-padding-block: 72px 64px;
+  padding: 0 max(18px, (100vw - 1320px) / 2) 18px; gap: 16px;
+}
+.flow-top, .flow-tools, .flow-numbers { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.flow-top {
+  position: sticky; top: 0; z-index: 2; padding-block: 12px; border-bottom: 1px solid var(--border);
+  background: var(--surface-solid);
+}
+.flow-top h3 { flex: 1; font-size: 17px; }
+.flow-top h3 small { font-weight: 400; }
+.flows .flow-top select, .flows .flow-tools select { width: auto; max-width: min(45%, 300px); }
+.flow-tools > input { flex: 1 1 160px; }
+.flow-tools summary { line-height: 40px; }
+.flow-tools details[open] { flex-basis: 100%; }
+.flows .flow-close { width: 42px; font-size: 21px; }
+.flow-columns { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); gap: 22px; align-items: start; }
+.flow-overview { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(320px,100%),1fr)); gap: 12px; }
+.flow-catalog, .flow-detail { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; scroll-margin-top: 80px; }
+.flow-detail { position: sticky; top: 74px; max-height: calc(100dvh - 100px); overflow-y: auto; padding: 3px; }
+.flow-recent { display: grid; gap: 4px; max-height: 15.5rem; overflow: auto; }
+.flow-recent button { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(64px, auto); align-items: center; gap: 4px 10px; text-align: start; padding: 5px 10px; font-size: 13px; }
+.flow-recent small { text-align: end; }
+.flows :is(.flow-card[data-selected="true"],.flow-recent [aria-current="true"]) { border-color: var(--accent); }
+/* O estado vem primeiro: a borda diz de longe, a etiqueta confirma com sinal e palavra. Só quem
+   pede algo ou está andando ganha cor; parada de propósito fica neutra. */
+.flows :is(.flow-card, .flow-tile) { --edge: var(--border); position: relative; border-inline-start: 3px solid var(--edge); gap: 8px; padding: 12px 14px; }
+.flows :is(.flow-card, .flow-tile):is([data-state="approval"],[data-state="uncertain"]) { --edge: var(--warn); }
+.flows :is(.flow-card, .flow-tile)[data-state="failed"] { --edge: var(--err); }
+.flows :is(.flow-card, .flow-tile)[data-state="running"] { --edge: var(--accent); }
+.flows :is(.flow-card, .flow-tile)[data-state="off"] > :is(.sx-title, div:first-child) { color: var(--text-soft); }
+.flows small { color: var(--text-soft); line-height: 1.5; }
+.flow-card .sx-title small { font-weight: 400; }
+.flow-card .flows-buttons button { font-size: 13px; padding: 6px 12px; }
+/* Uma ação cheia por tela, a de criar. Nos cartões, Iniciar é só tingida. */
+.flows button.flow-start { background: color-mix(in srgb, var(--accent) 20%, var(--surface-solid)); color: var(--text); border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); }
+.flow-tile > button { justify-self: start; align-self: end; font-size: 13px; }
+.flow-tile { grid-template-rows: auto auto 1fr auto; }
+.flow-tile > div:first-child { display: grid; gap: 2px; }
+.flow-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.flow-head > :first-child { flex: 1 1 150px; min-width: 0; }
+.flow-tools > .strip { flex: 1 0 100%; }
+.flow-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.flow-filter button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 99px; font-size: 13px; transition: none; }
+.flow-filter button > small { font-variant-numeric: tabular-nums; }
+.flow-filter button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.flow-filter button[aria-pressed="true"] > small { color: var(--text); }
+.flow-filter [aria-hidden] { font-weight: 800; }
+.flow-filter [data-tone="warn"] > [aria-hidden] { color: var(--warn-text); }
+.flow-filter [data-tone="err"] > [aria-hidden] { color: var(--err); }
+.flow-filter [data-tone="ok"] > [aria-hidden] { color: var(--ok); }
+.flow-filter [data-tone="info"] > [aria-hidden] { color: color-mix(in srgb, var(--accent) 65%, var(--text)); }
+.flows .flow-timeline { list-style: none; display: grid; gap: 10px; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 0; }
+.flows .flow-timeline li { grid-column: 1 / -1; }
+.flows .flow-timeline .flow-branch { grid-column: auto; border-color: var(--accent); }
+.flows .flow-jump { display: none; }
+@media (max-width: 760px) {
+  .flows .flow-jump { display: block; }
+  .flow-page .waiting-dialog.flows { padding-inline: 12px; }
+  .flow-top h3 small { display: none; }
+  /* Uma linha só de filtros, que rola de lado: a lista começa mais cedo. O aviso ao lado conta os que ficaram fora. */
+  .flow-filter { flex-wrap: nowrap; overflow-x: auto; margin: -4px; padding: 4px; scrollbar-width: none; }
+  .flow-filter::-webkit-scrollbar { display: none; }
+  .flow-filter button { flex: none; white-space: nowrap; }
+  .flow-columns { display: flex; flex-direction: column; }
+  .flow-columns[data-history="true"] { flex-direction: column-reverse; }
+  .flow-columns > * { width: 100%; }
+  .flow-detail { position: static; max-height: none; }
+  .flow-tools { gap: 4px; }
+  /* O nome do terminal inteiro, numa linha dele, em vez de cortado ao lado do título. */
+  .flows .flow-top select { order: 1; width: 100%; max-width: 100%; }
+  /* Na lista, o × do alto já fecha: a barra de baixo repetiria a mesma ação. */
+  .flows .flow-exit { display: none; }
+  .flows .flow-timeline .flow-branch { grid-column: 1 / -1; margin-left: 12px; }
+}
+
+.flows .flow-sourcebox {
+  display: grid; grid-template-columns: auto minmax(0,1fr); height: clamp(250px,60dvh,900px);
+  border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+}
+.flows .flow-sourcebox :is(pre,textarea.flow-source) {
+  height: 100%; min-height: 0; max-height: none; margin: 0; padding: 12px;
+  font: 15px/22px monospace; white-space: pre; resize: none; border: none;
+}
+.flows .flow-sourcebox textarea.flow-source { outline-offset: -2px; }
+.flows .flow-sourcebox pre { text-align: end; user-select: none; overflow: hidden; color: var(--text-dim); }
+.flows .flow-sourcebox:has([data-paste-pending]) { height: auto; overflow: visible; }
+.flows .flow-sourcebox:has([data-paste-pending]) > :last-child { grid-column: 1 / -1; }
+.flows .flow-missing, .flows .private-warning { color: var(--warn-text); }
+.flows .flow-secrets {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-strong);
+}
+.flows .flow-secrets .flow-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+.flows .flow-secrets legend { padding-inline: 6px; font-weight: 600; }
+.flows .flow-secrets p { margin: 4px 0; }
+.flows .flow-secrets pre { margin: 6px 0; }
+.flows .flow-secrets input[type=number] { max-width: 100%; }
+
+/* Lista de automações e ações secundárias. */
+.flow-menu { position: relative; margin-inline-start: auto; }
+.flows button.flow-more { width: 42px; display: grid; place-items: center; }
+.flow-popup {
+  position: absolute; inset-inline-end: 0; top: calc(100% + 4px); z-index: 3;
+  width: min(260px,80vw); display: grid; gap: 3px; background: var(--surface-solid);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 6px;
+  max-height: 52dvh; overflow-y: auto;
+}
+.flows .flow-popup:not(.flow-settings) button.ghost { text-align: start; border: 0; }
+.flows .flow-popup:not(.flow-settings) button:last-child { color: var(--err); }
+.flows .flow-settings { width: min(410px,89vw); padding: 14px; gap: 14px; }
+.flow-settings > div { display: grid; gap: 6px; }
+.flows .flow-settings .flow-check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.flow-templates { flex-basis: 100%; padding-block: 10px; }
+.flow-templates .flows-buttons { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,205px),1fr)); align-items: stretch; }
+.flow-templates button.ghost { display: flex; flex-direction: column; gap: 6px; padding: 14px; align-items: start; text-align: start; }
+.flow-undo, .flow-failure { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--surface-strong); border-radius: var(--radius); padding: 12px; }
+.flow-failure { border-inline-start: 3px solid var(--err); }
+.flow-failure span:first-child { font-weight: 600; }
+.flow-timeline svg { vertical-align: middle; color: var(--accent); }
+.flows .flow-timeline li[data-state="failed"] { border-color: var(--err); }
+/* O passo que espera alguém se destaca do resto da linha do tempo. */
+.flows .flow-timeline li:is([data-state="approval"],[data-state="uncertain"]) { border-color: var(--warn); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.flows .flow-timeline li { font-size: 13.5px; display: grid; gap: 4px; justify-items: start; }
+.flows .flow-timeline li > :is(.flow-head, details, .flows-evidence) { width: 100%; }
+
+.flows .flow-recent { grid-template-columns: minmax(0,1fr); }
+.flow-card .flows-buttons { gap: 6px; }
+/* Teclado aberto: uma barra fixa só, com o terminal e o ×, e o resultado da busca logo abaixo dela. */
+@media (max-width: 760px) {
+  @container flows (max-height: 519px) {
+    .flow-page .waiting-dialog.flows { gap: 10px; }
+    .flow-top { padding-block: 6px; flex-wrap: nowrap; }
+    .flow-top:has(select) h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .flows .flow-top select { order: 0; flex: 1; width: auto; min-width: 0; }
+    .flows:has(.flow-tools > input:not(:placeholder-shown)) :is(.flow-actions, .flow-jump) { display: none; }
+  }
+}
+@media(max-width:480px) {
+  .flow-tools { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
+  .flow-tools > .strip { grid-column: 1 / -1; }
+  .flow-recent button { grid-template-columns: minmax(0,1fr) auto; }
+  .flow-recent b { grid-column: 1 / -1; }
+  .flow-recent small { text-align: start; }
+  .flow-recent .sx-badge { justify-self: start; }
+  .flow-templates .flows-buttons { grid-template-columns: minmax(0,1fr); }
+  .flows .flow-card .flows-buttons > button { padding-inline: 8px; }
+}

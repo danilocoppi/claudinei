@@ -1,7 +1,7 @@
 import { isBackgroundOnly } from '../../shared/background-tasks'
 import type { Project, SessionInfo, TriageItem } from './types'
 import type { Entry } from './sidebarEntries'
-import { displayStatusKey, isTerminalProcessing } from './engineSession'
+import { displayStatusKey, isTerminalProcessing, isWaitingForYou } from './engineSession'
 
 /**
  * Triagem da lista: em que seção da lateral cada terminal mora. Tudo aqui é puro
@@ -133,7 +133,7 @@ export function isSessionWorking(s: SessionInfo): boolean {
   return s.status === 'working' || isBackgroundOnly(s) || !!s.compactingSince || isTerminalProcessing(s)
 }
 
-/** Uma linha da faixa Trabalhando: uma sessão em atividade. */
+/** Uma linha das faixas do alto da lateral: uma sessão. */
 export interface WorkingRow {
   tabId?:string
   localId: string
@@ -143,21 +143,42 @@ export interface WorkingRow {
   statusKey: string
 }
 
+const rowOf = (s: SessionInfo): WorkingRow =>
+  ({ ...(s.tabId&&{tabId:s.tabId}), localId: s.localId, projectId: s.projectId, engine: s.engine, statusKey: displayStatusKey(s) })
+const byPlace = (a: WorkingRow, b: WorkingRow) =>
+  a.projectId - b.projectId || a.engine.localeCompare(b.engine) || a.localId.localeCompare(b.localId)
+
 /**
  * As linhas da faixa numa passagem só pelas sessões (nunca um `isWorking` por
  * projeto, que seria projetos × sessões a cada evento). O assentado entra (não
  * acorda por trabalhar); o adiado vigente não entra, porque o operador pediu
- * silêncio. Ordenadas por projeto, motor e sessão: a mesma situação dá sempre a
- * mesma lista, e quem compara por valor não vê mudança onde não há.
+ * silêncio. Quem pediu algo ao operador está em Precisa de mim (`decisionRows`), mesmo com
+ * o turno aberto: uma licença pendente não é trabalho em curso. Ordenadas por
+ * projeto, motor e sessão: a mesma situação dá sempre a mesma lista, e quem
+ * compara por valor não vê mudança onde não há.
  */
 export function workingRows(sessions: Record<string, SessionInfo>, triage: Record<number, TriageItem>, now: number): WorkingRow[] {
   const rows: WorkingRow[] = []
   for (const s of Object.values(sessions)) {
-    if (!isSessionWorking(s)) continue
+    if (!isSessionWorking(s) || isWaitingForYou(s)) continue
     if (triageStateOf(triage[s.projectId], now) === 'snoozed') continue
-    rows.push({ ...(s.tabId&&{tabId:s.tabId}), localId: s.localId, projectId: s.projectId, engine: s.engine, statusKey: displayStatusKey(s) })
+    rows.push(rowOf(s))
   }
-  return rows.sort((a, b) => a.projectId - b.projectId || a.engine.localeCompare(b.engine) || a.localId.localeCompare(b.localId))
+  return rows.sort(byPlace)
+}
+
+/**
+ * Sua vez: quem só terminou o turno e espera a próxima mensagem. Ninguém está travado
+ * aqui, então some se o terminal foi assentado ou adiado. Pergunta, licença e quem tem
+ * pendência listada (`listed`) ficam em Precisa de mim, para não aparecer duas vezes.
+ */
+export function turnRows(sessions: Record<string, SessionInfo>, triage: Record<number, TriageItem>, now: number, listed: (s: SessionInfo) => boolean = () => false): WorkingRow[] {
+  return Object.values(sessions).filter((s) => {
+    if (!isWaitingForYou(s) || listed(s)) return false
+    if (s.status !== 'in_terminal' && (s.pendingQuestion || s.pendingPermissions?.length)) return false
+    const state = triageStateOf(triage[s.projectId], now)
+    return state !== 'snoozed' && state !== 'settled'
+  }).map(rowOf).sort(byPlace)
 }
 
 /** Quando (epoch ms) vence o próximo adiamento ainda futuro; `null` = nenhum. */

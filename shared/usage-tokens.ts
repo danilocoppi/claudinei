@@ -1,4 +1,4 @@
-export type UsageEngine = 'claude' | 'codex'
+export type UsageEngine = string
 export type UsageOrigin = 'main' | 'sub' | 'task' | 'auxiliary' | 'unknown'
 export type Measurement = 'known' | 'unknown' | 'estimated'
 

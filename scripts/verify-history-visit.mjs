@@ -15,13 +15,12 @@ const fixture = String.raw`
   import { createRoot } from 'react-dom/client'
   import { gotoMessage } from './chat/findRun'
   import { useVisit } from './chat/historyVisit'
-  import i18n from './i18n'
+  import { initLocale } from './i18n'
   import './styles.css'
   import { useStore } from './store'
   import { ChatView } from './components/ChatView'
   import { WsContext } from './wsContext'
 
-  void i18n.changeLanguage('pt-BR')
   let requests = 0, bytes = 0
   window.fetch = async url => {
     const u = new URL(url, location.href)
@@ -61,11 +60,11 @@ const fixture = String.raw`
   })
   const events = Array.from({ length: 100 }, (_, i) => event(10100 + i))
   useStore.getState().setHistoryTail('s1', { events, before: 1010000, atStart: false }, 'c')
-  createRoot(document.getElementById('root')).render(
+  void initLocale('pt-BR').then(() => createRoot(document.getElementById('root')).render(
     <div style={{ height: '100vh', display: 'flex' }}>
       <WsContext.Provider value={{ send() {} }}><ChatView /></WsContext.Provider>
     </div>
-  )
+  ))
   window.panels = (show, permission = false) => {
     const session = useStore.getState().sessions.s1
     useStore.setState({ sessions: { s1: { ...session, status: show ? 'needs_attention' : 'working',
@@ -189,12 +188,18 @@ async function verify(browser, mobile) {
     })
     const reachable = async (selector) => {
       const el = page.locator(selector)
-      await el.scrollIntoViewIfNeeded()
+      // Um pedido só responde com o título e parte do conteúdo à vista: o cartão vem ao alto,
+      // como faz o índice, e as ações dele ficam presas embaixo.
+      if (await el.evaluate(node => { const card = node.closest('[data-dock]'); card?.scrollIntoView({ block: 'start' }); return !!card }))
+        await page.waitForFunction(s => document.querySelector(s).closest('[data-dock]').hasAttribute('data-ready'), selector)
+      else await el.scrollIntoViewIfNeeded()
       assert.ok(await el.evaluate(node => {
         const r = node.getBoundingClientRect()
         return r.width > 0 && r.height > 0 && node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
       }), selector + ' inacessível em ' + page.viewportSize().width)
     }
+    // A área dos cartões ignora cliques por 400 ms depois que um cartão entra ou sai.
+    await page.locator('.chat-dock__list:not([data-settling])').waitFor()
     await reachable('.visit-return')
     await reachable('.chat-compose__area')
     await reachable('.qpanel .qpanel__actions button:last-child')
@@ -218,6 +223,7 @@ async function verify(browser, mobile) {
     await page.setViewportSize(size)
     await page.evaluate(() => window.panels(true, true))
     await page.waitForSelector('.pcard')
+    await page.locator('.chat-dock__list:not([data-settling])').waitFor()
     await page.waitForTimeout(200)
     await reachable('.visit-return')
     await reachable('.chat-compose__area')

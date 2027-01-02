@@ -206,3 +206,15 @@ it('M4: @# distingue as abas do mesmo motor e inclui o UUID mesmo com nomes igua
   fireEvent.mouseDown(screen.getByTestId('mention-item'))
   expect(campo().value).toBe('@[Alpha]#claude[Gestor]:'+tabId+' ')
 })
+
+import {wrapEvidence,evidence} from '../browser/Evidence'
+import {readDraft,saveDraft} from '../drafts'
+it.each(['','antes '])('usa o cursor visível ao escolher um terminal com cartão e texto %j',prefix=>{
+  const card=wrapEvidence('captura')
+  saveDraft('s1',evidence(card).join(prefix))
+  abrir()
+  digitar(prefix+'@@')
+  fireEvent.mouseDown(screen.getAllByTestId('mention-item')[0])
+  expect(campo().value).toBe(prefix+'@[Vaexa - Admin] ')
+  expect(evidence(readDraft('s1'))).toMatchObject({plain:campo().value,cards:[card]})
+})

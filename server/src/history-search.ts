@@ -1,3 +1,4 @@
+import { chatMedia } from './chat-media.js'
 import type { AgentEvent } from './engine/types.js'
 import type { PositionedEvent } from './history-page.js'
 import { eventPositions } from '../../shared/history-target.js'
@@ -92,6 +93,7 @@ export function searchableTexts(evt: AgentEvent, tools: boolean): SearchableText
 
 /** Preserva a posição no content original, inclusive quando um bloco fica oculto. */
 export function searchableBlocks(evt: AgentEvent, tools: boolean) {
+  evt=chatMedia(evt)
   const out: (SearchableText & { blockIndex: number })[] = []
   if (evt.kind === 'assistant') {
     const content = evt.message?.content

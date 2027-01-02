@@ -45,12 +45,12 @@ export function ReauthBanner({ localId, expired }: { localId: string; expired?: 
   }
 
   return (
-    <div className="reauth" role="alert">
+    <div className="reauth" role="alert" data-dock="🔑" data-word={t('engineAuth.reauth')}>
       <div className="reauth__head">
         <span aria-hidden="true">🔑</span>
-        <span>{t('engineAuth.expired')}</span>
+        <span className="dock-title">{t('engineAuth.expired')}</span>
         {!urls && (
-          <button type="button" className="ghost" disabled={busy} onClick={() => void begin()}>
+          <button type="button" disabled={busy} onClick={() => void begin()}>
             {t('engineAuth.reauth')}
           </button>
         )}

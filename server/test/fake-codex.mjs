@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // App Server fake: um processo, vários turnos, notificações intercaladas com RPC.
+import {failure,scenario} from './chat-fixture.mjs'
+import * as disk from 'node:fs'
 import { createInterface } from 'node:readline'
 let threadId = process.argv.find(arg => arg.startsWith('--thread='))?.slice(9) ?? 'THREAD-FAKE', turn = 0, current, total = 0, context = 0
 let timer
@@ -16,7 +18,7 @@ const reply = (id, result) => out({ id, result })
 const notify = (method, params) => out({ method, params: { threadId, ...params } })
 const counts = (n) => ({ totalTokens: n, inputTokens: n - 10, cachedInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 3 })
 const usage = () => notify('thread/tokenUsage/updated', { tokenUsage: { total: counts(total), last: counts(context), modelContextWindow: 400000 } })
-const started = () => { current = `turn-${++turn}`; turns.push({ id: current, items: [] }); notify('turn/started', { turn: { id: current, status: 'inProgress' } }); return current }
+const started = (late=false) => { current = `turn-${++turn}`; turns.push({ id: current, items: [] }); if(!late) notify('turn/started', { turn: { id: current, status: 'inProgress' } }); return current }
 const completed = (status = 'completed', error) => { notify('turn/completed', { turn: { id: current, status, error } }); current = undefined }
 const answerSteer = (text) => {
   notify('item/completed', { item: { id: 'steered', type: 'agentMessage', text } })
@@ -78,9 +80,58 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (text === '__auth__') return out({ id, error: {code:401, message:'Unauthorized'} })
     if (text === '__refuse_start__') { out({ id, error:{code:-32600,message:'refused'} });return }
     if (text === '__crash__') { process.exit(1); return }
-    const tid = started()
+    const modern=text.includes('__chat_contract__novo')
+    const tid = started(modern)
     turns.at(-1).items.push(userItem(text))
     reply(id, { turn: { id: tid } })
+    if(text.startsWith('__m2__')){
+      if(text.endsWith('morte'))process.exit(1)
+      const dir=process.env.CODEX_HOME+'/sessions'
+      disk.mkdirSync(dir,{recursive:true})
+      const lines=[{type:'message',role:'user',content:[{text}]}]
+      if(text.endsWith('parcial'))lines.push({type:'message',role:'assistant',content:[{text:'Início'}]})
+      if(text.endsWith('ferramenta'))lines.push({type:'function_call',name:'exec_command',arguments:'{"cmd":"pwd"}',call_id:'run'})
+      disk.writeFileSync(dir+'/rollout-'+threadId+'.jsonl',lines.map(payload=>JSON.stringify({type:'response_item',payload})).join('\n'))
+      if(failure(text))return completed('failed',{message:failure(text)})
+      if(text.endsWith('ferramenta')){total+=100;context=100;usage()}
+      if(text.endsWith('parcial')){
+        notify('item/completed',{item:{id:'p',type:'agentMessage',text:'Início'}})
+        completed('failed',{message:'falhou'})
+      }else if(text.endsWith('ferramenta'))notify('item/started',{item:{id:'run',type:'commandExecution',command:'pwd'}})
+      return
+    }
+    if(scenario(text)){
+      const {failed,command,output,thought,chunks}=scenario(text)
+      const dir=process.env.CODEX_HOME+'/sessions'
+      disk.mkdirSync(dir,{recursive:true})
+      const message=(role,t)=>({type:'message',role,content:[{type:role==='user'?'input_text':'output_text',text:t}]})
+      const lines=[message('user',text),{type:'reasoning',summary:[{text:thought}]},
+        {type:'function_call',call_id:'cmd',name:'exec_command',arguments:JSON.stringify({cmd:command})},
+        {type:'function_call_output',call_id:'cmd',output:'Process exited with code '+Number(failed)+'\nOutput:\n'+output},message('assistant',chunks.join(''))]
+      disk.writeFileSync(dir+'/rollout-'+threadId+'.jsonl',lines.map(payload=>JSON.stringify({type:'response_item',payload})).join('\n'))
+      if(modern){
+        const message=payload=>({type:'response_item',payload})
+        const done=item=>({type:'event_msg',payload:{type:'item_completed',turn_id:tid,item}})
+        const records=[message(lines[0]),message(lines[1]),done({type:'Reasoning',summary_text:[thought]}),
+          message({type:'custom_tool_call',name:'exec',call_id:'x',input:'await tools.exec_command({cmd:"printf teste"})'}),
+          done({type:'CommandExecution',id:'cmd',command:['bash','-lc',command],aggregated_output:output,exit_code:Number(failed)}),
+          message({type:'custom_tool_call_output',call_id:'x',output:[{type:'input_image',image_url:'data:image/png;base64,AAAA'}]}),
+          message(lines[4]),done({type:'AgentMessage',content:[{type:'text',text:chunks.join('')}]})]
+        disk.writeFileSync(dir+'/rollout-'+threadId+'.jsonl',records.map(x=>JSON.stringify(x)).join('\n'))
+        return setTimeout(()=>{notify('turn/started',{turn:{id:tid,status:'inProgress'}});finishTurn()},30)
+      }
+      return finishTurn()
+      function finishTurn(){
+      const finish=item=>notify('item/completed',{turnId:tid,item})
+      finish({id:'reason',type:'reasoning',summary:[thought]})
+      const item={id:'cmd',type:'commandExecution',command}
+      notify('item/started',{turnId:tid,item})
+      for(let i=0;i<2;i++)finish({...item,aggregatedOutput:output,exitCode:Number(failed),status:failed?'failed':'completed'})
+      for(const delta of chunks)notify('item/agentMessage/delta',{delta,turnId:tid})
+      finish({type:'agentMessage',id:'final',text:chunks.join('')})
+      total+=100;context=100;usage();completed();return
+      }
+    }
     // O processo cai com a primeira ferramenta rodando, ou no meio da auto-compactação que abre o turno.
     const dies = text.includes('__crash_in_tool__') ? { id: 'cmd', type: 'commandExecution', command: 'make deploy' }
       : text.includes('__crash_in_compaction__') ? { id: 'compact', type: 'contextCompaction' } : undefined

@@ -58,7 +58,7 @@ type Identity={tabId:string|null;name?:string;project?:string;engine?:string;rem
 const zero=():Counts=>({input:0,output:0,cacheRead:0,cacheWrite:0,reasoning:0,spent:0})
 const fields=Object.keys(zero()) as (keyof Counts)[]
 
-export function portions(db:Db,start:string,all:Counts,catalog:Catalog,totalUsd:number,totalCoverage:TabConsumption['coverage']) {
+export function portions(db:Db,start:string,all:Counts,catalog:Catalog,totalUsd:number,totalCoverage:TabConsumption['coverage'],end='9999') {
   const result=new Map<string|null,TabConsumption>()
   const parts=new Map<string,UsagePart>()
   const remaining={...all}
@@ -116,7 +116,7 @@ export function portions(db:Db,start:string,all:Counts,catalog:Catalog,totalUsd:
     }
     const splits=readSplits(db,start)
     const rows=db.prepare(`SELECT id,first_anchor,file,engine,native,model,hour,kind,flags,0 AS cold,input,output,read AS cacheRead,
-      short AS write5m,long AS write1h,extra AS writeUnknown,reasoning FROM usage_portions INDEXED BY portions_hour WHERE hour>=?`).iterate(start) as IterableIterator<Portion>
+      short AS write5m,long AS write1h,extra AS writeUnknown,reasoning FROM usage_portions INDEXED BY portions_hour WHERE hour BETWEEN ? AND ?`).iterate(start,end) as IterableIterator<Portion>
     // Só as conversas com tentativa exigem recompor a ordem das âncoras
     // entre faixas, modelos e origens da mesma hora e do mesmo arquivo.
     let next=rows.next()

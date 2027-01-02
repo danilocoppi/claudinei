@@ -42,6 +42,12 @@ export function createPainter(canvas: HTMLCanvasElement, d: { createImageBitmap?
         // Desmontado no meio, conexão trocada (reset) ou um quadro mais novo já desenhado: só fecha.
         if (!disposed && ep === epoch && header.seq > drawn) {
           // O contexto só na primeira vez: sem quadro, o canvas nem é tocado.
+          // Só troque a resolução com o próximo quadro pronto. A área CSS
+          // e as coordenadas de entrada continuam sendo as do palco.
+          if (bmp.width && bmp.height && bmp.width * bmp.height <= 4_200_000) {
+            if (canvas.width !== bmp.width) canvas.width = bmp.width
+            if (canvas.height !== bmp.height) canvas.height = bmp.height
+          }
           ctx ??= canvas.getContext('2d')
           ctx?.drawImage(bmp, 0, 0, canvas.width, canvas.height)
           drawn = header.seq

@@ -160,7 +160,7 @@ describe('a fila no campo', () => {
     useStore.setState({ keybindings: { ...keybindings, resolved: { ...keybindings.resolved, 'chat.send': null } } })
     try {
       abrir('c1')
-      expect(campo().placeholder).toBe('processando… Enter põe na fila')
+      expect(campo().placeholder).toBe('Enter põe na fila')
     } finally { useStore.setState({ keybindings }) }
   })
 
@@ -589,4 +589,14 @@ it('O1 queda sem resposta HTTP na fila devolve como incerto',async()=>{
   await screen.findByText('Pôr no campo')
   const saved=()=>Object.keys(localStorage).filter(k=>k.startsWith('claudinei:returned:')).map(k=>JSON.parse(localStorage.getItem(k)!))
   expect(saved().find((r:any)=>r.draft.text==='possivelmente recebida')?.reason).toBe('uncertain')
+})
+it.each(['idle','working'] as const)('Kimi %s mantém o texto acima do limite no campo sem confirmar',status=>{
+  useStore.setState({sessions:{k1:sess('k1','kimi',status)},activeLocalId:'k1'})
+  abrir('k1')
+  const text=status==='working'?'á'.repeat(60001):'\x01'.repeat(880000)
+  digitar(text)
+  enter()
+  expect(campo().value.length).toBe(text.length)
+  expect(enfileirar).not.toHaveBeenCalled()
+  expect(enviadas).toHaveLength(0)
 })

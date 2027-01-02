@@ -100,3 +100,14 @@ describe('live access gate', () => {
     expect(useStore.getState()).toMatchObject({ authStatus: 'login', me: null })
   })
 })
+
+it('sem horário restrito aproveita o login recém-conferido e mantém a verificação periódica', async () => {
+  const me = { setupRequired:false, id:1, username:'demo', isAdmin:true }
+  const fetch = vi.spyOn(globalThis,'fetch').mockImplementation(async()=>response(me))
+  useStore.getState().setAuth('ready',me)
+  render(<Gate />)
+  await flush()
+  expect(fetch).not.toHaveBeenCalled()
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(30000) })
+  expect(fetch).toHaveBeenCalledTimes(1)
+})

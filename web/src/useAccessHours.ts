@@ -64,7 +64,9 @@ export function useAccessHours() {
     window.addEventListener('claudinei:check-access', refresh)
     window.addEventListener('focus', visible)
     document.addEventListener('visibilitychange', visible)
-    void refresh()
+    const me = useStore.getState().me
+    if (status === "ready" && me?.isAdmin && !me.accessHours && !me.access?.checkAt) timer = setTimeout(refresh, 30000)
+    else void refresh()
     return () => {
       disposed = true; clearTimeout(timer); clearTimeout(requestTimeout); request?.abort()
       window.removeEventListener('claudinei:access-restricted', denied)

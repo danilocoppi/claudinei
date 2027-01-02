@@ -454,6 +454,8 @@ export function createSideService(deps: {
   const chooseMode = async (side: Side, main: SideMain, vivo: () => void): Promise<{ forkFrom?: ForkFrom; seed: string | null } | null> => {
     const engine = side.info.engine
     const working = main.status === 'working'
+    if(engine==='kimi'&&!working&&getEngine(engine).transcriptRef?.(side.projectPath,side.sourceId))
+      return {forkFrom:{sourceId:side.sourceId},seed:null}
     const native = engine === 'claude' || engine === 'codex' || (engine === 'opencode' && !working)
     if (native) {
       const cut = await cutFn(engine, side.projectPath, side.sourceId, { working, turnStartedAt: main.turnStartedAt })

@@ -1,3 +1,4 @@
+import {Evidence,evidence} from '../../browser/Evidence'
 import { ReviewedTextarea } from '../ReviewedField'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -275,8 +276,9 @@ export function EditFromHereDialog({ localId, target, initialText, itemKey, item
               <button type="button" className="ghost undo-panel__close" aria-label={t('common.close')} onClick={close}>×</button>
             </header>
             <div className="undo-dialog__body">
+              <Evidence text={text} change={idle?setText:undefined}/>
               <ReviewedTextarea pasteField="edit" reviewKey={[localId, itemKey ?? itemIndex].join(':')} ref={textRef} className="undo-edit__text" aria-label={t('undo.edit.text')} rows={5}
-                        value={text} readOnly={!idle} onChange={(e) => setText(e.target.value)} />
+                        value={evidence(text).plain} readOnly={!idle} onChange={(e) => setText(evidence(text).join(e.target.value))} />
               {opts.status === 'loading' && <p className="undo-section__msg">{t('undo.panel.loading')}</p>}
               {opts.status === 'error' && <p className="undo-dialog__err">{t('undo.panel.loadFailed', { message: opts.message })}</p>}
               {reasons.map(([id, r]) => <p key={id} className="undo-edit__reason" data-option={id}>{r}</p>)}

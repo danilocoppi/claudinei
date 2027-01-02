@@ -52,3 +52,17 @@ export function notifyQuestion(projectName: string): void {
     new Notification(`Claudinei · ${projectName}`, { body: i18n.t('notify.question') })
   }
 }
+
+export function notifyPrivate(): void {
+  beep()
+  if ('Notification' in window && Notification.permission === 'granted')
+    new Notification('Claudinei', { body: i18n.t('privateCard.title')+' · '+i18n.t('privateCard.awaiting') })
+}
+
+export function notifyWorkflow(open:()=>void){
+  if(!('Notification' in window)||Notification.permission!=='granted')return
+  try{
+    const n=new Notification('Claudinei',{body:i18n.t('flows.needsDecision'),tag:'claudinei-workflows'})
+    n.onclick=()=>{n.close();window.focus();open()}
+  }catch{/* Alguns navegadores só permitem avisos via service worker. */}
+}

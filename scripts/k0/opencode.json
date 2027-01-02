@@ -1,0 +1,53 @@
+{
+  "autoupdate": false,
+  "share": "disabled",
+  "enabled_providers": [
+    "fake"
+  ],
+  "model": "fake/alpha",
+  "small_model": "fake/alpha",
+  "provider": {
+    "fake": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Fake",
+      "options": {
+        "baseURL": "http://127.0.0.1:9198/v1",
+        "apiKey": "synthetic"
+      },
+      "models": {
+        "alpha": {
+          "limit": {
+            "context": 65536,
+            "output": 4096
+          },
+          "reasoning": true,
+          "variants": {
+            "low": {
+              "reasoningEffort": "low"
+            },
+            "high": {
+              "reasoningEffort": "high"
+            }
+          },
+          "name": "alpha"
+        },
+        "beta": {
+          "limit": {
+            "context": 65536,
+            "output": 4096
+          },
+          "reasoning": true,
+          "variants": {
+            "low": {
+              "reasoningEffort": "low"
+            },
+            "high": {
+              "reasoningEffort": "high"
+            }
+          },
+          "name": "beta"
+        }
+      }
+    }
+  }
+}

@@ -51,4 +51,22 @@ Uma única faixa no alto da página avisa se o Claudinei mudou de versão. Você
 - **Sem rede.** Escreva e abra **Fila neste aparelho → Guardar rascunho**. Use **Liberar envio** para enviar ao reconectar. Marque **Manter neste aparelho** antes de fechar ou recarregar a página.
 - **Fotos e áudio.** Abra essa seção para guardar arquivos por até uma hora enquanto o acesso valer. Volte com conexão para enviar ou transcrever.
 
-Ainda não há cartão privado de senha nem aplicativo próprio para celular.
+O acesso pelo celular continua pelo navegador.
+
+## Trabalhos que se repetem
+
+Em **Opções → Automações** no terminal, escolha um modelo ou comece com **Nova automação**. Você pode pedir uma revisão, esperar sua aprovação e só então passar o resultado a outro agente. Em **Ver execuções**, confira onde parou antes de decidir se repete uma etapa. [Monte seu primeiro fluxo](automacoes.md).
+
+## Acesso sem colar senhas no chat
+
+Em **Menu do usuário → Cofre**, cadastre uma credencial e escolha os terminais que podem pedi-la. Confira o destino e a operação no cartão antes de autorizar. Em **Navegador → Entrar no site**, você pode preencher o login uma vez. Para compartilhar a sessão entre abas do projeto, abra **Acesso a sites** e ative **Guardar dados** antes de entrar. [Veja quem pode usar a página](navegador-uso-diario.md).
+
+## Orçamentos e assinaturas
+
+Em **Uso → Assinaturas, orçamento e comparação**, cadastre a mensalidade e o dia da renovação. Compare o que pagou com a estimativa por consumo. Use **+ Orçamento** para acompanhar um limite. [Entenda o cálculo](uso-e-orcamentos.md).
+
+## Escolher um motor
+
+Em **Menu do usuário → Motores**, confira o que está instalado e o que cada motor aceita. Ocultar um motor preserva as conversas. [Kimi e OpenCode](revisao-chats-kimi-opencode.md) mantêm a conversa entre mensagens e podem descansar quando ociosos.
+
+**Limites dos ensaios.** Os novos motores da lista ACP, Kimi, OpenCode e 1Password não foram testados com contas reais. Para Kimi e OpenCode usamos os programas reais com respostas simuladas. Para 1Password usamos um programa de teste. Consulte os [guias por assunto](features.md#guides-by-topic).

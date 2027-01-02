@@ -85,7 +85,7 @@
 .race-conversation { overflow-anchor:none; }
 
 .race-dialog.race-view { width:min(96vw,980px); max-height:92dvh; max-width:96vw; box-sizing:border-box; border:1px solid var(--border); border-radius:var(--radius-lg); color:var(--text); background:var(--surface-solid); }
-.race-prepare, .race-dialog button, .race-dialog select { min-height:40px; }
+.race-dialog button, .race-dialog select { min-height:40px; }
 .race-view .race-auto { flex-direction:row; align-items:center; min-height:40px; cursor:pointer; }
 .race-view .race-auto input { width:20px; height:20px; accent-color:var(--accent); }
 .race-criteria { display:grid; gap:6px; padding:12px; border:1px solid var(--border); border-radius:var(--radius); overflow-wrap:anywhere; }

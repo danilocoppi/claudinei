@@ -1,3 +1,4 @@
+import {incompatible,packageVersion,unsupported} from './opencode/version.js'
 import { effortsForModel } from '../../../shared/engine-options.js'
 import { CODEX_EFFORTS } from '../../../shared/codex-models.js'
 import { UserError } from '../user-error.js'
@@ -14,6 +15,7 @@ export function checkSelection(id: string, choice: Choice, opts: {
   epoch?: number
 } = {}) {
   const engine = getEngine(id)
+  if(id==='opencode'&&incompatible(packageVersion(engine.bin())))throw unsupported()
   if (opts.installed && !opts.installed(id))
     throw new UserError('engine_missing', 'O motor não está instalado.')
   const snapshot = id === 'codex' ? codexMetadata.selection() : undefined
@@ -29,6 +31,8 @@ export function checkSelection(id: string, choice: Choice, opts: {
   // A ausência numa lista parcial não comprova remoção. Continua obrigatório
   // validar a sintaxe dos argumentos que podem chegar à linha de comando.
   const allowedOutside = snapshot ? !known && validModel(model)
+    // O modelo ACP só viaja em JSON. A sessão valida contra as escolhas dela antes de enviar.
+    : engine.acp ? /^[^\x00-\x1f]{1,200}$/.test(model ?? '')
     : id === 'claude' ? /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}(?:\[1m\])?$/.test(model ?? '')
     : (id === 'opencode' || id === 'kimi') && /^[a-zA-Z0-9][\w.-]*\/[\w./:-]+$/.test(model ?? '')
   if (missing && !(model ? allowedOutside : !known))
@@ -37,7 +41,7 @@ export function checkSelection(id: string, choice: Choice, opts: {
     const selected = model || c.defaultModel || ''
     const options = snapshot && (!model || !c.modelOptions?.[selected]) && !known
       ? CODEX_EFFORTS : effortsForModel(c, selected)
-    if (!options.includes(effort))
+    if (!options.includes(effort) && !((engine.acp || id==="kimi") && /^[a-z0-9_-]{1,40}$/.test(effort)))
       throw new UserError('effort_not_supported', 'O esforço não é suportado por este modelo.', { effort, model: selected || id })
   }
   return snapshot?.epoch

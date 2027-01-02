@@ -32,7 +32,7 @@ export function HeadsUpBand({ localId }: { localId: string }) {
   }
 
   return (
-    <section className="heads-up-band" aria-label={t('headsUp.region')}>
+    <section className="heads-up-band" aria-label={t('headsUp.region')} data-dock="ⓘ" data-word={t('headsUp.region')}>
       {cards.map((card) => (
         <article key={card.id} className={`heads-up${card.live ? '' : ' heads-up--old'}`}>
           <div className="heads-up__body">

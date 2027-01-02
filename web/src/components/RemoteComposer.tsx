@@ -1,3 +1,4 @@
+import {Evidence,evidence} from '../browser/Evidence'
 import {PhoneMedia,type MediaChannel} from './PhoneMedia'
 import { ReviewedTextarea } from './ReviewedField'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -18,13 +19,17 @@ interface Props {
   draft: Draft
   change: (d: Draft) => void
   outbox?:(busy:boolean)=>React.ReactNode
+  /** Os controles do terminal, na mesma linha da fila e dos anexos. */
+  tools?:React.ReactNode
+  /** Sem poder enviar agora: guarda o texto na fila do aparelho. */
+  later?:()=>void
   send: () => void
   disabled: boolean
   speech: boolean
   request: VoiceRequest
 }
 
-export function RemoteComposer({ origin = 'phone', draft, media, change, outbox, send, disabled, speech, request }: Props) {
+export function RemoteComposer({ origin = 'phone', draft, media, change, outbox, tools, later, send, disabled, speech, request }: Props) {
   const { t } = useTranslation()
   const field = useRef<HTMLTextAreaElement>(null)
   const [held,hold]=useState(false)
@@ -116,6 +121,7 @@ export function RemoteComposer({ origin = 'phone', draft, media, change, outbox,
   const micTitle = !speech ? t('remote.noSpeech') : !supported ? t('mic.errCapture') : t(recording ? 'mic.stop' : 'mic.start')
   return <div className="rc-compose">
     <div className="rc-local">
+    {tools}
     {outbox?.(!!phase||held)}
     {media && <PhoneMedia key={media.to.owner+':'+media.to.conversationRevision} channel={media}
       disabled={disabled} speech={speech} busy={!!phase} hold={hold} capture={()=>voice.capture('auto')}/>}
@@ -133,7 +139,9 @@ export function RemoteComposer({ origin = 'phone', draft, media, change, outbox,
         : t(phase === 'opening' ? 'common.loading' : 'mic.transcribing')}
       <button type="button" onClick={() => { clear(); setPhase(undefined) }}>{t('common.cancel')}</button>
     </div>}
-    <form onSubmit={e => { e.preventDefault(); if (!held && !phase && !over && !disabled) send() }}>
+    <Evidence text={draft.text} change={phase?undefined:v=>change(editDraft(draft,v))}/>
+    {/* Tocar nos botões não tira o foco do campo: o teclado fica aberto para a próxima mensagem. */}
+    <form onMouseDown={e => { if (e.target === e.currentTarget || (e.target as Element).closest('form > button')) e.preventDefault() }} onSubmit={e => { e.preventDefault(); if (!held && !phase && !over && draft.text.trim()) later ? later() : !disabled && send() }}>
       <button type="button" className={recording ? 'rc-danger' : ''} aria-label={micTitle} title={micTitle}
         disabled={held||!!phase && !recording || (!recording && disabled)}
         onClick={() => recording ? void stop() : !speech || !supported ? fail(micTitle) : void start()}>
@@ -143,9 +151,11 @@ export function RemoteComposer({ origin = 'phone', draft, media, change, outbox,
         </svg>
       </button>
       <ReviewedTextarea pasteField="remote" reviewKey="remote" ref={field} rows={1} maxLength={8000} aria-label={t('remote.message')} placeholder={t('remote.message')}
-        value={draft.text} readOnly={!!phase} onChange={e => { fail(''); change(editDraft(draft, e.target.value, e.target.selectionStart)) }}/>
-      <button className="rc-primary" aria-label={t('common.send')} disabled={held||disabled || !!phase || over || !draft.text.trim()}>
-        <svg viewBox="0 0 24 24" aria-hidden="true" width="23" height="23" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinecap="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+        value={evidence(draft.text).plain} readOnly={!!phase} onChange={e => { fail(''); change(editDraft(draft, evidence(draft.text).join(e.target.value), e.target.selectionStart)) }}/>
+      <button className={later?'rc-later':'rc-primary'} aria-label={t(later?'outbox.save':'common.send')} title={t(later?'outbox.save':'common.send')}
+        disabled={held||!later&&disabled || !!phase || over || !draft.text.trim()}>
+        <svg viewBox="0 0 24 24" aria-hidden="true" width="23" height="23" stroke="currentColor" strokeWidth={later?1.8:2.2} fill="none" strokeLinecap="round" strokeLinejoin="round">
+          <path d={later?'M12 3v9m-4-4 4 4 4-4M4 14v5h16v-5h-4l-2 2h-4l-2-2z':'M12 20V4m-7 7 7-7 7 7'}/></svg>
       </button>
     </form>
   </div>

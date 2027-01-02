@@ -22,4 +22,5 @@ await runHermes({
   serviceToken: process.env.CLAUDINEI_SERVICE_TOKEN,
   serviceTokenFile: process.env.CLAUDINEI_SERVICE_TOKEN_FILE,
   engine: process.env.CLAUDINEI_ENGINE,
+  tabId: process.env.CLAUDINEI_TAB_ID || undefined,
 })

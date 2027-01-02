@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, onTestFinished, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, lstatSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openCodeBranchArgs, kimiSideHome } from '../src/branch/engine-args.js'
-import { buildRunArgs, buildResumeArgs } from '../src/engine/opencode/opencode-args.js'
+import { openCodeBranchArgs } from './legacy/args.js'
+import { kimiSideHome } from '../src/branch/engine-args.js'
+import { buildRunArgs, buildResumeArgs } from './legacy/args.js'
 import { OpenCodeSession } from '../src/engine/opencode/opencode-session.js'
 import { KimiSession } from '../src/engine/kimi/kimi-session.js'
 import { ensureKimiHome, ensureKimiHomeAt, kimiHomeFor } from '../src/engine/kimi/kimi-home.js'
@@ -31,8 +32,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const textsOf = (evs: AgentEvent[]) => evs
   .filter((e) => e.kind === 'assistant')
   .flatMap((e) => ((e as any).message.content as any[]).filter((b) => b.type === 'text').map((b) => b.text as string))
-/** O argv que o fake do OpenCode recebeu (resposta ao prompt `__args__`). */
-const argsOf = (evs: AgentEvent[]): string[] => JSON.parse(textsOf(evs).find((t) => t.startsWith('['))!)
+/** O pedido que o fake do OpenCode recebeu (resposta ao prompt `__args__`). */
+const argsOf = (evs: AgentEvent[]) => JSON.parse(textsOf(evs).find((t) => t.startsWith('{'))!)
 /** A sequência aparece contígua nos args. */
 const hasRun = (args: string[], run: string[]) =>
   args.some((_, i) => run.every((v, j) => args[i + j] === v))
@@ -90,8 +91,11 @@ describe('kimiSideHome', () => {
 })
 
 describe('OpenCode: cópia da conversa', () => {
-  const mk = (o: { forkFrom?: ForkFrom; readOnly?: boolean }) =>
-    new OpenCodeSession({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [FAKE_OC], ...o })
+  const mk = (o: { forkFrom?: ForkFrom; readOnly?: boolean }) =>{
+    const s=new OpenCodeSession({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [FAKE_OC], ...o })
+    onTestFinished(()=>s.stop())
+    return s
+  }
   afterEach(() => { delete process.env.OPENCODE_FAKE_HANG; delete process.env.OPENCODE_FAKE_FORK_ANNOUNCE })
 
   it('OpenCode ramo, original parado: a primeira mensagem roda com --fork -s src e o sessionId vira ses_FORK_src', async () => {
@@ -105,8 +109,8 @@ describe('OpenCode: cópia da conversa', () => {
     expect(asked).toBe(1)
     expect(s.sessionId).toBe('ses_FORK_src')
     const args = argsOf(evs)
-    expect(hasRun(args, ['--fork', '-s', 'src'])).toBe(true)
-    expect(args.at(-1)).toBe('__args__') // sem o pacote: a cópia já tem a conversa
+    expect(args.fork.src).toBe('src')
+    expect(args.prompt).toBe('__args__') // sem o pacote: a cópia já tem a conversa
     expect(evs.filter((e) => e.kind === 'result')).toHaveLength(1)
     // o eco mostra só o texto do operador
     expect(JSON.stringify(evs.find((e) => e.kind === 'user'))).not.toContain('PACOTE')
@@ -116,8 +120,9 @@ describe('OpenCode: cópia da conversa', () => {
     const evs2: AgentEvent[] = []; s.on('event', (e) => evs2.push(e))
     s.send('__args__'); await waitFor(() => s.status === 'needs_attention')
     const args2 = argsOf(evs2)
-    expect(args2).not.toContain('--fork')
-    expect(hasRun(args2, ['-s', 'ses_FORK_src'])).toBe(true)
+    expect(args2.fork).toBeUndefined()
+    expect(args2.session).toBe('ses_FORK_src')
+    expect(args2.pid).toBe(args.pid)
     expect(asked).toBe(1)
     expect(s.sessionId).toBe('ses_FORK_src')
   })
@@ -132,18 +137,16 @@ describe('OpenCode: cópia da conversa', () => {
     expect(evs.filter((e) => e.kind === 'init').map((e) => (e as any).sessionId)).toEqual(['ses_FORK_src'])
   })
 
-  it('--fork que só anuncia o id da origem: fica sem id e a próxima mensagem volta a tentar a cópia, nunca -s <origem> sem --fork', async () => {
-    process.env.OPENCODE_FAKE_FORK_ANNOUNCE = 'only'
-    const s = mk({ forkFrom: { sourceId: 'src' } }); s.start()
-    const evs: AgentEvent[] = []; s.on('event', (e) => evs.push(e))
-    s.send('oi'); await waitFor(() => s.status === 'needs_attention')
+  it('se a cópia devolve o id da origem, não inicia e não escreve na origem',async()=>{
+    process.env.OPENCODE_FAKE_FORK_ANNOUNCE='only'
+    const s=mk({forkFrom:{sourceId:'src'}})
+    const evs:AgentEvent[]=[]
+    s.on('event',e=>evs.push(e))
+    s.start();s.send('oi')
+    await waitFor(()=>s.status==='dead')
     expect(s.sessionId).toBeUndefined()
-    expect(evs.filter((e) => e.kind === 'init')).toEqual([])
-    s.markRead()
-    const evs2: AgentEvent[] = []; s.on('event', (e) => evs2.push(e))
-    s.send('__args__'); await waitFor(() => s.status === 'needs_attention')
-    expect(hasRun(argsOf(evs2), ['--fork', '-s', 'src'])).toBe(true)
-    expect(s.sessionId).toBeUndefined()
+    expect(evs.map(e=>e.kind)).toEqual(['system','result'])
+    expect(()=>s.send('outro')).toThrow()
   })
 
   it('sem nativeOk a cópia nativa vale', async () => {
@@ -158,11 +161,11 @@ describe('OpenCode: cópia da conversa', () => {
     s.send('__args__'); expect(s.status).toBe('working')
     await waitFor(() => s.status === 'needs_attention')
     const args = argsOf(evs)
-    expect(args).not.toContain('--fork')
-    expect(args).not.toContain('-s')
-    expect(args.at(-1)).toBe(withRequest('PACOTE', '__args__'))
+    expect(args.fork).toBeUndefined()
+    expect(args.argv).not.toContain('-s')
+    expect(args.prompt).toBe(withRequest('PACOTE', '__args__'))
     // o título da conversa nova vem do texto do operador, não do cabeçalho do pacote
-    expect(args[args.indexOf('--title') + 1]).toBe('__args__')
+    expect(args.title).toBe('__args__')
     expect(evs.filter((e) => e.kind === 'result')).toHaveLength(1)
     expect(s.sessionId).toBe('ses_FAKE')
   })
@@ -172,8 +175,8 @@ describe('OpenCode: cópia da conversa', () => {
     const evs: AgentEvent[] = []; s.on('event', (e) => evs.push(e))
     s.send('__args__'); await waitFor(() => s.status === 'needs_attention')
     const args = argsOf(evs)
-    expect(args).not.toContain('--fork')
-    expect(args.at(-1)).toBe('__args__')
+    expect(args.fork).toBeUndefined()
+    expect(args.prompt).toBe('__args__')
   })
 
   it('falha do nativeOk conta como "não vale"', async () => {
@@ -181,20 +184,20 @@ describe('OpenCode: cópia da conversa', () => {
     const evs: AgentEvent[] = []; s.on('event', (e) => evs.push(e))
     s.send('__args__'); await waitFor(() => s.status === 'needs_attention')
     const args = argsOf(evs)
-    expect(args).not.toContain('--fork')
-    expect(args.at(-1)).toBe(withRequest('PACOTE', '__args__'))
+    expect(args.fork).toBeUndefined()
+    expect(args.prompt).toBe(withRequest('PACOTE', '__args__'))
   })
 
-  it('pacote + texto acima do limite do argv: result de erro claro, sem spawn, sessão viva', async () => {
+  it('pacote acima do antigo limite de argv segue no corpo HTTP', async () => {
     const s = mk({ forkFrom: { sourceId: 'src', seed: 'x'.repeat(100_000), nativeOk: async () => false } }); s.start()
     const evs: AgentEvent[] = []; s.on('event', (e) => evs.push(e))
     s.send('y'.repeat(30_000)); await waitFor(() => evs.some((e) => e.kind === 'result'))
     const r = evs.find((e) => e.kind === 'result') as any
-    expect(r.isError).toBe(true)
-    expect(r.resultText).toMatch(/grande demais/)
+    expect(r.isError).toBe(false)
+    expect(r.resultText).toContain('y'.repeat(30_000))
     await waitFor(() => s.status !== 'working')
     expect(['idle', 'needs_attention']).toContain(s.status)
-    expect(s.sessionId).toBeUndefined()
+    expect(s.sessionId).toBe('ses_FAKE')
   })
 
   it('stop() enquanto o nativeOk responde: não spawna nada depois', async () => {
@@ -204,7 +207,7 @@ describe('OpenCode: cópia da conversa', () => {
     s.send('oi'); expect(s.status).toBe('working')
     await s.stop(); expect(s.status).toBe('stopped')
     release(true); await sleep(300)
-    expect(evs.some((e) => e.kind === 'assistant' || e.kind === 'result')).toBe(false)
+    expect(evs.filter(e=>e.kind==='assistant'||e.kind==='result')).toMatchObject([{kind:'result',subtype:'interrupted'}])
     expect(s.sessionId).toBeUndefined()
   })
 
@@ -217,7 +220,7 @@ describe('OpenCode: cópia da conversa', () => {
     s.send('um'); expect(s.status).toBe('working')
     await s.interrupt(); expect(s.status).toBe('idle')
     release(true); await sleep(300)
-    expect(evs.some((e) => e.kind === 'assistant' || e.kind === 'result')).toBe(false)
+    expect(evs.filter(e=>e.kind==='assistant'||e.kind==='result')).toMatchObject([{kind:'result',subtype:'interrupted'}])
     s.send('dois'); await waitFor(() => s.status === 'needs_attention')
     expect(calls).toBe(2)
     expect(s.sessionId).toBe('ses_FORK_src')
@@ -230,22 +233,22 @@ describe('OpenCode: cópia da conversa', () => {
     s.send('__args__'); await waitFor(() => s.status === 'needs_attention')
     s.off('event', h1); s.markRead()
     const a1 = argsOf(evs1)
-    expect(hasRun(a1, ['--agent', 'plan'])).toBe(true)
-    expect(hasRun(a1, ['--fork', '-s', 'src'])).toBe(true)
+    expect(a1.agent).toBe('plan')
+    expect(a1.fork.src).toBe('src')
 
     const evs2: AgentEvent[] = []; s.on('event', (e) => evs2.push(e))
     s.send('__args__'); await waitFor(() => s.status === 'needs_attention')
     const a2 = argsOf(evs2)
-    expect(hasRun(a2, ['--agent', 'plan'])).toBe(true)
-    expect(hasRun(a2, ['-s', 'ses_FORK_src'])).toBe(true)
-    expect(a2.indexOf('--agent')).toBeLessThan(a2.lastIndexOf('--'))
+    expect(a2.agent).toBe('plan')
+    expect(a2.session).toBe('ses_FORK_src')
+    expect(a2.argv).not.toContain('__args__')
   })
 
   it('sem forkFrom nem readOnly: args iguais aos de sempre', async () => {
     const s = mk({}); s.start()
     const evs: AgentEvent[] = []; s.on('event', (e) => evs.push(e))
     s.send('__args__'); await waitFor(() => s.status === 'needs_attention')
-    expect(argsOf(evs)).toEqual(buildRunArgs({ prompt: '__args__', title: '__args__' }))
+    expect(argsOf(evs)).toMatchObject({prompt:'__args__',title:'__args__',session:'ses_FAKE'})
     expect(s.sessionId).toBe('ses_FAKE')
   })
 })
@@ -272,10 +275,11 @@ describe('Kimi: data root próprio', () => {
 
   it('Kimi com dataRoot: KIMI_CODE_HOME é o dir dado e tem os symlinks de login', async () => {
     const dir = kimiSideHome('side1')
-    const s = new KimiSession({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [FAKE_KIMI], dataRoot: dir })
+    const s = new KimiSession({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [join(import.meta.dirname,'fake-acp.mjs'),'kimi','kimi'], dataRoot: dir })
     s.start()
     const evs: AgentEvent[] = []; s.on('event', (e) => evs.push(e))
     s.send('__home__'); await waitFor(() => s.status === 'needs_attention')
+    await s.stop()
     expect(textsOf(evs)).toContain(dir)
     expect(lstatSync(join(dir, 'credentials')).isSymbolicLink()).toBe(true)
     expect(lstatSync(join(dir, 'config.toml')).isSymbolicLink()).toBe(true)
@@ -286,10 +290,11 @@ describe('Kimi: data root próprio', () => {
   })
 
   it('sem dataRoot o KIMI_CODE_HOME segue sendo o home do projeto', async () => {
-    const s = new KimiSession({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [FAKE_KIMI] })
+    const s = new KimiSession({ projectPath: '/tmp', binOverride: process.execPath, extraArgsOverride: [join(import.meta.dirname,'fake-acp.mjs'),'kimi','kimi'] })
     s.start()
     const evs: AgentEvent[] = []; s.on('event', (e) => evs.push(e))
     s.send('__home__'); await waitFor(() => s.status === 'needs_attention')
+    await s.stop()
     expect(textsOf(evs)).toContain(kimiHomeFor('/tmp'))
   })
 

@@ -76,7 +76,10 @@ export async function transmit(channel:QuestionChannel,command:{binding:ReturnTy
       if(r.operationId!==operationId || r.reason==='unknown') return 'uncertain'
       if(r.state==='confirmed') return 'confirmed'
       if(!first && r.state==='rejected' && !r.reason) return 'uncertain'
-      if(r.state==='rejected') return r.reason==='length'?'length':'rejected'
+      if(r.state==='rejected'){
+        if(r.reason==='answer_range'||r.reason==='answer_format')return r.reason
+        return r.reason==='length'?'length':'rejected'
+      }
       if(r.state!=='accepted') return 'uncertain'
     }catch{ if(!first) return 'uncertain' }
     if(!first) await new Promise(resolve=>setTimeout(resolve,400))

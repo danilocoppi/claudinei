@@ -96,8 +96,10 @@ export function UsageLimitNotice({ projectId, engine, localId }: { projectId: nu
   const lang = i18n.language
   const errorLine = error?.at === limit.hitAt && <div className="restart-notice__error">{error.message}</div>
   const waitingLine = waiting > 0 && <div className="limit-notice__waiting">{t('limit.taskResultsWaiting', { count: waiting })}</div>
+  // A principal é esperar a reabertura; sem a hora dela, só resta continuar.
+  const waits = limit.action === 'armed' || futureReset(limit, Date.now()) != null
   const continueNow = (
-    <button type="button" disabled={busy} onClick={() => void run('continue')}>{t('limit.continueNow')}</button>
+    <button type="button" className={waits ? 'ghost' : undefined} disabled={busy} onClick={() => void run('continue')}>{t('limit.continueNow')}</button>
   )
 
   if (limit.action === 'armed') {
@@ -105,10 +107,10 @@ export function UsageLimitNotice({ projectId, engine, localId }: { projectId: nu
       ? t('limit.armed', { time: formatLimitTime(limit.resetsAt + RESUME_GRACE_S, lang) })
       : t('limit.hit')
     return (
-      <div className="restart-notice limit-notice limit-notice--armed" role="status">
+      <div className="restart-notice limit-notice limit-notice--armed" role="status" data-dock="⏳" data-word={t('limit.cardMarkerUnknown')} data-note={limit.resetsAt != null ? formatLimitTime(limit.resetsAt + RESUME_GRACE_S, lang) : undefined}>
         <div className="restart-notice__head">
           <span aria-hidden="true">⏳</span>
-          <span className="restart-notice__text">{text}</span>
+          <span className="restart-notice__text dock-title">{text}</span>
           <button type="button" className="ghost" disabled={busy} onClick={() => void run('cancel')}>{t('limit.cancel')}</button>
           {continueNow}
         </div>
@@ -125,10 +127,10 @@ export function UsageLimitNotice({ projectId, engine, localId }: { projectId: nu
     : t('limit.hit')
 
   return (
-    <div className="restart-notice limit-notice" role="status">
+    <div className="restart-notice limit-notice" role="status" data-dock="⏳" data-word={t('limit.cardMarkerUnknown')} data-note={reset != null ? formatLimitTime(reset, lang) : undefined}>
       <div className="restart-notice__head">
         <span aria-hidden="true">⏳</span>
-        <span className="restart-notice__text">{text}</span>
+        <span className="restart-notice__text dock-title">{text}</span>
         <button type="button" className="ghost restart-notice__close" disabled={busy}
                 aria-label={t('limit.dismiss')} title={t('limit.dismiss')} onClick={() => void run('cancel')}>×</button>
       </div>
@@ -136,7 +138,7 @@ export function UsageLimitNotice({ projectId, engine, localId }: { projectId: nu
         {reset != null && (
           <>
             <button type="button" disabled={busy} onClick={() => void run('arm')}>{t('limit.arm')}</button>
-            <button type="button" disabled={busy} onClick={() => void run('snooze')}>{t('limit.snooze')}</button>
+            <button type="button" className="ghost" disabled={busy} onClick={() => void run('snooze')}>{t('limit.snooze')}</button>
           </>
         )}
         {continueNow}

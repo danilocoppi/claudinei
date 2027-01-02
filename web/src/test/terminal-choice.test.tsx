@@ -34,11 +34,13 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const abrir = () => render(<AppearancePanel onClose={() => {}} />)
+/** É da máquina, não da aparência: fica na aba Terminais, que só existe quando há o que escolher. */
+const abrirTerminais = async () => { abrir(); fireEvent.click(await screen.findByTestId('ap-tab-terminals')) }
 
 describe('escolher o terminal', () => {
   it('lista os terminais instalados na máquina do servidor', async () => {
     stub()
-    abrir()
+    await abrirTerminais()
     const sel = await screen.findByTestId('ap-terminal')
     expect([...sel.querySelectorAll('option')].map((o) => o.textContent))
       .toEqual(['Padrão do sistema', 'GNOME Terminal', 'kitty'])
@@ -46,7 +48,7 @@ describe('escolher o terminal', () => {
 
   it('escolher grava na hora, sem esperar o Salvar do painel', async () => {
     stub()
-    abrir()
+    await abrirTerminais()
     const sel = await screen.findByTestId('ap-terminal')
     fireEvent.change(sel, { target: { value: 'kitty' } })
     await waitFor(() => expect(salvo).toEqual({ terminal: 'kitty' }))
@@ -54,7 +56,7 @@ describe('escolher o terminal', () => {
 
   it('mostra o que já estava escolhido', async () => {
     stub(OPCOES, 'kitty')
-    abrir()
+    await abrirTerminais()
     await waitFor(() => expect((screen.getByTestId('ap-terminal') as HTMLSelectElement).value).toBe('kitty'))
   })
 
@@ -73,7 +75,7 @@ describe('escolher o terminal', () => {
   /** É configuração da MÁQUINA, não de quem entrou: o rótulo tem que dizer isso. */
   it('a seção diz que vale para a máquina do servidor', async () => {
     stub()
-    abrir()
+    await abrirTerminais()
     await screen.findByTestId('ap-terminal')
     expect(screen.getByText(/nesta máquina/i)).toBeTruthy()
   })

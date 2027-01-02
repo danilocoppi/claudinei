@@ -82,7 +82,14 @@ export function connectWs(
 
   const transmit = (msg: Envelope) => {
     try {
-      ws.send(JSON.stringify(msg))
+      const wire=JSON.stringify(msg)
+      // Acima do teto o servidor fecharia a conexão antes do recibo.
+      if(msg.operationId && wire.length>2*1024*1024 && new TextEncoder().encode(wire).length>8*1024*1024){
+        settle(msg,'unsent')
+        deliver({type:'error',localId:msg.localId,message:'Mensagem grande demais. Envie o conteúdo como arquivo.',code:'message_too_long'})
+        return
+      }
+      ws.send(wire)
       if (msg.operationId) sent.get(msg.operationId)?.transmitted?.()
     } catch (error) {
       if (!msg.operationId) throw error

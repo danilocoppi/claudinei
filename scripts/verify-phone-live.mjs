@@ -50,7 +50,8 @@ try{
     // Conte na entrada do processo, independentemente dos logs do servidor e do DOM.
     writeFileSync(calls,'')
     const line="  const text = msg?.message?.content?.[0]?.text ?? ''"
-    const source=readFileSync(fake,'utf8')
+    // A cópia roda de outra pasta: o que ela importa do lado vai pelo caminho inteiro.
+    const source=readFileSync(fake,'utf8').replace("'./chat-fixture.mjs'",JSON.stringify(join(root,'server/test/chat-fixture.mjs')))
     assert(source.includes(line))
     writeFileSync(join(home,'fixture.mjs'),source.replace(line,
       line+'\n  if(text)writeFileSync('+JSON.stringify(calls)+',JSON.stringify(text)+"\\n",{flag:"a"})'))
@@ -136,7 +137,7 @@ try{
     await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
     await until(()=>p.evaluate(()=>JSON.parse(localStorage.getItem('claudinei.phone.access')).expires>performance.timeOrigin+7200000))
     assert.equal(await p.locator('form textarea').inputValue(),'Texto preservado')
-    await p.locator('header button').first().click()
+    await leave(p)
     await p.waitForFunction(()=>!Object.keys(localStorage).some(k=>k.includes('.outbox.')||k==='claudinei.phone.access'))
     console.log('Chrome sem GPU',width,[...statuses],sends.length,out)
     await context.close()
@@ -151,6 +152,14 @@ try{
     clearTimeout(timeout)
   }
   rmSync(tmp,{recursive:true,force:true})
+}
+
+// Sair pede confirmação, e o que acaba de abrir ignora o segundo toque de um duplo.
+async function leave(p){
+  await p.locator('header button').first().click()
+  await p.locator('dialog').waitFor()
+  await p.waitForFunction(()=>!document.querySelector('[data-settling]'))
+  await p.locator('dialog .rc-danger').click()
 }
 
 async function checkMedia(post,a,b,width,lang){
@@ -197,7 +206,7 @@ async function checkMedia(post,a,b,width,lang){
     }
     await route.continue()
   })
-  const panel=p.locator('.rc-media'),rows=panel.locator('li'),picker=p.locator('main > select')
+  const panel=p.locator('.rc-media'),rows=panel.locator('li'),picker=p.locator('main header select')
   const open=async()=>{
     await panel.waitFor()
     if(!await panel.evaluate(el=>el.open)){
@@ -281,7 +290,7 @@ async function checkMedia(post,a,b,width,lang){
   await until(()=>p.locator('.rc-chat').innerText().then(s=>s.includes('eco: ')))
   assert.deepEqual(messages,['attach'])
   assert.deepEqual(errors,[])
-  await p.locator('header button').first().click()
+  await leave(p)
   await panel.waitFor({state:'detached'})
   await context.close()
   console.log('Chrome sem GPU',lang,width,'voz',parts,'blocos, resposta perdida, 1 reconhecimento, foto retirada com 403, outra entregue',out)
@@ -345,7 +354,7 @@ async function checkQueue(post,id,width,lang){
       visualViewport.dispatchEvent(new Event('resize'))
     },h)
     await p.waitForTimeout(100)
-    const geometry=await p.evaluate(()=>[...document.querySelectorAll('form textarea,form .rc-primary')].map(el=>{
+    const geometry=await p.evaluate(()=>[...document.querySelectorAll('form textarea,form > button:last-of-type')].map(el=>{
       const {top,bottom,width,height,left,right}=el.getBoundingClientRect()
       return {top,bottom,width,height,left,right}
     }))
@@ -395,7 +404,7 @@ async function checkQueue(post,id,width,lang){
   for(const text of delivered)assert.equal(chat.split('eco: '+text).length-1,1)
   assert.deepEqual(errors,[])
   console.log(name,'ordem 1-2-3, sem duplicação, recibo confirmado e cópia tardia recusada',out)
-  await p.locator('header button').first().click()
+  await leave(p)
   await box.waitFor({state:'detached'})
   await context.close()
 }
@@ -457,11 +466,12 @@ async function checkCloseRace(post,id){
         visualViewport.dispatchEvent(new Event('resize'))
       },height)
       await sleep(120)
-      const rects=await p.evaluate(editing=>[...document.querySelectorAll('form textarea,form .rc-primary'+
+      const rects=await p.evaluate(editing=>[...document.querySelectorAll('form textarea,form > button:last-of-type'+
         (editing?',.rc-editing button:first-of-type,.rc-editing textarea':''))].map(el=>{
         const {top,bottom,height,left,right}=el.getBoundingClientRect()
+        // O toque num botão desligado cai no formulário, para não fechar o teclado.
         const visible=document.elementFromPoint((left+right)/2,(top+bottom)/2)
-        return {top,bottom,height,left,right,visible:!!visible&&el.contains(visible)}
+        return {top,bottom,height,left,right,visible:!!visible&&(el.contains(visible)||el.disabled&&visible===el.form)}
       }),editing)
       const name='320-'+height+'-'+(editing?'edicao':'fila')
       await p.screenshot({path:join(out,name+'.png'),clip:{x:0,y:0,width:320,height}})
@@ -522,7 +532,7 @@ async function checkCloseRace(post,id){
     console.log(text,delay,'ms',c.trace.join(' > '),delivered().length,out)
   }
   assert.deepEqual(errors,[])
-  await p.locator('header button').first().click()
+  await leave(p)
   await box.waitFor({state:'detached'})
   await context.close()
   assert.deepEqual(delivered(),expected)

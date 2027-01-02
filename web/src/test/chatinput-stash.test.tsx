@@ -299,3 +299,33 @@ describe('Ctrl+S: teclado de outro alfabeto e o aviso de falha', () => {
     semAviso()
   })
 })
+
+it('mostra o texto guardado pela fila sem tocar no rascunho nem enviar', () => {
+  abrir('s1')
+  digitar('rascunho')
+  act(() => { pushStash(K1, { text: 'para depois', attachments: [], savedAt: 1 }) })
+  expect(botao()?.textContent).toContain('1')
+  expect(campo().value).toBe('rascunho')
+  digitar('')
+  ctrlS()
+  expect(campo().value).toBe('para depois')
+  expect(enviadas).toEqual([])
+})
+
+import {wrapEvidence,evidence} from '../browser/Evidence'
+import {readDraft,saveDraft} from '../drafts'
+it.each(['','antes'])('nota, citação e guardado entram na parte visível com cartão e texto %j',prefix=>{
+  const card=wrapEvidence('captura')
+  saveDraft('s1',evidence(card).join(prefix))
+  pushStash(K1,{text:'guardado',attachments:[],savedAt:1})
+  abrir('s1')
+  act(()=>useStore.getState().requestField('s1',{kind:'review',text:'nota'}))
+  const start=prefix?prefix+'\n\nnota':'nota'
+  expect(campo().value).toBe(start)
+  act(()=>useStore.getState().requestField('s1',{kind:'quote',text:'trecho'}))
+  expect(campo().value).toBe(start+'\n\n> trecho\n\n')
+  fireEvent.click(botao()!)
+  fireEvent.click(screen.getByTestId('stash-item'))
+  expect(campo().value).toBe(start+'\n\n> trecho\n\n\nguardado')
+  expect(evidence(readDraft('s1'))).toMatchObject({plain:campo().value,cards:[card]})
+})

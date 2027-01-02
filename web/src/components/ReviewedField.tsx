@@ -12,7 +12,7 @@ type Options<T extends HTMLTextAreaElement | HTMLInputElement> = Review & {
   onKeyDown?: (event: KeyboardEvent<T>) => void
 }
 
-// O cartão privado P1 usará o elemento nativo com data-paste-policy="private".
+// O cartão privado usa o elemento nativo com data-paste-policy="private".
 // Nenhum atributo recebido do DOM pode desligar a revisão de um campo público.
 function useReviewedField<T extends HTMLTextAreaElement | HTMLInputElement>(
   ref: ForwardedRef<T>, { reviewKey, pasteField, fieldDetail, disabled, readOnly, onPaste, onKeyDown }: Options<T>,

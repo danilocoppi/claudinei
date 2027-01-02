@@ -53,7 +53,7 @@ export function registerOperatorQueueRoutes(
       reply.code(404).send(fail('queue_item_not_found', `item ${itemId} não está na fila`))
       return undefined
     }
-    return {itemId,queue:t.queue}
+    return { itemId, ...t }
   }
 
   /** Erro de tela vira 400 com o código; o item que sumiu no meio, 404. */
@@ -134,6 +134,19 @@ export function registerOperatorQueueRoutes(
   app.delete(`${base}/:itemId`, async (req, reply) => {
     const item = itemOf(req, reply)
     if (!item) return
+    return run(reply, () => item.queue.remove(item.itemId))
+  })
+
+  // O navegador já guardou esta versão. Conferir e remover sem ceder a vez
+  // ao próximo turno nem apagar uma edição feita por outra janela.
+  app.post(`${base}/:itemId/stash`, (req, reply) => {
+    const item = itemOf(req, reply)
+    if (!item) return
+    const saved = req.body as { text?: unknown; dictated?: unknown } | undefined
+    const current = item.queue.dto(item.projectId, item.engine).items.find(i => i.id === item.itemId)
+    if (!current || current.guidance || current.text !== saved?.text || current.dictated !== saved.dictated) {
+      return reply.code(409).send(fail('queue_item_changed', 'A mensagem da fila mudou.'))
+    }
     return run(reply, () => item.queue.remove(item.itemId))
   })
 

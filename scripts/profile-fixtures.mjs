@@ -17,6 +17,7 @@ export function syntheticFixtures(count = 66, historySize = 120) {
   })
   return {
     '/api/auth/me': { id: 1, setupRequired: false, username: 'teste', isAdmin: true, projectIds: [] },
+    '/api/initial-panel': {projects,groups:[],sectors:[],schedules:[],'slash-commands':[],'context-alert':{steps:[]}},
     '/api/projects': projects, '/api/sessions': sessions, '/api/prefs': {}, '/api/groups': [], '/api/sectors': [],
     '/api/engines': [{ id: 'codex', label: 'Codex', icon: 'codex', models: ['codex'], efforts: ['auto'],
       permissions: ['default'], slashSource: 'protocol', slashCommands: [] }],

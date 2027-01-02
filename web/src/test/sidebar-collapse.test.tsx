@@ -85,7 +85,7 @@ describe('terminal colapsável', () => {
     expect(card.querySelector('[data-face="working"]')).toBeTruthy()
     expect(card.querySelector('.status-background')).toBeTruthy()
     expect(within(card).getByText('em segundo plano')).toBeTruthy()
-    expect(screen.getByTestId('working-row').textContent).toContain('em segundo plano')
+    expect(screen.getByTestId('working-row').getAttribute('aria-label')).toContain('em segundo plano')
     fireEvent.click(within(card).getByTitle(/recolher/i))
     expect(within(card).getByRole('img', { name: '1 tarefa em segundo plano' }).textContent).toBe('1')
     expect(card.querySelector('.sonar')).toBeNull()

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { remoteCaps, type RemoteControls } from '../../../shared/remote'
 import type {QuestionChannel} from '../questionChannel'
 import { QuestionPanel } from './QuestionPanel'
+import { hold } from '../sight'
 
 interface Props {
   id: string
@@ -34,6 +35,8 @@ export function RemoteActions({ id, controls: c, disabled, perform, channel,deci
     fail(false)
     const el = dialog.current!
     el.showModal()
+    // O segundo toque de um duplo cai no que acabou de abrir debaixo do dedo.
+    hold(el)
     el.querySelector('h3')?.focus()
     return () => el.close()
   }, [panel])
@@ -98,6 +101,7 @@ export function RemoteActions({ id, controls: c, disabled, perform, channel,deci
       <div>
         <header><h3 tabIndex={-1}>{title}</h3><button aria-label={t('common.close')} onClick={close}>×</button></header>
         {error && <p role="alert">{t('remote.failed')}</p>}
+        <span className="told" aria-live="polite" data-told={t('chat.dockUnseen')}/>
         {panel === 'stop' && <>
           <p>{t('remote.stopHint')}</p>
           <footer><button onClick={close}>{t('common.cancel')}</button>
@@ -106,7 +110,7 @@ export function RemoteActions({ id, controls: c, disabled, perform, channel,deci
         </>}
         {panel === 'pending' && identity === displayed.current && (question ?
           <fieldset disabled={disabled}><QuestionPanel advance={!!decide && question.transport} decide={decide} localId={id} pending={question} channel={channel}
-            respond={answers => run({ action: 'question', toolUseId: question.toolUseId, draftId:question.draftId, answers })} /></fieldset>
+            respond={(answers,groups) => run({ action: 'question', ...(groups&&{groups}), toolUseId: question.toolUseId, draftId:question.draftId, answers })} /></fieldset>
           : permission && <>
             {decide && <label className="advance-toggle"><input type="checkbox" checked={after}
               onChange={e=>setAfter(e.target.checked)}/>{t('advance.after')}</label>}

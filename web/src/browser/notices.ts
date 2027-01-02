@@ -12,6 +12,14 @@ const UNKNOWN_SCHEME = 'an unknown scheme'
  * `browser.notice.*` com as partes variáveis; o que não casar sai como veio.
  */
 export function noticeText(n: string, t: TFunction): string {
+  if(n==="download pending approval"||n==="file selection pending operator approval")return t("browser.inspect.pending")
+  if(n==="download refused: disk")return t("browser.inspect.disk")
+  if(n.startsWith("download refused:"))return t("browser.inspect.refused")
+  if(n==="download failed")return t("browser.inspect.failed")
+  if(n==="file selection unavailable in a frame")return t("browser.inspect.frame")
+  if (n === 'screenshot cropped to 1920 × 8192 px') return t('browser.cropped')
+  if (n === 'screenshot copy unavailable (storage limit or write failure)') return t('browser.noCopy')
+  if (n === 'service workers disabled by browser policy') return t('browser.workerBlocked')
   if (n === SCHEME_REFUSED) return t('browser.notices.schemeRefused')
   if (n === 'beforeunload accepted') return t('browser.notice.beforeunloadAccepted')
   if (n === 'file chooser cancelled (file upload is not supported)') return t('browser.notice.fileChooserCancelled')

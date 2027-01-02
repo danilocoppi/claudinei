@@ -1,7 +1,7 @@
 /** node --import tsx server/scripts/verify-usage-migration.ts [--2gb] • exige 499b9db. */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, truncateSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
@@ -102,26 +102,38 @@ try {
     assert(partial && partial < oldOffset)
     for (const snapshot of [during, mid, after]) assert.deepEqual(snapshot, costs(before))
     console.log('499b9db → nova com interrupção → 499b9db → nova OK. Centavos antes, durante e depois', after)
-    unlinkSync(file)
-    appendFileSync(gone, line(false))
-    const original = open(legacy)
-    await original.index.runPass()
-    const withGone = original.report().cost.total
-    original.db.close()
-    unlinkSync(gone)
-    const recovered = open(current)
-    appendFileSync(history, line(false))
-    // Erro na descoberta de uma pasta. O relatório ainda deve apontar para a base antiga.
-    const failed = createUsageIndexer({ ...dirs, store: recovered.store, codexSessionsDir: history })
-    await failed.runPass()
-    assert.equal(recovered.report().totals.input, 700)
-    await recovered.index.runPass()
-    await recovered.index.runPass()
-    assert.equal(recovered.report().totals.input, 800)
-    assert(Math.abs(recovered.report().cost.total - withGone - before.cost.sub) < 1e-10)
-    assert.equal(recovered.report().normalized.find(r => r.origin === 'unknown')?.details.writeUnknown, 20000)
-    recovered.db.close()
-    console.log('Arquivo ausente preservado uma vez OK')
+    const historySize = statSync(history).size
+    for (const knownOrigin of [true, false]) {
+      truncateSync(history, historySize)
+      unlinkSync(file)
+      appendFileSync(gone, line(false))
+      const original = open(legacy)
+      await original.index.runPass()
+      if (!knownOrigin) {
+        // Simula uma linha antiga que não distinguia o agente principal de um filho.
+        const changed = original.db.prepare(`UPDATE usage_index_claude SET kind='unknown'
+          WHERE file=(SELECT id FROM usage_index_files WHERE path=?)`).run(gone)
+        assert.equal(changed.changes, 1)
+      }
+      const withGone = original.report().cost.total
+      original.db.close()
+      unlinkSync(gone)
+      const recovered = open(current)
+      appendFileSync(history, line(false))
+      // Erro na descoberta de uma pasta. O relatório ainda deve apontar para a base antiga.
+      const failed = createUsageIndexer({ ...dirs, store: recovered.store, codexSessionsDir: history })
+      await failed.runPass()
+      assert.equal(recovered.report().totals.input, 700)
+      await recovered.index.runPass()
+      await recovered.index.runPass()
+      assert.equal(recovered.report().totals.input, 800)
+      assert(Math.abs(recovered.report().cost.total - withGone - before.cost.sub) < 1e-10)
+      const rows = recovered.report().normalized
+      assert.equal(rows.reduce((n, r) => n + r.details.writeUnknown, 0), 20000)
+      assert.equal(rows.find(r => r.origin === (knownOrigin ? 'main' : 'unknown'))?.details.writeUnknown, 20000)
+      recovered.db.close()
+      console.log('Arquivo ausente preservado uma vez OK, origem', knownOrigin ? 'conhecida' : 'desconhecida')
+    }
   } else {
     await next.index.runPass()
     const elapsed = performance.now() - start

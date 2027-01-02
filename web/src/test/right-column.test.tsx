@@ -22,6 +22,10 @@ import type { EngineMeta, SessionInfo } from '../types'
  * toma (a lateral ao nascer, o agente ao abrir o navegador).
  */
 
+// O Navegador só é buscado quando abre. Com a máquina cheia, essa primeira busca sozinha passa de 1 s,
+// o prazo de um `findBy`. A abertura continua sob demanda, com o módulo já lido.
+beforeAll(async () => { await import('../browser/BrowserColumn') })
+
 const meta = (id: string, label: string): EngineMeta => ({
   id, label, icon: id, models: [''], efforts: [], permissions: [], slashSource: 'none', slashCommands: [], midTurnInput: true,
 })
@@ -137,7 +141,7 @@ describe('coluna da direita', () => {
     expect(coluna()!.dataset.view).toBe('browser')
     expect(aba('Navegador').getAttribute('aria-selected')).toBe('true')
     expect(document.querySelector('aside.progress')).toBeNull()
-    expect(screen.getByTestId('browser-live')).toBeTruthy()
+    expect(await screen.findByTestId('browser-live')).toBeTruthy()
     fireEvent.click(aba('Acompanhamento'))
     expect(coluna()!.dataset.view).toBe('progress')
     expect(document.querySelector('aside.progress')).toBeTruthy()
@@ -286,7 +290,7 @@ describe('coluna da direita', () => {
     expect(coluna()!.dataset.view).toBe('side')
   })
 
-  it('na Lateral só há um ×, o de encerrar a conversa lateral', async () => {
+  it('na Lateral, fechar a coluna e encerrar a conversa não se confundem', async () => {
     api()
     montar()
     await waitFor(() => expect(coluna()).toBeTruthy())
@@ -294,11 +298,11 @@ describe('coluna da direita', () => {
     expect(within(coluna()!).getAllByRole('button', { name: 'Fechar a coluna' })).toHaveLength(1)
     act(() => { applySideMessage({ type: 'side_state', projectId: 1, engine: 'claude', side: lateral() }) })
     expect(coluna()!.dataset.view).toBe('side')
-    expect(within(coluna()!).queryByRole('button', { name: 'Fechar a coluna' })).toBeNull()
-    expect(within(coluna()!).getByRole('button', { name: 'Fechar a conversa lateral' })).toBeTruthy()
-    // Nas outras vistas o × da coluna volta.
-    fireEvent.click(aba('Acompanhamento'))
-    expect(within(coluna()!).getAllByRole('button', { name: 'Fechar a coluna' })).toHaveLength(1)
+    // O × fecha só a coluna, como nas outras vistas; encerrar a conversa vem escrito.
+    expect(within(coluna()!).getByRole('button', { name: 'Fechar a conversa lateral' }).textContent).toBe('Encerrar')
+    fireEvent.click(within(coluna()!).getByRole('button', { name: 'Fechar a coluna' }))
+    expect(coluna()).toBeNull()
+    expect(useSideStore.getState().sides['1:claude']).toBeTruthy()
   })
 
   it('sem Chromium, a vista mostra o texto do i18n com o comando; o erro sai ao fechar, ao tentar de novo e ao reconectar', async () => {
@@ -318,7 +322,7 @@ describe('coluna da direita', () => {
     const botao = () => within(document.querySelector('.chat-header')!).getByRole('button', { name: 'Navegador' })
     fireEvent.click(botao())
     await waitFor(() => expect(coluna()!.dataset.view).toBe('browser'))
-    const alerta = screen.getByRole('alert')
+    const alerta = await screen.findByRole('alert')
     expect(alerta.textContent).toContain('Navegador não instalado. No servidor, rode')
     expect(alerta.querySelector('code')!.textContent).toBe(CMD)
     expect(alerta.textContent).not.toContain('Browser not installed')

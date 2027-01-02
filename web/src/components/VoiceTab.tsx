@@ -85,7 +85,7 @@ export function VoiceTab({ value, onChange }: Props) {
     }
   }, [testing, value, t])
 
-  const dictionary = <VoiceVocabulary language={value.language} />
+  const dictionary = <div data-set="dictionary"><VoiceVocabulary language={value.language} /></div>
   if (!supported) return <>{dictionary}<p className="ap-hint">{t('voice.unavailable')}</p></>
   const whisper = value.mode === 'hybrid' || value.mode === 'balanced'
   const useTagarela = models?.tagarela && (!models.parakeet || value.mode === 'economy' ||
@@ -99,7 +99,7 @@ export function VoiceTab({ value, onChange }: Props) {
 
   return <>
     {dictionary}
-    <label className="ap-field">
+    <label className="ap-field" data-set="microphone">
       <span>{t('voice.input')}</span>
       <select value={value.deviceId} onChange={e => change({ deviceId: e.target.value })}>
         <option value="">{t('voice.default')}</option>
@@ -121,7 +121,7 @@ export function VoiceTab({ value, onChange }: Props) {
     </div>
     <div className="ap-field">
       <div className="ap-row">
-        <label className="ap-field">
+        <label className="ap-field" data-set="voiceMode">
           <span>{t('voice.mode')}</span>
           <select value={value.mode} onChange={e => change({ mode: e.target.value as VoicePrefs['mode'] })}>
             {speechModes.map(mode => {

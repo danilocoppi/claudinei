@@ -1,0 +1,33 @@
+.private-overlay { grid-template-columns: minmax(0, 1fr); }
+.private-dialog { width: min(550px, 100%); line-height: 1.4; }
+.private-dialog article, .private-field { display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; grid-template-columns: minmax(0,1fr); }
+.private-field .ghost { justify-self: end; }
+.private-dialog .private-purpose, .private-args { background: var(--surface-strong); border-radius: var(--radius); padding: 10px; }
+.private-dialog .private-args { max-height: 20dvh; overflow: auto; margin: -6px 0 0; padding-left: 36px; }
+.private-dialog code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.private-warning { color: var(--warn); }
+.private-dialog footer button { white-space: normal; }
+@media(max-width: 480px) {
+  .private-dialog { padding: 12px; gap: 9px; }
+  .private-dialog footer { bottom: -12px; margin: 0 -4px -8px; }
+  .private-dialog :is(button, input, select) { min-height: 40px; }
+}
+.private-dialog fieldset { border: 1px solid var(--border); border-radius: var(--radius); }
+.private-dialog :is(.flow-check, .vault-check) {
+  display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 40px;
+}
+.private-dialog input[type=checkbox] { width: auto; flex: none; margin: 0; }
+.private-dialog fieldset label { display: flex; gap: 6px; align-items: center; min-height: 32px; }
+.private-dialog fieldset input { width: auto; }
+
+/* 1Password */
+.private-dialog .op-status, .private-dialog .op-choices {
+  display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere;
+}
+.private-dialog .op-status { padding: 12px; background: var(--surface-strong); border-radius: var(--radius); }
+.private-dialog .op-choices { max-height: 42dvh; overflow: auto; }
+.private-dialog .op-choices button { display: grid; text-align: left; white-space: normal; gap: 4px; }
+.private-dialog .op-choices small { opacity: .8; }
+.private-dialog :is(input, select, label, button) { min-width: 0; max-width: 100%; }
+.private-dialog button { white-space: normal; overflow-wrap: anywhere; }
+.private-dialog footer { flex-wrap: wrap; }

@@ -1,9 +1,11 @@
 import { useTemporaryText } from '../temporaryText'
 import { isBackgroundOnly } from '../../../shared/background-tasks'
-import { RawButton, useVisibleItems, LIST_COMPONENTS, useChatRenderer, useVisibleRead, type ListContext } from './ChatView'
+import { PrivateCards, RawButton, useVisibleItems, LIST_COMPONENTS, useChatRenderer, useVisibleRead, type ListContext } from './ChatView'
 import { useChatRows } from '../chat/useChatRows'
 import { PermissionCard } from './PermissionCard'
 import { QuestionPanel } from './QuestionPanel'
+import {ChatDock} from './ChatDock'
+import {useTabLine} from '../tabDirectory'
 import { QueuePanel } from './QueuePanel'
 import { GoalNotice } from './GoalNotice'
 import { ReauthBanner } from './ReauthBanner'
@@ -181,6 +183,7 @@ export default function ParallelChat({id}:{id:string}) {
   const primary = useStore(s=>s.activeLocalId ? conversationTitle(s,s.activeLocalId) : '')
   const secondary = useStore(s=>conversationTitle(s,id))
   const session = useStore(s=>s.sessions[id])
+  const from = useTabLine(id)
   const [searching,setSearch] = useState(false)
   const [swapped,swap] = useState(false)
   const [right,select] = useState(true)
@@ -284,20 +287,25 @@ export default function ParallelChat({id}:{id:string}) {
       </div>
       {searching && <Search key={JSON.stringify([session.generation,session.engineSessionId])} id={id} close={()=>setSearch(false)}/>}
       <Feed id={id} jump={jump}/>
-      <div className="split-notices">
-        {session.pendingQuestion && <QuestionPanel localId={id} pending={session.pendingQuestion}/>}
-        {!!session.pendingPermissions?.length && <div className="pcard-stack">
-          {[...session.pendingPermissions].sort((a,b)=>a.createdAt-b.createdAt).map(p=>
-            <PermissionCard key={p.requestId} localId={id} pending={p}/>)}
-        </div>}
+      <ChatDock>
+        {session.pendingQuestion && <QuestionPanel localId={id} pending={session.pendingQuestion} from={from}/>}
+        {[...session.pendingPermissions??[]].sort((a,b)=>a.createdAt-b.createdAt).map(p=>
+          <PermissionCard key={p.requestId} localId={id} pending={p} from={from}/>)}
+        <PanelCard id={id}/>
         <ReauthBanner localId={id} expired={session.authExpired}/>
         <UsageLimitNotice projectId={session.projectId} engine={session.engine} localId={id}/>
         <GoalNotice projectId={session.projectId} engine={session.engine} localId={id} sessionStatus={session.status}/>
         <QueuePanel projectId={session.projectId} engine={session.engine} tabId={session.tabId} extraTab={session.extraTab}/>
         {['dead','stopped'].includes(session.status)&&<Resume id={id} detail={session.detail}/>}
-      </div>
+      </ChatDock>
       {executor?<ExecutorCompose key={executor.attempt} session={session} panel={executor}/>:
         <ChatInput parallel onSent={()=>jump.current()} localId={id} disabled={chatInputDisabled(session.status)}/>}
     </section>}
   </>
+}
+
+function PanelCard({id}:{id:string}){
+  const owner=useStore(s=>s.me?.isAdmin&&s.me.id)
+  const session=useStore(s=>s.sessions[id])
+  return owner && session?.generation?<PrivateCards key={JSON.stringify([owner,id,session.generation])} session={session}/>:null
 }

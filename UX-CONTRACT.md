@@ -138,7 +138,7 @@ O painel de tarefas mostra os tokens informados no resultado do turno. O limite 
 
 ## Histórico do saldo
 
-O cartão de Uso mostra o saldo da conta quando disponível. O modo simples mantém a cota com maior percentual usado. O avançado mostra todas as janelas informadas pelo Codex e indica quando a cota de 5h não veio na consulta. Nunca deduzimos a cota a partir de tokens.
+O cartão de Uso mostra o saldo da conta quando disponível. O modo simples mantém a cota com maior percentual usado. O avançado (a chave no alto do cartão) mostra todas as janelas informadas pelo Codex, indica quando a cota de 5h não veio na consulta e traz o total de tokens de cada motor; motor que só tem tokens aparece apenas com ele ligado. Nunca deduzimos a cota a partir de tokens.
 
 Cada consulta nova com saldo e identificador de conta alimenta o histórico local dos últimos sete dias. A média soma quedas entre leituras e só projeta dias restantes após 24h com alguma queda. Recargas, vencimentos e uso fora do Claudinei podem afetar a estimativa. O aviso de saldo baixo é configurado por navegador, aparece no cartão e não interrompe sessões.
 

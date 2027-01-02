@@ -111,7 +111,7 @@ export function UsageCard({ page = false }: { page?: boolean } = {}) {
   const [active, setActive] = useState<string[] | null>(null)
   const engines = useStore((s) => s.engines)
   const openUsage = useStore((s) => s.openUsage)
-  // avançado = todas as barras; desligado = só a sessão atual. Persistido.
+  // avançado = todas as barras e o total de tokens; desligado = só a sessão atual. Persistido.
   const [advanced, setAdvanced] = useState(() => localStorage.getItem(ADVANCED_KEY) === '1')
   const [showInfo, setShowInfo] = useState(false)
   const toggleAdvanced = () => {
@@ -205,6 +205,8 @@ export function UsageCard({ page = false }: { page?: boolean } = {}) {
       </div>
     )
   }
+  // O total de tokens é detalhe: só com a chave ligada. Motor que não tem mais nada a mostrar espera por ela também.
+  const listed = advanced ? engineIds : engineIds.filter((id) => barsByEngine.has(id) || (id === 'codex' && (credits || denied)))
   const claudeUpdated = Math.max(...claudeBars.map((l) => (l.updatedAt ? Date.parse(l.updatedAt) : NaN)).filter(Number.isFinite))
   const staleSince = Number.isFinite(claudeUpdated) && now - claudeUpdated > STALE_MS
     ? new Date(claudeUpdated).toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' }) : null
@@ -231,7 +233,7 @@ export function UsageCard({ page = false }: { page?: boolean } = {}) {
         </div>
       )}
       {claudeBars.map((l,i) => <PlanWindow key={i} limit={l}/>)}
-      {engineIds.map((id) => {
+      {listed.map((id) => {
         const meta = engines.find((e) => e.id === id)
         const tk = tokens[id]
         const bars = barsByEngine.get(id) ?? []
@@ -247,7 +249,7 @@ export function UsageCard({ page = false }: { page?: boolean } = {}) {
             {id === 'codex' && denied && <div role="status" className="usage-row__reset">{t('usage.limitsUnavailable')}</div>}
             {id === 'codex' && stale && <div role="status" className="usage-credit-warning">{t('usage.stale')}</div>}
             {id === 'codex' && credits && <CreditBalance credits={credits} advanced={advanced} threshold={threshold} setThreshold={setThreshold} />}
-            {tk && (
+            {advanced && tk && (
             <div className="usage-tokens" title={t('usage.tokensTip')}>
             <div className="usage-tokens__total">
               <span className="usage-tokens__num">{fmtTokens(tk.total.total)}</span>

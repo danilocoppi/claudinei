@@ -1298,12 +1298,9 @@ button.term-card__favorite:disabled { cursor: wait; }
   .sidebar__top-actions > button { min-height: 40px; min-width: 38px; }
   .sidebar__footer-row { min-height: 40px; }
 }
-/* No toque não há o "passar por cima": o ⋮ fica sempre à vista, com alvo de 40px ao
-   lado das duas linhas do cartão, e devolve ao nome o espaço da estrela e da seta.
-   As duas ações estão no menu. Sem ⋮ (quem não administra), a estrela e a seta ficam. */
+/* A estrela e a seta são os controles diretos também no toque. */
 @media (hover: none) {
   .term-card__favorite, .term-card__action--reveal { opacity: 1; }
-  .term-card__title:has(.term-card__gear) :is(.term-card__favorite:not(.is-favorite), .term-card__caret) { display: none; }
   .term-card:has(.term-card__gear) { padding-right: 42px; }
   button.term-card__gear { position: absolute; top: 0; right: 0; bottom: 0; width: 40px; height: auto; min-height: 40px; }
 }

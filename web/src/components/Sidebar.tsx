@@ -1148,8 +1148,7 @@ export function Sidebar() {
       </div>
 
       {menuFor && (
-        <TerminalMenu project={menuFor.p} x={menuFor.x} y={menuFor.y} onDone={() => setMenuFor(null)}
-          card={{ collapsed: collapsedCards.includes(menuFor.p.id), toggle: () => toggleCard(menuFor.p.id) }} />
+        <TerminalMenu project={menuFor.p} x={menuFor.x} y={menuFor.y} onDone={() => setMenuFor(null)} />
       )}
 
       {groupMenuFor && createPortal(

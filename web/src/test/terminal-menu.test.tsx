@@ -193,8 +193,8 @@ describe('o menu diz do que é feito', () => {
     // O ⋮ do cartão é de quem administra; o do título da conversa usa o mesmo menu.
     render(<TerminalMenu project={useStore.getState().projects[0]} x={0} y={0} onDone={() => {}} />)
     const pop = within(document.querySelector('.sess-pop') as HTMLElement)
-    for (const gone of ['Controle remoto', 'Git worktree', 'Automações', 'Uso de credenciais', 'Novo terminal Race']) expect(pop.queryByRole('button', { name: gone })).toBeNull()
-    for (const kept of ['Fixar', 'Assentar', 'Adiar', 'Agendas', 'Copiar caminho', 'Editar', 'Excluir']) expect(pop.getByRole('button', { name: kept })).toBeTruthy()
+    for (const gone of ['Fixar', 'Controle remoto', 'Git worktree', 'Automações', 'Uso de credenciais', 'Novo terminal Race']) expect(pop.queryByRole('button', { name: gone })).toBeNull()
+    for (const kept of ['Assentar', 'Adiar', 'Agendas', 'Copiar caminho', 'Editar', 'Excluir']) expect(pop.getByRole('button', { name: kept })).toBeTruthy()
   })
 
   it('abre com o foco no primeiro item, anda com as setas e devolve o foco no Escape', async () => {

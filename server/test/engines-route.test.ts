@@ -29,7 +29,7 @@ describe('GET /api/engines', () => {
     expect(byId.opencode.chat).toEqual({rest:true,steerReceipt:true})
     for(const id of ['kimi','copilot'])expect(byId[id].chat).toEqual({rest:true,steerReceipt:false})
     expect(byId.claude.icon).toBeTruthy()
-    expect(byId.claude.models).toContain('fable')
+    expect(byId.claude.models).not.toContain('fable')
     expect(byId.claude.slashSource).toBe('protocol')
     expect(byId.codex.label).toBeTruthy()
     expect(codexMetadata.refresh).toHaveBeenCalled()

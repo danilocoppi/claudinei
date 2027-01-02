@@ -22,7 +22,7 @@ import { suggestedEffort, effortsForModel, modelDisplayName } from '../../../sha
 
 /** Chaves i18n dos rótulos de modelo conhecidos (hoje só os do Claude). Modelos
  * sem entrada aqui usam o nome retornado pela engine, ou o id como fallback. */
-const MODEL_KEY: Record<string, string> = { '': 'session.modelDefault', fable: 'session.modelFable', opus: 'session.modelOpus', sonnet: 'session.modelSonnet', haiku: 'session.modelHaiku' }
+const MODEL_KEY: Record<string, string> = { '': 'session.modelDefault', opus: 'session.modelOpus', sonnet: 'session.modelSonnet', haiku: 'session.modelHaiku' }
 
 function GlobalSetting({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
   const { t } = useTranslation()

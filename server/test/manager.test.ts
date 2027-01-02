@@ -2,6 +2,7 @@ import { fakeProbes } from './fake-probes.js'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { openDb, type Db } from '../src/db.js'
 import { createProjectsService, type Project } from '../src/projects.js'
+import { claudeModelArgs } from '../src/claude/models.js'
 import { createSessionManager } from '../src/claude/manager.js'
 import { ClaudeSession, type SessionOptions } from '../src/claude/session.js'
 import { fileURLToPath } from 'node:url'
@@ -444,7 +445,7 @@ describe('SessionManager', () => {
       // Toda sessão agora nasce com --dangerously-skip-permissions (Task 1); o
       // terminal interativo replica a mesma flag sempre — a engine.terminalCommand
       // do Claude monta exatamente esses args (resume + skip permissions).
-      expect(launches[0].args).toEqual(['--resume', engineSessionId, '--dangerously-skip-permissions'])
+      expect(launches[0].args).toEqual(['--resume', engineSessionId, '--dangerously-skip-permissions', ...claudeModelArgs()])
 
       expect(
         broadcasts.some((b: any) => b.type === 'session_status' && b.localId === info.localId && b.status === 'in_terminal'),
@@ -543,7 +544,7 @@ describe('SessionManager', () => {
 
         // sem --resume: o id fantasma foi descartado antes de virar argv
         expect(launches).toHaveLength(1)
-        expect(launches[0].args).toEqual(['--dangerously-skip-permissions'])
+        expect(launches[0].args).toEqual(['--dangerously-skip-permissions', ...claudeModelArgs()])
         // e some do banco, senão a próxima abertura tentaria o mesmo fantasma
         const row = db.prepare('SELECT claude_session_id FROM sessions WHERE local_id=?').get('fantasma') as any
         expect(row.claude_session_id).toBeNull()
@@ -568,7 +569,7 @@ describe('SessionManager', () => {
 
         await mgr.openInTerminal('fantasma2')
 
-        expect(launches[0].args).toEqual(['--resume', 'thread-real', '--dangerously-skip-permissions'])
+        expect(launches[0].args).toEqual(['--resume', 'thread-real', '--dangerously-skip-permissions', ...claudeModelArgs()])
         const row = db.prepare('SELECT claude_session_id FROM sessions WHERE local_id=?').get('fantasma2') as any
         expect(row.claude_session_id).toBe('thread-real')
       } finally {
@@ -585,7 +586,7 @@ describe('SessionManager', () => {
       await mgr.openInTerminal('sem-conversa')
       // engine default 'claude' → terminalCommand sem resumeSessionId = fresh (sem --resume)
       expect(launches).toHaveLength(1)
-      expect(launches[0].args).toEqual(['--dangerously-skip-permissions'])
+      expect(launches[0].args).toEqual(['--dangerously-skip-permissions', ...claudeModelArgs()])
     })
 
     it('Codex sem claude_session_id no banco: retoma o último thread da pasta (rollout) em vez de abrir fresh', async () => {

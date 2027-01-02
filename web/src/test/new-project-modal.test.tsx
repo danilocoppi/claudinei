@@ -430,7 +430,7 @@ describe('NewProjectModal — motores do terminal', () => {
 
 describe('NewProjectModal — perfil (Claude)', () => {
   const CLAUDE: EngineMeta = {
-    id: 'claude', label: 'Claude Code', icon: 'claude', models: ['', 'fable', 'opus', 'sonnet', 'haiku'],
+    id: 'claude', label: 'Claude Code', icon: 'claude', models: ['', 'opus', 'sonnet', 'haiku'],
     efforts: ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'], permissions: [], slashSource: 'protocol', slashCommands: [],
   }
   const CODEX: EngineMeta = { id: 'codex', label: 'Codex', icon: 'codex', models: [''], efforts: [], permissions: [], slashSource: 'none', slashCommands: [] }
@@ -470,7 +470,7 @@ describe('NewProjectModal — perfil (Claude)', () => {
     expect(select(/Effort padrão/).value).toBe('medium')
     expect(select(/Modelo dos subagentes/).value).toBe('haiku')
     const models = [...select(/Modelo padrão/).options].map((o) => o.value)
-    expect(models).toEqual(['', 'fable', 'opus', 'sonnet', 'haiku'])
+    expect(models).toEqual(['', 'opus', 'sonnet', 'haiku'])
     expect(select(/Modelo padrão/).options[0].textContent).toBe('Padrão do Claude Code')
     const efforts = [...select(/Effort padrão/).options].map((o) => o.value)
     expect(efforts).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max'])

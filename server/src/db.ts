@@ -1,4 +1,5 @@
 import { ensureReported } from './usage-index/reported.js'
+import { migrateBlockedModels } from './claude/models.js'
 import { migrateTurnCosts } from './claude/cost.js'
 import { migrateTabs } from './tabs/migrate.js'
 import Database from 'better-sqlite3'
@@ -544,5 +545,6 @@ export function openDb(path: string): Db {
   migrateTurnCosts(db)
   ensureReported(db)
   migrateTabs(db, path)
+  migrateBlockedModels(db)
   return db
 }

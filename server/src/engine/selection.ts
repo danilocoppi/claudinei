@@ -3,6 +3,7 @@ import { effortsForModel } from '../../../shared/engine-options.js'
 import { CODEX_EFFORTS } from '../../../shared/codex-models.js'
 import { UserError } from '../user-error.js'
 import { codexMetadata, validModel } from './codex/codex-metadata.js'
+import { blockedClaudeModel } from '../claude/models.js'
 import { getEngine } from './registry.js'
 import { binAvailable } from './available.js'
 
@@ -27,6 +28,8 @@ export function checkSelection(id: string, choice: Choice, opts: {
   const known = !!snapshot?.identified && c.catalogConfirmed
   if ((model != null && typeof model !== 'string') || (effort != null && typeof effort !== 'string'))
     throw new UserError('model_unavailable', 'Confira o modelo e o esforço.')
+  if (id === 'claude' && blockedClaudeModel(model))
+    throw new UserError('model_unavailable', 'O Fable está bloqueado no Claudinei. Escolha outro modelo.')
   const missing = model ? !c.models.includes(model) : c.configuredIssue?.reason === 'not_listed'
   // A ausência numa lista parcial não comprova remoção. Continua obrigatório
   // validar a sintaxe dos argumentos que podem chegar à linha de comando.

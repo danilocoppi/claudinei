@@ -10,6 +10,7 @@ import { turnCost } from './cost.js'
 import { createLineParser } from './parser.js'
 import type { ClaudeEvent } from './events.js'
 import type { EngineSession, ForkFrom } from '../engine/types.js'
+import { claudeModelArgs } from './models.js'
 import { claudeBranchArgs } from '../branch/engine-args.js'
 import { userEchoEvent } from '../engine/echo.js'
 import { PROGRESS_RULE } from '../hermes/instructions.js'
@@ -154,6 +155,7 @@ export function buildClaudeArgs(opts: {
   if (opts.resumeSessionId) args.push('--resume', opts.resumeSessionId)
   else if (opts.continueLatest) args.push('--continue')
   if (opts.model) args.push('--model', opts.model)
+  args.push(...claudeModelArgs(opts.model))
   if (opts.effort) args.push('--effort', opts.effort)
   if (opts.hermes) {
     const mcpConfig = JSON.stringify({

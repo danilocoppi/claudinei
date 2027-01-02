@@ -18,7 +18,7 @@ import { EngineIcon } from './EngineIcon'
 import { modelDisplayName } from '../../../shared/engine-options'
 
 /** Rótulos dos modelos do Claude (os mesmos do seletor da sessão). */
-const MODEL_KEY: Record<string, string> = { fable: 'session.modelFable', opus: 'session.modelOpus', sonnet: 'session.modelSonnet', haiku: 'session.modelHaiku' }
+const MODEL_KEY: Record<string, string> = { opus: 'session.modelOpus', sonnet: 'session.modelSonnet', haiku: 'session.modelHaiku' }
 /** Modelos dos subagentes no perfil; '' = herdar o do chat. */
 const SUBAGENT_MODELS = ['', 'sonnet', 'haiku', 'opus']
 

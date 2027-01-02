@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { CLAUDE_MODELS, claudeModelArgs } from '../claude/models.js'
 import { ClaudeSession, asksPermission, type PermissionMode } from '../claude/session.js'
 import { parseTranscriptLines, latestTranscriptId, readTranscript, readTranscriptPage, transcriptExists, transcriptPath } from '../history.js'
 import type { HistoryPage, HistoryPageOptions } from '../history-page.js'
@@ -12,7 +13,7 @@ export function claudeConfigDir(): string {
 }
 
 const CAPABILITIES: EngineCapabilities = {
-  models: ['', 'fable', 'opus', 'sonnet', 'haiku'],
+  models: ['', ...CLAUDE_MODELS],
   efforts: ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
   contextManagement: true,
   permissions: ['bypassPermissions', 'default', 'auto', 'acceptEdits', 'plan'],
@@ -88,7 +89,7 @@ export const claudeEngine: Engine = {
     return {
       file: opts.bin ?? process.env.CLAUDINEI_CLAUDE_BIN ?? 'claude',
       // Com conversa → retoma; sem conversa → sessão nova (fresh).
-      args: opts.resumeSessionId ? ['--resume', opts.resumeSessionId, ...mode] : mode,
+      args: [...(opts.resumeSessionId ? ['--resume', opts.resumeSessionId] : []), ...mode, ...claudeModelArgs()],
     }
   },
 

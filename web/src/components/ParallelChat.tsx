@@ -17,6 +17,7 @@ import { QueuePanel } from './QueuePanel'
 import { GoalNotice } from './GoalNotice'
 import { ReauthBanner } from './ReauthBanner'
 import { UsageLimitNotice } from './UsageLimitNotice'
+import { ModelNotice } from './ModelNotice'
 import { SLACK } from '../scrollFollow'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
@@ -321,6 +322,8 @@ function Second({id,title}:{id:string;title:string}) {
         {admin&&<ChatLogin projectId={projectId} engine={engine} tabId={session.extraTab?session.tabId:undefined}/>}
         <ReauthBanner localId={id} expired={session.authExpired}/>
         <UsageLimitNotice projectId={projectId} engine={engine} localId={id}/>
+        {/* Quem respondeu não é o modelo escolhido. */}
+        <ModelNotice session={session} />
         <GoalNotice projectId={projectId} engine={engine} localId={id} sessionStatus={session.status}/>
         <QueuePanel projectId={projectId} engine={engine} tabId={session.tabId} extraTab={session.extraTab}/>
         {['dead','stopped'].includes(session.status)&&<Resume key={id} id={id} detail={session.detail}/>}

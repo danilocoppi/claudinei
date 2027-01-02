@@ -31,7 +31,6 @@ import { RaceComparison } from './RaceComparison'
 import './race.css'
 
 const claudeLabels = {
-  fable: 'session.modelFable',
   opus: 'session.modelOpus',
   sonnet: 'session.modelSonnet',
   haiku: 'session.modelHaiku',

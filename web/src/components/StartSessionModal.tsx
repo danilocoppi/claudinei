@@ -22,7 +22,7 @@ import { modelDisplayName } from '../../../shared/engine-options'
  * silêncio: quem guarda os dois juntos é o teste "o rótulo do seletor bate com o
  * modelo servido" (server/test/e2e-real.test.ts, RUN_REAL=1). */
 const MODEL_KEY: Record<string, string> = {
-  '': 'session.modelDefault', fable: 'session.modelFable', opus: 'session.modelOpus', sonnet: 'session.modelSonnet', haiku: 'session.modelHaiku',
+  '': 'session.modelDefault', opus: 'session.modelOpus', sonnet: 'session.modelSonnet', haiku: 'session.modelHaiku',
 }
 
 // Últimas escolhas do operador (engine global; model/permission POR engine) — sem

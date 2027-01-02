@@ -13,7 +13,7 @@ const project: Project = { id: 1, name: 'AiShiba', path: '/tmp/a', color: '#ff00
 // em produção o App carrega isto no boot via GET /api/engines.
 const CLAUDE: EngineMeta = {
   id: 'claude', label: 'Claude Code', icon: 'claude',
-  models: ['', 'fable', 'opus', 'sonnet', 'haiku'],
+  models: ['', 'opus', 'sonnet', 'haiku'],
   efforts: ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
   permissions: ['bypassPermissions', 'default', 'auto', 'acceptEdits', 'plan'],
   slashSource: 'protocol', slashCommands: [],

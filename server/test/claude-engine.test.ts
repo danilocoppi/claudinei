@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { claudeModelArgs } from '../src/claude/models.js'
 import { claudeEngine } from '../src/engine/claude-engine.js'
 import { encodeCwd } from '../src/history.js'
 import { getEngine, hasEngine } from '../src/engine/index.js'
@@ -24,17 +25,17 @@ describe('claudeEngine', () => {
 
   it('terminalCommand devolve claude --resume <id> --dangerously-skip-permissions', () => {
     expect(claudeEngine.terminalCommand({ resumeSessionId: 'abc', projectPath: '/tmp', bin: 'claude' }))
-      .toEqual({ file: 'claude', args: ['--resume', 'abc', '--dangerously-skip-permissions'] })
+      .toEqual({ file: 'claude', args: ['--resume', 'abc', '--dangerously-skip-permissions', ...claudeModelArgs()] })
   })
 
   it('terminalCommand SEM id → sessão nova (fresh), sem --resume', () => {
     expect(claudeEngine.terminalCommand({ projectPath: '/tmp', bin: 'claude' }))
-      .toEqual({ file: 'claude', args: ['--dangerously-skip-permissions'] })
+      .toEqual({ file: 'claude', args: ['--dangerously-skip-permissions', ...claudeModelArgs()] })
   })
 
   it('capabilities traz as listas do Claude', () => {
     const c = claudeEngine.capabilities()
-    expect(c.models).toContain('fable')
+    expect(c.models).not.toContain('fable')
     expect(c.efforts).toContain('ultracode')
     expect(c.permissions).toContain('bypassPermissions')
     expect(c.slashSource).toBe('protocol')

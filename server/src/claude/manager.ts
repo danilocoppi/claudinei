@@ -22,6 +22,7 @@ import { taskSpent } from '../delegate/usage.js'
 import { getEngine, DEFAULT_ENGINE_ID, type EngineId, type EngineSession, type EngineSessionOptions } from '../engine/index.js'
 import { userEchoEvent } from '../engine/echo.js'
 import { withTime } from '../engine/event-time.js'
+import { modelDiffers } from './models.js'
 import { contextWindowFor, windowFromModelUsage, DEFAULT_CONTEXT_WINDOW } from './context-window.js'
 import { recordThread, foreignThreadIds, ownLatestThread, isSharedPath } from '../project-threads.js'
 import { UserError, rewindPending as rewindPendingError } from '../user-error.js'
@@ -94,6 +95,10 @@ export interface SessionInfo {
   stillbornAt: string | null
   /** Último contexto medido da conversa principal, persistido: sobrevive ao reinício (o `contextTokens` vivo não). null = desconhecido (nunca medido, ou compactou desde então). */
   lastContextTokens: number | null
+  /** O modelo que escreveu a última resposta do agente principal (só Claude). `model` é a escolha; este é o fato. null = ainda não respondeu com a escolha atual. */
+  answeredModel?: string | null
+  /** A última resposta veio de um modelo diferente do escolhido. */
+  modelDiffers?: boolean
   /** Aviso do plugin "You should know" desenhado agora (árvore do plugin) — só sessão VIVA do Claude. Ausente = nenhum. */
   headsUp?: HeadsUpNode
 }
@@ -467,7 +472,7 @@ export function createSessionManager(deps: Deps) {
     tabId?: string
     extra: boolean
     generation?: string
-    session: EngineSession; projectId: number; engine: EngineId; contextTokens?: number; contextWindow?: number; autoCompacting?: boolean; initModel?: string
+    session: EngineSession; projectId: number; engine: EngineId; contextTokens?: number; contextWindow?: number; autoCompacting?: boolean; initModel?: string; expectedKnown?: boolean; answeredModel?: string
     /** O último contexto gravado em `sessions.context_tokens` (evita reescrever o mesmo número a cada mensagem). */
     savedContext?: number | null
     idleSince?: number
@@ -847,6 +852,10 @@ export function createSessionManager(deps: Deps) {
     deps.db.prepare('UPDATE sessions SET context_tokens=? WHERE local_id=?').run(tokens, localId)
   }
 
+  const saveModel = (localId: string, column: 'answered_model' | 'expected_model', model: string) => {
+    deps.db.prepare(`UPDATE sessions SET ${column}=? WHERE local_id=?`).run(model, localId)
+  }
+
   // O id efetivo: o do processo vivo, ou — enquanto ele ainda não emitiu o
   // init (ex.: revive/--continue ficam em 'starting' até a 1ª msg) — o que já
   // está persistido no banco. Assim a UI conhece o id imediatamente e carrega
@@ -996,6 +1005,7 @@ export function createSessionManager(deps: Deps) {
         turnEndedAt: info?.turnEndedAt ?? null,
         stillbornAt: info?.stillbornAt ?? null,
         lastContextTokens: info?.lastContextTokens ?? null,
+        answeredModel: info?.answeredModel, modelDiffers: info?.modelDiffers,
       }
     }
     // Pertence a esta geração. Uma leitura da conta ou o relógio do servidor
@@ -1181,6 +1191,21 @@ export function createSessionManager(deps: Deps) {
         if (entryI && engine === 'claude') {
           entryI.initModel = event.model
           entryI.contextWindow = contextWindowFor(event.model)
+          // Só o 1º init da escolha: depois de uma troca automática, os seguintes
+          // podem trazer o modelo substituto e esconderiam a diferença.
+          if (event.model && !entryI.expectedKnown) {
+            entryI.expectedKnown = true
+            const before = infoOf(localId)
+            // Conversa reaberta ainda no substituto: a diferença continua valendo.
+            if (!(before?.modelDiffers && before.answeredModel === event.model)) {
+              // A resposta de outro modelo é do processo anterior, e este já subiu no certo.
+              if (before?.answeredModel && before.answeredModel !== event.model) {
+                deps.db.prepare('UPDATE sessions SET answered_model=NULL WHERE local_id=?').run(localId)
+                entryI.answeredModel = undefined
+              }
+              saveModel(localId, 'expected_model', event.model)
+            }
+          }
         }
         // O init carrega a lista de slash commands instalados: persiste para o
         // autocomplete do chat ficar disponível já no load (sem esperar a 1ª msg).
@@ -1272,6 +1297,24 @@ export function createSessionManager(deps: Deps) {
       //
       // Subagente não conta: a conversa dele é outra, e menor — deixá-la entrar
       // faria o medidor pular para baixo no meio do turno principal.
+      if (engine === 'claude' && event.kind === 'system' && event.subtype === 'model_refusal_fallback') {
+        const raw = event.raw as { originalModel?: unknown; original_model?: unknown } | undefined
+        const original = raw?.originalModel ?? raw?.original_model
+        const entry = live.get(localId)
+        if (entry && typeof original === 'string') { entry.expectedKnown = true; saveModel(localId, 'expected_model', original) }
+      }
+      if (engine === 'claude' && event.kind === 'assistant') {
+        const entry = live.get(localId)
+        const raw = event.raw as { parent_tool_use_id?: string; agent_id?: string } | undefined
+        const model = (event.message as { model?: unknown } | undefined)?.model
+        // Chega a cada mensagem do agente: só grava e avisa a tela quando muda.
+        if (entry?.session === session && !raw?.parent_tool_use_id && !raw?.agent_id &&
+            typeof model === 'string' && model && model !== '<synthetic>' && entry.answeredModel !== model) {
+          entry.answeredModel = model
+          saveModel(localId, 'answered_model', model)
+          deps.broadcast(statusMsg())
+        }
+      }
       if (event.kind === 'assistant' && typeof event.contextTokens === 'number') {
         const raw = event.raw as { parent_tool_use_id?: string; agent_id?: string } | undefined
         const deSubagente = !!(raw?.parent_tool_use_id || raw?.agent_id)
@@ -1438,6 +1481,10 @@ export function createSessionManager(deps: Deps) {
       turnEndedAt: row.turn_ended_at ?? null,
       stillbornAt: row.stillborn_at ?? null,
       lastContextTokens: row.context_tokens ?? null,
+      ...((row.engine ?? DEFAULT_ENGINE_ID) === 'claude' && {
+        answeredModel: row.answered_model ?? null,
+        modelDiffers: modelDiffers(row.model, row.expected_model, row.answered_model),
+      }),
     }
   }
 
@@ -1978,7 +2025,9 @@ export function createSessionManager(deps: Deps) {
       // '' = limpar (Padrão): COALESCE não distingue "limpar" de "não tocar",
       // então o model tem update próprio com NULLIF.
       if (opts.model !== undefined) {
-        deps.db.prepare(`UPDATE sessions SET model = NULLIF(?, ''), updated_at = datetime('now') WHERE local_id = ?`).run(opts.model, localId)
+        deps.db.prepare(`UPDATE sessions SET model = NULLIF(?, ''), answered_model = NULL, expected_model = NULL, updated_at = datetime('now') WHERE local_id = ?`).run(opts.model, localId)
+        const current = live.get(localId)
+        if (current) { current.expectedKnown = false; current.answeredModel = undefined }
       }
       deps.db.prepare(
         `UPDATE sessions SET permission_mode = COALESCE(?, permission_mode), updated_at = datetime('now') WHERE local_id = ?`,
@@ -2015,6 +2064,7 @@ export function createSessionManager(deps: Deps) {
         backgroundTasks: info.backgroundTasks, authExpired: info.authExpired, contextTokens: info.contextTokens, contextWindow: info.contextWindow,
         pendingQuestion: info.pendingQuestion, pendingPermissions: info.pendingPermissions, contextCap: info.contextCap, resting: info.resting, compactingSince: info.compactingSince,
         turnEndedAt: info.turnEndedAt, lastContextTokens: info.lastContextTokens,
+        answeredModel: info.answeredModel, modelDiffers: info.modelDiffers,
       })
       return info
     },

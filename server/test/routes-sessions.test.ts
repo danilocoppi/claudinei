@@ -132,29 +132,29 @@ describe('rotas de sessões', () => {
     await app.inject({ method: 'POST', url: `/api/sessions/${localId}/stop` })
   })
 
-  it('cria sessão com model:"fable" → 201 e persiste model', async () => {
+  it('recusa criar sessão com model:"fable" e não grava nada', async () => {
+    const total = () => (db.prepare('SELECT count(*) AS n FROM sessions').get() as { n: number }).n
+    const before = total()
     const res = await app.inject({
       method: 'POST',
       url: `/api/projects/${projectId}/sessions`,
       payload: { model: 'fable' },
     })
-    expect(res.statusCode).toBe(201)
-    const { localId } = res.json()
-    const row = db.prepare('SELECT model FROM sessions WHERE local_id=?').get(localId) as any
-    expect(row.model).toBe('fable')
-    await app.inject({ method: 'POST', url: `/api/sessions/${localId}/stop` })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('model_unavailable')
+    expect(total()).toBe(before)
   })
 
-  it('nome completo de modelo ("claude-fable-5") é aceito e persiste', async () => {
+  it('nome completo de modelo ("claude-opus-4-8") é aceito e persiste', async () => {
     const res = await app.inject({
       method: 'POST',
       url: `/api/projects/${projectId}/sessions`,
-      payload: { model: 'claude-fable-5' },
+      payload: { model: 'claude-opus-4-8' },
     })
     expect(res.statusCode).toBe(201)
     const { localId } = res.json()
     const row = db.prepare('SELECT model FROM sessions WHERE local_id=?').get(localId) as any
-    expect(row.model).toBe('claude-fable-5')
+    expect(row.model).toBe('claude-opus-4-8')
     await app.inject({ method: 'POST', url: `/api/sessions/${localId}/stop` })
   })
 

@@ -56,6 +56,17 @@ export function engineLedger(db:Db,start:string,end:string,localDay:(hour:string
   function finish(tabs:TabConsumption[],projects:{names:string[];byEngine:Record<string,{spent:number}>}[]):EngineBreakdown{
     for(const {engine,hour} of activitySince(db,start,end))onDay(get(engine),localDay(hour))
     for(const c of hours)charge(onDay(get(c.engine),localDay(c.hour)),c)
+    // As abas de cada projeto e motor: as que existem e as removidas que gastaram no período.
+    const siblings=new Map<string,Set<string>>(),lines=new Map<UsageGroup,string>()
+    function sibling(engine:string,project:string,tab:string,line?:UsageGroup){
+      const key=JSON.stringify([engine,'project',project])
+      siblings.set(key,(siblings.get(key)??new Set()).add(tab))
+      if(line)lines.set(line,key)
+    }
+    if(exists('terminal_tabs'))
+      for(const t of db.prepare(`SELECT t.engine,p.name project,t.tab_id tab FROM terminal_tabs t
+        JOIN projects p ON p.id=t.project_id WHERE t.state!='removed'`).iterate() as Iterable<{engine:string;project:string;tab:string}>)
+        sibling(t.engine,t.project,t.tab)
     if(exists('terminal_tabs')&&exists('usage_charge_place')){
       type Entry=ReportedCharge&{engine:string;project:string;name:string;tab:string}
       const scopes=db.prepare(`SELECT a.engine,p.name project,t.name,a.tab,c.source,c.unit,sum(c.value) value FROM usage_activity a
@@ -67,6 +78,7 @@ export function engineLedger(db:Db,start:string,end:string,localDay:(hour:string
         if(c.unit)charge(project,c)
         if(c.name){
           const tab=group(c.engine,'tab',tabLabel(c.project,c.name,c.tab),null)
+          sibling(c.engine,c.project,c.tab,tab)
           if(c.unit)charge(tab,c)
         }
       }
@@ -77,7 +89,8 @@ export function engineLedger(db:Db,start:string,end:string,localDay:(hour:string
     for(const tab of tabs){
       if(!tab.engine)continue
       const label=tabLabel(tab.project,tab.name,tab.tabId)
-      group(tab.engine,'tab',label,tab.totals.spent)
+      const line=group(tab.engine,'tab',label,tab.totals.spent)
+      if(tab.project&&tab.tabId)sibling(tab.engine,tab.project,tab.tabId,line)
       for(const p of tab.parts){
         if(p.kind==='side')group(tab.engine,'side',label,p.spent)
         if(p.kind==='task'&&p.task){
@@ -86,6 +99,12 @@ export function engineLedger(db:Db,start:string,end:string,localDay:(hour:string
         }
       }
     }
+    // Com uma aba só do motor no projeto, a linha dela repetiria a do projeto. Fica quando o projeto não tem linha
+    // própria com o gasto: pasta dividida entre projetos soma numa linha com os nomes dos dois.
+    for(const r of engines.values())r.groups=r.groups.filter(g=>{
+      const key=lines.get(g),project=key&&groups.get(key)
+      return !project||siblings.get(key)!.size>1||(project.spent==null&&g.spent!=null)
+    })
     const startMs=Date.parse(start+':00:00Z'),until=Date.parse(end+':00:00Z')+3600000
     if(db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='spent_tokens'").get()){
       const flows=exists('flow_effects')

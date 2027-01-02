@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi, beforeAll } from 'vitest'
 import { render, cleanup, screen, fireEvent, within, act } from '@testing-library/react'
 import { EngineTabs } from '../components/EngineTabs'
 import { useStore } from '../store'
@@ -261,6 +261,8 @@ describe('EngineTabs — aviso de terminal sem motor instalado', () => {
 })
 
 describe('destino do menu de abas',()=>{
+  // O diálogo carrega sob demanda: com a máquina cheia, a primeira carga passa do prazo do `findByRole`.
+  beforeAll(async()=>{await import('../components/TabDialog')})
   beforeEach(()=>{
     setup(['claude','codex'])
     useStore.setState({activeLocalId:'c1',view:'chat',extraTabs:true,me:{id:1,isAdmin:true} as any,tabs:{1:[

@@ -46,6 +46,8 @@ export function installSidebarCanvas(sidebar: HTMLElement, canvas: HTMLCanvasEle
     ratio = 1
   let nextGesture = 0,
     quietUntil = 0
+  // Ler `scrollTop` a cada passo obrigava a página a refazer o estilo antes da hora.
+  let offset = 0
   let glance: { node: HTMLElement; direction: number; at: number } | undefined
   const pointers = new Set<number>()
   const observed = new Set<Element>()
@@ -60,7 +62,7 @@ export function installSidebarCanvas(sidebar: HTMLElement, canvas: HTMLCanvasEle
     if (scroll === sidebar && sidebar.scrollTop) canvas.style.transform = 'none'
     const box = sidebar.getBoundingClientRect(),
       view = scroll.getBoundingClientRect()
-    const dy = scroll.scrollTop
+    const dy = (offset = scroll.scrollTop)
     top = scroll === sidebar ? 0 : view.top - box.top + sidebar.scrollTop
     height = scroll.clientHeight
     ratio = Math.min(window.devicePixelRatio || 1, 2)
@@ -174,7 +176,6 @@ export function installSidebarCanvas(sidebar: HTMLElement, canvas: HTMLCanvasEle
       if (dirty) measure()
       const now = performance.now()
       const moving = canMove()
-      const offset = scroll.scrollTop
       const rows = visibleRows(offset)
       const y = top + (scroll === sidebar ? offset : 0)
       const transform = 'translateY(' + y + 'px)'
@@ -239,6 +240,7 @@ export function installSidebarCanvas(sidebar: HTMLElement, canvas: HTMLCanvasEle
     layout()
   }
   function interaction() {
+    offset = scroll.scrollTop
     active = glance = undefined
     quietUntil = performance.now() + 180
     queue()
@@ -258,7 +260,7 @@ export function installSidebarCanvas(sidebar: HTMLElement, canvas: HTMLCanvasEle
     const now = performance.now()
     if (now < quietUntil || !onscreen || document.hidden) return
     const node = row.querySelector('[data-canvas-face]')
-    const actor = visibleRows(scroll.scrollTop).find((a) => a.node === node)
+    const actor = visibleRows(offset).find((a) => a.node === node)
     if (!actor) return
     const box = actor.node.getBoundingClientRect()
     play(actor, now, true, e.clientX < box.left + box.width / 2 ? -1 : 1)

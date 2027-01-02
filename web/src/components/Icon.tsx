@@ -16,7 +16,7 @@ export function Icon({ value, size, className }: { value?: string | null; size?:
   const px = size ?? 16
 
   if (parsed.kind === 'emoji') {
-    return <span className={cls} style={{ fontFamily: 'var(--emoji), inherit' }}>{parsed.char}</span>
+    return <span className={cls} style={{ fontFamily: 'var(--emoji)', ...(size && { display: 'inline-grid', placeItems: 'center', width: px, height: px, lineHeight: 1, fontSize: px }) }}>{parsed.char}</span>
   }
 
   // Enquanto o desenho não chegou (ou o token não existe mais), o espaço é

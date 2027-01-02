@@ -2583,7 +2583,7 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
    é o CORPO da linha, não ela. As pontas arredondam, e é isso que faz o traço ler
    como um colchete que abre e fecha em vez de um corte de linha infinita. */
 .sidebar.rail-mode {
-  width: 68px; flex: none; padding: calc(8px * var(--density)) 0;
+  width: 100px; flex: none; padding: calc(8px * var(--density)) 0;
   gap: calc(4px * var(--density)); overflow-x: hidden;
 }
 .sidebar.rail-mode .sidebar__top { justify-content: center; padding: 0 4px; }
@@ -2632,21 +2632,11 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 
 /* Contêiner é CHIP, terminal é rosto. Sem essa diferença a régua vira uma pilha
    de ícones iguais e o traço fica sozinho contando a história. */
-/* O ícone monta no canto do rosto, com um anel na cor do fundo para não encostar
-   nele: um objeto só, em vez de dois competindo pela largura. */
-.rail-mark { position: relative; display: grid; place-items: center; }
-.rail-mark .rail-ico {
-  position: absolute; right: -5px; bottom: -3px;
-  display: grid; place-items: center; padding: 1px;
-  border-radius: 999px; background: var(--bg);
-  box-shadow: 0 0 0 1.5px var(--bg);
-}
-.rail-row:hover .rail-mark .rail-ico, .rail-row.active .rail-mark .rail-ico {
-  background: color-mix(in srgb, var(--surface-strong), var(--bg));
-}
-
+/* A coluna à direita fica livre para a contagem, mesmo com três caracteres. */
+.rail-mark { display: flex; align-items: center; gap: 6px; margin-right: auto; padding-left: 3px; }
+.rail-mark .rail-ico, .rail-chip .icon { flex: none; overflow: hidden; }
 .rail-chip {
-  display: grid; place-items: center; width: 26px; height: 22px; line-height: 1;
+  display: grid; place-items: center; width: 32px; height: 28px; line-height: 1;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--c) 26%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent);
@@ -2660,7 +2650,7 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 }
 .rail-chip--working { --c: var(--accent); }
 .rail-badge {
-  position: absolute; top: -1px; right: -1px;
+  position: absolute; top: 8px; right: 0;
   min-width: 14px; padding: 0 3px; border-radius: 999px;
   background: var(--accent); color: var(--on-accent);
   font-size: 9px; line-height: 15px; text-align: center;

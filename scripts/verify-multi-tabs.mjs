@@ -2701,7 +2701,7 @@ async function browserCase(){
       await w1.evaluate(()=>document.documentElement.dataset.theme='light-fun')
       await w1.setViewportSize({width,height:844})
       await w1.waitForFunction(lang=>document.documentElement.lang===lang,lang)
-      if(!await w1.locator('.browser-screen').isVisible())await w1.keyboard.press('Alt+b')
+      await showScreen(w1)
       await canvas(w1).waitFor()
       await visit('login')
       const snapshot=(await op('snapshot')).text

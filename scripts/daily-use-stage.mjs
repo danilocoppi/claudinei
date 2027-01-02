@@ -17,14 +17,17 @@ export const browser = await chromium.launch({ headless: true, args: ['--disable
 const unknown = new Set(), errors = []
 let current
 
-export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng = 'pt-BR', touch = width < 700, go = true, full = false, prefs = {}, local = {}, extra = {}, sockets = {}, mic = false } = {}) {
+export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng = 'pt-BR', touch = width < 700, go = true, full = false, prefs = {}, local = {}, extra = {}, sockets = {}, mic = false, timers = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1,
     serviceWorkers: 'block', locale: lng, timezoneId: 'America/Sao_Paulo' })
   const page = await context.newPage()
   page.setDefaultTimeout(6000)
   page.on('pageerror', e => errors.push(e.message))
   current = page
-  await page.clock.setFixedTime(NOW)
+  // O relógio do Playwright troca também setTimeout e rAF, e cada passo de animação custa vários disparos. Para medir
+  // consumo (`timers`), só a data muda.
+  if (timers) await page.addInitScript(now => { const Real = Date, shift = now - Real.now(); globalThis.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + shift) } static now() { return Real.now() + shift } } }, NOW)
+  else await page.clock.setFixedTime(NOW)
   await watchGestures(page)
   const data = { ...responses(full), ...extra }, posts = []
   data['/api/prefs'] = { appearance: { theme, ...prefs } }

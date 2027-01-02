@@ -53,7 +53,7 @@ export function createIconService(db: Db, deps: IconifyDeps = {}): IconService {
   async function bodies(tokens: string[]): Promise<IconBody[]> {
     // Um token que não tem a cara certa não vira URL: é ele que compõe o caminho
     // do pedido ao Iconify.
-    const wanted = [...new Set(tokens)].filter((t) => TOKEN_RE.test(t))
+    const wanted = [...new Set(tokens)].filter((t) => !t.startsWith('photo:') && TOKEN_RE.test(t))
     if (wanted.length === 0) return []
 
     const found = new Map<string, IconBody>()

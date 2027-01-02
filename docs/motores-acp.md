@@ -7,11 +7,11 @@ O Claudinei pode conversar com programas locais que falam o [Agent Client Protoc
 1. Instale e autentique o agente na máquina do servidor, com o usuário que executa o Claudinei. O programa precisa estar no PATH desse usuário. O Claudinei não baixa pacotes nem faz login pelo chat.
 2. Ao criar ou editar o terminal, escolha o agente em **Motores**. A lista de ausentes informa quais programas o servidor não encontrou. Encontrar o executável não comprova que a versão implementa ACP ou que a conta está conectada.
 3. Abra a aba do agente. Se ele informar uma lista de modelos, escolha o modelo nos controles da sessão. Cada aba consulta o seu próprio agente.
-4. Quando o agente pedir licença, confira a ação e escolha **Permitir uma vez** ou **Negar**. Uma permissão permanente não é concedida. Se só houver opções permanentes, o pedido é cancelado.
+4. Quando o agente pedir licença, confira a ação e escolha **Permitir uma vez** ou **Negar**. Se houver opção para a sessão, você pode autorizar até o fim dela. O Claudinei não concede permissão permanente pelo ACP.
 
 ## Programas reconhecidos
 
-Estas são as opções para os provedores adicionais do [T3 Code](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/provider/builtInDrivers.ts). O transporte e os recursos disponíveis podem diferir dos adaptadores próprios do T3.
+No menu do usuário, abra **Motores** para conferir a versão e os recursos do programa instalado. Os perfis adicionais abaixo ainda não foram testados com contas reais.
 
 | Agente | Identificador | Comando local |
 |---|---|---|
@@ -19,7 +19,7 @@ Estas são as opções para os provedores adicionais do [T3 Code](https://github
 | Google Antigravity | antigravity | `agy acp --process-per-session` ou `antigravity` com os mesmos argumentos |
 | Grok Build | grok | `grok agent stdio` |
 | Kiro | kiro | `kiro-cli acp` |
-| Pi | pi | [`pi-acp`](https://github.com/svkozak/pi-acp) |
+| Pi | pi | Indisponível. O adaptador `pi-acp` pode executar ferramentas sem pedir licença. |
 | Muse Code | muse | `muse acp` com `MUSE_EXPERIMENTAL_ACP=on` |
 | fx | fx | [`fx acp`](https://fx.sh/docs/using-fx/acp) |
 | Cursor | cursor | `cursor-agent acp` |
@@ -42,6 +42,10 @@ Use até 40 entradas com identificadores exclusivos iniciados por `acp-`. Manten
 
 O histórico local fica em `acp-history`, ao lado do banco. Inclui mensagens, raciocínio que o agente envia, chamadas de ferramentas e resultados, que podem conter dados privados. Proteja essa pasta junto com o banco. A retomada depende de o agente aceitar `session/resume` ou `session/load`. Quando ele não aceita, abra outra conversa explicitamente. Uma sessão de outra aba não é usada como substituta.
 
-Cada agente roda com os privilégios do usuário do serviço e as ferramentas e políticas dele. Use somente executáveis confiáveis. O Claudinei não cria uma caixa isolada, não fornece acesso a arquivos ou terminal por chamadas do cliente ACP e não injeta o servidor MCP do Claudinei. O agente pode ter ferramentas próprias que não solicitam licença.
+## Recursos por sessão
 
-A integração envia texto e recebe respostas em fluxo. A indicação de contexto depende dos dados do agente. Não há estimativa financeira própria para ACP, Terminal Raw, Race, cópia nativa de conversa ou conversa lateral isolada por esse adaptador.
+O Claudinei confere a identidade e a versão do agente na abertura. Modelos, esforço, modos, imagens, envio durante o turno, cópia integral e retomada dependem do que ele anuncia. Quando o motor informa contexto ou custo acumulado, o medidor usa os dados da sessão e calcula a diferença de custo na moeda informada. Sem leitura, o custo fica desconhecido.
+
+O cliente oferece formulários, terminal e a configuração do servidor MCP Hermes por aba. O agente precisa aceitar essa integração para usar as ferramentas de coordenação. O terminal verifica a pasta inicial dentro do projeto e aplica a licença da sessão. O programa executado tem os privilégios da conta do serviço. Use somente executáveis confiáveis, pois o agente pode ter ferramentas próprias sem pedido de licença.
+
+O perfil genérico não garante cópia até uma mensagem, conversa lateral isolada nem Terminal Raw. Veja os [limites do cliente ACP](canais-kimi-opencode.md#limites-da-base-acp) e a [comparação dos canais](contrato-dos-chats.md#diferenças-dos-canais).

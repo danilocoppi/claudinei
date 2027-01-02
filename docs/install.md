@@ -43,10 +43,13 @@ agent will follow anyway.
 |---|---|
 | **Node.js 22+** | developed and tested with **Node 24** |
 | **npm** | the repo uses npm workspaces (a single root `node_modules`) |
-| **Claude Code CLI** | the `claude` binary on PATH, **already authenticated** (run `claude` once → login). Install with `npm install -g @anthropic-ai/claude-code` |
-| **Other engines** (optional) | each one is used only if its CLI is on PATH and authenticated: **Codex** (`npm install -g @openai/codex`), **OpenCode** (`npm install -g opencode-ai`), **Kimi Code** (`npm install -g @moonshot-ai/kimi-code`, then `kimi login`) |
-| **git** | used by Claude Code's normal workflows |
+| **One agent CLI** | Choose Claude Code (`claude`), Codex (`codex`), Kimi Code (`kimi`), OpenCode (`opencode`) or a [compatible ACP agent](motores-acp.md). Install and sign in as the user running Claudinei. Make sure that user's PATH includes the executable. |
+| **git** | used for change tracking, undo, worktrees and Race |
 | **curl + tar** | used by the optional voice-transcription setup (standard on Linux and Windows 10+) |
+
+Start with the engine you use today. You can check versions and setup instructions
+in **Engines** in the user menu. [Kimi needs ACP and OpenCode needs the 1.x API](configuration.md#kimi-and-opencode).
+If building [TypeScript workflows](automacoes-typescript.md), check their additional Linux requirements.
 
 ---
 
@@ -309,7 +312,7 @@ schtasks /create /tn "Claudinei (WSL)" /sc onlogon ^
 **Platform-specific prerequisites:**
 
 1. **Windows 10 1809+ or Windows 11** — node-pty uses the ConPTY API, which only exists from there on.
-2. **Claude Code for Windows** installed and authenticated.
+2. A **Windows-compatible agent CLI** installed and authenticated under your Windows account.
 3. `node-pty` **ships a prebuilt Windows binary** (`win32-x64`) — normally `npm install` compiles nothing. If it does try to compile and fails:
    ```powershell
    # PowerShell as administrator

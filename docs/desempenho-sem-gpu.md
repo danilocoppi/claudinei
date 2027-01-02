@@ -1,5 +1,57 @@
 # Desempenho sem aceleração gráfica
 
+## Digitação com 40 terminais
+
+Ensaio de 2 de janeiro de 2027 com a interface de produção de `c0cba827`, Linux, Node 24 e Chrome
+com `--disable-gpu` a 1280 × 860. A lista tinha 40 terminais sintéticos e 20 pendências.
+Uma conversa recebeu um trecho de resposta a cada 100 ms pelo canal simulado.
+Foram três rodadas de 60 teclas por cenário. Todas as 720 chegaram ao campo.
+
+| Resposta em andamento | CPU normal | CPU com lentidão de 4× simulada pelo Chrome |
+| --- | ---: | ---: |
+| Curta, cerca de mil caracteres | 15,6 [15,5–15,6] ms | 28,0 [20,3–28,2] ms |
+| Longa, mais de 100 mil caracteres | 14,7 [13,8–15,3] ms | 19,8 [18,3–22,7] ms |
+
+Cada célula mostra a mediana e a faixa dos três percentis 95. O relógio começa
+em `keydown` e para no primeiro retorno de `requestAnimationFrame`, antes da pintura.
+A carga média do sistema no último minuto variou de 21,39 a 30,07 nas amostras.
+As diferenças entre as linhas não permitem concluir que mensagens longas sejam mais
+rápidas. O ensaio mede a interface, sem tempo de rede ou de inferência e sem executar
+40 agentes de verdade.
+
+O intervalo entre quadros é uma medida separada (`frameP95`). Na resposta longa,
+a mediana dos percentis 95 passou de 16,8 ms em velocidade normal para 50,1 ms
+com a CPU limitada. Mesmo quando a tecla é registrada logo, a animação pode perder fluidez.
+
+Para repetir, rode os comandos abaixo na raiz com Chromium disponível para o
+Playwright ou `CHROME_BIN` definido. Confira `keyP95` em cada `chat-live.json`.
+
+```sh
+npm run build -w web
+for i in 1 2 3
+do
+  node scripts/profile-chat-live.mjs --assets=web/dist --out="/tmp/claudinei-chat-$i" --only=teclas
+done
+```
+
+Na mesma árvore, `npm run test:startup` mediu 1.374.053 bytes de JavaScript inicial
+no aplicativo e 798.463 no controle remoto, sem compressão e com o maior dos idiomas.
+O teste exclui da abertura módulos como editor de código e navegador integrado.
+
+## Relatório de 90 dias
+
+Com 427.244 mensagens sintéticas, 64.080 delas atribuídas a tarefas, o cálculo de
+`buildUsageReport` levou 644,1 ms na revisão `c0cba827`. O valor é a mediana de três
+rodadas após aquecimento, sem cache de relatório.
+O banco de teste tinha 19.267 grupos e 38.392 blocos de consumo, com semente 5202.
+O tempo exclui a indexação, a rede e a montagem da tela. Os dados seguem o cenário
+de volume de [medir-consumo.mjs](../scripts/medir-consumo.mjs).
+
+## Comparação anterior com a versão 745463f
+
+Este ensaio usa outro cenário e mede a tecla até **dois** quadros. Os valores
+de abertura abaixo usam compressão e pertencem às versões comparadas naquela rodada.
+
 Comparação com a versão publicada `745463f`. Usamos Node 24, Chrome com
 `--disable-gpu`, janela de 1440 × 900 e dados sintéticos. A interface de
 produção recebeu respostas locais e eventos simulados. O servidor compilado

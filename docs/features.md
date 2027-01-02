@@ -1,19 +1,19 @@
 # Features
 
-Claudinei is a local web harness for coding agents: Claude Code, Codex, Kimi and
-OpenCode. It wraps the official CLIs instead of replacing them. Each project gets a
-terminal with its agent, and every terminal is visible and controllable from one
-browser tab, on the desktop or on the phone. This page lists what it does, grouped by
-the four things it adds over an agent in a plain terminal:
+[Claudinei](../README.md) is a self-hosted, multi-engine harness for coding agents.
+Start with [one CLI](install.md), then combine agents on the same folder or
+coordinate work across repositories. The server runs the programs. You control
+them from a desktop browser, the mobile app or a temporary phone connection.
 
-- [See more](#see-more): what each agent is doing, without reading the whole chat.
-- [Stay in control](#stay-in-control): stop, rewind, branch and approve from the browser.
-- [Everything built in](#everything-built-in): engines, voice, schedules, actions and
-  the rest, in one place.
-- [Many projects, continuously](#many-projects-continuously): dozens of terminals
-  working in parallel, and surviving restarts.
-
-To install it, see [Installation](install.md).
+| I want to… | Go to |
+| --- | --- |
+| Choose an engine and open a project | [Engines and tabs](#engines-and-tabs) · [Session settings](#per-session) |
+| Follow changes and review a delivery | [Conversation](#the-conversation) · [Progress](#progress-and-visuals) · [Files](#files) |
+| Take over, test or record a website | [Browser tools](#browser-tools) · [Private operations](#private-operations) |
+| Correct a request or compare approaches | [Turn controls](#the-turn) · [Branches](#branches) · [Race](#race-terminal) |
+| Run several projects | [Organization](#organize-dozens-of-terminals) · [Delegation](#agents-that-work-together) · [Recovery](#keep-running) |
+| Automate work and manage costs | [Workflows](#workflows) · [Usage and budgets](#context-and-usage) |
+| Set up my workspace | [Voice, shortcuts and appearance](#everything-built-in) · [Phone access](#phone-access) |
 
 ## Guides by topic
 
@@ -25,6 +25,25 @@ Guias em português, por tarefa.
 - **Trabalhar no navegador** · [Entrar em sites, transferir arquivos e gravar passos](navegador-uso-diario.md)
 - **Escolher motores** · [Kimi e OpenCode no chat](revisao-chats-kimi-opencode.md) · [Contrato para acrescentar um motor](contrato-dos-chats.md) · [Motores por ACP](motores-acp.md) · [Canais do Kimi e OpenCode](canais-kimi-opencode.md)
 - **Administrar o servidor** · [Desligar recursos](desligar-recursos.md) · [Desempenho sem GPU](desempenho-sem-gpu.md) · [Ensaiar a migração](ensaio-migracao.md)
+
+## Engines and tabs
+
+1. Open **Engines** in the user menu. Check the executable, version, available
+   features and account information when reported. Copy diagnostics, find
+   setup instructions or hide entries from the pickers without deleting chats.
+2. Add a terminal for a project folder. Use **+** above the chat to add named
+   tabs, even two using the same engine. Each has its own history, queue and
+   draft. Open a stopped tab with **View chat** or **Resume**. Removed tabs
+   keep their history under **All tabs**.
+3. Choose **Open beside** on another tab. Each side has a message field, a
+   progress view and, where available, a browser and raw terminal. The focused
+   side receives navigation from the sidebar. Close the split to keep working
+   in one pane without stopping either agent.
+
+Claude Code and Codex use their native interfaces. [Kimi Code and OpenCode](configuration.md#kimi-and-opencode)
+use persistent per-tab processes. [Additional local agents](motores-acp.md)
+negotiate features through ACP v1. Check the [channel comparison](contrato-dos-chats.md#diferenças-dos-canais)
+before relying on a feature such as mid-turn guidance or conversation copying.
 
 ## See more
 
@@ -46,10 +65,13 @@ Guias em português, por tarefa.
   terminal in the Working strip and shows a clock with the task count on collapsed
   cards. Questions and permission requests still take priority. A shell process
   keeps the background indicator until it exits, even if it is a long-lived server.
-- **Status at a glance.** Every terminal shows a face and a state (working, waiting for
-  you, asking permission, awaiting your answer, compacting), and a Working strip lists
-  every session in activity. Desktop notifications fire when an agent finishes, dies,
-  asks a question or needs permission.
+- **Needs me.** Use the sidebar or dashboard to see questions, approvals and
+  other pending decisions across tabs. Answer in place, advance to the next
+  request or go to its conversation. The away summary and desktop notifications
+  help you catch up after a break.
+- **Search.** Find a message, tool input, result or recorded reasoning in a long
+  chat. Search across terminals by tab or date, open a match in context and
+  return to the results or jump to the latest message.
 - **Heads-ups.** In Claude sessions, an optional parallel agent surfaces "You should
   know" notes above the input about something important you may have missed; it can
   be turned off per terminal.
@@ -59,15 +81,8 @@ Guias em português, por tarefa.
 - **Progress column.** Agents publish the state of a long task (`update_progress`):
   what they are doing now, each step with its status, and what they wait for from you.
   A column next to the chat shows it, so you follow the task without scrolling.
-- **Built-in browser.** One browser per terminal and engine, in the side column, that
-  the agent of any of the four engines drives through tools (`browser_open`,
-  `browser_snapshot`, `browser_act`, `browser_screenshot`…) while you watch it live.
-  Click to take control. Annotate the screen or pick elements by touch, mouse or name.
-  Review the marked image, crops, comments and element details in your draft.
-  The size menu and `browser_resize` set the viewport for everyone watching the tab.
-  Nothing is downloaded on its own. Install its
-  Chromium once on the server, see
-  [Built-in browser](install.md#built-in-browser-optional).
+- **Acceptance review.** Write a completion criterion, collect evidence, accept
+  or reopen the delivery and search previous decisions by text, file or date.
 - **This terminal's servers.** Dev servers an agent left running are listed per
   terminal, with Open and Stop, and Claudinei offers to stop them when you shut the
   terminal down.
@@ -76,6 +91,28 @@ Guias em português, por tarefa.
   Claudinei. With `check_page` it renders the page headless first and sees its own
   console errors. See [Rendered HTML previews](security.md#rendered-html-previews).
 
+![Progress beside the checkout conversation, with a task in progress and two remaining steps](assets/progress.png)
+
+### Browser tools
+
+[Install Chromium](install.md#built-in-browser-optional) on the server to open
+the browser column. The [browser guide](navegador-uso-diario.md) covers the controls.
+
+- **Watch and take over.** Follow up to four pages per terminal, including login
+  popups. Click to take control. Choose a phone, tablet, desktop or custom viewport
+  and rotate it. A second spectator can join without resizing the agent's page.
+- **Point to an element.** Annotate a capture, select elements by touch, pointer or
+  name and add comments. Review the screenshot, crops, locators and element details
+  before sending the attachment.
+- **Inspect and transfer.** Search network requests and console messages. Check
+  headers, bodies and response times. Approve uploads, save quarantined downloads
+  to the project or device, or discard them.
+- **Record a reproduction.** Capture video and steps, send key frames and steps
+  to chat, replay the flow or export a Playwright test.
+- **Decide who can act.** Set project rules for sites the agent can view or
+  operate. Saved website sessions are optional, shared by tabs of that project
+  and removable by site. Review the origin before approving a login.
+
 ### Files
 
 - **File and folder links.** Paths the agent mentions become links, folders included,
@@ -83,6 +120,10 @@ Guias em português, por tarefa.
 - **File viewer and editor.** Open a file inline in the chat or in a popup: markdown,
   code, images, PDFs and HTML pages render in place, and a pencil makes documents
   editable without losing the formatted view.
+- **Project context.** Suggest files and symbols, add references to a draft
+  and pin constraints for future summaries. Compare overlapping edits when
+  two agents touch the same file. Create a sibling project in a Git worktree
+  for independent changes.
 
 ### Context and usage
 
@@ -95,6 +136,14 @@ Guias em português, por tarefa.
   pace coloring: green if your consumption reaches the reset without maxing out, red
   if you are burning too fast. Codex shows the account's quota windows (typically 5
   hours and 7 days), alongside the tokens of its sessions in Claudinei.
+- **Usage report.** Administrators can inspect 24 hours to 90 days of activity
+  by terminal, engine, model, tab and task. Check cache reuse, pricing coverage
+  and missing data. [API estimates](consumo-financeiro.md), engine-reported
+  charges and subscription fees have separate columns.
+- **Budgets.** Track subscriptions by billing cycle, compare plans, review price
+  suggestions and export CSV or JSON. [Forecasts and alerts](uso-e-orcamentos.md)
+  use indexed data. An optional budget hold stops new delegations and workflows.
+  Interactive sessions and work already in progress can still incur costs.
 
 ## Stay in control
 
@@ -108,11 +157,12 @@ Guias em português, por tarefa.
   turn, including those made by shell commands, and undo or redo them. In Claude and
   Codex sessions, edit an earlier message to rewind the conversation alone or together
   with the files.
-- **Message queue.** While the agent works, what you send waits in an editable queue:
-  reorder, edit, remove, send now, or pause it. Additions can also join the current
-  turn.
-- **Saved prompts.** Keep an idea that is not ready to send, with its attachments, and
-  bring it back later.
+- **Message queue.** By default Enter sends or queues, Alt+Enter queues and
+  Ctrl+Enter joins the current turn on supported engines. Reorder, edit, pause,
+  send now or remove a pending message. **Save for later** moves it out of the queue.
+- **Saved prompts.** Ctrl+S saves your draft in this browser with attachment
+  references. On an empty field it restores the last prompt. The underlying
+  files must still be available when you send.
 
 ### Branches
 
@@ -121,9 +171,10 @@ Guias em português, por tarefa.
   its last answer into the main message field.
 - **Fork.** `/fork <name>` creates a sibling terminal with a copy of the conversation,
   to try another path without re-explaining.
-- **Continue in another engine.** Hand the conversation to another engine (Claude hit
-  its limit, Codex is better at this): the new session starts with the context of the
-  old one.
+- **Continue in another engine.** Select the destination tab and review the
+  context summary. Edit the text, then start a new destination conversation or
+  guide its existing one. A new conversation ends the previous idle session at
+  the destination. Check the receipt before resending if delivery is uncertain.
 
 ### Race terminal
 
@@ -133,6 +184,9 @@ reasoning effort for each. To compare effort levels, pick the same model twice.
 Each run uses the provider account configured for that CLI. Agents on the same
 account can draw from the same quota.
 
+- **Start from chat.** Use **Compete with…** to bring the current prompt and
+  references into Race. A [test recipe](race-validation.md) can run the same
+  checks on each solution. Rerun the tests without starting another agent turn.
 - **Start together.** Choose a Git repository root with at least one commit.
   Each participant gets the same prompt in a fresh session and a separate detached
   worktree alongside the project. All start from the displayed commit. Local
@@ -172,20 +226,33 @@ account can draw from the same quota.
 
 ### Permissions and questions
 
-- **Approval cards (Claude Code).** Outside bypass mode, the agent asks permission in
-  the chat: Allow once, Allow for this session, Always in this project, or deny.
+- **Approval cards.** Outside bypass mode, Claude Code can request approval in
+  chat. Allow once, allow for this session, always allow in this project or deny.
   Unanswered requests are denied after a timeout you set. Kimi and OpenCode
   default to automatic approval. Select a prompting mode to review requests.
   OpenCode remembers an approval for the current session only. Codex keeps
   its existing full-access default. See
   [Agent permissions](security.md#agent-permissions).
-- **Questions in the chat.** When the agent needs decisions (`AskUserQuestion`), they
-  appear as a panel with options and free text, instead of prose you answer in prose.
+- **Questions in the chat.** Pick options or type a reply. Where available,
+  dictate, attach photos and files and come back to a saved answer draft.
+
+### Private operations
+
+- **Review a request.** An administrator can approve a specific operation in
+  a [private card](security.md#private-credential-cards). Check the exact command,
+  folder, time limit and input method, or the site and fields for a browser login.
+  Use manual entry, a named [vault](cofre.md) credential or the optional
+  [1Password integration](automacoes-e-credenciais.md) where supported.
+- **Limit reuse.** Approve once or grant temporary reuse where offered. Review
+  recent uses and revoke grants. The paste warning can flag likely credentials
+  in ordinary chat. Detection and output filtering can miss values. The approved
+  program or site receives the secret and must be trusted.
 
 ### Per session
 
-- **Model, effort and permission mode.** Change them per session from ⚙, with the
-  efforts each model supports; the permission mode exists only in Claude Code.
+- **Model, effort and permission mode.** Use ⚙ to change the options supported
+  by the engine. Save model and effort as an execution profile for reuse in
+  this browser. Applying a profile leaves the permission mode unchanged.
   **Compact now** frees context on demand. Admins can change **Auto-compact** for
   all chats, including open sessions. **Native** leaves the decision to the
   agent and respects any profile limit. A **percentage** lets Claudinei check
@@ -195,10 +262,9 @@ account can draw from the same quota.
   automatic compaction. Use **Stop** to interrupt an operation already in
   progress. If a long turn fills the model's window, you may need to run
   `/compact` manually. [Codex keeps its native compaction](codex-context.md).
-- **The real TUI.** Open the session in an embedded terminal (node-pty and xterm.js) to
-  use the engine's own interface for anything the chat does not cover, then go back to
-  the chat with the conversation intact.
-
+- **Terminal Raw.** On supported engines, open the session in an embedded
+  terminal to use the engine's own interface. Return to chat in the same
+  conversation when done.
 - **Persistent Kimi and OpenCode chats.** Resume an existing conversation by
   ID, including ones started with the older command-line channel. Idle
   sessions can release their process. Kimi 0.38 queues the next request.
@@ -208,9 +274,8 @@ account can draw from the same quota.
 
 ## Everything built in
 
-- **Four engines, chosen per terminal.** Claude Code, Codex, Kimi and OpenCode. Each
-  terminal checks the engines it uses, and only those get a tab, so the header is not
-  crowded with engines you never open there.
+- **Claude Code plugins.** Review project usage, ask the agent for a recommendation
+  and apply changes to the local plugin settings for future conversations.
 - **Local voice transcription.** The browser sends dictated audio to your Claudinei
   server. Use TAGARELA v2 for Brazilian Portuguese, multilingual Parakeet v3
   on CPU, Whisper Turbo on GPU or hybrid dictation with CPU previews and a
@@ -218,32 +283,63 @@ account can draw from the same quota.
   choose your microphone and test its level for up to 15 seconds. Test audio stays
   in the browser. Your choices are saved per account in this browser. See
   [voice settings](install.md#3-voice-transcription-optional-recommended).
-- **Attachments and references.** Drag or paste files into the message; pick a project
-  file to reference it; type `@@` to name another terminal for the agent to talk to.
-- **Slash commands.** Autocomplete for each engine's commands, plus Claudinei's own:
-  `/goal`, `/side`, `/btw`, `/fork`.
-- **Schedules.** Open **⋮ → Schedules** from the terminal header or sidebar. Recurring tasks per terminal (every N minutes or hours, daily, weekly,
-  monthly or cron), each with its own engine, model and effort, and a history of
-  results you can read later.
+- **Dictation corrections.** In **Settings → Voice**, teach the dictionary your
+  preferred spellings. Choose automatic corrections or suggestions. Personal
+  rules apply across projects. A project rule takes precedence for that project.
+- **Attachments and references.** Drag or paste files into the message. Use `@!`
+  for a project file, `@#` for another tab and `@@` for another project.
+- **Slash commands.** Autocomplete includes available engine commands and
+  Claudinei shortcuts such as `/goal`, `/side`, `/btw` and `/fork`.
+- **Schedules.** Open **⋮ → Schedules** from the terminal header or sidebar.
+  Run prompts at intervals, daily, weekly, monthly or on a cron schedule.
+  Choose the engine, model and effort, then review the result history.
 - **Actions.** Commands a terminal repeats with one click (for example `npm run
   deploy`). They run on the server in a floating window you can drag, minimize and type
   into, and survive a page reload.
-- **Shell shortcut.** A message starting with `!` runs in the terminal's folder instead
-  of going to the agent: `!ls`, `!git status`.
+- **Shell shortcut.** Type `!git status` to run a command directly in the terminal's folder.
 - **Open on this machine.** From a terminal's menu, open its folder, VS Code or your
   terminal emulator, when you browse from the machine that hosts the server.
 - **Configurable shortcuts.** Rebind send, queue, voice, search, Zen mode, browser and
   others in a visual editor that detects conflicts and offers to swap.
-- **Appearance.** Eleven themes (dark, light, high contrast and others), accent color,
-  fonts, density, chat width, and a Zen mode with just the conversation and the input.
+- **Appearance.** Choose from 23 themes, set an accent color, fonts, density and
+  chat width. Personalize terminals with icons, logos, uploaded images and animated
+  companions. Zen mode keeps just the conversation and the input.
 - **Languages.** The interface speaks English, Spanish and Brazilian Portuguese.
 - **Multi-user.** Login, per-terminal access for non-admins, lockout after failed
   attempts, and optional access hours per user. See [Security](security.md) and
   [Access by days and hours](user-access-hours.md).
-- **Phone-ready.** A mobile layout and an installable app (PWA), so you follow and
-  answer agents away from the desk.
 - **Single-file binary.** `npm run package` builds one executable to run as a service.
   See [Single-file binary](deployment.md#single-file-binary-npm-run-package).
+
+### Phone access
+
+Sign in to the full mobile interface or install it as a PWA. For a smaller set of
+controls, an administrator can pair a phone with selected chats over HTTPS using
+**Remote control**. The [QR grant](security.md#temporary-phone-control) has an
+expiry and can be revoked. Reviewing permissions and deciding workflow steps
+require separate opt-ins. Private credential approvals require the full app.
+If the server is on a private network, see the [optional SSH tunnel](security.md#optional-ssh-tunnel-through-a-vps)
+and its trust requirements.
+
+Queue messages offline, keep drafts on the device if needed and release them when
+ready. [Photos and audio](phone-media.md) can wait up to an hour while access lasts.
+
+### Workflows
+
+For one recurring prompt, use **Schedules**. For work that needs several steps,
+open **Workflows** from the terminal menu as an administrator.
+
+1. Start with a [template](automacoes.md) or a blank workflow. Choose a manual
+   start, a schedule or a [trigger](gatilhos-automacoes.md) such as a webhook,
+   a GitHub event or a local signal.
+2. Combine agent tasks, commands, HTTP requests, parallel branches, child
+   workflows and human decisions. Give steps timeouts and allow retries only
+   when repeating the action is safe. Approve [named credentials](credenciais-nas-automacoes.md)
+   for the intended version.
+3. Use the [TypeScript editor](automacoes-typescript.md) for custom logic and
+   simulated runs. Execution requires Linux, Node.js 24+, bubblewrap and prlimit.
+4. Open **View runs** to inspect the [journal](diario-automacoes.md), pause or
+   cancel a run and resolve uncertain results before retrying an external action.
 
 ## Many projects, continuously
 
@@ -262,8 +358,7 @@ account can draw from the same quota.
 
 ### Agents that work together
 
-Every terminal is born with the hermes MCP server, a toolset that lets agents
-coordinate without you copy-pasting between them.
+Compatible sessions use the Hermes MCP server to coordinate work across projects.
 
 - **Board.** Agents publish decisions and findings to a shared board (`post_to_board`,
   `read_board`), visible to all of them and to you.
@@ -271,11 +366,14 @@ coordinate without you copy-pasting between them.
   the reply; if the target is mid-turn, a read-only copy of its conversation answers
   instead.
 - **Delegation.** `dispatch_task` hands work to another terminal and returns at once.
-  Tasks queue per project, have no time limit, and the result wakes the agent that
-  delegated, so nobody polls. An engine error marks the task as failed even if the
-  session stays open. If Kimi exits before it can identify its session or confirm
+  The result wakes the agent that delegated the work. An engine error marks
+  the task as failed even if the session stays open. If Kimi exits before it
+  can identify its session or confirm
   whether a tool ran, check for side effects before retrying. Claudinei flags the
   failure for review and skips automatic requeueing in that case.
+- **Guidance.** Open the numbered task to see the executor's progress and send
+  a correction to the executor or the delegating agent. Check the destination
+  and delivery state in the panel.
 - **Waking an offline terminal.** A task or question for a terminal that is off is
   saved, and the asking terminal shows you a card with the target's last engine. You
   choose: wake it and send, with that engine or another one, leave the request queued,
@@ -300,9 +398,9 @@ coordinate without you copy-pasting between them.
 - **Resume conversations.** A new session can pick up the folder's latest conversation
   (Claude's `--continue`), and a session that stopped comes back in the same
   conversation (`--resume`).
-- **Restart without loss.** Terminals can start with Claudinei, and a turn interrupted
-  by a service restart resumes on its own (up to three times in a row), instead of
-  leaving every session dead.
+- **Restart recovery.** Terminals can start with Claudinei. Optional automatic
+  recovery asks the agent to check the files and continue interrupted work,
+  up to three times in a row. Check external effects before repeating a command.
 - **Usage limit.** When Claude hits its usage limit, the terminal can continue on its
   own when the window reopens, or be snoozed until then.
 - **Memory per terminal.** Under systemd with cgroup delegation (`Delegate=yes`) and
@@ -310,9 +408,5 @@ coordinate without you copy-pasting between them.
   memory ceiling: a job that blows up is killed inside its terminal, and the server
   and the other terminals keep running. See
   [Memory per terminal](deployment.md#memory-per-terminal).
-- **Usage page.** Where the tokens go (admins): spend per terminal and per model, over
-  24 h to 90 days, read from the Claude and Codex histories on disk, including sessions
-  outside Claudinei.
-- **Conversation search.** Search the whole conversation, reasoning and tool inputs
-  and outputs included, back to its start, even in long sessions the chat only keeps
-  partly on the page.
+- **Idle sleep.** Codex, Kimi and OpenCode can give back memory while idle.
+  The next message resumes the saved conversation. Pending work can prevent sleep.

@@ -1,5 +1,4 @@
 import { deferred } from '../deferred'
-import { canOpenBeside, conversationTitle, openBeside } from '../store'
 import { TreeDialog } from './Worktree'
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -11,7 +10,7 @@ import {
 } from '../api'
 import { useStore } from '../store'
 import { copyText } from '../clipboard'
-import { ClockIcon, CodeIcon, CopyIcon, EditIcon, FolderIcon, PageIcon, PlayIcon, SettleIcon, StarIcon, TerminalIcon, TrashIcon } from './MenuIcons'
+import { ClockIcon, CodeIcon, CopyIcon, EditIcon, FolderIcon, PageIcon, PlayIcon, SettleIcon, TerminalIcon, TrashIcon } from './MenuIcons'
 import { ActionEditor } from './ActionEditor'
 import { DeleteProjectDialog } from './DeleteProjectDialog'
 import { PagesListDialog } from './PagesListDialog'
@@ -76,9 +75,7 @@ function Item({ icon, children, sub, danger, testid, trail, ...rest }: {
  * com páginas visuais carregadas, o menu ganha "Páginas desta conversa (n)".
  * No cartão da lateral não vem: a lista de páginas só existe da conversa aberta.
  */
-export function TerminalMenu({ project, localId, x, y, onDone, onDelivery, card }: {
-  /** Só no cartão da lateral: no toque, recolher sai da linha do nome e vem para cá. */
-  card?: { collapsed: boolean; toggle(): void }
+export function TerminalMenu({ project, localId, x, y, onDone, onDelivery }: {
   project: Project
   localId?: string
   x: number
@@ -99,10 +96,6 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery, card 
   const [editingAction, setEditingAction] = useState<Action | undefined>()
   const openActionRun = useStore((s) => s.openActionRun)
   const ws = useContext(WsContext)
-  const besideTargets = useStore(s => Object.values(s.sessions)
-    .filter(x => x.projectId === project.id && canOpenBeside(s, x.localId))
-    .map(x => x.localId).join(' '))
-  const [opener] = useState(() => document.activeElement as HTMLElement | null)
   const box = useRef<HTMLDivElement>(null)
   const onKeys = useDialogKeys(box, onDone, phase === 'menu')
   useEffect(() => { if (phase === 'menu') box.current?.querySelector<HTMLElement>('[data-nav]')?.focus({ preventScroll: true }) }, [phase])
@@ -151,10 +144,9 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery, card 
 
   // Triagem: o menu fecha e a ação segue (o aviso de desfazer vive no App). O
   // pedido é montado no clique, não ao desenhar: "1 h" conta de quando se clicou.
-  const pinned = !!triageItem?.pinned
   const settled = !!triageItem?.settled
   const snoozed = triageStateOf(triageItem, Date.now()) === 'snoozed'
-  const triage = (patch: () => TriagePatch, label: 'triage.didPin' | 'triage.didUnpin' | 'triage.didSettle' | 'triage.didUnsettle' | 'triage.didSnooze' | 'triage.didUnsnooze') =>
+  const triage = (patch: () => TriagePatch, label: 'triage.didSettle' | 'triage.didUnsettle' | 'triage.didSnooze' | 'triage.didUnsnooze') =>
     fechaEEntao(() => applyTriage(project.id, patch(), t(label, { name: project.name }), ws))
 
   const criarGrupoEMover = async () => {
@@ -209,20 +201,14 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery, card 
         <div className="sess-pop__head"><Icon value={project.icon} size={14} /><strong>{project.name}</strong></div>
 
         {/* A CONVERSA ABERTA */}
-        {besideTargets && besideTargets.split(' ').map(id =>
-          <Item key={id} icon="◫" onClick={fechaEEntao(() => openBeside(id, opener))}>
-            {t('split.open')} · {conversationTitle(useStore.getState(), id)}
-          </Item>)}
         {onDelivery && <Item icon="✓" onClick={fechaEEntao(onDelivery)}>{t('studio.latest')}</Item>}
         {localId && pageCount > 0 && <Item testid="menu-pages" icon={<PageIcon />} onClick={() => setPhase('pages')}>{t('pages.listItem', { n: pageCount })}</Item>}
         {admin && <Item icon={<TerminalIcon />} onClick={() => setPhase('remote')}>{t('remote.title')}</Item>}
 
-        {/* NA LISTA — fixar, assentar e adiar valem só para quem clicou. O horário do
+        {/* NA LISTA — assentar e adiar valem só para quem clicou. O horário do
             adiamento sai daqui já absoluto, no fuso do navegador. */}
         <div className="sess-pop__sep" />
         <div className="sess-pop__eyebrow">{t('triage.menu')}</div>
-        <Item testid="menu-pin" icon={<StarIcon filled={pinned} />}
-              onClick={triage(() => ({ pinned: !pinned }), pinned ? 'triage.didUnpin' : 'triage.didPin')}>{t(pinned ? 'triage.unpin' : 'triage.pin')}</Item>
         <Item testid="menu-settle" icon={<SettleIcon />}
               onClick={triage(() => ({ settled: !settled }), settled ? 'triage.didUnsettle' : 'triage.didSettle')}>{t(settled ? 'triage.unsettle' : 'triage.settle')}</Item>
         {/* Submenu que abre no próprio menu, no clique: um flyout lateral sairia
@@ -237,7 +223,6 @@ export function TerminalMenu({ project, localId, x, y, onDone, onDelivery, card 
             {snoozed && <Item sub testid="menu-unsnooze" onClick={triage(() => ({ snoozedUntil: null }), 'triage.didUnsnooze')}>{t('triage.unsnooze')}</Item>}
           </>
         )}
-        {card && <Item icon={card.collapsed ? '⌄' : '⌃'} onClick={fechaEEntao(card.toggle)}>{t(card.collapsed ? 'sidebar.expandCard' : 'sidebar.collapseCard')}</Item>}
         {/* Grupo e setor em dropdown: com uma dúzia de cada, a lista de itens transformava
             o popover numa página rolante. Fechados sob o lugar atual: quem abre o menu quase
             nunca vem mudar isso. O setor aparece mesmo sem nenhum cadastrado: aqui é o único

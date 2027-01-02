@@ -26,6 +26,6 @@ export async function refreshChoices(projectId:number) {
   const rows=await req<TabLabel[]>(tabsUrl(projectId))
   const now=useStore.getState()
   if (!sameAccess(before.me,now.me) || now.authStatus!=='ready' || before.tabs[projectId]!==now.tabs[projectId]) return
-  const tabs=rows.map(({engine,name,extra,tabId})=>({engine,name,extra,tabId}))
+  const tabs=rows.map(({engine,name,extra,tabId,hidden})=>({engine,name,extra,tabId,...(hidden && {hidden})}))
   now.applyWsMessage({type:'terminal_tabs',projectId,tabs:[...tabs,...(now.tabs[projectId]??[]).filter(t=>t.archived)]})
 }

@@ -123,10 +123,10 @@ const ctrlZ = (target: Element = document.body, extra: Partial<KeyboardEventInit
   fireEvent.keyDown(target, { key: 'z', code: 'KeyZ', ...extra })
 
 describe('triagem pelo menu do cartão', () => {
-  it('menu mostra Fixar/Assentar/Adiar e chama setTriage com o horário absoluto', async () => {
+  it('estrela fixa, menu mostra Assentar/Adiar e chama setTriage com o horário absoluto', async () => {
     renderApp()
     let pop = openMenu('Alpha')
-    expect(pop.getByText('Fixar')).toBeTruthy()
+    expect(pop.queryByText(/^(Fixar|Expandir|Recolher|Abrir ao lado)/)).toBeNull()
     expect(pop.getByText('Assentar')).toBeTruthy()
     // O submenu só abre no clique, e "cancelar" só existe para quem está adiado.
     expect(pop.queryByText('Até amanhã às 9:00')).toBeNull()
@@ -144,18 +144,17 @@ describe('triagem pelo menu do cartão', () => {
     expect(document.querySelector('.sess-pop')).toBeNull()
     expect(within(screen.getByTestId('triage-snoozed')).getByText('Alpha')).toBeTruthy()
 
-    // Adiado e fixado: o menu oferece Desafixar e o cancelamento do adiamento.
+    // Adiado e fixado: a estrela desafixa e o menu cancela o adiamento.
     act(() => { useStore.getState().setTriageItem(item(1, { pinned: true, snoozedUntil: tomorrow.toISOString() })) })
     pop = openMenu('Alpha')
-    expect(pop.getByText('Desafixar')).toBeTruthy()
+    expect(pop.queryByText('Desafixar')).toBeNull()
     fireEvent.click(pop.getByText('Adiar'))
     fireEvent.click(pop.getByText('Cancelar o adiamento'))
     await settle()
     expect(patches[1]).toEqual({ projectId: 1, body: { snoozedUntil: null } })
 
     // Assentado: "Tirar dos assentados".
-    pop = openMenu('Beta')
-    fireEvent.click(pop.getByText('Fixar'))
+    fireEvent.click(screen.getByRole('button',{name:'Fixar Beta'}))
     await settle()
     expect(patches[2]).toEqual({ projectId: 2, body: { pinned: true } })
     act(() => { useStore.getState().setTriageItem(item(2, { settled: true })) })
@@ -338,7 +337,7 @@ describe('triagem pelo menu do cartão', () => {
 
     // A próxima ação que dá certo tira o aviso.
     failTriage = false
-    fireEvent.click(openMenu('Alpha').getByText('Desafixar'))
+    fireEvent.click(screen.getByRole('button',{name:'Desafixar Alpha'}))
     await settle()
     expect(screen.queryByRole('alert')).toBeNull()
   })

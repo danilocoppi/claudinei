@@ -259,7 +259,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: {
     const folder = new Set(sharingFolder(deps.db,id))
     const active = deps.manager.list().filter(s => folder.has(s.projectId) && !['dead','stopped'].includes(s.status))
     return tabsFor(deps.db,id).filter(t => t.state !== 'removed').map(t => {
-      Object.assign(t,{extra:isExtra(deps.db,t.tabId)})
+      Object.assign(t,{extra:isExtra(deps.db,t.tabId),...(settings.get('hiddenTab:'+t.tabId) && {hidden:true})})
       if (active.some(s => s.tabId !== t.tabId)) {
         Object.assign(t,{warning:{code:'shared_worktree', suggestWorktree:true,
           message:'Outra aba usa esta pasta. Use um worktree para separar as alterações.'}})

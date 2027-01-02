@@ -1952,6 +1952,7 @@ export const ptBR: typeof en = {
     projectInstructions: 'Regras do projeto', turnInstructions: 'Instruções do turno',
     stepsGroup_one: '{{count}} passo', stepsGroup_other: '{{count}} passos',
     actionsGroup: '{{count}} ações',
+    failures_one: '{{count}} falha', failures_other: '{{count}} falhas',
     compactSummary: 'Contexto compactado', compactSummaryHint: 'resumo da conversa anterior · {{n}} linhas', compactSummaryFrom: 'de {{tokens}} tokens',
     compacting: 'Compactando o contexto…', compactingElapsed: 'resumindo a conversa · {{s}}s',
     showAll: 'mostrar tudo (+{{n}} linhas)', collapse: 'recolher',

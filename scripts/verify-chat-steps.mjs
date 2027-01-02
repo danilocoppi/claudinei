@@ -19,7 +19,7 @@ const fixture = String.raw`
   import { WsContext } from './wsContext'
   import { buildChatRows } from './chat/rows'
   import { gotoMessage } from './chat/findRun'
-  import i18n from './i18n'
+  import { initLocale } from './i18n'
   import './styles.css'
 
   const live = new URLSearchParams(location.search).has('live')
@@ -93,7 +93,7 @@ const fixture = String.raw`
     }
     return sample.sort((a,b) => a-b)
   }
-  void i18n.changeLanguage('pt-BR')
+  await initLocale('pt-BR')
   createRoot(document.getElementById('root')).render(
     <div style={{ height: '100vh', display: 'flex' }}>
       <WsContext.Provider value={{ send() {} }}><ChatView /></WsContext.Provider>

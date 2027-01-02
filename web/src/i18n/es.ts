@@ -1951,6 +1951,7 @@ export const es: typeof en = {
     projectInstructions: 'Reglas del proyecto', turnInstructions: 'Instrucciones del turno',
     stepsGroup_one: '{{count}} paso', stepsGroup_other: '{{count}} pasos',
     actionsGroup: '{{count}} acciones',
+    failures_one: '{{count}} fallo', failures_other: '{{count}} fallos',
     compactSummary: 'Contexto compactado', compactSummaryHint: 'resumen de la conversación anterior · {{n}} líneas', compactSummaryFrom: 'de {{tokens}} tokens',
     compacting: 'Compactando el contexto…', compactingElapsed: 'resumiendo la conversación · {{s}}s',
     showAll: 'mostrar todo (+{{n}} líneas)', collapse: 'contraer',

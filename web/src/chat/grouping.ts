@@ -5,7 +5,9 @@ import { engineInstruction } from './engineMessage'
 /**
  * Agrupamento de "ações" no chat: sequências de tool_call/thinking (a
  * instrumentação do turno, não mensagens) viram um nó de grupo colapsável,
- * para a leitura dos acontecimentos ficar limpa. Regras:
+ * para a leitura dos acontecimentos ficar limpa. A ferramenta que falhou entra
+ * junto, e o cabeçalho conta as falhas: soltas, elas partiam a sequência em
+ * dezenas de linhas. Regras:
  *  - só agrupa quando a parte dobrável tem >= MIN_GROUP itens;
  *  - com o turno em andamento (working) e a conversa TERMINANDO em ações, a
  *    última ação fica FORA do grupo — é o que o operador quer acompanhar;
@@ -20,7 +22,7 @@ export const MIN_GROUP = 3
 
 // O `show_page` vira o cartão da página (pages/anchors.ts): fica fora do grupo, à vista.
 const isAction = (it: ChatItem): boolean =>
-  (it.kind === 'tool_call' && !it.isError && it.name !== 'AskUserQuestion' && !isShowPageName(it.name)) || it.kind === 'thinking'
+  (it.kind === 'tool_call' && it.name !== 'AskUserQuestion' && !isShowPageName(it.name)) || it.kind === 'thinking'
 
 export function groupActions(items: ChatItem[], working: boolean, allowAction?: (index: number) => boolean): ChatNode[] {
   const nodes: ChatNode[] = []
@@ -53,6 +55,9 @@ export function groupActions(items: ChatItem[], working: boolean, allowAction?: 
   }
   return nodes
 }
+
+export const failuresIn = (items: ChatItem[]): number =>
+  items.reduce((n, it) => (it.kind === 'tool_call' && it.isError ? n + 1 : n), 0)
 
 /** Nome de exibição de uma ação: tool direto, MCP encurtado, thinking fixo. */
 const actionName = (it: ChatItem): string => {

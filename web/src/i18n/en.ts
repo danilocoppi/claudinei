@@ -1949,6 +1949,7 @@ export const en = {
     projectInstructions: 'Project rules', turnInstructions: 'Turn instructions',
     stepsGroup_one: '{{count}} step', stepsGroup_other: '{{count}} steps',
     actionsGroup: '{{count}} actions',
+    failures_one: '{{count}} failed', failures_other: '{{count}} failed',
     compactSummary: 'Context compacted', compactSummaryHint: 'summary of the earlier conversation · {{n}} lines', compactSummaryFrom: 'from {{tokens}} tokens',
     compacting: 'Compacting context…', compactingElapsed: 'summarizing the conversation · {{s}}s',
     showAll: 'show all (+{{n}} lines)', collapse: 'collapse',

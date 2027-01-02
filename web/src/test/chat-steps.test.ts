@@ -15,10 +15,10 @@ const tool = (key: string, name = 'Read', isError = false): ChatItem => ({ kind:
 const items = [user, text('p1'), tool('p2'), tool('p3', 'Read', true), tool('p4'), text('p5'), text('p6')]
 const rows = (list = items, s = idle, folds?: Record<string, true>) => buildChatRows(list, s, folds, true)
 
-it('só recolhe passos de turnos fechados, preservando a falha e a resposta', () => {
-  expect(rows().map(nodeKey)).toEqual(['p0', 's:p1', 'p3', 's:p4', 'p6'])
+it('só recolhe passos de turnos fechados, com as falhas junto, preservando a resposta', () => {
+  expect(rows().map(nodeKey)).toEqual(['p0', 's:p1', 'p6'])
   expect(rows([...items, { ...user, key: 'p7' }, text('p8'), tool('p9')], working).map(nodeKey))
-    .toEqual(['p0', 's:p1', 'p3', 's:p4', 'p6', 'p7', 'p8', 'p9'])
+    .toEqual(['p0', 's:p1', 'p6', 'p7', 'p8', 'p9'])
   expect(rows(items, working)).toEqual(groupActions(items, true))
   for (const s of [
     { ...idle, pendingQuestion: { toolUseId: 'q', questions: [] } },
@@ -112,7 +112,7 @@ it.each(['starting', 'working', '/compact', '!pwd'])('mantém a resposta e os pa
 
 it('o carimbo tem um segundo de tolerância e não encerra o próximo trabalho', () => {
   const next = items.map((it, i) => ({ ...it, key: 'n' + i, at: end + 1001 + i }))
-  expect(rows([...dated, ...next], resumed).map(nodeKey)).toEqual([...rows(dated).map(nodeKey), ...next.map(it => it.key)])
+  expect(rows([...dated, ...next], resumed).map(nodeKey)).toEqual([...rows(dated).map(nodeKey), ...groupActions(next, true).map(nodeKey)])
   expect(rows([...dated, { ...tool('n'), at: end + 1001 }], resumed).some(n => n.kind === 'steps')).toBe(false)
   expect(rows(dated, { ...resumed, turnEndedAt: 'inválido' })).toEqual(groupActions(dated, true))
   expect(rows(dated, { ...resumed, pendingQuestion: { toolUseId: 'q', questions: [] } })).toEqual(groupActions(dated, true))

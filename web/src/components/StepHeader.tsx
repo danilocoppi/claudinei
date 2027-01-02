@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { groupSummary } from '../chat/grouping'
+import { FailureCount } from './FailureCount'
 import { foldId } from '../chat/folds'
 import { memberFolds, memberKey, type StepRow } from '../chat/rows'
 import { durationLabel } from '../chat/times'
@@ -30,6 +31,7 @@ export function StepHeader({ row, localId, release }: { row: StepRow; localId: s
     <button type="button" className="chat-activity__toggle" aria-expanded={row.open} onClick={toggle}>
       <span aria-hidden="true">{row.open ? '▾' : '▸'}</span>
       <strong>{t('chat.stepsGroup', { count: row.items.length })}{row.duration && ' · ' + durationLabel(row.duration)}</strong>
+      <FailureCount items={tools} />
       {tools.length > 0 && <span className="action-group__summary">{groupSummary(tools)}</span>}
     </button>
   </div>

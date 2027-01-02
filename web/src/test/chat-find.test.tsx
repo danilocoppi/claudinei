@@ -843,7 +843,7 @@ describe('visita direta com alvo da busca', () => {
 })
 
 it('passos concluídos, busca e marca de Esperando você apontam ao membro, inclusive em outra sequência', async () => {
-  preparar([fala(10), acao(20, 'b', 'ok'), { ...acao(30, 'c'), isError: true } as ChatItem,
+  preparar([fala(10), acao(20, 'b', 'ok'), { ...acao(30, 'c'), name: 'mcp__hermes__show_page' } as ChatItem,
     fala(40), fala(50), fala(60)], { before: 0, atStart: true, conv: 'c' })
   servidor([{ hits: [hit(50), hit(20, 'tool_output', 'b')], atStart: true, before: 0 }])
   const scroll = espiarRolagem()

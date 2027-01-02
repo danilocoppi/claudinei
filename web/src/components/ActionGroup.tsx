@@ -6,6 +6,7 @@ import { engineInstruction } from '../chat/engineMessage'
 import { useGroupFold } from '../chat/folds'
 import { useStore } from '../store'
 import { MessageBlock } from './MessageBlock'
+import { FailureCount } from './FailureCount'
 
 /**
  * Grupo colapsável de ações ou instruções consecutivas — ver
@@ -39,6 +40,7 @@ export const ActionGroup = memo(function ActionGroup({ items, currentLocalId }: 
         <button type="button" className="chat-activity__toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span aria-hidden="true">{open ? '▾' : '▸'}</span>
           <strong>{t('chat.actionsGroup', { count: items.length })}</strong>
+          <FailureCount items={items.map((x) => x.item)} />
           <span className="action-group__summary">{groupSummary(items.map((x) => x.item))}</span>
         </button>
       )}

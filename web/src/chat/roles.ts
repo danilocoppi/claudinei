@@ -36,7 +36,7 @@ function roleOf(it: ChatItem, pending: Set<string>): ChatRole {
     case 'thinking': return 'step'
     case 'tool_call':
       if (decisions.has(it.name) || pending.has(it.id)) return 'intervention'
-      if (it.isError) return 'failure'
+      // A falha de uma ferramenta é um passo: o cabeçalho do grupo conta quantas foram.
       if (!it.id || isShowPageName(it.name)) return 'visible'
       return 'step'
     case 'command_output': return it.isError ? 'failure' : 'visible'

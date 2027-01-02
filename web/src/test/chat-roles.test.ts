@@ -41,7 +41,7 @@ it('cinco filhos, comandos semelhantes, erro, licença, arquivo, pergunta e orie
   expect(live.map(({ key, ...it }) => it)).toEqual(stored.map(({ key, ...it }) => it))
   expect(live[9]).toMatchObject({ taskId: '1', toolUseId: 't1', status: 'completed', hasResult: true })
   expect(JSON.stringify(stored)).not.toMatch(/privado|arquivo/)
-  expect(roles(live)).toEqual(['operator', ...Array(6).fill('step'), 'failure', 'intervention',
+  expect(roles(live)).toEqual(['operator', ...Array(7).fill('step'), 'intervention',
     ...Array(5).fill('background'), 'intervention', 'intervention', 'visible', 'step', 'final'])
   expect(roles(live)).toEqual(roles(stored))
   expect(mergeTail(live, page, {}).items).toEqual(stored)
@@ -105,12 +105,12 @@ it('o evento sem status conserva sua fase e um resultado não injeta estado nem 
   expect(roles([note('a', 'unknown')])).toEqual(['visible'])
 })
 
-it('atualizar o progresso é passo mesmo ao repetir bloqueios, salvo falha', () => {
+it('atualizar o progresso é passo mesmo ao repetir bloqueios ou falhar', () => {
   const progress = (input: unknown): Extract<ChatItem, { kind: 'tool_call' }> => ({ kind: 'tool_call', id: 'p', name: 'mcp__hermes__update_progress', input })
   expect(roles([progress({ waiting: ['pergunta'] }), progress({ tasks: [{ status: 'blocked' }] }),
     progress({ tasks: [{ status: 'done' }] }), progress({ title: 'blocked' }),
     { ...progress({ waiting: ['pergunta'] }), isError: true }]))
-    .toEqual(['step', 'step', 'step', 'step', 'failure'])
+    .toEqual(Array(5).fill('step'))
 })
 
 it('a orientação e o aviso ao vivo durante o trabalho não fecham o turno antes da confirmação', async () => {

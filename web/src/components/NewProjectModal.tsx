@@ -227,7 +227,7 @@ export function NewProjectModal({ onClose, editProject }: { onClose: () => void;
           )}
 
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-            <button className="ghost" onClick={() => setShowEmoji(true)} style={{ width: 48 }}><Icon value={icon} size={20} /></button>
+            <button className="ghost" aria-label={t('icons.title')} onClick={() => setShowEmoji(true)} style={{ width: 48 }}><Icon value={icon} size={20} /></button>
             <ColorField value={color} onChange={setColor} />
           </div>
 

@@ -1,0 +1,36 @@
+.icon-picker .icon-picker__tabs { align-items: center; gap: 4px; }
+.icon-picker__tabs > .ghost { margin-left: auto; padding: 4px 10px; font-size: 21px; }
+.icon-picker__tabs .ap-pill { padding-inline: 9px; }
+.icon-picker .icon-picker__grid { grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); }
+.icon-picker .icon-picker__cell { width: 100%; height: 42px; }
+.icon-families { display: flex; flex-wrap: wrap; gap: 4px; }
+.icon-families button { font-size: 12px; min-height: 34px; padding: 4px 8px; }
+.icon-families button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent); background: var(--surface-strong); }
+.icon-photo { display: grid; gap: 12px; overflow-y: auto; padding: 3px; }
+.icon-photo__file { display: grid; gap: 6px; padding: 12px; border: 1px dashed var(--border); border-radius: var(--radius-md); min-width: 0; }
+.icon-photo__file input { width: 100%; min-width: 0; }
+.icon-photo small { color: var(--text-dim); }
+.icon-photo__previews, .icon-photo__current { display: flex; justify-content: center; gap: 20px; align-items: center; }
+.icon-photo canvas { background: var(--surface-strong); border-radius: 22%; }
+.icon-photo label:not(.icon-photo__file) { display: grid; grid-template-columns: 50px 1fr; align-items: center; }
+.icon-photo input[type=range] { accent-color: var(--accent); width: 100%; padding: 0; }
+.icon-photo [role=alert] { color: var(--err); }
+@media (max-width: 420px) {
+  .icon-picker.glass { padding: 10px; width: calc(100vw - 16px); max-height: 92dvh; }
+  .icon-picker__tabs .ap-pill { font-size: 12px; padding-inline: 7px; min-height: 40px; }
+}
+@media (max-height: 540px) {
+  .icon-picker.glass { max-height: 96dvh; overflow-y: auto; }
+  .icon-picker .icon-picker__hint, .icon-picker .icon-picker__foot { display: none; }
+  .icon-picker .icon-picker__sets, .icon-picker .icon-picker__grid { min-height: 90px; }
+}
+.icon-picker .EmojiPickerReact { min-width: 0; }
+.icon-picker .EmojiPickerReact .epr-category-nav button { min-width: 0; padding: 0; }
+@media (max-width: 370px) {
+  .icon-picker .EmojiPickerReact {
+    --epr-category-navigation-button-size: 25px;
+    --epr-horizontal-padding: 7px;
+    --epr-emoji-size: 26px;
+    --epr-emoji-padding: 5px;
+  }
+}

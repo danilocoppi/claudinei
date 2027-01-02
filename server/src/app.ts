@@ -50,6 +50,7 @@ import { createTriageStore } from './triage/store.js'
 import { createTriageWaker, type TriageWaker } from './triage/wake.js'
 import { registerLocalAppRoutes, type LocalAppsRouteDeps } from './routes/local-apps.js'
 import { registerIconRoutes } from './routes/icons.js'
+import { registerPhotos } from './icons/photo.js'
 import { registerActionRoutes } from './routes/actions.js'
 import { createActionsStore } from './actions.js'
 import { createIconService } from './icons/service.js'
@@ -492,6 +493,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     projects: createProjectsService(deps.db), settings: createSettingsService(deps.db), ...deps.localApps,
   })
   registerIconRoutes(app, { icons: createIconService(deps.db, deps.iconify) })
+  registerPhotos(app, deps.db)
   if (deps.terminalManager) {
     registerActionRoutes(app, {
       actions: createActionsStore(deps.db),

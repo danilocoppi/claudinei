@@ -328,6 +328,7 @@ export function openDb(path: string): Db {
   // apagado a qualquer momento que o servidor rebaixa tudo — mas enquanto existe,
   // a sidebar pinta sem tocar na rede, e o serviço gratuito deles recebe um pedido
   // por desenho na vida da instalação, não um por tela aberta.
+  db.exec(`CREATE TABLE IF NOT EXISTS icon_photos (token TEXT PRIMARY KEY, png BLOB NOT NULL, created INTEGER NOT NULL DEFAULT (unixepoch()))`)
   db.exec(`CREATE TABLE IF NOT EXISTS icon_cache (
     token TEXT PRIMARY KEY,
     body TEXT NOT NULL,

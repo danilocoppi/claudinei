@@ -12,11 +12,16 @@ import { parseIcon, useIconBody } from '../icons'
 export function Icon({ value, size, className }: { value?: string | null; size?: number; className?: string }) {
   const parsed = parseIcon(value)
   const icon = useIconBody(parsed.kind === 'iconify' ? parsed.token : null)
-  const cls = ['icon', className].filter(Boolean).join(' ')
+  const brand = parsed.kind === 'iconify' && parsed.token.startsWith('devicon:')
+  const cls = ['icon', className, brand && 'icon--brand'].filter(Boolean).join(' ')
   const px = size ?? 16
 
+  if (parsed.kind === 'photo') {
+    return <img className={cls} alt="" width={px} height={px} style={{borderRadius:'22%'}} src={`/api/icons/photo/${parsed.token}`} />
+  }
+
   if (parsed.kind === 'emoji') {
-    return <span className={cls} style={{ fontFamily: 'var(--emoji), inherit' }}>{parsed.char}</span>
+    return <span className={cls} style={{ fontFamily: 'var(--emoji)', ...(size && { display: 'inline-grid', placeItems: 'center', width: px, height: px, lineHeight: 1, fontSize: px }) }}>{parsed.char}</span>
   }
 
   // Enquanto o desenho não chegou (ou o token não existe mais), o espaço é

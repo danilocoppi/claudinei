@@ -77,3 +77,48 @@ describe('GET /api/icons/bodies', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 })
+
+describe('miniaturas próprias', () => {
+  const upload = (length: number) => app.inject({ method: 'POST', url: '/api/icons/photo',
+    headers: { 'content-type': 'application/x-claudinei-rgba' }, payload: Buffer.alloc(length, 255) })
+
+  it('exige uma grade RGBA exata, grava PNG e não manda o identificador ao Iconify', async () => {
+    const bytes = 96 * 96 * 4
+    expect((await upload(bytes - 1)).statusCode).toBe(400)
+    expect((await upload(bytes + 1)).statusCode).toBe(413)
+    const result = await upload(bytes)
+    expect(result.statusCode).toBe(201)
+    const { token } = result.json()
+    const photo = await get('/api/icons/photo/' + token)
+    expect(photo.headers['content-type']).toBe('image/png')
+    expect(photo.rawPayload.subarray(1,4).toString()).toBe('PNG')
+    expect(photo.rawPayload.readUInt32BE(16)).toBe(96)
+    expect((await get('/api/icons/bodies?tokens=' + token)).json().icons).toEqual([])
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+it('a foto só fica disponível para quem vê o terminal, grupo ou setor', async () => {
+  const {default: fastify} = await import('fastify')
+  const {registerPhotos} = await import('../src/icons/photo.js')
+  const isolated = fastify()
+  let projectIds: number[] = []
+  isolated.addHook('onRequest', async req => {
+    req.authUser = {kind:'user', id: 1, username: 'demo', isAdmin:false, projectIds}
+  })
+  registerPhotos(isolated, db)
+  const token = 'photo:teste'
+  db.prepare('INSERT INTO icon_photos(token,png) VALUES (?,?)').run(token, Buffer.from('abc'))
+  const read = async () => (await isolated.inject('/api/icons/photo/' + token)).statusCode
+  expect((await isolated.inject({method:'POST',url:'/api/icons/photo',payload:{}})).statusCode).toBe(403)
+  db.prepare("INSERT INTO projects(id,name,path,icon) VALUES(1,'A','/a',?)").run(token)
+  expect(await read()).toBe(404)
+  projectIds = [1]
+  expect(await read()).toBe(200)
+  db.prepare("INSERT INTO sectors(id,name,icon) VALUES(1,'S',?)").run(token)
+  db.exec("UPDATE projects SET icon='📁',sector_id=1")
+  expect(await read()).toBe(200)
+  db.exec("UPDATE projects SET sector_id=NULL")
+  expect(await read()).toBe(404)
+  await isolated.close()
+})

@@ -8,6 +8,8 @@ import { Suspense } from 'react'
 // aba que só abre quando se troca o ícone de um projeto. Baixa quando a aba abre.
 const EmojiPicker = lazy(() => import('./EmojiPicker').then((m) => ({ default: m.EmojiPicker })))
 import { Icon } from './Icon'
+import { IconPhoto } from './IconPhoto'
+import './icon-picker.css'
 import { searchIcons } from '../api'
 import { parseIcon, rememberIcons, type IconBody } from '../icons'
 
@@ -31,9 +33,9 @@ const SET_LABEL: Record<string, string> = {
   'material-symbols': 'Material Symbols',
   ph: 'Phosphor',
   mdi: 'Material Design',
-  'simple-icons': 'Marcas',
+  'simple-icons': 'Simple Icons',
   'fa6-solid': 'Font Awesome',
-  'fa6-brands': 'Font Awesome · marcas',
+  'fa6-brands': 'Font Awesome Brands',
   carbon: 'Carbon',
   solar: 'Solar',
   hugeicons: 'Huge Icons',
@@ -61,6 +63,16 @@ const SUGGESTED = [
   'lucide:brain', 'lucide:store', 'lucide:truck', 'lucide:flask-conical',
 ]
 
+const gallery = {
+  featured: SUGGESTED,
+  ph: ['rocket','code','globe','database','shield','cloud','lightning','package','desktop','robot','brain','folder']
+    .flatMap(name => ['', '-fill', '-duotone', '-bold'].map(style => 'ph:' + name + style)),
+  tabler: SUGGESTED.map(token => token.replace('lucide:', 'tabler:').replace('flask-conical', 'flask').replace('zap', 'bolt').replace('store', 'building-store')),
+  solar: ['server','cloud','folder','code','rocket','bug','shield','bell','wallet','star','heart','planet']
+    .flatMap(name => ['linear','bold','bold-duotone'].map(style => 'solar:' + name + '-' + style)),
+  brands: 'github gitlab docker kubernetes debian ubuntu android apple windows11 chrome firefox figma nodejs python rust go java typescript javascript react vuejs angular nextjs vitejs postgresql mysql redis mongodb'.split(' ').map(name => 'devicon:' + name),
+}
+
 /** Digitar não pode virar uma busca por letra. */
 const DEBOUNCE_MS = 220
 
@@ -70,7 +82,11 @@ export function IconPicker({ value, onSelect, onClose }: {
   onClose: () => void
 }) {
   const { t } = useTranslation()
-  const [tab, setTab] = useState<'search' | 'emoji'>(() => (parseIcon(value).kind === 'emoji' && value ? 'emoji' : 'search'))
+  const [tab, setTab] = useState<'search' | 'emoji' | 'photo'>(() => {
+    const icon = parseIcon(value)
+    return value && icon.kind !== 'iconify' ? icon.kind : 'search'
+  })
+  const [family, setFamily] = useState<keyof typeof gallery>('featured')
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<IconBody[] | null>(null)
   const [busy, setBusy] = useState(false)
@@ -79,8 +95,8 @@ export function IconPicker({ value, onSelect, onClose }: {
     const q = query.trim()
     if (!q) { setResults(null); setBusy(false); return }
     setBusy(true)
+    let vivo = true
     const timer = setTimeout(() => {
-      let vivo = true
       void searchIcons(q)
         .then((icons) => {
           if (!vivo) return
@@ -91,9 +107,8 @@ export function IconPicker({ value, onSelect, onClose }: {
         })
         .catch(() => { if (vivo) setResults([]) })
         .finally(() => { if (vivo) setBusy(false) })
-      return () => { vivo = false }
     }, DEBOUNCE_MS)
-    return () => clearTimeout(timer)
+    return () => { vivo = false; clearTimeout(timer) }
   }, [query])
 
   /** Agrupado por acervo, na ordem em que o servidor ranqueou. */
@@ -112,7 +127,8 @@ export function IconPicker({ value, onSelect, onClose }: {
 
   return (
     <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="icon-picker glass" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={t('icons.title')} className="icon-picker glass"
+           onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }} onClick={(e) => e.stopPropagation()}>
         <div className="icon-picker__tabs">
           <button type="button" data-testid="icon-tab-search"
                   className={`ap-pill ${tab === 'search' ? 'on' : ''}`} onClick={() => setTab('search')}>
@@ -122,11 +138,15 @@ export function IconPicker({ value, onSelect, onClose }: {
                   className={`ap-pill ${tab === 'emoji' ? 'on' : ''}`} onClick={() => setTab('emoji')}>
             {t('icons.tab.emoji')}
           </button>
+          <button type="button" data-testid="icon-tab-photo" className={`ap-pill ${tab === 'photo' ? 'on' : ''}`} onClick={() => setTab('photo')}>
+            {t('icons.image')}
+          </button>
+          <button type="button" className="ghost" aria-label={t('common.close')} onClick={onClose}>×</button>
         </div>
 
-        {tab === 'emoji' ? (
+        {tab === 'photo' ? <IconPhoto value={value} pick={pick} /> : tab === 'emoji' ? (
           <Suspense fallback={<div className="icon-picker__loading">…</div>}>
-            <EmojiPicker inline onSelect={(emoji) => pick(emoji)} onClose={onClose} />
+            <EmojiPicker inline onSelect={onSelect} onClose={onClose} />
           </Suspense>
         ) : (
           <>
@@ -138,9 +158,15 @@ export function IconPicker({ value, onSelect, onClose }: {
 
             {results === null ? (
               <>
+                <div className="icon-families">
+                  {(Object.keys(gallery) as (keyof typeof gallery)[]).map(key =>
+                    <button type="button" key={key} className="ghost" aria-pressed={family===key} onClick={() => setFamily(key)}>
+                      {key==='brands' || key==='featured' ? t(`icons.${key}`) : SET_LABEL[key]}
+                    </button>)}
+                </div>
                 <div className="icon-picker__hint">{t('icons.hint')}</div>
                 <div className="icon-picker__grid" data-testid="icon-grid">
-                  {SUGGESTED.map((token) => <Cell key={token} token={token} on={value === token} onPick={pick} />)}
+                  {gallery[family].map((token) => <Cell key={token} token={token} on={value === token} onPick={pick} />)}
                 </div>
               </>
             ) : results.length === 0 ? (

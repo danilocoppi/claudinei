@@ -134,3 +134,12 @@ describe('o que a régua desliga', () => {
     expect(bloco.slice(0, 300)).toMatch(/width: *\d+px/)
   })
 })
+
+it('reserva 20px para cada símbolo e 28px para o rosto ao lado', () => {
+  colapsar()
+  for (const name of ['Alpha','Beta','Produto','Backend']) {
+    const row = screen.getByTitle(name)
+    expect(row.querySelector<HTMLElement>('.icon')?.style.width).toBe('20px')
+  }
+  expect(screen.getByTitle('Alpha').querySelector('[data-face]')?.getAttribute('style')).toContain('28px')
+})

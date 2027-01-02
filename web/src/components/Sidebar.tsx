@@ -22,7 +22,7 @@ import { LanguageSwitcher } from './LanguageSwitcher'
 import { UsageCard } from './UsageCard'
 import { InteractionInfo } from './InteractionInfo'
 import { UserMenu } from './UserMenu'
-import { IconPicker } from './IconPicker'
+const IconPicker = lazy(() => import('./IconPicker').then(m => ({default:m.IconPicker})))
 import { ColorField } from './ColorField'
 import { Icon } from './Icon'
 import { mascotFor } from '../appearance'
@@ -945,14 +945,10 @@ export function Sidebar() {
           <RailGuides guides={guides} />
           <span className="rail-body">
             {esperando && <Sonar />}
-            {/* Rosto e ícone viram UM objeto: lado a lado, em 62px, viravam dois
-                borrões brigando por espaço. O ícone monta no canto do rosto —
-                o estado continua sendo o que se lê primeiro, e a identidade do
-                terminal vem grudada nele. */}
             <span className="rail-mark">
-              <AgentFace canvas={useCanvas} projectId={p.id} mascot={mascotFor(mascot, p.id)} state={faceStateOf(principal)} size={22}
+              <AgentFace canvas={useCanvas} projectId={p.id} mascot={mascotFor(mascot, p.id)} state={faceStateOf(principal)} size={28}
                          title={principal ? t(`status.${displayStatusKey(principal)}` as 'status.in_terminal') : undefined} />
-              <Icon className="rail-ico" value={p.icon} size={12} />
+              <Icon className="rail-ico" value={p.icon} size={20} />
             </span>
             <UnreadBadge ids={idsOf(p)} rail />
           </span>
@@ -979,7 +975,7 @@ export function Sidebar() {
                 <span className="rail-body">
                   <span className={`rail-chip ${l.collapsed ? 'closed' : ''}`}
                         style={{ ['--c' as string]: c.color ?? 'var(--accent)' }}>
-                    <Icon value={c.icon ?? (l.kind === 'sector' ? '🏢' : '🗂️')} size={13} />
+                    <Icon value={c.icon ?? (l.kind === 'sector' ? '🏢' : '🗂️')} size={20} />
                   </span>
                 </span>
               </div>
@@ -1223,7 +1219,9 @@ export function Sidebar() {
         // sem elevar o picker (z-50) acima dele, o backdrop invisível do popover
         // intercepta todo clique no emoji e fecha o editor.
         <div className="overlay-above-popover">
-          <IconPicker value={groupIcon} onSelect={(e) => { setGroupIcon(e); setShowGroupEmoji(false) }} onClose={() => setShowGroupEmoji(false)} />
+          <Suspense fallback={<div className="modal-overlay" onClick={() => setShowGroupEmoji(false)}><Loading /></div>}>
+            <IconPicker value={groupIcon} onSelect={(e) => { setGroupIcon(e); setShowGroupEmoji(false) }} onClose={() => setShowGroupEmoji(false)} />
+          </Suspense>
         </div>,
         document.body,
       )}

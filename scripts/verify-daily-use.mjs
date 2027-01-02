@@ -6,7 +6,7 @@
 // --capture só fotografa (serve para a versão de antes). Sem ele, também confere
 // cortes, alvos de toque, teclado, nomes acessíveis e movimento dos indicadores.
 import { column as browserTab } from './column-fixtures.mjs'
-import { licence, outside } from './daily-use-fixtures.mjs'
+import { licence, outside, responses, talk } from './daily-use-fixtures.mjs'
 import { GESTURES, answers, drawer, named, ok, open, part, posted, replies, run, settled, shot, values } from './daily-use-stage.mjs'
 import { caught } from './page-checks.mjs'
 
@@ -589,8 +589,84 @@ async function motion() {
   await context.close()
 }
 
+// Ordenar a lateral com o mouse de verdade: a marca diz onde cai, e é ali que cai, com e sem filtro.
+// O servidor de faz de conta devolve a ordem recebida, como o de verdade.
+const shape = () => {
+  const walk = root => [...root.querySelectorAll('[data-entry]')].filter(e => (e.parentElement.closest('[data-entry]') ?? document.querySelector('.term-tree')) === root)
+    .map(e => { const kids = walk(e); return e.dataset.entry + (kids.length ? `[${kids.join(' ')}]` : '') })
+  return walk(document.querySelector('.term-tree')).join(' ')
+}
+const saveOrder = () => {
+  const all = responses(false), lists = { projects: all['/api/projects'], groups: all['/api/groups'], sectors: all['/api/sectors'] }
+  return (_, body) => {
+    let seq = 0
+    const place = (list, id, more) => { lists[list] = lists[list].map(x => x.id === id ? { ...x, sortOrder: seq, ...more } : x); seq++ }
+    const walk = (entries, sectorId) => { for (const e of entries) {
+      if (e.kind === 'project') place('projects', e.id, { groupId: null, sectorId })
+      else if (e.kind === 'group') { place('groups', e.id, { sectorId }); for (const id of e.children) place('projects', id, { groupId: e.id, sectorId: null }) }
+      else { place('sectors', e.id); walk(e.children, e.id) }
+    } }
+    walk(body.entries, null)
+    return lists
+  }
+}
+const ORDER = [
+  // filtro, o que arrasta, sobre o quê, em que altura (fração), a marca, e a árvore inteira depois
+  ['setor para cima', 0, 's-2', 's-1', .5, 's-1 drop-before', 's-2[p-7 p-8] s-1[g-1[p-3 p-4 p-5] g-2[p-2]] p-9 p-10 p-11'],
+  ['setor para baixo', 0, 's-1', 'p-8', .9, 's-2 drop-after', 's-2[p-7 p-8] s-1[g-1[p-3 p-4 p-5] g-2[p-2]] p-9 p-10 p-11'],
+  ['setor depois de um terminal solto', 0, 's-1', 'p-9', .8, 'p-9 drop-after', 's-2[p-7 p-8] p-9 s-1[g-1[p-3 p-4 p-5] g-2[p-2]] p-10 p-11'],
+  ['grupo para cima', 0, 'g-2', 'g-1', .5, 'g-1 drop-before', 's-1[g-2[p-2] g-1[p-3 p-4 p-5]] s-2[p-7 p-8] p-9 p-10 p-11'],
+  ['grupo para baixo', 0, 'g-1', 'p-2', .9, 'g-2 drop-after', 's-1[g-2[p-2] g-1[p-3 p-4 p-5]] s-2[p-7 p-8] p-9 p-10 p-11'],
+  ['grupo para dentro de outro setor', 0, 'g-1', 's-2', .6, 's-2 drop-inside', 's-1[g-2[p-2]] s-2[p-7 p-8 g-1[p-3 p-4 p-5]] p-9 p-10 p-11'],
+  ['grupo acima do setor', 0, 'g-2', 's-1', .15, 's-1 drop-before', 'g-2[p-2] s-1[g-1[p-3 p-4 p-5]] s-2[p-7 p-8] p-9 p-10 p-11'],
+  ['grupo no vão entre dois', 0, 'g-2', 'p-9', -.03, 'p-9 drop-before', 's-1[g-1[p-3 p-4 p-5]] s-2[p-7 p-8] g-2[p-2] p-9 p-10 p-11'],
+  ['terminal para dentro do grupo', 0, 'p-9', 'g-2', .6, 'g-2 drop-inside', 's-1[g-1[p-3 p-4 p-5] g-2[p-2 p-9]] s-2[p-7 p-8] p-10 p-11'],
+  ['setor com Ativos', 1, 's-2', 's-1', .5, 's-1 drop-before', 's-2[p-7 p-8] s-1[g-1[p-3 p-4 p-5] g-2[p-2]] p-9 p-10 p-11'],
+  ['grupo com Ativos', 1, 'g-1', 'p-9', .8, 'p-9 drop-after', 's-1[g-2[p-2]] s-2[p-7 p-8] p-9 g-1[p-3 p-4 p-5] p-10 p-11'],
+]
+const ordering = () => ORDER.map(([name, active, from, to, at, mark, wanted]) => part('ordem: ' + name, async () => {
+  const puts = [], { page, context } = await open({ go: false, height: 1200, local: { 'claudinei:activeOnly': String(active) },
+    extra: { '/api/sidebar-order': (save => (url, body) => { puts.push(body); return save(url, body) })(saveOrder()) } })
+  const box = key => page.locator(`.term-tree [data-entry="${key}"]`).evaluate(e => { const r = (e.matches('.term-card') ? e : e.firstElementChild).getBoundingClientRect(); return { x: r.left + 70, y: r.top, h: r.height } })
+  const a = await box(from), b = await box(to)
+  await page.mouse.move(a.x, a.y + a.h / 2); await page.mouse.down()
+  await page.mouse.move(a.x + 4, a.y + a.h / 2 + 5, { steps: 3 })
+  // Passa por dentro do alvo antes de parar: no vão, vale a última marca.
+  if (at < 0) await page.mouse.move(b.x, b.y + b.h * .2, { steps: 6 })
+  await page.mouse.move(b.x, b.y + b.h * at, { steps: 6 })
+  // Ao entrar num elemento o Chromium só avisa a entrada; a posição vem no movimento seguinte.
+  await page.mouse.move(b.x + 2, b.y + b.h * at)
+  const marked = () => [...document.querySelectorAll('.drop-before, .drop-after, .drop-inside, .drop-target')].map(e => [e.dataset.entry ?? e.className, e.className.match(/drop-\w+/)[0]].join(' ')).join(', ')
+  // Espera a marca certa; se ela não vem, diz qual ficou.
+  await page.waitForFunction(`(${marked})() === ${JSON.stringify(mark)}`, null, { polling: 30, timeout: 3000 }).catch(() => {})
+  const marks = await page.evaluate(marked)
+  await shot(page, 'ordem-' + name.replaceAll(' ', '-'))
+  ok(`ordem, ${name}: uma marca só, no lugar certo`, marks, mark)
+  await page.mouse.up()
+  await page.waitForFunction(() => !document.querySelector('.dragging')); await page.waitForTimeout(80)
+  if (active) await page.locator('.term-chip:not(.term-chip--pinned) input').click()
+  ok(`ordem, ${name}: cai onde a marca mostrou`, await page.evaluate(shape), wanted)
+  ok(`ordem, ${name}: grava uma vez`, puts.length, 1)
+  await context.close()
+}))
+
+// Uma sequência com falhas no meio é uma linha, com a conta das falhas à vista; aberta, cada uma aparece.
+const failing = () => [false, true].flatMap(busy => ['pt-BR', 'en', 'es'].map(lng => part(`falhas: ${lng}${busy ? ' trabalhando' : ''}`, async () => {
+  const { page, context, socket } = await open({ lng, width: lng === 'es' ? 390 : 1280, height: 1500, extra: { '/api/sessions/gestor/history': { events: talk([['diga', 'Rode tudo.'], ['fala', 'Começando.'], ...Array.from({ length: 24 }, (_, i) => i % 3 === 2 ? 'falha' : 'ok'), ...busy ? [] : [['fala', 'Tudo rodou.']]]), before: 0, atStart: true } } })
+  socket.push({ type: 'session_status', localId: 'gestor', status: busy ? 'working' : 'idle' })
+  const head = page.locator('.chat-scroll .chat-activity__toggle'), last = busy ? 1 : 0
+  await page.waitForFunction(n => document.querySelectorAll('.chat-scroll .chat-activity__toggle').length === n, 1 + last)
+  ok(`falhas ${lng} ${busy}: a conta à vista`, await head.first().locator('.chat-activity__error').textContent(), { 'pt-BR': n => n + ' falhas', en: n => n + ' failed', es: n => n + ' fallos' }[lng](8 - last))
+  ok(`falhas ${lng} ${busy}: nada sai da tela`, await page.evaluate(() => document.querySelector('.chat-scroll').scrollWidth <= document.querySelector('.chat-scroll').clientWidth))
+  await shot(page, `falhas-${lng}${busy ? '-trabalhando' : ''}`)
+  await head.first().click()
+  await page.waitForFunction(() => document.querySelectorAll('.chat-scroll .chat-activity__toggle').length === 25)
+  ok(`falhas ${lng} ${busy}: aberta, cada falha aparece`, await page.locator('.chat-scroll .chat-activity__toggle:has(.chat-activity__tool) .chat-activity__error').count(), 8)
+  await context.close()
+})))
+
 const sight = () => [...Object.keys(PANEL).flatMap(kind => Object.keys(GESTURES).flatMap(gesture => [[390, 600], [1280, 600], ...gesture === 'Enter' ? [[320, 460], [740, 360]] : []]
   .map(([w, h]) => part(`à vista: ${kind}, ${gesture}, ${w}x${h}`, () => offstage(kind, gesture, w, h))))), ...Object.keys(PANEL).flatMap(kind => [[390, 844], [1280, 860]].map(([w, h]) => part(`à vista: uso normal, ${kind} ${w}`, () => plain(kind, w, h)))),
   part('à vista: outras formas', elsewhere), part('à vista: avançar', advance), part('à vista: coluna', () => column(320, 460)), part('à vista: coluna viva', () => column(320, 460, true)), ...[[320, 460], [390, 340], [1280, 600]].map(([w, h]) => part(`à vista: longo ${w}x${h}`, () => longer(w, h)))]
 const views = () => values.only ? [] : [look(), panels(false), panels(true)]
-await run(() => values.capture ? views() : [...views(), ...(values.only ? [] : [...['pt-BR', 'en', 'es'].map(screens), lists(false), lists(true)]), part('computador', desktop), part('movimento', motion), part('abas', strip), part('régua', rail), part('painel', journey), part('uso', usage), part('não lidas', unread), ...sight()])
+await run(() => values.capture ? views() : [...views(), ...(values.only ? [] : [...['pt-BR', 'en', 'es'].map(screens), lists(false), lists(true)]), part('computador', desktop), part('movimento', motion), part('abas', strip), part('régua', rail), part('painel', journey), part('uso', usage), part('não lidas', unread), ...ordering(), ...failing(), ...sight()])

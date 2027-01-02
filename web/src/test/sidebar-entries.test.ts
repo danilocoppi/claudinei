@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isProjectActive, filterEntries, buildEntries, projectsOf, moveEntry, moveInto, flatKeys, type Entry } from '../sidebarEntries'
+import { isProjectActive, filterEntries, buildEntries, projectsOf, dropAnchor, entryKey, placeEntry, type Entry } from '../sidebarEntries'
 import type { Project, SessionInfo, SessionStatus } from '../types'
 import type { Group } from '../api'
 
@@ -233,75 +233,61 @@ describe('buildEntries', () => {
  * ficar inconsistente — item em dois lugares, ou sumido —, porque isso vira ordem
  * embaralhada gravada no banco: trabalho manual do operador perdido.
  */
-describe('moveEntry / moveInto', () => {
+describe('dropAnchor / placeEntry', () => {
   const g = (id: number, items: Project[] = []): Extract<Entry, { kind: 'group' }> =>
     ({ kind: 'group', g: { id, name: `G${id}` }, items })
   const pr = (id: number): Project => ({ id, name: `P${id}`, path: `/tmp/${id}`, color: '#fff', icon: '📁' })
   const pe = (id: number): Extract<Entry, { kind: 'project' }> => ({ kind: 'project', p: pr(id) })
   const sec = (id: number, children: Array<Extract<Entry, { kind: 'group' | 'project' }>>): Entry =>
     ({ kind: 'sector', s: { id, name: `S${id}` }, children })
+  const flat = (entries: Entry[]): string => entries.map((e) => entryKey(e) + (e.kind === 'sector' ? `[${flat(e.children)}]`
+    : e.kind === 'group' ? `[${e.items.map((p) => `p-${p.id}`).join(' ')}]` : '')).join(' ')
 
-  //  s100 ├ g10 └ p1
-  //       └ p2
-  //  g20 └ p3
-  //  p4
-  const tree = (): Entry[] => [sec(100, [g(10, [pr(1)]), pe(2)]), g(20, [pr(3)]), pe(4)]
+  const tree = (): Entry[] => [sec(100, [g(10, [pr(1)]), pe(2)]), g(20, [pr(3)]), pe(4), sec(200, [pe(5)])]
+  it('a árvore de partida', () => expect(flat(tree())).toBe('s-100[g-10[p-1] p-2] g-20[p-3] p-4 s-200[p-5]'))
 
-  it('mantém cada terminal em exatamente um lugar depois de mover', () => {
-    const out = moveInto(tree(), 'p-4', 's-100')
-    const ids = out.flatMap(projectsOf).map((p) => p.id).sort()
-    expect(ids).toEqual([1, 2, 3, 4])
+  it.each([
+    // Setores e grupos entre si: antes e depois, sem depender de onde vieram.
+    ['s-200', 's-100', 'before', 's-200[p-5] s-100[g-10[p-1] p-2] g-20[p-3] p-4'],
+    ['s-100', 's-200', 'after', 'g-20[p-3] p-4 s-200[p-5] s-100[g-10[p-1] p-2]'],
+    ['s-100', 'g-20', 'after', 'g-20[p-3] s-100[g-10[p-1] p-2] p-4 s-200[p-5]'],
+    ['g-20', 's-100', 'before', 'g-20[p-3] s-100[g-10[p-1] p-2] p-4 s-200[p-5]'],
+    ['g-20', 's-200', 'after', 's-100[g-10[p-1] p-2] p-4 s-200[p-5] g-20[p-3]'],
+    ['g-20', 'g-10', 'before', 's-100[g-20[p-3] g-10[p-1] p-2] p-4 s-200[p-5]'],
+    ['g-10', 'p-4', 'before', 's-100[p-2] g-20[p-3] g-10[p-1] p-4 s-200[p-5]'],
+    // Dentro: no fim do contêiner, com os filhos junto.
+    ['g-20', 's-100', 'inside', 's-100[g-10[p-1] p-2 g-20[p-3]] p-4 s-200[p-5]'],
+    ['p-4', 'g-10', 'inside', 's-100[g-10[p-1 p-4] p-2] g-20[p-3] s-200[p-5]'],
+    ['p-2', 's-100', 'inside', 's-100[g-10[p-1] p-2] g-20[p-3] p-4 s-200[p-5]'],
+    // Terminal entre terminais e para fora do grupo.
+    ['p-4', 'p-1', 'after', 's-100[g-10[p-1 p-4] p-2] g-20[p-3] s-200[p-5]'],
+    ['p-1', 'g-10', 'after', 's-100[g-10[] p-1 p-2] g-20[p-3] p-4 s-200[p-5]'],
+    // As pontas da lista.
+    ['p-1', 'root', 'before', 'p-1 s-100[g-10[] p-2] g-20[p-3] p-4 s-200[p-5]'],
+    ['g-10', 'root', 'after', 's-100[p-2] g-20[p-3] p-4 s-200[p-5] g-10[p-1]'],
+  ] as const)('%s em %s (%s)', (drag, key, side, wanted) => {
+    const before = tree(), out = placeEntry(before, drag, key, side)
+    expect(flat(out)).toBe(wanted)
+    // Cada terminal num lugar só, e a árvore recebida intacta.
+    expect(out.flatMap(projectsOf).map((p) => p.id).sort()).toEqual([1, 2, 3, 4, 5])
+    expect(before).toEqual(tree())
   })
 
-  it('solta terminal da raiz dentro do setor, no fim', () => {
-    const out = moveInto(tree(), 'p-4', 's-100')
-    expect(flatKeys(out)).toEqual(['s-100', 'g-10', 'p-1', 'p-2', 'p-4', 'g-20', 'p-3'])
-  })
-
-  it('solta terminal dentro de um grupo que está num setor', () => {
-    const out = moveInto(tree(), 'p-4', 'g-10')
-    expect(flatKeys(out)).toEqual(['s-100', 'g-10', 'p-1', 'p-4', 'p-2', 'g-20', 'p-3'])
-  })
-
-  it('aninha um grupo da raiz no setor, levando os filhos junto', () => {
-    const out = moveInto(tree(), 'g-20', 's-100')
-    expect(flatKeys(out)).toEqual(['s-100', 'g-10', 'p-1', 'p-2', 'g-20', 'p-3', 'p-4'])
-  })
-
-  it('tira o grupo do setor ao soltá-lo numa entrada da raiz', () => {
-    // g-10 vem de cima de p-4 → entra DEPOIS dele, já fora do setor
-    const out = moveEntry(tree(), 'g-10', 'p-4')
-    expect(flatKeys(out)).toEqual(['s-100', 'p-2', 'g-20', 'p-3', 'p-4', 'g-10', 'p-1'])
-  })
-
-  it('grupo solto sobre terminal agrupado vai para o lado do grupo dele, não para dentro', () => {
-    const out = moveEntry(tree(), 'g-20', 'p-1')
-    // p-1 mora em g-10 (dentro de s-100); grupo não entra em grupo → entra no setor
-    const sector = out[0] as Extract<Entry, { kind: 'sector' }>
-    expect(sector.children.map((c) => (c.kind === 'group' ? `g${c.g.id}` : `p${c.p.id}`))).toEqual(['g20', 'g10', 'p2'])
-  })
-
-  it('setor nunca entra em setor: soltar sobre outro setor reposiciona na raiz', () => {
-    const t: Entry[] = [sec(100, [pe(1)]), sec(200, [pe(2)])]
-    const out = moveInto(t, 's-200', 's-100')
-    expect(flatKeys(out)).toEqual(['s-200', 'p-2', 's-100', 'p-1'])
-  })
-
-  it('soltar um grupo dentro de si mesmo não muda nada', () => {
-    const t = tree()
-    expect(moveInto(t, 'g-10', 'g-10')).toEqual(t)
-    expect(moveEntry(t, 'g-10', 'p-1')).toEqual(t)
-  })
-
-  it('arrastar de cima insere DEPOIS do alvo (senão soltar no vizinho seria no-op)', () => {
-    const t: Entry[] = [pe(1), pe(2), pe(3)]
-    expect(flatKeys(moveEntry(t, 'p-1', 'p-2'))).toEqual(['p-2', 'p-1', 'p-3'])
-    expect(flatKeys(moveEntry(t, 'p-3', 'p-2'))).toEqual(['p-1', 'p-3', 'p-2'])
-  })
-
-  it('alvo nulo manda para o fim da raiz, tirando de onde estava', () => {
-    const out = moveEntry(tree(), 'p-1', null)
-    expect(flatKeys(out)).toEqual(['s-100', 'g-10', 'p-2', 'g-20', 'p-3', 'p-4', 'p-1'])
+  it('o alvo sobe até o nível que aceita o que se arrasta', () => {
+    const at = (drag: string, over: string) => dropAnchor(tree(), drag, over)
+    // Grupo não entra em grupo: sobre um terminal agrupado, vale o grupo dele. Setor só vive na raiz.
+    expect(at('g-20', 'p-1')).toEqual({ key: 'g-10', holds: false })
+    expect(at('g-20', 'g-10')).toEqual({ key: 'g-10', holds: false })
+    expect(at('s-200', 'p-1')).toEqual({ key: 's-100', holds: false })
+    expect(at('s-200', 'g-20')).toEqual({ key: 'g-20', holds: false })
+    // Estes recebem por dentro.
+    expect(at('g-20', 's-100')).toEqual({ key: 's-100', holds: true })
+    expect(at('p-4', 'g-10')).toEqual({ key: 'g-10', holds: true })
+    expect(at('p-4', 'p-1')).toEqual({ key: 'p-1', holds: false })
+    // Sobre si mesmo ou sobre o que está dentro de si, nada.
+    for (const over of ['g-10', 'p-1']) expect(at('g-10', over)).toBeNull()
+    for (const over of ['s-100', 'g-10', 'p-1', 'p-2']) expect(at('s-100', over)).toBeNull()
+    expect(at('p-4', 'p-99')).toBeNull()
   })
 })
 

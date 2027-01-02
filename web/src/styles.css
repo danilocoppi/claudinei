@@ -1204,7 +1204,6 @@ button.term-header__fold { width: 28px; height: 30px; padding: 0; border-color: 
   100% { box-shadow: 0 0 0 9px var(--warn); opacity: 0; }
 }
 .term-card.dragging { opacity: .45; }
-.term-card.drop-target { box-shadow: 0 -2px 0 0 var(--accent); }
 .term-card__title { display: flex; align-items: center; gap: 6px; }
 .term-card__icon { font-size: 15px; }
 /* Base de 2.5em (e não 0): quando a marca do limite divide a linha (cartão
@@ -2372,7 +2371,15 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
    contagem + badge de não-lidos) e filhos com trilho à esquerda. O container
    inteiro é zona de drop pra mover um card pra dentro. */
 .term-group { border-radius: var(--radius-lg); transition: background .15s, outline-color .15s; }
-.term-group.drop-target { outline: 1.5px dashed var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.term-group.drop-inside, .term-sector.drop-inside { outline: 1.5px dashed var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+/* Onde o arrastado vai cair entre duas entradas: uma linha no vão, da largura da entrada vizinha. */
+:is(.drop-before, .drop-after) { position: relative; }
+:is(.drop-before, .drop-after)::after {
+  content: ''; position: absolute; z-index: 2; inset-inline: 2px; height: 3px;
+  border-radius: 2px; background: var(--accent); pointer-events: none;
+}
+.drop-before::after { top: calc(-3px * var(--density) - 1.5px); }
+.drop-after::after { bottom: calc(-3px * var(--density) - 1.5px); }
 .term-group__header {
   display: flex; align-items: center; gap: 7px; padding: calc(7px * var(--density)) 9px;
   border-radius: var(--radius-md); cursor: pointer; user-select: none;
@@ -2435,9 +2442,10 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
 /* TRIAGEM DA LISTA: os resumos Sua vez e Trabalhando e as seções Fixados, Adiados e Assentados.
    Nada aqui anima — nem transição, nem keyframe (AGENTS.md: a lateral roda sem
    GPU). Os botões zeram a transição de `filter` que herdam do `button` global. */
-/* A árvore ganha um contêiner próprio só para ter lugar fixo entre as seções; para
-   o layout, os filhos continuam sendo da .term-list. */
-.term-tree { display: contents; }
+/* A árvore tem contêiner próprio: lugar fixo entre as seções, e o vão entre duas
+   entradas também recebe o que se arrasta. */
+.term-tree { display: flex; flex-direction: column; gap: 6px; }
+.term-tree:empty { display: none; }
 .triage-section, .working-strip { display: flex; flex-direction: column; gap: calc(6px * var(--density)); }
 .triage-section__header {
   display: flex; align-items: center; gap: 6px; width: 100%;
@@ -2669,7 +2677,6 @@ button.sidebar__info-btn { font-size: 14px; padding: 0 4px; line-height: 1.4; co
    o cabeçalho é sólido e o trilho do corpo é colorido, para que a hierarquia se
    leia de relance sem contar recuos. */
 .term-sector { border-radius: var(--radius-lg); transition: background .15s, outline-color .15s; }
-.term-sector.drop-target { outline: 1.5px dashed var(--accent); background: color-mix(in srgb, var(--engine-teal) 8%, transparent); }
 .term-sector.dragging { opacity: .45; }
 .term-sector__header {
   display: flex; align-items: center; gap: 7px; padding: calc(8px * var(--density)) 9px;

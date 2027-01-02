@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, screen, fireEvent, within } from '@testing-library/react'
 import { Sidebar } from '../components/Sidebar'
 import { useStore } from '../store'
+import { dragOnto } from './dragOnto'
 import type { EngineMeta, Project, SessionInfo } from '../types'
 
 const CLAUDE: EngineMeta = {
@@ -106,8 +107,7 @@ describe('Sidebar com setores', () => {
     const spy = stubFetch()
     render(<Sidebar />)
     const delta = screen.getAllByTestId('term-card').find((c) => within(c).queryByText('Delta'))!
-    fireEvent.dragStart(delta)
-    fireEvent.drop(screen.getByTestId('term-sector'))
+    dragOnto(delta, screen.getByTestId('term-sector').querySelector('.term-sector__header')!, .5)
     await vi.waitFor(() => {
       const call = spy.mock.calls.find(([u]) => String(u) === '/api/sidebar-order')
       expect(call).toBeTruthy()
@@ -121,8 +121,7 @@ describe('Sidebar com setores', () => {
     const spy = stubFetch()
     render(<Sidebar />)
     const infra = screen.getAllByTestId('term-group').find((g) => within(g).queryByText('Infra'))!
-    fireEvent.dragStart(infra.querySelector('.term-group__header')!)
-    fireEvent.drop(screen.getByTestId('term-sector'))
+    dragOnto(infra.querySelector('.term-group__header')!, screen.getByTestId('term-sector').querySelector('.term-sector__header')!, .5)
     await vi.waitFor(() => {
       const call = spy.mock.calls.find(([u]) => String(u) === '/api/sidebar-order')
       expect(call).toBeTruthy()
@@ -138,8 +137,7 @@ describe('Sidebar com setores', () => {
     const spy = stubFetch()
     render(<Sidebar />)
     const backend = screen.getAllByTestId('term-group').find((g) => within(g).queryByText('Backend'))!
-    fireEvent.dragStart(backend.querySelector('.term-group__header')!)
-    fireEvent.drop(screen.getByText('Terminais').closest('.term-header')!)
+    dragOnto(backend.querySelector('.term-group__header')!, screen.getByText('Terminais').closest('.term-header')!, .5)
     await vi.waitFor(() => {
       const call = spy.mock.calls.find(([u]) => String(u) === '/api/sidebar-order')
       expect(call).toBeTruthy()
@@ -148,6 +146,57 @@ describe('Sidebar com setores', () => {
       const sector = body.entries.find((e: any) => e.kind === 'sector')
       expect(sector.children.some((c: any) => c.kind === 'group' && c.id === 10)).toBe(false)
     })
+  })
+
+  /** O pedido do operador: pôr grupos e setores na ordem que quiser, com o filtro que ele usa ligado. */
+  const saved = (spy: ReturnType<typeof stubFetch>) => spy.mock.calls.filter(([u]) => String(u) === '/api/sidebar-order')
+    .map(([, init]) => JSON.parse(String((init as RequestInit).body)).entries.map((e: any) => `${e.kind} ${e.id}`))
+  const head = (kind: 'sector' | 'group', name: string) => screen.getAllByTestId(`term-${kind}`)
+    .map((e) => e.querySelector(`.term-${kind}__header`)!).find((e) => e.querySelector(`.term-${kind}__name`)?.textContent === name)!
+
+  it('a linha diz onde o grupo cai: antes do setor, dentro dele ou, fechado, depois', async () => {
+    const spy = stubFetch()
+    render(<Sidebar />)
+    const sector = screen.getByTestId('term-sector'), side = () => sector.className.match(/drop-\w+/)?.[0]
+    dragOnto(head('group', 'Infra'), head('sector', 'Produto'), .9, false)
+    expect(side()).toBe('drop-inside')
+    dragOnto(head('group', 'Infra'), head('sector', 'Produto'), .1, false)
+    expect(side()).toBe('drop-before')
+    fireEvent.dragEnd(head('group', 'Infra'))
+    expect(side()).toBeUndefined()
+    fireEvent.click(screen.getByText('Produto'))
+    dragOnto(head('group', 'Infra'), head('sector', 'Produto'), .9, false)
+    expect(side()).toBe('drop-after')
+    dragOnto(head('group', 'Infra'), head('sector', 'Produto'), .1)
+    await vi.waitFor(() => expect(saved(spy)).toEqual([['group 20', 'sector 100', 'project 4']]))
+  })
+
+  it('setor sobre setor: a metade de cima põe antes, a de baixo depois; largar onde já estava não grava', async () => {
+    const spy = stubFetch()
+    setup({ sectors: [...useStore.getState().sectors, { id: 200, name: 'Apoio', icon: '🏢', color: '#58c4dc', sortOrder: 9 }] })
+    render(<Sidebar />)
+    dragOnto(head('sector', 'Apoio'), head('sector', 'Produto'), .2, false)
+    // Setor não entra em setor: a marca é uma linha, nunca a caixa.
+    expect(screen.getAllByTestId('term-sector').map((e) => e.className.match(/drop-\w+/)?.[0])).toEqual(['drop-before', undefined])
+    dragOnto(head('sector', 'Produto'), head('group', 'Infra'), .2)
+    dragOnto(head('sector', 'Apoio'), head('sector', 'Produto'), .2)
+    await vi.waitFor(() => expect(saved(spy)).toEqual([['sector 200', 'sector 100', 'group 20', 'project 4']]))
+  })
+
+  it('com filtro ou busca, arrasta igual, e os escondidos guardam o lugar', async () => {
+    const spy = stubFetch()
+    setup({ sessions: { s1: sess('s1', 1, 'working'), s4: sess('s4', 4, 'working') } })
+    render(<Sidebar />)
+    fireEvent.click(screen.getByLabelText('Somente ativos'))
+    expect(screen.queryByText('Infra')).toBeNull()
+    const delta = screen.getAllByTestId('term-card').find((c) => c.querySelector('.term-card__name')?.textContent === 'Delta')!
+    expect(head('sector', 'Produto').getAttribute('draggable')).toBe('true')
+    dragOnto(head('sector', 'Produto'), delta, .8)
+    // Infra, que o filtro esconde, continua antes de Delta, com o terminal dela.
+    await vi.waitFor(() => expect(saved(spy)).toEqual([['group 20', 'project 4', 'sector 100']]))
+    const { entries } = JSON.parse(String((spy.mock.calls.find(([u]) => String(u) === '/api/sidebar-order')![1] as RequestInit).body))
+    expect(entries[0].children).toEqual([3])
+    expect(entries[2].children).toEqual([{ kind: 'group', id: 10, children: [1] }, { kind: 'project', id: 2 }])
   })
 
   it('o menu do terminal oferece mover para setor', async () => {

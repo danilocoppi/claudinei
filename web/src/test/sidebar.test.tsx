@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import { render, cleanup, screen, fireEvent, within } from '@testing-library/react'
 import { Sidebar, sidebarSessions } from '../components/Sidebar'
 import { useStore } from '../store'
+import { dragOnto } from './dragOnto'
 import type { EngineMeta, SessionInfo } from '../types'
 
 const sess = (localId: string, projectId: number, status: SessionInfo['status'], engine = 'claude'): SessionInfo =>
@@ -133,9 +134,7 @@ describe('Sidebar Terminais', () => {
     })
     render(<Sidebar />)
     const cards = screen.getAllByTestId('term-card')
-    fireEvent.dragStart(cards[0])   // Alpha…
-    fireEvent.dragOver(cards[1])
-    fireEvent.drop(cards[1])        // …solto sobre Beta (vizinho de baixo) → troca
+    dragOnto(cards[0], cards[1], .8) // Alpha solto na metade de baixo de Beta → troca
     await vi.waitFor(() => expect(bodies.length).toBe(1))
     expect(bodies[0].entries).toEqual([{ kind: 'project', id: 2 }, { kind: 'project', id: 1 }])
     await vi.waitFor(() => expect(useStore.getState().projects.map((p) => p.id)).toEqual([2, 1]))
@@ -270,10 +269,7 @@ describe('grupos de terminais', () => {
     render(<Sidebar />)
     const cards = screen.getAllByTestId('term-card')
     const solto = cards.find((c) => c.textContent?.includes('Solto'))!
-    fireEvent.dragStart(solto)
-    const group = screen.getByTestId('term-group')
-    fireEvent.dragOver(group)
-    fireEvent.drop(group)
+    dragOnto(solto, screen.getByTestId('term-group').querySelector('.term-group__header')!, .5)
     await vi.waitFor(() => expect(bodies.length).toBe(1))
     // o Solto (id 3) entrou como ÚLTIMO filho do grupo 10
     const g = bodies[0].entries.find((e: any) => e.kind === 'group' && e.id === 10)
@@ -292,11 +288,9 @@ describe('grupos de terminais', () => {
     })
     render(<Sidebar />)
     const header = screen.getByTestId('term-group').querySelector('.term-group__header')!
-    fireEvent.dragStart(header)
     const cards = screen.getAllByTestId('term-card')
     const solto = cards.find((c) => c.textContent?.includes('Solto'))!
-    fireEvent.dragOver(solto)
-    fireEvent.drop(solto)
+    dragOnto(header, solto, .8)
     await vi.waitFor(() => expect(bodies.length).toBe(1))
     // o grupo (que estava ACIMA) desce pra depois do Solto; filhos preservados
     expect(bodies[0].entries.map((e: any) => e.kind)).toEqual(['project', 'group'])

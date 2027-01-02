@@ -38,8 +38,7 @@ describe('Sidebar — busca', () => {
     expect(names()).toEqual(['Vaexa - Backend', 'Azivon - BACKEND'])
     expect(within(screen.getByTestId('term-group')).getByText('1/2')).toBeTruthy()
     expect(within(screen.getByTestId('term-sector')).getByText('1/3')).toBeTruthy()
-    // Mesma razão dos outros filtros: arrastar com a lista filtrada embaralharia a ordem.
-    expect(screen.getAllByTestId('term-card')[0].getAttribute('draggable')).toBe('false')
+    expect(screen.getAllByTestId('term-card')[0].getAttribute('draggable')).toBe('true')
   })
 
   it('ignora acentos e acha pelo nome do grupo', () => {

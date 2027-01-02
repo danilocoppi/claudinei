@@ -65,6 +65,14 @@ const user = (min, text) => ({ kind: 'user', at: NOW + min * 60_000, message: { 
 const say = (min, text) => ({ kind: 'assistant', at: NOW + min * 60_000, message: { role: 'assistant', content: [{ type: 'text', text }] }, raw: {} })
 const call = (min, id, name, input) => ({ kind: 'assistant', at: NOW + min * 60_000, message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] }, raw: {} })
 const back = (min, id, content) => ({ kind: 'user', at: NOW + min * 60_000, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] }, raw: {} })
+// Uma conversa feita de encomenda: 'ok' e 'falha' são comandos que rodaram; os outros, falas.
+export const talk = steps => steps.flatMap((step, i) => {
+  if (step[0] === 'diga') return [user(i - 60, step[1])]
+  if (step[0] === 'fala') return [say(i - 60, step[1])]
+  const reply = back(i - 60, 'c' + i, step === 'ok' ? 'pronto' : 'exit 1')
+  if (step === 'falha') reply.message.content[0].is_error = true
+  return [call(i - 60, 'c' + i, 'shell', { command: 'renice 19 $$ >/dev/null; cd projeto && npm run etapa-' + i }), reply]
+}).map((e, i) => ({ ...e, pos: i * 500 }))
 const conversation = [
   user(-96, 'Coordene o limite de requisições do checkout: 20 por minuto por chave, com 429 e Retry-After. O Executor implementa e a Revisão confere.'),
   say(-95, 'Vou dividir em três partes e acompanhar cada uma.\n\n1. **Executor** escreve o limitador e os testes.\n2. **Revisão** lê o diff e procura corrida entre processos.\n3. Eu rodo a carga e comparo o p99 com o da semana passada.'),

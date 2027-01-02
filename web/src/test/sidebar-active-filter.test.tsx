@@ -130,11 +130,11 @@ describe('Sidebar — filtro somente ativos', () => {
     expect((toggle() as HTMLInputElement).checked).toBe(true)
   })
 
-  it('desabilita o arraste dos cards enquanto o filtro está ligado', () => {
+  it('o arraste dos cards continua valendo com o filtro ligado', () => {
     render(<Sidebar />)
     expect(screen.getAllByTestId('term-card')[0].getAttribute('draggable')).toBe('true')
     fireEvent.click(toggle())
-    expect(screen.getAllByTestId('term-card')[0].getAttribute('draggable')).toBe('false')
+    expect(screen.getAllByTestId('term-card')[0].getAttribute('draggable')).toBe('true')
   })
 
   it('mostra aviso próprio quando o filtro esconde todos os terminais', () => {

@@ -136,6 +136,8 @@ export function buildEntries(projects: Project[], groups: Group[], sectors: Grou
 // raiz ou num setor, terminal em qualquer lugar. Soltar num alvo "fundo demais"
 // não é erro; a entrada sobe até o contêiner mais profundo que a aceita (soltar um
 // grupo sobre um terminal agrupado põe o grupo ao lado do grupo daquele terminal).
+// A conta é sempre feita na árvore COMPLETA: com um filtro ligado, os escondidos
+// guardam o lugar que tinham entre os vizinhos.
 // ---------------------------------------------------------------------------
 
 type EntryKind = 'sector' | 'group' | 'project'
@@ -167,15 +169,6 @@ export function detachEntry(entries: Entry[], key: string): { rest: Entry[]; gra
     })
   const rest = walk(entries)
   return { rest, grabbed }
-}
-
-/** Ordem VISUAL achatada das chaves — é ela que decide inserir antes ou depois do alvo. */
-export function flatKeys(entries: Entry[]): string[] {
-  return entries.flatMap((e) =>
-    e.kind === 'sector' ? [entryKey(e), ...flatKeys(e.children)]
-      : e.kind === 'group' ? [entryKey(e), ...e.items.map((p) => `p-${p.id}`)]
-        : [entryKey(e)],
-  )
 }
 
 /** Cadeia de ancestrais até a chave: cada elo diz em que contêiner aquele nível vive. */
@@ -212,72 +205,46 @@ function insertInto(entries: Entry[], container: string, at: number, grabbed: En
   })
 }
 
-/** Acha a entrada pela chave em qualquer profundidade. */
-function findEntry(entries: Entry[], key: string): Entry | null {
-  for (const e of entries) {
-    if (entryKey(e) === key) return e
-    if (e.kind === 'sector') {
-      const deeper = findEntry(e.children as Entry[], key)
-      if (deeper) return deeper
-    }
-  }
-  return null
-}
-
 /** Chaves dos filhos diretos de um contêiner (`root`, `s-N` ou `g-N`), na ordem. */
 function childKeysOf(entries: Entry[], container: string): string[] {
   if (container === 'root') return entries.map(entryKey)
-  const c = findEntry(entries, container)
-  if (!c) return []
-  return c.kind === 'sector' ? c.children.map(entryKey) : c.kind === 'group' ? c.items.map((p) => `p-${p.id}`) : []
+  for (const e of entries) {
+    if (e.kind === 'project') continue
+    const children: Entry[] = e.kind === 'sector' ? e.children : e.items.map((p) => ({ kind: 'project', p }))
+    if (entryKey(e) === container) return children.map(entryKey)
+    const deeper = childKeysOf(children, container)
+    if (deeper.length) return deeper
+  }
+  return []
 }
 
-/** Índice do filho `key` dentro do contêiner, ou o tamanho dele se não estiver lá. */
-function indexIn(entries: Entry[], container: string, key: string): number {
-  const keys = childKeysOf(entries, container)
-  const i = keys.indexOf(key)
-  return i === -1 ? keys.length : i
+export type Side = 'before' | 'after' | 'inside'
+
+/**
+ * O alvo do arraste com o cursor sobre `overKey`: do fundo para cima, o primeiro nível
+ * cujo contêiner aceita o que está sendo arrastado — é o que traduz "soltei aqui" em
+ * "cabe aqui". `holds` diz que a própria entrada sob o cursor pode recebê-lo por dentro.
+ * Sobre si mesmo, ou sobre algo de dentro de si, não há alvo.
+ */
+export function dropAnchor(entries: Entry[], dragKey: string, overKey: string): { key: string; holds: boolean } | null {
+  const kind = kindOfKey(dragKey)
+  const anchor = chainOf(entries, overKey)?.reverse().find((link) => canHold(link.container, kind))
+  if (!anchor || anchor.key === dragKey) return null
+  return { key: anchor.key, holds: anchor.key === overKey && kindOfKey(overKey) !== 'project' && canHold(overKey, kind) }
 }
 
 /**
- * Move `dragKey` para a posição de `targetKey` (null = fim da raiz). Arrastar de
- * CIMA insere depois do alvo, de baixo insere antes — sem isso, soltar no vizinho
- * imediato seria um no-op, que é justamente o gesto mais comum.
+ * Põe `dragKey` antes ou depois de `key`, ou dentro dele, no fim. `root` é a lista
+ * inteira: antes é o topo, depois é o fim. O lado vem de onde o cursor está, e não de
+ * onde a entrada saiu: a linha na tela mostra o lugar, e é nele que ela cai.
  */
-export function moveEntry(entries: Entry[], dragKey: string, targetKey: string | null): Entry[] {
-  if (dragKey === targetKey) return entries
-  const kind = kindOfKey(dragKey)
+export function placeEntry(entries: Entry[], dragKey: string, key: string, side: Side): Entry[] {
   const { rest, grabbed } = detachEntry(entries, dragKey)
-  if (!grabbed) return entries
-  if (targetKey === null) return [...rest, grabbed]
-
-  const chain = chainOf(entries, targetKey)
-  if (!chain) return [...rest, grabbed]
-  // Do alvo para cima: o primeiro nível cujo contêiner aceita o que está sendo
-  // arrastado. É o que traduz "soltei aqui" em "cabe aqui".
-  const anchor = [...chain].reverse().find((link) => canHold(link.container, kind))
-  if (!anchor || anchor.key === dragKey) return entries
-
-  const flat = flatKeys(entries)
-  const fromAbove = flat.indexOf(dragKey) !== -1 && flat.indexOf(dragKey) < flat.indexOf(anchor.key)
-  const idx = indexIn(rest, anchor.container, anchor.key)
-  return insertInto(rest, anchor.container, fromAbove ? idx + 1 : idx, grabbed)
-}
-
-/**
- * Solta DENTRO de um contêiner (`s-N`, `g-N`): entra no fim dele. Se o contêiner não
- * aceita esse tipo (grupo sobre grupo, setor sobre setor), o gesto vira
- * reposicionamento — soltar um grupo sobre outro continua sendo "ponha-o aqui".
- */
-export function moveInto(entries: Entry[], dragKey: string, container: string): Entry[] {
-  if (dragKey === container) return entries
-  const kind = kindOfKey(dragKey)
-  if (!canHold(container, kind)) return moveEntry(entries, dragKey, container)
-  // Soltar dentro do contêiner em que já está, no fim: sai e volta na última posição.
-  const { rest, grabbed } = detachEntry(entries, dragKey)
-  if (!grabbed) return entries
-  const size = childKeysOf(rest, container).length
-  return insertInto(rest, container, size, grabbed)
+  const link = key === 'root' ? null : chainOf(rest, key)?.at(-1)
+  if (!grabbed || link === undefined) return entries
+  if (!link) return side === 'before' ? [grabbed, ...rest] : [...rest, grabbed]
+  if (side === 'inside') return insertInto(rest, key, childKeysOf(rest, key).length, grabbed)
+  return insertInto(rest, link.container, childKeysOf(rest, link.container).indexOf(key) + (side === 'after' ? 1 : 0), grabbed)
 }
 
 /* ------------------------------------------------------------------------- *

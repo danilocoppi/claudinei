@@ -11,7 +11,7 @@ import type { GoalStatus, Project, SessionInfo, TerminalState } from '../types'
 import { createScratchProject, deleteGroup, deleteSector, fetchGroups, fetchProjects, fetchSectors, putSidebarOrder, updateGroup, updateSector, type Group, type SidebarEntry } from '../api'
 import { focusedId, useStore } from '../store'
 import { displayStatusKey, dotClassOf, isWaitingForYou, liveSessionsOf, primarySessionOf, startOrReviveEngine } from '../engineSession'
-import { buildEntries, entryKey, filterEntries, moveEntry, moveInto, projectsOf, railRows, type Entry, type RailGuide } from '../sidebarEntries'
+import { buildEntries, dropAnchor, entryKey, filterEntries, placeEntry, projectsOf, railRows, type Entry, type RailGuide, type Side } from '../sidebarEntries'
 import { movePinned, nextExpiry, splitSections, triageStateOf } from '../triageSections'
 import { applyTriage, reorderPins } from '../triageActions'
 import { StartSessionModal } from './StartSessionModal'
@@ -166,6 +166,8 @@ type TreeDrag = { kind: 'project' | 'group' | 'sector'; id: number }
 type Drag = TreeDrag | { kind: 'pinned'; id: number }
 const DRAG_PREFIX = { project: 'p', group: 'g', sector: 's' } as const
 const dragKeyOf = (d: TreeDrag) => `${DRAG_PREFIX[d.kind]}-${d.id}`
+// Onde vai cair: uma linha antes ou depois da entrada, ou a caixa dela. `root` é a lista toda.
+type Spot = { key: string; side: Side }
 
 // A lateral não usa os contadores de contexto. Reutilize a referência
 // anterior só se os demais campos da sessão não mudaram.
@@ -222,9 +224,9 @@ export function Sidebar() {
   const [showInfo, setShowInfo] = useState(false)
   const [showAppearance, setShowAppearance] = useState(false)
   const [drag, setDrag] = useState<Drag | null>(null)
-  const [overKey, setOverKey] = useState<string | null>(null) // entrada/card alvo (inserir ANTES)
-  // Contêiner realçado sob o cursor: 'root', 'g-N' ou 's-N'.
-  const [dragOverBox, setDragOverBox] = useState<string | null>(null)
+  const [over, setOver] = useState<Spot | null>(null)
+  // O `dragover` repete várias vezes por segundo; só uma posição nova pinta a lateral.
+  const mark = (next: Spot | null) => setOver((cur) => (cur?.key === next?.key && cur?.side === next?.side ? cur : next))
   const [collapsed, setCollapsed] = useState<number[]>(loadCollapsed)
   const [collapsedSectors, setCollapsedSectors] = useState<number[]>(loadCollapsedSectors)
   const [collapsedCards, setCollapsedCards] = useState<number[]>(loadCollapsedCards)
@@ -369,20 +371,13 @@ export function Sidebar() {
   // Árvore na ordem visual (setores, grupos e soltos pelo sortOrder unificado).
   const entries: Entry[] = buildEntries(projects, groups, sectors)
 
-  // Arrastar com a lista filtrada corromperia a ordem: applySidebarOrder (backend) só
-  // atualiza as entradas RECEBIDAS, com sort_order recomeçando do zero — os escondidos
-  // manteriam valores antigos que colidem com esses, e a ordem apareceria embaralhada
-  // ao desligar o filtro. Enquanto filtra, não arrasta.
   // A busca só vale com o campo à vista: na régua ela esconderia terminais sem que
   // nada na tela dissesse por quê.
   const searching = !railMode && query.trim() !== ''
   const filtering = activeOnly || favoritesOnly || searching
-  const canDrag = isAdmin && !filtering
-  // A ordem dos Fixados é de cada usuário (não mexe na árvore de ninguém), então
-  // qualquer um ordena os seus. Com "só ativos" ou a busca, não: os Fixados vistos
-  // não seriam todos. "Só fixados" mostra os Fixados inteiros, então deixa.
-  const canReorderPins = !(activeOnly || searching)
-  // Só a VISÃO é filtrada: `entries` (completo) segue sendo a base do applyOrder.
+  // Só a VISÃO é filtrada: a ordem nova sai sempre de `entries`, completo, porque
+  // applySidebarOrder (backend) renumera as entradas RECEBIDAS a partir do zero e as que
+  // faltassem colidiriam. Assim dá para arrastar com um filtro ligado.
   const visibleEntries = filtering ? filterEntries(entries, sessions, activeOnly, favoritesOnly, searching ? query : '', (id) => !!triage[id]?.pinned) : entries
   // As seções dependem só da triagem e da hora, nunca do status das sessões: um
   // cartão só muda de seção por ação do operador, por um adiamento que vence ou
@@ -438,9 +433,10 @@ export function Sidebar() {
     setSectors(await fetchSectors())
   }
 
-  const clearDrag = () => { setDrag(null); setOverKey(null); setDragOverBox(null) }
+  const clearDrag = () => { setDrag(null); setOver(null) }
   // Só o arraste da árvore vale na árvore: um cartão dos Fixados não é solto nela.
   const treeDrag: TreeDrag | null = drag !== null && drag.kind !== 'pinned' ? drag : null
+  const dropMark = (key: string) => (over?.key === key ? `drop-${over.side}` : '')
 
   // Persiste a nova ordem/estrutura completa e sincroniza o store com a resposta.
   // A estrutura enviada É o pertencimento: o backend deriva setor/grupo dela.
@@ -452,8 +448,10 @@ export function Sidebar() {
         : { kind: 'project', id: e.p.id }
 
   const applyOrder = async (next: Entry[]) => {
+    const order = next.map(toApi)
+    if (JSON.stringify(order) === JSON.stringify(entries.map(toApi))) return
     try {
-      const res = await putSidebarOrder(next.map(toApi))
+      const res = await putSidebarOrder(order)
       setProjects(res.projects)
       setGroups(res.groups)
       setSectors(res.sectors)
@@ -464,36 +462,40 @@ export function Sidebar() {
     }
   }
 
-  // Solta na POSIÇÃO do alvo (null = fim da lista). A árvore inteira é recalculada
-  // em sidebarEntries — aqui só resta persistir o resultado.
-  const dropAt = async (targetKey: string | null) => {
+  /**
+   * O lugar sob o cursor. Meia altura para cada lado; no cabeçalho de quem pode receber
+   * por dentro, o terço de cima é antes e o resto é dentro (fechado, o terço de baixo é
+   * depois). `undefined` é o vão entre duas entradas, onde vale a última marca: sem isso,
+   * ela piscaria entre a linha e a caixa do contêiner a cada vizinho.
+   */
+  const spotAt = (e: React.DragEvent): Spot | null | undefined => {
+    const at = e.target as Element
+    const under = at.closest<HTMLElement>('[data-entry]')
+    if (!treeDrag || !under) return undefined
+    const anchor = dropAnchor(entries, dragKeyOf(treeDrag), under.dataset.entry!)
+    if (!anchor) return null
+    const [header, body] = under.children
+    if (anchor.holds && !header.contains(at) && body?.querySelector('[data-entry]')) return undefined
+    const { top, height } = (anchor.holds ? header : under.closest(`[data-entry="${anchor.key}"]`)!).getBoundingClientRect()
+    const y = (e.clientY - top) / height
+    if (!anchor.holds) return { key: anchor.key, side: y < .5 ? 'before' : 'after' }
+    return { key: anchor.key, side: y < 1 / 3 ? 'before' : !body && y > 2 / 3 ? 'after' : 'inside' }
+  }
+
+  // A árvore inteira é recalculada em sidebarEntries — aqui só resta persistir o resultado.
+  const dropAt = async (spot: Spot | null) => {
     const d = treeDrag
     clearDrag()
-    if (!d) return
-    const next = moveEntry(entries, dragKeyOf(d), targetKey)
-    if (next !== entries) await applyOrder(next)
+    if (d && spot) await applyOrder(placeEntry(entries, dragKeyOf(d), spot.key, spot.side))
   }
 
-  // Solta DENTRO de um contêiner (grupo ou setor): entra no fim dele.
-  const dropInto = async (container: string) => {
-    const d = treeDrag
-    clearDrag()
-    if (!d) return
-    const next = moveInto(entries, dragKeyOf(d), container)
-    if (next !== entries) await applyOrder(next)
-  }
-
-  // Soltar no cabeçalho "Terminais": tira de grupo/setor e manda para o topo da raiz.
-  const dropOnRoot = async () => {
-    await dropAt(entries.length ? entryKey(entries[0]) : null)
-  }
-
-  // Solta um fixado sobre outro: a nova ordem dos Fixados, gravada para este usuário.
+  // Solta um fixado sobre outro: a nova ordem dos Fixados, gravada para este usuário. A
+  // conta é na lista inteira, como na árvore: o filtro só esconde.
   const dropPinned = (targetId: number) => {
     const d = drag
     clearDrag()
     if (d?.kind !== 'pinned') return
-    const ids = sections.pinned.map((p) => p.id)
+    const ids = splitSections(entries, triage, now).pinned.map((p) => p.id)
     const next = movePinned(ids, d.id, targetId)
     if (next !== ids) void reorderPins(next)
   }
@@ -581,19 +583,23 @@ export function Sidebar() {
           waiting ? 'waiting' : '',
           active ? 'active' : '',
           (drag?.kind === 'project' || drag?.kind === 'pinned') && drag.id === p.id ? 'dragging' : '',
-          overKey === key && drag !== null && !((drag.kind === 'project' || drag.kind === 'pinned') && drag.id === p.id) ? 'drop-target' : '',
+          dropMark(key),
         ].filter(Boolean).join(' ')}
+        data-entry={inTree ? key : undefined}
         style={{ ['--term-color' as string]: p.color }}
-        draggable={inTree ? canDrag : inPinned && canReorderPins}
+        draggable={inTree ? isAdmin : inPinned}
         onDragStart={inTree ? () => setDrag({ kind: 'project', id: p.id })
           : inPinned ? () => setDrag({ kind: 'pinned', id: p.id }) : undefined}
         // Sem preventDefault o navegador recusa o drop: é assim que cada lado
-        // ignora o arraste do outro.
-        onDragOver={inTree ? (e) => { if (!treeDrag) return; e.preventDefault(); e.stopPropagation(); setOverKey(key) }
-          : inPinned ? (e) => { if (drag?.kind !== 'pinned') return; e.preventDefault(); e.stopPropagation(); setOverKey(key) } : undefined}
+        // ignora o arraste do outro. Quem recebe na árvore é o `term-tree`.
+        onDragOver={inPinned ? (e) => {
+          if (drag?.kind !== 'pinned') return
+          e.preventDefault()
+          const at = (id: number) => sections.pinned.findIndex((x) => x.id === id)
+          mark(drag.id === p.id ? null : { key, side: at(drag.id) < at(p.id) ? 'after' : 'before' })
+        } : undefined}
         onDragEnd={inTree || inPinned ? clearDrag : undefined}
-        onDrop={inTree ? (e) => { e.preventDefault(); e.stopPropagation(); void dropAt(key) }
-          : inPinned ? (e) => { e.preventDefault(); e.stopPropagation(); dropPinned(p.id) } : undefined}
+        onDrop={inPinned ? (e) => { e.preventDefault(); dropPinned(p.id) } : undefined}
         onClick={() => {
           if (!s || !canOpen) return
           if (s.status === 'in_terminal') openTerminal(s.localId)
@@ -742,18 +748,16 @@ export function Sidebar() {
         className={[
           'term-group',
           drag?.kind === 'group' && drag.id === g.id ? 'dragging' : '',
-          (dragOverBox === key || overKey === key) && treeDrag !== null && !(treeDrag.kind === 'group' && treeDrag.id === g.id) ? 'drop-target' : '',
+          dropMark(key),
         ].filter(Boolean).join(' ')}
-        onDragOver={(e) => { if (treeDrag !== null) { e.preventDefault(); e.stopPropagation(); setDragOverBox(key) } }}
-        onDragLeave={() => setDragOverBox((cur) => (cur === key ? null : cur))}
-        onDrop={(e) => { e.preventDefault(); e.stopPropagation(); void dropInto(key) }}
+        data-entry={key}
       >
         <div
           // Fechado, o cabeçalho herda o chamado dos filhos escondidos — aberto não,
           // que aí o próprio cartão já grita e dobrar o sinal só faria ruído.
           className={`term-group__header ${isCollapsed && anyWaiting(items) ? 'waiting' : ''}`}
-          draggable={canDrag}
-          onDragStart={(e) => { e.stopPropagation(); setDrag({ kind: 'group', id: g.id }) }}
+          draggable={isAdmin}
+          onDragStart={() => setDrag({ kind: 'group', id: g.id })}
           onDragEnd={clearDrag}
           onClick={() => toggleGroup(g.id)}
         >
@@ -824,16 +828,14 @@ export function Sidebar() {
         className={[
           'term-sector',
           drag?.kind === 'sector' && drag.id === sec.id ? 'dragging' : '',
-          (dragOverBox === key || overKey === key) && treeDrag !== null && !(treeDrag.kind === 'sector' && treeDrag.id === sec.id) ? 'drop-target' : '',
+          dropMark(key),
         ].filter(Boolean).join(' ')}
-        onDragOver={(e) => { if (treeDrag !== null) { e.preventDefault(); setDragOverBox(key) } }}
-        onDragLeave={() => setDragOverBox((cur) => (cur === key ? null : cur))}
-        onDrop={(e) => { e.preventDefault(); void dropInto(key) }}
+        data-entry={key}
       >
         <div
           className={`term-sector__header ${isCollapsed && anyWaiting(shown) ? 'waiting' : ''}`}
-          draggable={canDrag}
-          onDragStart={(e) => { e.stopPropagation(); setDrag({ kind: 'sector', id: sec.id }) }}
+          draggable={isAdmin}
+          onDragStart={() => setDrag({ kind: 'sector', id: sec.id })}
           onDragEnd={clearDrag}
           onClick={() => toggleSector(sec.id)}
         >
@@ -1009,10 +1011,10 @@ export function Sidebar() {
       {/* O cabeçalho "Terminais" é a zona de drop do TOPO: terminal sai do grupo,
           grupo vai pra primeira posição. */}
       <div
-        className={`term-header ${dragOverBox === 'root' && treeDrag !== null ? 'drop-target' : ''}`}
-        onDragOver={(e) => { if (treeDrag !== null) { e.preventDefault(); setDragOverBox('root') } }}
-        onDragLeave={() => setDragOverBox((cur) => (cur === 'root' ? null : cur))}
-        onDrop={(e) => { e.preventDefault(); void dropOnRoot() }}
+        className={`term-header ${over?.key === 'root' && over.side === 'before' ? 'drop-target' : ''}`}
+        onDragOver={(e) => { if (treeDrag) { e.preventDefault(); mark({ key: 'root', side: 'before' }) } }}
+        onDragLeave={() => mark(null)}
+        onDrop={(e) => { e.preventDefault(); void dropAt({ key: 'root', side: 'before' }) }}
       >
         <span className="eyebrow">{t('sidebar.terminals')}</span>
         {/* Três blocos da altura do campo de busca, que fica logo abaixo: o que mostrar, recolher e criar. */}
@@ -1084,7 +1086,17 @@ export function Sidebar() {
             pai, então só a triagem (nunca o status de uma sessão) faz isso. */}
         <WorkingStrip />
         {renderSection('pinned', sections.pinned)}
-        <div className="term-tree" data-testid="term-tree">{sections.tree.map(renderEntry)}</div>
+        <div className="term-tree" data-testid="term-tree"
+             onDragOver={(e) => {
+               if (!treeDrag) return
+               e.preventDefault()
+               const spot = spotAt(e)
+               if (spot !== undefined) mark(spot)
+             }}
+             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) mark(null) }}
+             onDrop={(e) => { e.preventDefault(); const spot = spotAt(e); void dropAt(spot === undefined ? over : spot) }}>
+          {sections.tree.map(renderEntry)}
+        </div>
         {renderSection('snoozed', sections.snoozed)}
         {renderSection('settled', sections.settled)}
         {projects.length === 0 && (
@@ -1101,10 +1113,10 @@ export function Sidebar() {
         {/* zona de drop do FIM da lista (mandar pro final) — só da árvore */}
         {treeDrag !== null && (
           <div
-            className={`term-list__endzone ${overKey === 'end' ? 'drop-target' : ''}`}
-            onDragOver={(e) => { e.preventDefault(); setOverKey('end') }}
-            onDragLeave={() => setOverKey((cur) => (cur === 'end' ? null : cur))}
-            onDrop={(e) => { e.preventDefault(); void dropAt(null) }}
+            className={`term-list__endzone ${over?.key === 'root' && over.side === 'after' ? 'drop-target' : ''}`}
+            onDragOver={(e) => { e.preventDefault(); mark({ key: 'root', side: 'after' }) }}
+            onDragLeave={() => mark(null)}
+            onDrop={(e) => { e.preventDefault(); void dropAt({ key: 'root', side: 'after' }) }}
           />
         )}
       </div>

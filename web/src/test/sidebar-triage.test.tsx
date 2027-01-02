@@ -414,6 +414,20 @@ describe('Sidebar — ordem dos Fixados', () => {
     expect(cardOf('Delta').draggable).toBe(true)
   })
 
+  it('com "só ativos", ordena os Fixados à vista e os escondidos guardam o lugar', async () => {
+    const fetcher = okOrder()
+    localStorage.setItem('claudinei:activeOnly', '1')
+    useStore.setState({ sessions: { s1: session(1, 'idle'), s3: session(3, 'stopped'), s4: session(4, 'idle') } })
+    render(<Sidebar />)
+    expect(pinnedNames()).toEqual(['Delta', 'Alpha'])
+    fireEvent.dragStart(cardOf('Alpha'))
+    fireEvent.dragOver(cardOf('Delta'))
+    expect(cardOf('Delta').className).toContain('drop-before')
+    fireEvent.drop(cardOf('Delta'))
+    await settle()
+    expect(putCalls(fetcher).map(([, init]: any[]) => JSON.parse(String(init.body)))).toEqual([{ projectIds: [1, 4, 3] }])
+  })
+
   it('a resposta da ordem não passa por cima do que o WebSocket mudou no meio do caminho', async () => {
     let answer: (r: Response) => void = () => {}
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>((r) => { answer = r }))

@@ -102,8 +102,8 @@ export function splitSections(entries: Entry[], triage: Record<number, TriageIte
 }
 
 /**
- * Arrastar dentro dos Fixados: `dragId` solto sobre `targetId`. Como na árvore
- * (`moveEntry`), quem vem de cima entra depois do alvo e quem vem de baixo, antes
+ * Arrastar dentro dos Fixados: `dragId` solto sobre `targetId`. Quem vem de cima
+ * entra depois do alvo e quem vem de baixo, antes
  * — assim qualquer posição, inclusive a última, é alcançável. Sem mudança (sobre
  * si mesmo, ou id fora da lista), devolve a mesma lista.
  */

@@ -44,8 +44,8 @@ export async function open({ width = 1280, height = 860, theme = 'dark-fun', lng
   await page.route('**/*', async route => {
     const path = new URL(route.request().url()).pathname
     if (path.startsWith('/api/')) {
-      const body = route.request().method() === 'POST' ? route.request().postDataJSON() : undefined
-      if (body) posts.push({ path, ...body })
+      const method = route.request().method(), body = /^(POST|PUT)$/.test(method) ? route.request().postDataJSON() : undefined
+      if (body && method === 'POST') posts.push({ path, ...body })
       if (Object.hasOwn(data, path)) {
         // `$status` ensaia a falha; uma promessa que não resolve, a espera.
         const value = await (typeof data[path] === 'function' ? data[path](route.request().url(), body) : data[path])

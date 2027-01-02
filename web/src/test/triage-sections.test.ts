@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { buildEntries, filterEntries, flatKeys, projectsOf, type Entry } from '../sidebarEntries'
+import { buildEntries, entryKey, filterEntries, projectsOf, type Entry } from '../sidebarEntries'
 import { isWorking, movePinned, nextExpiry, snoozeUntil, splitSections, triageStateOf } from '../triageSections'
 import { useStore } from '../store'
 import { useTriageSync } from '../useTriageSync'
 import type { Project, SessionInfo, SessionStatus, TriageItem } from '../types'
 import type { Group } from '../api'
+
+const flatKeys = (entries: Entry[]): string[] => entries.flatMap((e) => [entryKey(e),
+  ...(e.kind === 'sector' ? flatKeys(e.children) : e.kind === 'group' ? e.items.map((p) => `p-${p.id}`) : [])])
 
 /**
  * Triagem da lista na web: o estado por usuário (fixado, assentado, adiado) e a

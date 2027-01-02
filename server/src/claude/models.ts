@@ -22,6 +22,21 @@ export function claudeModelArgs(model?: string): string[] {
   return ['--settings', JSON.stringify({ availableModels: [...CLAUDE_MODELS, ...own], enforceAvailableModels: true })]
 }
 
+const plain = (model: string) => model.replace(/\[[^\]]*\]$/, '').replace(/-\d{8}$/, '')
+
+/**
+ * Quem respondeu não é quem o operador escolheu? `expected` é o modelo que a escolha
+ * representava quando o processo subiu: um apelido (`opus`) não diz a versão, e a CLI pode
+ * cair para uma anterior sozinha (filtro de segurança).
+ */
+export function modelDiffers(chosen: string | null | undefined, expected: string | null | undefined, answered: string | null | undefined): boolean {
+  if (!answered || chosen?.startsWith('opusplan')) return false // o opusplan alterna de propósito
+  if (expected && plain(expected) !== plain(answered)) return true
+  const choice = plain(chosen ?? '')
+  if ((CLAUDE_MODELS as readonly string[]).includes(choice)) return !answered.includes(choice)
+  return choice.startsWith('claude-') && choice !== plain(answered)
+}
+
 /** O que foi gravado com um modelo hoje bloqueado passa para o Opus: recusá-lo impediria de retomar a conversa. */
 export function migrateBlockedModels(db: Db): void {
   const columns = [

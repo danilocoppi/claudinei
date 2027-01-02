@@ -1106,6 +1106,8 @@ export const useStore = create<State>((set, get) => ({
             turnEndedAt: msg.turnEndedAt !== undefined ? msg.turnEndedAt : s.sessions[msg.localId]?.turnEndedAt,
             stillbornAt: msg.stillbornAt !== undefined ? msg.stillbornAt : s.sessions[msg.localId]?.stillbornAt,
             lastContextTokens: msg.lastContextTokens !== undefined ? msg.lastContextTokens : s.sessions[msg.localId]?.lastContextTokens,
+            answeredModel: msg.answeredModel !== undefined ? msg.answeredModel : s.sessions[msg.localId]?.answeredModel,
+            modelDiffers: msg.modelDiffers !== undefined ? msg.modelDiffers : s.sessions[msg.localId]?.modelDiffers,
             activeAt: s.sessions[msg.localId]?.activeAt,
             // Atividade do TUI só sobrevive à PERMANÊNCIA em in_terminal; na entrada
             // (status anterior não era in_terminal) zera — senão dois in_terminal

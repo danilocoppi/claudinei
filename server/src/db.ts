@@ -398,6 +398,9 @@ export function openDb(path: string): Db {
   // A última morte sem o agente ter respondido: não é fim de turno (o motor não
   // foi usado), mas o resumo de quando o operador volta a mostra como falha.
   try { db.exec(`ALTER TABLE sessions ADD COLUMN stillborn_at TEXT`) } catch { /* já existe */ }
+  // O modelo da última resposta e o que a escolha representava: a coluna `model` é só a escolha.
+  try { db.exec(`ALTER TABLE sessions ADD COLUMN answered_model TEXT`) } catch { /* já existe */ }
+  try { db.exec(`ALTER TABLE sessions ADD COLUMN expected_model TEXT`) } catch { /* já existe */ }
 
   // Motores de cada terminal (terminal-engines.ts). Depois de project_threads,
   // que o preenchimento lê, e antes de migrarPathNaoUnico, que recria projects.

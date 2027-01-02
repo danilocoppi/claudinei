@@ -1,5 +1,7 @@
 import { sessionAddress } from '../tabScope'
 import { ControlsTrigger } from './SessionButton'
+import { claudeModelName } from '../claudeModel'
+import { useChosenModel } from './ModelNotice'
 import {sendTracked} from '../chat/restoreSend'
 import { CompetitionButton } from './EnginePickerMenu'
 import { extraId } from '../tabScope'
@@ -125,6 +127,7 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
   const busy = session.status === 'working'
   const mode = (session.permissionMode ?? 'bypassPermissions') as PermissionMode
   const model = session.model ?? ''
+  const chosen = useChosenModel(session)
 
   // Fechar, por qualquer caminho, devolve o foco à engrenagem.
   const close = () => { setOpen(false); ref.current?.focus({ preventScroll: true }) }
@@ -279,6 +282,13 @@ export function SessionControls({ session, draft = '', racePrompt, uploading, in
               {t('controls.model')}
               {busy && <span className="sess-pop__hint"> · {t('controls.workingHint')}</span>}
             </div>
+            {/* A marca abaixo é a escolha; esta linha é o fato. */}
+            {session.answeredModel !== undefined && <div data-testid="answered-model"
+              className={session.modelDiffers ? 'sess-pop__warn' : 'sess-pop__hint'}>
+              {!session.answeredModel ? t('controls.modelPending')
+                : session.modelDiffers ? `⚠ ${t('controls.modelDiffers', { chosen, real: claudeModelName(session.answeredModel) })}`
+                : t('controls.modelAnswered', { real: claudeModelName(session.answeredModel) })}
+            </div>}
             {engine?.configuredIssue && <small style={{overflowWrap:'anywhere'}}>CLI · {engine.configuredIssue.model} · {t(engine.configuredIssue.reason === 'not_listed' ? 'studio.notListed' : 'studio.unconfirmed')}</small>}
             {!engine?.acp && model && model !== engine?.configuredIssue?.model && !models.includes(model) && <small style={{overflowWrap:'anywhere'}}>
               {model} · {t(engine?.catalogConfirmed ? 'studio.notListed' : 'studio.unconfirmed')}

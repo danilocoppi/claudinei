@@ -110,6 +110,10 @@ export interface SessionInfo {
   stillbornAt?: string | null
   /** Último contexto medido da conversa principal, gravado no servidor: sobrevive ao reinício (o `contextTokens` vivo não). null = desconhecido. */
   lastContextTokens?: number | null
+  /** O modelo que escreveu a última resposta (só Claude); `model` é a escolha. null = ainda não respondeu com ela. */
+  answeredModel?: string | null
+  /** A última resposta veio de um modelo diferente do escolhido. */
+  modelDiffers?: boolean
   /** Só do navegador (epoch ms, relógio local): a resposta ao aviso de cache frio ("Enviar assim", "Compactar antes"). */
   activeAt?: number
 }

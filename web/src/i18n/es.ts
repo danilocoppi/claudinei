@@ -2113,6 +2113,8 @@ export const es: typeof en = {
     terminal: 'Este terminal', everywhere: 'Todos los terminales',
     settingHelp: 'Ayuda sobre {{label}}',
     headsUp: 'Avisos "You should know"', headsUpHint: 'Avisos de Claude sobre el campo, de algo importante que puede haber pasado desapercibido. Desactivar ahorra el agente paralelo que los busca (solo en este terminal).',
+    modelAnswered: 'Última respuesta: {{real}}', modelPending: 'El modelo usado aparece aquí en la próxima respuesta.',
+    modelDiffers: 'Elegiste {{chosen}}, pero la última respuesta vino de {{real}}.',
     model: 'Modelo', effort: 'Esfuerzo', permission: 'Permiso', applied: 'aplicado',
     workingHint: 'espera a que termine el turno actual', title: 'Controles de sesión',
     context: 'Contexto', compactNow: 'Compactar ahora', compactHint: 'resume la conversación para liberar espacio en la ventana de contexto (/compact)',

@@ -4,6 +4,7 @@ import type { ControlsProps } from './SessionControls'
 import type { SessionInfo, PermissionMode } from '../types'
 import { MODE_COLOR } from '../permissionLabels'
 import { deferred } from '../deferred'
+import { claudeModelName } from '../claudeModel'
 
 const Controls = deferred(() => import('./SessionControls').then(m => m.SessionControls))
 
@@ -23,7 +24,7 @@ type TriggerProps = {
 
 export const ControlsTrigger = forwardRef<HTMLButtonElement, TriggerProps>(function ControlsTrigger({session, toggle, flash}, ref) {
   const { t } = useTranslation()
-  const title = t('controls.title')
+  const title = t('controls.title') + (session.answeredModel ? ` · ${t('controls.modelAnswered', { real: claudeModelName(session.answeredModel) })}` : '')
   return <button ref={ref} data-testid="session-controls-pill" className="input-action sess-pill"
     title={session.status === 'working' ? title + ' — ' + t('controls.workingHint') : title}
     onClick={e => {
@@ -32,6 +33,7 @@ export const ControlsTrigger = forwardRef<HTMLButtonElement, TriggerProps>(funct
     }}>
     {session.resting && <span aria-label={t('studio.resting')} title={t('studio.resting')}>☾</span>}
     <span className="sess-pill__gear" style={{ ['--mode' as string]: MODE_COLOR[(session.permissionMode ?? 'bypassPermissions') as PermissionMode] }}>⚙</span>
+    {session.modelDiffers && <span aria-hidden="true" data-testid="model-differs-mark">⚠</span>}
     {flash && <span className="sess-pill__flash">✓</span>}
   </button>
 })

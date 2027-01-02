@@ -2111,6 +2111,8 @@ export const en = {
     terminal: 'This terminal', everywhere: 'All terminals',
     settingHelp: 'Help for {{label}}',
     headsUp: 'Heads-ups "You should know"', headsUpHint: 'Claude heads-ups above the input, about something important you may have missed. Turning off saves the parallel agent that looks for them (this terminal only).',
+    modelAnswered: 'Last reply: {{real}}', modelPending: 'The model in use shows here after the next reply.',
+    modelDiffers: 'You chose {{chosen}}, but the last reply came from {{real}}.',
     model: 'Model', effort: 'Effort', permission: 'Permission', applied: 'applied',
     workingHint: 'wait for the current turn to finish', title: 'Session controls',
     context: 'Context', compactNow: 'Compact now', compactHint: 'summarizes the conversation to free context-window space (/compact)',

@@ -2114,6 +2114,8 @@ export const ptBR: typeof en = {
     terminal: 'Este terminal', everywhere: 'Todos os terminais',
     settingHelp: 'Ajuda sobre {{label}}',
     headsUp: 'Avisos "You should know"', headsUpHint: 'Avisos do Claude acima do campo, sobre algo importante que pode ter passado batido. Desligar economiza o agente paralelo que procura esses avisos (vale para este terminal).',
+    modelAnswered: 'Última resposta: {{real}}', modelPending: 'O modelo usado aparece aqui na próxima resposta.',
+    modelDiffers: 'Você escolheu {{chosen}}, mas a última resposta veio do {{real}}.',
     model: 'Modelo', effort: 'Esforço', permission: 'Permissão', applied: 'aplicado',
     workingHint: 'aguarde o turno atual terminar', title: 'Controles da sessão',
     context: 'Contexto', compactNow: 'Compactar agora', compactHint: 'resume a conversa para liberar espaço na janela de contexto (/compact)',

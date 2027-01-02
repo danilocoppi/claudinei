@@ -10,6 +10,7 @@ import { QueuePanel } from './QueuePanel'
 import { GoalNotice } from './GoalNotice'
 import { ReauthBanner } from './ReauthBanner'
 import { UsageLimitNotice } from './UsageLimitNotice'
+import { ModelNotice } from './ModelNotice'
 import { SLACK } from '../scrollFollow'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
@@ -294,6 +295,8 @@ export default function ParallelChat({id}:{id:string}) {
         <PanelCard id={id}/>
         <ReauthBanner localId={id} expired={session.authExpired}/>
         <UsageLimitNotice projectId={session.projectId} engine={session.engine} localId={id}/>
+        {/* Quem respondeu não é o modelo escolhido. */}
+        <ModelNotice session={session} />
         <GoalNotice projectId={session.projectId} engine={session.engine} localId={id} sessionStatus={session.status}/>
         <QueuePanel projectId={session.projectId} engine={session.engine} tabId={session.tabId} extraTab={session.extraTab}/>
         {['dead','stopped'].includes(session.status)&&<Resume id={id} detail={session.detail}/>}

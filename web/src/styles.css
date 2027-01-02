@@ -4546,6 +4546,18 @@ html[data-page-hidden="true"] *::after { animation-play-state: paused !important
 .project-engines { display: flex; flex-direction: column; gap: 6px; }
 .project-engines__title { font-size: 13px; color: var(--text-dim); }
 .project-engines__hint { font-size: 12px; color: var(--text-dim); }
+.project-engines__group { margin-top: 8px; padding-bottom: 2px; }
+.project-engines summary { width: fit-content; padding: 4px 0; font-size: 13px; color: var(--text-dim); cursor: pointer; }
+.project-engines summary:hover { color: var(--text); }
+/* Um motor por linha: caixa, ícone e nome nas mesmas colunas, e o estado na ponta. */
+.engine-row { display: grid; grid-template-columns: auto 20px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 26px; font-size: 13px; line-height: 1.35; cursor: pointer; }
+.project-engines > .engine-row + .engine-row { margin-top: -6px; }
+.engine-row input { margin: 0; }
+.engine-row .engine-icon, .engine-row .engine-badge { justify-self: center; }
+.engine-row__name { overflow-wrap: anywhere; }
+.engine-row__name small { display: block; font-size: 11.5px; color: var(--text-soft); }
+.engine-row__state { font-size: 11.5px; color: var(--text-dim); white-space: nowrap; }
+@media (pointer: coarse) { .engine-row { min-height: 40px; } .project-engines summary { padding: 11px 0; } }
 
 /* Modal de terminal: com o perfil (Claude) ele cresce; no celular cabe na tela e rola. */
 .project-modal { max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; box-sizing: border-box; }

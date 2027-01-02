@@ -1789,6 +1789,7 @@ export const es: typeof en = {
     deleteSessionsChanged: 'Se abrió una sesión mientras esta ventana estaba abierta. Revisa la lista y confirma de nuevo.',
   },
   modal: {
+    color: 'Color',
     newProject: 'Nuevo proyecto', editTerminal: 'Editar terminal',
     namePlaceholder: 'Nombre del proyecto', choosePath: 'Elegir carpeta…', previewTag: 'vista previa',
     sharedPathWarning: 'Esta carpeta ya tiene un terminal. El nuevo empieza en una conversación nueva, con contexto separado.',

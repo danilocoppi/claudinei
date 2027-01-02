@@ -1196,6 +1196,10 @@ button.project-card__tab--waiting { border-color: color-mix(in srgb, var(--warn)
 .sonar { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
 .sonar i { position: absolute; inset: 0; border-radius: inherit; animation: sonar 2s ease-out infinite; }
 .sonar i:nth-child(2) { animation-delay: 1s; }
+/* Os mesmos anéis, com os quadros já pintados numa tira que só se desloca (sonarFilm.ts). A janela deixa passar o
+   que o anel abre, sem raio, porque o raio aqui pediria uma máscara por cartão. */
+.sonar--film { border-radius: 0; overflow: clip; overflow-clip-margin: 10px; }
+.sonar--film b { position: absolute; left: 0; width: 100%; height: 100%; border-radius: var(--ring); }
 @keyframes sonar {
   0% { box-shadow: 0 0 0 0 var(--warn); opacity: .5; }
   100% { box-shadow: 0 0 0 9px var(--warn); opacity: 0; }

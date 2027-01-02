@@ -1,5 +1,6 @@
 import { INDICATOR_FPS, keyframeRules, sourceFrames } from './indicatorFrames'
 import { faceGestures } from './faceGestures'
+import { sonarFilm, type Film } from './sonarFilm'
 export { INDICATOR_FPS } from './indicatorFrames'
 
 /** Decorative indicators keep their CSS artwork and timing, but do not need
@@ -8,6 +9,7 @@ export { INDICATOR_FPS } from './indicatorFrames'
  * playback loop; preparation alone is split into small batches.
  */
 const names = /^(?:pulse|ping|sonar|typing-bounce|act-pulse|face-.+)$/
+const STEP = 1000 / INDICATOR_FPS
 const properties = new Set(['opacity', 'transform', 'boxShadow'])
 const rootSelector = '.agent-face, .status-dot, .typing, .compacting__spinner, .sonar, .subagent__spinner, .actrun__dot'
 const metadata = new Set(['offset', 'computedOffset', 'easing', 'composite'])
@@ -19,6 +21,8 @@ interface Entry {
   original?: Keyframe[]
   needsSampling: boolean
   sampling?: Sampling
+  /** Quando a animação começou, antes de a amostragem a pausar. */
+  born?: CSSNumberish | null
   visible: boolean
   pausedByUs: boolean
 }
@@ -32,6 +36,8 @@ interface Sampling {
   keys: string[]
   frames: Keyframe[]
   count: number
+  /** O que identifica quadros que outro indicador igual já mediu. */
+  key?: string
 }
 
 function prepareSampling(animation: Animation, fps: number): Sampling | undefined {
@@ -52,7 +58,7 @@ function prepareSampling(animation: Animation, fps: number): Sampling | undefine
  * paint. Even one long animation can be expensive to sample in WebKit: yielding
  * between animations alone is not enough. Only publish the completed sequence.
  */
-function advanceSampling(sampling: Sampling, deadline = Infinity): boolean {
+function advanceSampling(sampling: Sampling, deadline = Infinity, known?: Map<string, Keyframe[]>): boolean {
   const { animation, effect, timing, duration, original, keys, frames, count } = sampling
   const time = animation.currentTime
   const running = animation.playState === 'running'
@@ -66,9 +72,19 @@ function advanceSampling(sampling: Sampling, deadline = Infinity): boolean {
       const frame: Keyframe = { offset: i / count, easing: 'steps(1, end)' }
       for (const key of keys) frame[key] = (style as unknown as Record<string, string>)[key]
       frames.push(frame)
+      // Indicadores iguais têm quadros iguais, e a primeira pose já traz a cor do tema. Deslocamento fica
+      // de fora, porque pode ser uma parte do tamanho do elemento.
+      if (known && i === 0 && original.every(({ transform }) => !transform || /^(?:scale|rotate)\([^%)]*\)$/.test(String(transform)))) {
+        sampling.key = JSON.stringify([(animation as CSSAnimation).animationName, duration, original, frame])
+        const same = known.get(sampling.key)
+        if (same) frames.splice(0, 1, ...same)
+      }
     } while (frames.length <= count && performance.now() < deadline)
     const complete = frames.length > count
-    if (complete) effect.setKeyframes(frames)
+    if (complete) {
+      effect.setKeyframes(frames)
+      if (known && sampling.key) known.set(sampling.key, frames)
+    }
     return complete
   } catch (err) {
     effect.setKeyframes(original)
@@ -78,6 +94,15 @@ function advanceSampling(sampling: Sampling, deadline = Infinity): boolean {
     animation.currentTime = time
     if (running) animation.play()
   }
+}
+
+/** Todo passo cai na mesma grade de tempo, a do canvas da lateral: a tela se atualiza uma vez para todos, e não
+ * uma vez para cada um. Parte de quando a animação nasceu: quem nasceu junto continua junto, sem os quadros
+ * que a amostragem atrasa. O acerto é de no máximo meio passo (25 ms) e não muda duração nem ordem.
+ */
+function settle(animation: Animation, born = animation.startTime) {
+  if (typeof born === 'number') animation.startTime = Math.round(born / STEP) * STEP
+  else animation.ready.then(() => { if (animation.playState === 'running' && typeof animation.startTime === 'number') settle(animation) }).catch(() => { /* Cancelada antes de começar. */ })
 }
 
 /** Synchronous variant for isolated callers. The installed controller below
@@ -91,16 +116,19 @@ export function sampleIndicator(animation: Animation, fps = INDICATOR_FPS): bool
 export function installIndicatorMotion(doc: Document = document): () => void {
   if (typeof CSSAnimation === 'undefined' || !doc.getAnimations || typeof IntersectionObserver === 'undefined') return () => {}
   const entries = new Map<CSSAnimation, Entry>()
-  const roots = new Map<Element, { visible: boolean; width: number; height: number }>()
+  /** `film`: os anéis já pintados; `null`, não cabe ou não dá, e seguem como estão. */
+  const roots = new Map<Element, { visible: boolean; width: number; height: number; film?: Film | null }>()
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let frame = 0
   let samplingFrame = 0
+  let filmTimer: ReturnType<typeof setTimeout> | undefined
   let discoveryPending = false
   let interactionTimer: ReturnType<typeof setTimeout> | undefined
   const pointers = new Set<number>()
   let disposed = false
   let rebuild = false
   let sources = keyframeRules(doc)
+  const known = new Map<string, Keyframe[]>()
 
   const gestures = faceGestures(doc, INDICATOR_FPS)
   const canMove = () => !doc.hidden && !reduced.matches && doc.documentElement.dataset.motion !== 'reduced'
@@ -122,10 +150,12 @@ export function installIndicatorMotion(doc: Document = document): () => void {
         if (entry.animation.playState === 'running') {
           entry.animation.pause()
           entry.pausedByUs = true
+          entry.born = undefined
         }
       } else if (entry.pausedByUs && entry.animation.playState !== 'idle') {
         entry.animation.play()
         entry.pausedByUs = false
+        settle(entry.animation)
       }
     }
   }
@@ -137,7 +167,7 @@ export function installIndicatorMotion(doc: Document = document): () => void {
       state.visible = change.isIntersecting
       for (const entry of entries.values()) if (entry.root === change.target) {
         entry.visible = state.visible
-        if (entry.visible && entry.needsSampling) queueSampling()
+        if (entry.visible && (entry.needsSampling || ringsOf(change.target))) queueSampling()
       }
     }
     activity()
@@ -155,6 +185,20 @@ export function installIndicatorMotion(doc: Document = document): () => void {
     if (!disposed && !pointers.size && interactionTimer === undefined && !samplingFrame) {
       samplingFrame = requestAnimationFrame(sampleVisible)
     }
+  }
+
+  /** Volta ao CSS: o tamanho ou o tema mudou, ou a animação saiu. */
+  const unfilm = (root: Element) => {
+    const state = roots.get(root)
+    state?.film?.remove()
+    if (state) state.film = undefined
+  }
+  /** Os dois anéis de um cartão à vista, amostrados e ainda sem tira. */
+  const ringsOf = (root: Element): [Entry, Entry] | undefined => {
+    const state = roots.get(root)
+    if (!state?.visible || state.film !== undefined || !root.matches('.sonar')) return
+    const pair = [...entries.values()].filter(entry => entry.root === root)
+    return pair.length === 2 && pair.every(entry => !entry.needsSampling) ? pair as [Entry, Entry] : undefined
   }
 
   // Native playback keeps its artwork and timing during a gesture. Only the
@@ -175,7 +219,7 @@ export function installIndicatorMotion(doc: Document = document): () => void {
       if (disposed || pointers.size) return
       if (discoveryPending) queue()
       else syncGestures()
-      if ([...entries.values()].some(entry => entry.visible && entry.needsSampling)) queueSampling()
+      queueSampling()
     }, 180)
   }
   const pointerDown = (event: PointerEvent) => { pointers.add(event.pointerId); deferPreparation() }
@@ -194,6 +238,7 @@ export function installIndicatorMotion(doc: Document = document): () => void {
         state.width = width
         state.height = height
         if (changed) {
+          unfilm(change.target)
           for (const entry of entries.values()) if (entry.root === change.target) {
             entry.needsSampling = true
             entry.sampling = undefined
@@ -211,12 +256,14 @@ export function installIndicatorMotion(doc: Document = document): () => void {
     const all = new Set(doc.getAnimations())
     if (rebuild) {
       sources = keyframeRules(doc)
+      known.clear()
+      for (const root of roots.keys()) unfilm(root)
       for (const entry of entries.values()) {
         entry.needsSampling = true
         entry.sampling = undefined
       }
     }
-    for (const [animation] of entries) if (!all.has(animation)) entries.delete(animation)
+    for (const [animation, entry] of entries) if (!all.has(animation)) { unfilm(entry.root); entries.delete(animation) }
     for (const animation of all) {
       if (!(animation instanceof CSSAnimation) || !names.test(animation.animationName)) continue
       const effect = animation.effect as KeyframeEffect | null
@@ -246,7 +293,24 @@ export function installIndicatorMotion(doc: Document = document): () => void {
       }
     }
     activity()
-    if ([...entries.values()].some(entry => entry.visible && entry.needsSampling)) queueSampling()
+    if ([...entries.values()].some(entry => entry.visible && entry.needsSampling) || [...roots.keys()].some(ringsOf)) queueSampling()
+  }
+
+  /** Um cartão por quadro. A tira só vale com os dois anéis no ar: até lá, eles seguem passo a passo. */
+  function filmNext() {
+    let wait = Infinity
+    for (const [root, state] of roots) {
+      const pair = ringsOf(root)
+      if (!pair) continue
+      const late = pair.find(entry => Number(entry.effect.getTiming().delay) > 0)
+      const left = late ? Number(late.effect.getTiming().delay) - Number(late.animation.currentTime ?? 0) : 0
+      if (left > 0) { wait = Math.min(wait, left); continue }
+      const order = pair[0] === late ? [pair[1], pair[0]] : pair
+      try { state.film = sonarFilm(root as HTMLElement, [order[0].animation, order[1].animation], STEP) ?? null } catch { state.film = null }
+      return queueSampling()
+    }
+    clearTimeout(filmTimer)
+    if (wait < Infinity) filmTimer = setTimeout(queueSampling, wait + STEP)
   }
 
   function sampleVisible() {
@@ -264,16 +328,20 @@ export function installIndicatorMotion(doc: Document = document): () => void {
       // every preparation batch: that can itself force a document-wide update.
       if (!entry.root.isConnected || entry.animation.playState === 'idle') { queue(); continue }
       if (performance.now() >= deadline) { queueSampling(); break }
+      // Ainda sem hora de início (acabou de voltar à tela): medir agora perderia o passo dos irmãos.
+      if (!entry.sampling && entry.animation.pending) { queueSampling(); continue }
       try {
         if (!entry.sampling) {
           const original = sourceFrames(sources.get(entry.animation.animationName), entry.effect)
           entry.effect.setKeyframes(original)
           entry.original = original
+          entry.born = entry.animation.startTime
           entry.sampling = prepareSampling(entry.animation, INDICATOR_FPS)
         }
-        if (!entry.sampling || advanceSampling(entry.sampling, deadline)) {
+        if (!entry.sampling || advanceSampling(entry.sampling, deadline, known)) {
           entry.needsSampling = false
           entry.sampling = undefined
+          if (entry.animation.playState !== 'paused') settle(entry.animation, entry.born ?? entry.animation.startTime)
         }
       } catch {
         // Unsupported effects keep their native CSS artwork and timing.
@@ -282,6 +350,7 @@ export function installIndicatorMotion(doc: Document = document): () => void {
       }
       if (entry.needsSampling) { queueSampling(); break }
     }
+    if (!samplingFrame) filmNext()
   }
 
   const started = () => queue()
@@ -322,6 +391,8 @@ export function installIndicatorMotion(doc: Document = document): () => void {
     cancelAnimationFrame(frame)
     cancelAnimationFrame(samplingFrame)
     clearTimeout(interactionTimer)
+    clearTimeout(filmTimer)
+    for (const root of roots.keys()) unfilm(root)
     pointers.clear()
     removal.disconnect()
     appearance.disconnect()

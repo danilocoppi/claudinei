@@ -137,10 +137,10 @@ async function desktop() {
 const seen = () => {
   const inside = e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight }
   const hit = e => { const r = e.getBoundingClientRect(); return inside(e) && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }
-  const all = s => [...document.querySelectorAll('.sidebar ' + s)], tree = all('.term-tree > *')[0]
+  const all = s => [...document.querySelectorAll('.sidebar ' + s)], tree = all('[data-testid=triage-rest]')[0]
   return { rolagem: document.querySelector('.sidebar').scrollTop, cartoes: all('.term-card').filter(inside).length, pendencias: all('[data-testid=needs-row]').filter(hit).length,
     arvore: !!tree && tree.getBoundingClientRect().top + 30 <= innerHeight, busca: all('.term-search input').some(hit),
-    baixos: all(':is(.term-header, .term-search-row, .needs, .strip-heads, .working-strip, .triage-section__header) :is(button, label), .triage-section__header').filter(inside).filter(e => e.getBoundingClientRect().height < 36).map(e => e.className) }
+    baixos: all(':is(.term-header, .term-search-row, .needs, .working-strip, .triage-section__header) :is(button, label), .triage-section__header').filter(inside).filter(e => e.getBoundingClientRect().height < 36).map(e => e.className) }
 }
 async function lists(full) {
   await Promise.all(['pt-BR', 'en', 'es'].flatMap(lng => [[320, 640], [390, 844]].map(([width, height]) => part(`listas ${lng} ${width}`, async () => {
@@ -157,11 +157,11 @@ async function lists(full) {
       if (go && lng === 'pt-BR' && width === 320) {
         // O número de cada título é o das linhas dele.
         ok(name + ': Precisa de mim conta só pendências', await page.locator('.needs__open strong').textContent(), full ? '20' : '2')
-        const heads = page.locator('.strip-heads button')
-        ok(name + ': Sua vez e Trabalhando têm conta própria', await heads.allTextContents(), full ? ['Sua vez5', 'Trabalhando8'] : ['Sua vez1', 'Trabalhando4'])
+        const heads = page.locator('.working-strip > [aria-expanded]')
+        ok(name + ': Aguardando você e Trabalhando têm conta própria', await heads.allTextContents(), full ? ['Aguardando você5', 'Trabalhando8'] : ['Aguardando você1', 'Trabalhando4'])
         ok(name + ': no celular os dois resumos começam fechados', await heads.evaluateAll(a => a.map(e => e.getAttribute('aria-expanded'))), ['false', 'false'])
         await heads.first().tap()
-        ok(name + ': um toque abre Sua vez', await page.locator('[data-testid=turn-row]').count(), full ? 5 : 1)
+        ok(name + ': um toque abre Aguardando você', await page.locator('[data-testid=waiting-row]').count(), full ? 5 : 1)
         await heads.first().tap()
         if (full) {
           await page.locator('.needs__more').first().tap()
@@ -621,13 +621,14 @@ const ORDER = [
   ['grupo acima do setor', 0, 'g-2', 's-1', .15, 's-1 drop-before', 'g-2[p-2] s-1[g-1[p-3 p-4 p-5]] s-2[p-7 p-8] p-9 p-10 p-11'],
   ['grupo no vão entre dois', 0, 'g-2', 'p-9', -.03, 'p-9 drop-before', 's-1[g-1[p-3 p-4 p-5]] s-2[p-7 p-8] g-2[p-2] p-9 p-10 p-11'],
   ['terminal para dentro do grupo', 0, 'p-9', 'g-2', .6, 'g-2 drop-inside', 's-1[g-1[p-3 p-4 p-5] g-2[p-2 p-9]] s-2[p-7 p-8] p-10 p-11'],
+  ['grupo no título dos demais', 0, 'g-2', 'topo', .5, 'topo drop-after', 'g-2[p-2] s-1[g-1[p-3 p-4 p-5]] s-2[p-7 p-8] p-9 p-10 p-11'],
   ['setor com Ativos', 1, 's-2', 's-1', .5, 's-1 drop-before', 's-2[p-7 p-8] s-1[g-1[p-3 p-4 p-5] g-2[p-2]] p-9 p-10 p-11'],
   ['grupo com Ativos', 1, 'g-1', 'p-9', .8, 'p-9 drop-after', 's-1[g-2[p-2]] s-2[p-7 p-8] p-9 g-1[p-3 p-4 p-5] p-10 p-11'],
 ]
 const ordering = () => ORDER.map(([name, active, from, to, at, mark, wanted]) => part('ordem: ' + name, async () => {
   const puts = [], { page, context } = await open({ go: false, height: 1200, local: { 'claudinei:activeOnly': String(active) },
     extra: { '/api/sidebar-order': (save => (url, body) => { puts.push(body); return save(url, body) })(saveOrder()) } })
-  const box = key => page.locator(`.term-tree [data-entry="${key}"]`).evaluate(e => { const r = (e.matches('.term-card') ? e : e.firstElementChild).getBoundingClientRect(); return { x: r.left + 70, y: r.top, h: r.height } })
+  const box = key => page.locator(key === 'topo' ? '[data-testid=triage-rest] > .triage-section__header' : `.term-tree [data-entry="${key}"]`).evaluate(e => { const r = (e.matches('.term-card, button') ? e : e.firstElementChild).getBoundingClientRect(); return { x: r.left + 70, y: r.top, h: r.height } })
   const a = await box(from), b = await box(to)
   await page.mouse.move(a.x, a.y + a.h / 2); await page.mouse.down()
   await page.mouse.move(a.x + 4, a.y + a.h / 2 + 5, { steps: 3 })
@@ -636,7 +637,7 @@ const ordering = () => ORDER.map(([name, active, from, to, at, mark, wanted]) =>
   await page.mouse.move(b.x, b.y + b.h * at, { steps: 6 })
   // Ao entrar num elemento o Chromium só avisa a entrada; a posição vem no movimento seguinte.
   await page.mouse.move(b.x + 2, b.y + b.h * at)
-  const marked = () => [...document.querySelectorAll('.drop-before, .drop-after, .drop-inside, .drop-target')].map(e => [e.dataset.entry ?? e.className, e.className.match(/drop-\w+/)[0]].join(' ')).join(', ')
+  const marked = () => [...document.querySelectorAll('.drop-before, .drop-after, .drop-inside, .drop-target')].map(e => [e.dataset.entry ?? 'topo', e.className.match(/drop-\w+/)[0]].join(' ')).join(', ')
   // Espera a marca certa; se ela não vem, diz qual ficou.
   await page.waitForFunction(`(${marked})() === ${JSON.stringify(mark)}`, null, { polling: 30, timeout: 3000 }).catch(() => {})
   const marks = await page.evaluate(marked)
@@ -647,6 +648,23 @@ const ordering = () => ORDER.map(([name, active, from, to, at, mark, wanted]) =>
   if (active) await page.locator('.term-chip:not(.term-chip--pinned) input').click()
   ok(`ordem, ${name}: cai onde a marca mostrou`, await page.evaluate(shape), wanted)
   ok(`ordem, ${name}: grava uma vez`, puts.length, 1)
+  await context.close()
+}))
+
+// Os grupos da lista: Aguardando você acima de tudo, cada título abre e fecha o seu, e fechados cabem numa tela.
+const groups = () => [[1280, 860], [390, 844]].map(([width, height]) => part('grupos: ' + width, async () => {
+  const { page, context } = await open({ width, height, go: false, full: true }), touch = width < 700
+  if (touch) await drawer(page)
+  const heads = page.locator('.term-list section:visible > [aria-expanded]')
+  ok(`grupos ${width}: a ordem e as contas`, await heads.allTextContents(), ['Aguardando você5', 'Trabalhando8', 'Fixados6', 'Demais33', 'Assentados1'])
+  ok(`grupos ${width}: o que começa aberto`, await heads.evaluateAll(a => a.map(e => e.getAttribute('aria-expanded') === 'true')), [!touch, !touch, true, true, false])
+  ok(`grupos ${width}: títulos iguais e alinhados`, await heads.evaluateAll((a, touch) => new Set(a.map(e => { const s = getComputedStyle(e.children[1]), r = e.getBoundingClientRect(); return [touch || r.left, r.height, s.fontSize, s.fontWeight, s.color].join() })).size, touch), 1)
+  for (const [i, open] of (await heads.evaluateAll(a => a.map(e => e.getAttribute('aria-expanded') === 'true'))).entries()) if (open) await heads.nth(i)[touch ? 'tap' : 'click']()
+  ok(`grupos ${width}: fechados, não sobra cartão nem linha`, await page.locator('.term-list :is(.term-card, .term-group, .term-sector, .working-strip__row)').count(), 0)
+  ok(`grupos ${width}: fechados, cabem na tela`, await heads.last().evaluate(e => e.getBoundingClientRect().bottom < innerHeight))
+  await shot(page, 'grupos-fechados-' + width)
+  await heads.nth(3)[touch ? 'tap' : 'click']()
+  ok(`grupos ${width}: Demais traz a árvore de volta`, await page.locator('.term-tree .term-card').count() > 20)
   await context.close()
 }))
 
@@ -669,4 +687,4 @@ const sight = () => [...Object.keys(PANEL).flatMap(kind => Object.keys(GESTURES)
   .map(([w, h]) => part(`à vista: ${kind}, ${gesture}, ${w}x${h}`, () => offstage(kind, gesture, w, h))))), ...Object.keys(PANEL).flatMap(kind => [[390, 844], [1280, 860]].map(([w, h]) => part(`à vista: uso normal, ${kind} ${w}`, () => plain(kind, w, h)))),
   part('à vista: outras formas', elsewhere), part('à vista: avançar', advance), part('à vista: coluna', () => column(320, 460)), part('à vista: coluna viva', () => column(320, 460, true)), ...[[320, 460], [390, 340], [1280, 600]].map(([w, h]) => part(`à vista: longo ${w}x${h}`, () => longer(w, h)))]
 const views = () => values.only ? [] : [look(), panels(false), panels(true)]
-await run(() => values.capture ? views() : [...views(), ...(values.only ? [] : [...['pt-BR', 'en', 'es'].map(screens), lists(false), lists(true)]), part('computador', desktop), part('movimento', motion), part('abas', strip), part('régua', rail), part('painel', journey), part('uso', usage), part('não lidas', unread), ...ordering(), ...failing(), ...sight()])
+await run(() => values.capture ? views() : [...views(), ...(values.only ? [] : [...['pt-BR', 'en', 'es'].map(screens), lists(false), lists(true)]), part('computador', desktop), part('movimento', motion), part('abas', strip), part('régua', rail), part('painel', journey), part('uso', usage), part('não lidas', unread), ...ordering(), ...groups(), ...failing(), ...sight()])

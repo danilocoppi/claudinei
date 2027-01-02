@@ -133,11 +133,11 @@ describe('Sidebar com setores', () => {
     })
   })
 
-  it('soltar no cabeçalho "Terminais" tira o grupo do setor e o devolve à raiz', async () => {
+  it('soltar no título da árvore tira o grupo do setor e o devolve à raiz', async () => {
     const spy = stubFetch()
     render(<Sidebar />)
     const backend = screen.getAllByTestId('term-group').find((g) => within(g).queryByText('Backend'))!
-    dragOnto(backend.querySelector('.term-group__header')!, screen.getByText('Terminais').closest('.term-header')!, .5)
+    dragOnto(backend.querySelector('.term-group__header')!, screen.getByTestId('triage-rest').querySelector('.triage-section__header')!, .5)
     await vi.waitFor(() => {
       const call = spy.mock.calls.find(([u]) => String(u) === '/api/sidebar-order')
       expect(call).toBeTruthy()

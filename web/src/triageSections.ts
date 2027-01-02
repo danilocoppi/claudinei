@@ -168,13 +168,14 @@ export function workingRows(sessions: Record<string, SessionInfo>, triage: Recor
 }
 
 /**
- * Sua vez: quem só terminou o turno e espera a próxima mensagem. Ninguém está travado
- * aqui, então some se o terminal foi assentado ou adiado. Pergunta, licença e quem tem
- * pendência listada (`listed`) ficam em Precisa de mim, para não aparecer duas vezes.
+ * Aguardando você: quem terminou o turno e espera você abrir ou responder (o que o cartão
+ * diz como "aguardando você"). Ninguém está travado aqui, então some se o terminal foi
+ * assentado ou adiado. Pergunta e licença têm outro nome no cartão e ficam em Precisa de
+ * mim, logo acima. A pendência que o agente anotou não tira ninguém daqui: são duas coisas.
  */
-export function turnRows(sessions: Record<string, SessionInfo>, triage: Record<number, TriageItem>, now: number, listed: (s: SessionInfo) => boolean = () => false): WorkingRow[] {
+export function waitingRows(sessions: Record<string, SessionInfo>, triage: Record<number, TriageItem>, now: number): WorkingRow[] {
   return Object.values(sessions).filter((s) => {
-    if (!isWaitingForYou(s) || listed(s)) return false
+    if (!isWaitingForYou(s)) return false
     if (s.status !== 'in_terminal' && (s.pendingQuestion || s.pendingPermissions?.length)) return false
     const state = triageStateOf(triage[s.projectId], now)
     return state !== 'snoozed' && state !== 'settled'

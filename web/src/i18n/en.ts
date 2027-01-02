@@ -1728,6 +1728,7 @@ export const en = {
     triageSaveError: 'Could not change the terminal triage. Try again.',
     pinOrderSaveError: 'Could not save the order of pinned terminals. Try again.',
     showMore: 'Show {{count}} more', showLess: 'Show less', filterActive: 'Active',
+    sectionWaiting: 'Waiting for you', sectionRest: 'Others',
     sectionWorking: 'Working', sectionPinned: 'Pinned', sectionSnoozed: 'Snoozed', sectionSettled: 'Settled',
     snoozedBackAt: 'back at {{time}}', snoozedBackOn: 'back {{day}} {{time}}',
     search: 'Search terminals', searchPlaceholder: 'Search terminal…', searchClear: 'Clear search',

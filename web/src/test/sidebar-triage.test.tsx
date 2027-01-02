@@ -64,9 +64,9 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
-const section = (id: 'pinned' | 'snoozed' | 'settled') => screen.getByTestId(`triage-${id}`)
+const section = (id: 'pinned' | 'rest' | 'snoozed' | 'settled') => screen.getByTestId(`triage-${id}`)
 const tree = () => screen.getByTestId('term-tree')
-const strip = () => screen.queryByTestId('working-strip')
+const strip = () => screen.queryByTestId('strip-working')
 const cardOf = (name: string) =>
   screen.getAllByTestId('term-card').find((c) => c.querySelector('.term-card__name')?.textContent === name) as HTMLElement
 /** Deixa a resposta do fetch falso chegar ao store (setImmediate não é falsificado). */
@@ -137,6 +137,39 @@ describe('Sidebar — seções da triagem', () => {
     render(<Sidebar />)
     expect(within(section('settled')).getByText('Eps')).toBeTruthy()
     expect(within(section('snoozed')).queryByText('Zeta')).toBeNull()
+  })
+
+  it('os demais encolhem de uma vez, como os Fixados, e a escolha fica', () => {
+    seed()
+    render(<Sidebar />)
+    const head = () => within(section('rest')).getAllByRole('button')[0]
+    expect(section('pinned').nextElementSibling).toBe(section('rest'))
+    // Conta os terminais, e não os grupos: Alpha e Gama no grupo ou soltos, com Beta.
+    expect(head().textContent).toBe('Demais3')
+    fireEvent.click(head())
+    expect(head().getAttribute('aria-expanded')).toBe('false')
+    expect(within(section('rest')).queryAllByTestId('term-card')).toHaveLength(0)
+    expect(screen.queryByTestId('term-group')).toBeNull()
+    expect(within(section('pinned')).getByText('Delta')).toBeTruthy()
+    cleanup()
+    render(<Sidebar />)
+    expect(within(section('rest')).queryAllByTestId('term-card')).toHaveLength(0)
+    // A busca abre a seção onde achou, sem mexer na escolha.
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar terminais' }), { target: { value: 'alpha' } })
+    expect(within(section('rest')).getByText('Alpha')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar terminais' }), { target: { value: '' } })
+    expect(within(section('rest')).queryAllByTestId('term-card')).toHaveLength(0)
+    fireEvent.click(head())
+    expect(within(tree()).getByText('Alpha')).toBeTruthy()
+  })
+
+  it('sem nenhum fixado, o título diz Terminais; um grupo recém-criado e vazio continua à vista', () => {
+    seed()
+    useStore.setState({ triage: {}, projects: [], groups: [{ id: 10, name: 'Novo' }] })
+    render(<Sidebar />)
+    expect(within(section('rest')).getAllByRole('button')[0].textContent).toBe('Terminais0')
+    expect(section('rest').style.display).toBe('')
+    expect(screen.getByTestId('term-group')).toBeTruthy()
   })
 
   it('seção vazia continua montada no lugar, escondida', () => {
@@ -261,7 +294,7 @@ describe('Sidebar — desempenho da triagem (AGENTS.md)', () => {
     seed({ s1: session(1, 'working'), s2: session(2, 'idle') })
     useStore.setState({ unread: { s2: 3 } })
     const commits = vi.fn()
-    render(<Profiler id="faixa" onRender={commits}><WorkingStrip /></Profiler>)
+    render(<Profiler id="faixa" onRender={commits}><WorkingStrip id="working" /></Profiler>)
     expect(screen.getAllByTestId('working-row')).toHaveLength(1)
     commits.mockClear()
 

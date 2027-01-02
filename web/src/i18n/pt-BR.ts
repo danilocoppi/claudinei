@@ -1730,6 +1730,7 @@ export const ptBR: typeof en = {
     triageSaveError: 'Não foi possível mudar a triagem do terminal. Tente novamente.',
     pinOrderSaveError: 'Não foi possível salvar a ordem dos fixados. Tente novamente.',
     showMore: 'Mostrar mais {{count}}', showLess: 'Mostrar menos', filterActive: 'Ativos',
+    sectionWaiting: 'Aguardando você', sectionRest: 'Demais',
     sectionWorking: 'Trabalhando', sectionPinned: 'Fixados', sectionSnoozed: 'Adiados', sectionSettled: 'Assentados',
     snoozedBackAt: 'volta às {{time}}', snoozedBackOn: 'volta {{day}} {{time}}',
     search: 'Buscar terminais', searchPlaceholder: 'Buscar terminal…', searchClear: 'Limpar busca',

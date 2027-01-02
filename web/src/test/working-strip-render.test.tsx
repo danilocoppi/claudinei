@@ -26,6 +26,8 @@ vi.mock('react-i18next', async (importOriginal) => {
 const session = (projectId: number, status: SessionInfo['status'], extra: Partial<SessionInfo> = {}): SessionInfo =>
   ({ localId: `s${projectId}`, projectId, status, engine: 'claude', engineSessionId: 'c', updatedAt: 'x', ...extra })
 
+const Strips = () => <><WorkingStrip id="waiting" /><WorkingStrip id="working" /></>
+
 beforeEach(() => {
   localStorage.clear()
   useStore.setState({
@@ -45,11 +47,12 @@ const setSession = (s: SessionInfo) =>
 describe('a faixa Trabalhando dentro de um pai que re-renderiza', () => {
   it('o pai re-renderiza a cada status, a faixa (memo) não', () => {
     // Como a lateral: o pai assina as sessões e re-renderiza a cada evento.
+    localStorage.setItem('claudinei:strip:waiting', '0')
     let hostRenders = 0
     const Host = () => {
       useStore((s) => s.sessions)
       hostRenders++
-      return <WorkingStrip />
+      return <Strips />
     }
     render(<Host />)
     expect(screen.getAllByTestId('working-row')).toHaveLength(1)
@@ -62,10 +65,10 @@ describe('a faixa Trabalhando dentro de um pai que re-renderiza', () => {
     expect(hostRenders).toBe(3)
     expect(renders.count).toBe(0)
 
-    // Passar a esperar você e deixar de esperar: só o título Sua vez renderiza (as linhas de
+    // Passar a esperar você e deixar de esperar, com ele fechado: só o título dele renderiza (as linhas de
     // Trabalhando custariam quatro chamadas a cada mudança; o React pode fechar uma a mais).
     setSession(session(2, 'needs_attention'))
-    expect(screen.getByRole('button', { name: /^Sua vez/ })).toBeTruthy()
+    expect(screen.getByTestId('strip-waiting')).toBeTruthy()
     setSession(session(2, 'idle'))
     expect(renders.count).toBeLessThanOrEqual(3)
 
@@ -86,7 +89,7 @@ describe('o seletor da faixa', () => {
     const counted = (sessions: Record<string, SessionInfo>) =>
       new Proxy(sessions, { ownKeys: (t) => { passes++; return Reflect.ownKeys(t) } })
     useStore.setState({ sessions: counted({ s1: session(1, 'working'), s2: session(2, 'idle') }) })
-    render(<WorkingStrip />)
+    render(<Strips />)
     passes = 0
 
     act(() => { useStore.setState({ unread: { s2: 0 } }) })
@@ -108,6 +111,6 @@ describe('o seletor da faixa', () => {
 it('distingue as duas abas sem trocar o nome do motor quando houver uma só',()=>{
   useStore.setState({tabs:{1:['Gestor','Executor'].map((name,i)=>({name,engine:'claude',tabId:name,extra:!!i}))},
     sessions:Object.fromEntries(['Gestor','Executor'].map(tabId=>[tabId,session(1,'working',{localId:tabId,tabId})]))})
-  render(<WorkingStrip/>)
+  render(<Strips />)
   for(const name of ['Gestor','Executor'])expect(screen.getByText(new RegExp(name))).toBeTruthy()
 })

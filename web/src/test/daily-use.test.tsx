@@ -7,7 +7,7 @@ import { Dashboard } from '../components/Dashboard'
 import { useSiteRequests } from '../browser/SiteRequests'
 import { backToDecisions, openPanel, resetPlace, usePlace } from '../decisionFlow'
 import { decisionRows } from '../decisionQueue'
-import { turnRows, workingRows } from '../triageSections'
+import { waitingRows, workingRows } from '../triageSections'
 import { useStore } from '../store'
 import type { SessionInfo, TriageItem } from '../types'
 
@@ -39,7 +39,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); useSto
 
 const linhas = (id: string) => screen.queryAllByTestId(id)
 const nomes = (id: string) => linhas(id).map(r => r.querySelector('.working-strip__name')!.textContent)
-const resumo = (n: RegExp) => within(screen.getByTestId('working-strip')).getByRole('button', { name: n })
+const resumo = (id: 'waiting' | 'working') => screen.getByTestId('strip-' + id).querySelector<HTMLElement>('[aria-expanded]')!
 const estreita = () => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(max-width: 768px)', media: q }))
 
 describe('os resumos do alto da lateral', () => {
@@ -49,21 +49,20 @@ describe('os resumos do alto da lateral', () => {
     render(<Sidebar />)
     expect(nomes('needs-row')).toEqual(['Delta', 'Gama', 'Beta'])
     expect(screen.getByRole('button', { name: 'Precisa de mim (3)' }).textContent).toBe('Precisa de mim3')
-    expect(resumo(/^Sua vez/).textContent).toBe('Sua vez1')
-    fireEvent.click(resumo(/^Sua vez/))
-    expect(nomes('turn-row')).toEqual(['Alpha'])
+    expect(resumo('waiting').textContent).toBe('Aguardando você1')
+    expect(nomes('waiting-row')).toEqual(['Alpha'])
   })
 
   it('um pedido pendente não conta como trabalho, mesmo com o turno aberto', () => {
     const sessions = byId(sess('a', 1, 'working'), sess('b', 2, 'working', { pendingPermissions: [licence(NOW + 1e5)] }), sess('c', 3, 'working', { pendingQuestion: pergunta }))
     expect(workingRows(sessions, {}, NOW).map(r => r.localId)).toEqual(['a'])
-    expect(turnRows(sessions, {}, NOW)).toEqual([])
+    expect(waitingRows(sessions, {}, NOW)).toEqual([])
   })
 
-  it('Sua vez deixa de fora assentado, adiado e quem já está em Precisa de mim', () => {
-    const sessions = byId(...[1, 2, 3, 4].map(n => sess('s' + n, n, 'needs_attention')))
+  it('Aguardando você são os que dizem isso no cartão, menos assentado e adiado', () => {
+    const sessions = byId(...[1, 2, 3].map(n => sess('s' + n, n, 'needs_attention')), sess('s4', 4, 'in_terminal', { terminalActivity: 'waiting' }), sess('s5', 5, 'idle'))
     const item = { 1: triage(1, { settled: true }), 2: triage(2, { snoozedUntil: new Date(NOW + 1e6).toISOString() }) }
-    expect(turnRows(sessions, item, NOW, s => s.localId === 's3').map(r => r.localId)).toEqual(['s4'])
+    expect(waitingRows(sessions, item, NOW).map(r => r.localId)).toEqual(['s3', 's4'])
   })
 
   it('a soma das linhas é o número do título: a mesma aba junta os pedidos iguais', () => {
@@ -72,8 +71,8 @@ describe('os resumos do alto da lateral', () => {
     render(<Sidebar />)
     expect(screen.getByRole('button', { name: 'Precisa de mim (4)' })).toBeTruthy()
     expect(linhas('needs-row').map(r => r.querySelector('.working-strip__state')!.textContent)).toEqual(['Pergunta', 'Pendência · 3'])
-    // Não repete em Sua vez quem já tem pendência listada.
-    expect(screen.queryByTestId('working-strip')).toBeNull()
+    // A pendência anotada pelo agente não tira o terminal dos que aguardam: eram quase todos.
+    expect(nomes('waiting-row')).toEqual(['Alpha'])
   })
 
   it('a linha abre a aba que pediu, e diz qual é', () => {
@@ -113,13 +112,27 @@ describe('os resumos do alto da lateral', () => {
     expect(linhas('needs-row')).toHaveLength(1)
   })
 
-  it('abrir Sua vez fecha Trabalhando, e vice-versa', () => {
+  it('Aguardando você fica acima de Trabalhando; cada um abre e fecha sozinho, e lembra', () => {
+    useStore.setState({ sessions: byId(sess('a', 1, 'working'), sess('b', 2, 'needs_attention')) })
+    const view = render(<Sidebar />), quantas = () => [linhas('waiting-row').length, linhas('working-row').length]
+    expect(document.querySelector('.term-list > :first-child > :first-child')).toBe(screen.getByTestId('strip-waiting'))
+    expect(screen.getByTestId('strip-waiting').nextElementSibling).toBe(screen.getByTestId('strip-working'))
+    expect(quantas()).toEqual([1, 1])
+    fireEvent.click(resumo('working'))
+    expect(quantas()).toEqual([1, 0])
+    fireEvent.click(resumo('waiting'))
+    expect(quantas()).toEqual([0, 0])
+    fireEvent.click(resumo('working'))
+    view.unmount()
+    render(<Sidebar />)
+    expect(quantas()).toEqual([0, 1])
+  })
+
+  it('quem já tinha fechado Trabalhando continua com ele fechado', () => {
+    localStorage.setItem('claudinei:strip', '')
     useStore.setState({ sessions: byId(sess('a', 1, 'working'), sess('b', 2, 'needs_attention')) })
     render(<Sidebar />)
-    expect([linhas('working-row').length, linhas('turn-row').length]).toEqual([1, 0])
-    fireEvent.click(resumo(/^Sua vez/))
-    expect([linhas('working-row').length, linhas('turn-row').length]).toEqual([0, 1])
-    expect(resumo(/^Trabalhando/).getAttribute('aria-expanded')).toBe('false')
+    expect([linhas('waiting-row').length, linhas('working-row').length]).toEqual([1, 0])
   })
 
   it('no celular: três pendências à vista e os outros resumos fechados até o operador abrir', () => {
@@ -127,7 +140,7 @@ describe('os resumos do alto da lateral', () => {
     useStore.setState({ sessions: byId(...[1, 2, 3, 4, 5].map(n => sess('s' + n, n, 'working', { pendingQuestion: pergunta })), sess('w', 6, 'working')) })
     render(<Sidebar />)
     expect([linhas('needs-row').length, linhas('working-row').length]).toEqual([3, 0])
-    fireEvent.click(resumo(/^Trabalhando/))
+    fireEvent.click(resumo('working'))
     expect(linhas('working-row')).toHaveLength(1)
   })
 

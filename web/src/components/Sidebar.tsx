@@ -35,6 +35,7 @@ import { MoreIcon, GearIcon, StarIcon, SearchIcon, BoltIcon, FoldIcon, PlusIcon,
 import { TerminalMenu } from './TerminalMenu'
 import { BrandMark } from './BrandMark'
 import { WorkingStrip, WorkingRail } from './WorkingStrip'
+import { SectionHead } from './SectionHead'
 import { AwaySummary } from './AwaySummary'
 import { DecisionShortcut } from './Decisions'
 import { arrowNav, pressable } from '../press'
@@ -143,16 +144,18 @@ const loadFavoritesOnly = (): boolean => {
 // Seções da triagem recolhidas (estado de VISÃO). Adiados e Assentados nascem
 // recolhidos: guardam o que o operador tirou da frente.
 type TriageSection = 'pinned' | 'snoozed' | 'settled'
-const TRIAGE_SECTIONS: readonly TriageSection[] = ['pinned', 'snoozed', 'settled']
-const SECTION_LABEL = { pinned: 'sidebar.sectionPinned', snoozed: 'sidebar.sectionSnoozed', settled: 'sidebar.sectionSettled' } as const
+// As que recolhem: as da triagem e `rest`, a árvore com os demais.
+type Section = TriageSection | 'rest'
+const SECTIONS: readonly Section[] = ['pinned', 'rest', 'snoozed', 'settled']
+const SECTION_LABEL = { pinned: 'sidebar.sectionPinned', rest: 'sidebar.sectionRest', snoozed: 'sidebar.sectionSnoozed', settled: 'sidebar.sectionSettled' } as const
 const COLLAPSED_TRIAGE_KEY = 'claudinei:collapsedTriage'
-const loadCollapsedTriage = (): TriageSection[] => {
-  const byDefault: TriageSection[] = ['snoozed', 'settled']
+const loadCollapsedTriage = (): Section[] => {
+  const byDefault: Section[] = ['snoozed', 'settled']
   try {
     const raw = localStorage.getItem(COLLAPSED_TRIAGE_KEY)
     if (raw === null) return byDefault
     const v = JSON.parse(raw)
-    return Array.isArray(v) ? v.filter((x): x is TriageSection => TRIAGE_SECTIONS.includes(x)) : byDefault
+    return Array.isArray(v) ? v.filter((x): x is Section => SECTIONS.includes(x)) : byDefault
   } catch { return byDefault }
 }
 
@@ -264,7 +267,7 @@ export function Sidebar() {
   const toggleRail = useStore((s) => s.toggleRail)
   const triage = useStore((s) => s.triage)
   const setTriageItem = useStore((s) => s.setTriageItem)
-  const [collapsedTriage, setCollapsedTriage] = useState<TriageSection[]>(loadCollapsedTriage)
+  const [collapsedTriage, setCollapsedTriage] = useState<Section[]>(loadCollapsedTriage)
   // Bate quando o relógio dos adiados dispara (ver o efeito abaixo).
   const [clock, setClock] = useState(0)
   const toggleActiveOnly = () => {
@@ -296,7 +299,7 @@ export function Sidebar() {
     }
   }
 
-  const toggleTriageSection = (id: TriageSection) => {
+  const toggleTriageSection = (id: Section) => {
     setCollapsedTriage((cur) => {
       const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]
       try { localStorage.setItem(COLLAPSED_TRIAGE_KEY, JSON.stringify(next)) } catch { /* só não persiste */ }
@@ -886,28 +889,31 @@ export function Sidebar() {
     e.kind === 'sector' ? renderSector(e.s, e.children) : e.kind === 'group' ? renderGroup(e.g, e.items) : renderCard(e.p)
 
   /**
-   * Fixados, Adiados ou Assentados. Cada seção é um contêiner próprio, sempre
+   * Fixados, os demais (a árvore), Adiados ou Assentados. Cada seção é um contêiner próprio, sempre
    * montado no mesmo lugar — vazia, só some da tela (`display: none`). Assim um
    * cartão que chega ou sai de uma seção não desloca os cartões das outras.
    * Buscando, a recolhida abre, como os grupos.
    */
-  const renderSection = (id: TriageSection, list: Project[]) => {
+  const renderSection = (id: Section, count: number, body: () => React.ReactNode, empty = count === 0) => {
     const isCollapsed = !searching && collapsedTriage.includes(id)
     return (
       <section data-testid={`triage-${id}`} className={`triage-section triage-section--${id}`}
-               style={list.length === 0 ? { display: 'none' } : undefined}>
-        <button type="button" className="triage-section__header" aria-expanded={!isCollapsed}
-                onClick={() => toggleTriageSection(id)}>
-          <svg className={`triage-caret ${isCollapsed ? '' : 'open'}`} width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 4.5v15a1 1 0 0 0 1.52.86l12.2-7.5a1 1 0 0 0 0-1.72L9.52 3.64A1 1 0 0 0 8 4.5Z" /></svg>
-          <span className="eyebrow">{t(SECTION_LABEL[id])}</span>
-          <span className="triage-section__count">{list.length}</span>
-        </button>
-        {!isCollapsed && (
-          <div className="triage-section__body">{list.map((p) => renderCard(p, id))}</div>
-        )}
+               style={empty ? { display: 'none' } : undefined}>
+        {/* Sem fixados, a árvore não é "o resto" de nada. */}
+        <SectionHead label={t(id === 'rest' && sections.pinned.length === 0 ? 'sidebar.terminals' : SECTION_LABEL[id])}
+                     count={count} open={!isCollapsed} toggle={() => toggleTriageSection(id)}
+                     drop={id === 'rest' && treeDrag ? {
+                       marked: over?.key === 'root' && over.side === 'before',
+                       onDragOver: (e) => { e.preventDefault(); mark({ key: 'root', side: 'before' }) },
+                       onDragLeave: () => mark(null),
+                       onDrop: (e) => { e.preventDefault(); void dropAt({ key: 'root', side: 'before' }) },
+                     } : undefined} />
+        {!isCollapsed && body()}
       </section>
     )
   }
+  const renderTriage = (id: TriageSection) =>
+    renderSection(id, sections[id].length, () => <div className="triage-section__body">{sections[id].map((p) => renderCard(p, id))}</div>)
 
   /**
    * A RÉGUA: a barra inteira em 62px, com os estados e os ícones.
@@ -1008,15 +1014,7 @@ export function Sidebar() {
       <DecisionShortcut list={!railMode} />
       <AwaySummary shortcut />
       {railMode ? renderRail() : (<>
-      {/* O cabeçalho "Terminais" é a zona de drop do TOPO: terminal sai do grupo,
-          grupo vai pra primeira posição. */}
-      <div
-        className={`term-header ${over?.key === 'root' && over.side === 'before' ? 'drop-target' : ''}`}
-        onDragOver={(e) => { if (treeDrag) { e.preventDefault(); mark({ key: 'root', side: 'before' }) } }}
-        onDragLeave={() => mark(null)}
-        onDrop={(e) => { e.preventDefault(); void dropAt({ key: 'root', side: 'before' }) }}
-      >
-        <span className="eyebrow">{t('sidebar.terminals')}</span>
+      <div className="term-header">
         {/* Três blocos da altura do campo de busca, que fica logo abaixo: o que mostrar, recolher e criar. */}
         <div className="term-bar">
           <label className="term-chip" title={t('sidebar.activeOnlyHint')}>
@@ -1081,24 +1079,27 @@ export function Sidebar() {
       )}
 
       <div className="term-list" onKeyDown={arrowNav}>
-        {/* De cima para baixo: Sua vez e Trabalhando, Fixados, a árvore, Adiados, Assentados.
+        {/* De cima para baixo: Aguardando você, Trabalhando, Fixados, os demais, Adiados, Assentados.
             Cada uma num contêiner fixo nesta ordem — trocar de seção é trocar de
             pai, então só a triagem (nunca o status de uma sessão) faz isso. */}
-        <WorkingStrip />
-        {renderSection('pinned', sections.pinned)}
-        <div className="term-tree" data-testid="term-tree"
-             onDragOver={(e) => {
-               if (!treeDrag) return
-               e.preventDefault()
-               const spot = spotAt(e)
-               if (spot !== undefined) mark(spot)
-             }}
-             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) mark(null) }}
-             onDrop={(e) => { e.preventDefault(); const spot = spotAt(e); void dropAt(spot === undefined ? over : spot) }}>
-          {sections.tree.map(renderEntry)}
-        </div>
-        {renderSection('snoozed', sections.snoozed)}
-        {renderSection('settled', sections.settled)}
+        <div className="strips"><WorkingStrip id="waiting" /><WorkingStrip id="working" /></div>
+        {renderTriage('pinned')}
+        {/* A conta é de terminais; um grupo recém-criado, ainda vazio, também mantém a seção à vista. */}
+        {renderSection('rest', sections.tree.flatMap(projectsOf).length, () => (
+          <div className="term-tree" data-testid="term-tree"
+               onDragOver={(e) => {
+                 if (!treeDrag) return
+                 e.preventDefault()
+                 const spot = spotAt(e)
+                 if (spot !== undefined) mark(spot)
+               }}
+               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) mark(null) }}
+               onDrop={(e) => { e.preventDefault(); const spot = spotAt(e); void dropAt(spot === undefined ? over : spot) }}>
+            {sections.tree.map(renderEntry)}
+          </div>
+        ), sections.tree.length === 0)}
+        {renderTriage('snoozed')}
+        {renderTriage('settled')}
         {projects.length === 0 && (
           <div className="term-list__empty">{t('sidebar.empty')}</div>
         )}

@@ -84,7 +84,7 @@ describe('Sidebar — filtro somente ativos', () => {
       groups: [{ id: 10, name: 'Grupo A' }],
     })
     render(<Sidebar />)
-    expect(screen.getByText('2')).toBeTruthy()          // sem filtro: total puro
+    expect(list().getByText('2')).toBeTruthy()          // sem filtro: total puro
     fireEvent.click(toggle())
     expect(list().getByText('Alpha')).toBeTruthy()
     expect(screen.queryByText('Beta')).toBeNull()

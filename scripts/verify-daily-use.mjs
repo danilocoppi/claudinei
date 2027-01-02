@@ -189,12 +189,14 @@ async function strip() {
       const covered = [...document.querySelectorAll('.engine-tab')].filter(t => { const r = t.getBoundingClientRect(); return e && Math.min(r.right, box.right) > e.left + 1 && Math.max(r.left, box.left) < e.right - 1 }).length
       return { ativa: a.left >= box.left - 1 && a.right <= box.right + 1, criar: add.width >= 32 && add.height >= 36 && add.right <= innerWidth, aviso: edge?.textContent ?? '', cobertas: covered, alvo: !!e && e.width >= 30 && e.height >= 36 }
     })
-    ok(width + ': aba aberta inteira, + à vista e nada coberto', await state(), { ativa: true, criar: true, aviso: '2›', cobertas: 0, alvo: true })
-    ok(width + ': nome acessível do aviso', await page.locator('.engine-tabs__edge').getAttribute('aria-label').catch(() => null), 'Mostrar mais 2')
+    // Em 390 px cabe a segunda, que é a que espera: o aviso fala só da terceira.
+    const out = width < 390 ? 2 : 1
+    ok(width + ': aba aberta inteira, + à vista e nada coberto', await state(), { ativa: true, criar: true, aviso: out + '›', cobertas: 0, alvo: true })
+    ok(width + ': nome acessível do aviso', await page.locator('.engine-tabs__edge').getAttribute('aria-label').catch(() => null), `Todas as abas · Mostrar mais ${out}` + (out > 1 ? ' · 1 esperando você' : ''))
     await page.locator('.engine-tabs__edge').tap({ timeout: 1500 }).catch(() => {})
     await page.waitForTimeout(250)
-    ok(width + ': o toque anda a faixa', await page.locator('.engine-tabs').evaluate(e => e.scrollLeft > 40))
-    await page.locator('.engine-tab__main', { hasText: 'Revisão' }).tap()
+    ok(width + ': o toque abre a lista com todas', await page.locator('.tab-choice').count(), 3)
+    await page.locator('.tab-choice', { hasText: 'Revisão' }).tap({ timeout: 1500 }).catch(() => {})
     await page.locator('.engine-tab.active', { hasText: 'Revisão' }).waitFor()
     // As vizinhas ainda mudam de largura (medidor, estado): a aberta não pode sair da vista.
     await page.evaluate(() => { document.querySelector('.engine-tab:not(.active) .engine-tab__label').textContent = 'Gestor do lançamento' })
@@ -202,7 +204,8 @@ async function strip() {
     const last = await state()
     ok(width + ': na última, o aviso aponta para trás e nada é coberto', { ...last, aviso: /^‹[12]$/.test(last.aviso) }, { ativa: true, criar: true, aviso: true, cobertas: 0, alvo: true })
     await page.locator('.engine-tabs__edge').tap(); await page.waitForTimeout(250)
-    ok(width + ': e volta ao começo', await page.locator('.engine-tabs').evaluate(e => e.scrollLeft < 40))
+    await page.locator('.tab-choice', { hasText: 'Codex' }).first().tap(); await page.waitForTimeout(250)
+    ok(width + ': escolher a primeira na lista volta ao começo da faixa', await page.locator('.engine-tabs').evaluate(e => e.scrollLeft < 40))
     await shot(page, width + '-abas')
     await context.close()
   }))

@@ -107,9 +107,7 @@ function Comparison({localId,peerId,file,close}:{localId:string;peerId:string;fi
     const s=useStore.getState()
     if (!s.sessions[id]||!present(s)) return
     close()
-    if(s.beside===id || s.activeLocalId===id){
-      document.querySelector<HTMLButtonElement>('.split-bar [data-secondary="'+(s.beside===id)+'"]')?.click()
-    }else s.openSession(id)
+    s.openSession(id)
     s.requestField(id,{kind:'review',text:t('conflict.message',{path:JSON.stringify(path)})})
   }
   return createPortal(<div className="modal-overlay conflict-overlay" onClick={e=>{if(e.target===e.currentTarget)close()}}>

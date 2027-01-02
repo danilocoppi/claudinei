@@ -18,6 +18,7 @@ import {
   type BrowserFailure,
 } from './browserStore'
 import { useEffectiveView } from './columnStore'
+import { paneArg, usePane } from '../pane'
 import { BrowserScreen, type FrameSink } from './BrowserScreen'
 import { ServersStrip } from './ServersStrip'
 import { Annotator } from './Annotator'
@@ -48,12 +49,12 @@ const readWarned = () => {
  * "O navegador fechou — Reabrir" ou sai, conforme o motivo.
  */
 export function BrowserColumn({ projectId, engine, localId }: Props) {
-  const key = useChatKey(projectId, engine)
+  const key = useChatKey(projectId, engine), pane = usePane()
   const failure = useBrowserStore((s) => s.failed[key])
   if (failure && !isClosedFailure(failure)) {
     return (
       <div className="browser-col" data-testid="browser-failure">
-        <BrowserFailureNote failure={failure} onRetry={() => reopen(projectId, engine)} />
+        <BrowserFailureNote failure={failure} onRetry={() => reopen(projectId, engine, pane)} />
       </div>
     )
   }
@@ -68,12 +69,12 @@ const reopening = new Set<string>()
  * resposta, ela continua como está; com erro, a vista mostra o porquê.
  * Devolve true quando a aba abriu.
  */
-async function reopen(projectId: number, engine: string): Promise<boolean> {
-  const key = chatKey(projectId, engine)
+async function reopen(projectId: number, engine: string, pane?: string): Promise<boolean> {
+  const key = chatKey(projectId, engine, undefined, pane)
   if (reopening.has(key)) return false
   reopening.add(key)
   try {
-    await openBrowserTab(projectId, engine)
+    await openBrowserTab(projectId, engine, ...paneArg(pane))
     setBrowserTab(key, true)
     return true
   } catch (err) {
@@ -124,7 +125,7 @@ export function BrowserFailureNote({ failure, onRetry }: { failure: BrowserFailu
  */
 function BrowserLive({ projectId, engine, localId }: Props) {
   const { t } = useTranslation()
-  const key = useChatKey(projectId, engine)
+  const key = useChatKey(projectId, engine), pane = usePane(), side = pane ? 1 : 0
   const loginTab=useStore(s=>{const info=s.sessions[localId??s.activeLocalId??""];return info?.extraTab?info.tabId:undefined})
   const failure = useBrowserStore((s) => s.failed[key])
   const tabOpen = useBrowserStore((s) => !!s.tabs[key])
@@ -228,7 +229,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
         setRefused(true)
         dropRef.current(stRef.current?.url)
       },
-    })
+    }, ...paneArg(pane))
     connRef.current = c
     if (lastResize.current) c.send(lastResize.current)
     return () => {
@@ -276,7 +277,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
   const doReopen = async () => {
     if (busy) return
     setBusy(true)
-    const ok = await reopen(projectId, engine)
+    const ok = await reopen(projectId, engine, pane)
     setBusy(false)
     // Uma só conexão nova: a aba aberta pode já ter reconectado pelo efeito acima.
     if (ok && (closedReason.current || finalRef.current || stRef.current?.unavailable)) reconnect()
@@ -297,7 +298,7 @@ function BrowserLive({ projectId, engine, localId }: Props) {
   const dropRef = useRef((_url?: string) => {})
   dropRef.current = (url) => {
     if (!annotRef.current) return
-    const lost = held()
+    const lost = held(undefined, side)
     endAnnot()
     if (lost) setAnnotError({ text: t('browser.annotate.lost'), url })
   }
@@ -316,9 +317,9 @@ function BrowserLive({ projectId, engine, localId }: Props) {
   }
 
   const closeTab = () => {
-    if (held(closeTab)) return
+    if (held(closeTab, side)) return
     setCloseError(null)
-    closeBrowserTab(projectId, engine)
+    closeBrowserTab(projectId, engine, ...paneArg(pane))
       .then(() => setBrowserTab(key, false))
       .catch((err: Error) => setCloseError(err.message))
   }

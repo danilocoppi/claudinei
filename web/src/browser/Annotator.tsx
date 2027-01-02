@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { requestAppend } from '../branch/sideStore'
 import { toViewport } from './coords'
 import { guardLeaving } from './leaving'
+import { usePane } from '../pane'
 import { LeaveDialog } from './LeaveDialog'
 import {
   accentColor, addMark, drawAnnotation, normRect, sendAnnotation, undoMark, type AnnotationState, type Mark,
@@ -232,7 +233,8 @@ export function Annotator({ still, viewport: vp, url, localId, onExit, ...pickPr
     if (go) ask(go)
     return true
   }
-  useEffect(() => guardLeaving((go) => guard.current(go)), [])
+  const side = usePane() ? 1 : 0
+  useEffect(() => guardLeaving((go) => guard.current(go), side), [side])
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (guard.current()) { e.preventDefault(); e.returnValue = '' } }
     window.addEventListener('beforeunload', warn)

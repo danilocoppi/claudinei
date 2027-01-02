@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, cleanup, screen, waitFor } from '@testing-library/react'
 
 const IN_4H = new Date(Date.now() + 4 * 3_600_000).toISOString()
 
@@ -80,8 +80,12 @@ describe('UsageCard — só motores usados nas últimas 24 h', () => {
   it('modo simples (Avançado desligado) também esconde os motores fora de `active`', async () => {
     localStorage.setItem('claudinei.usageAdvanced', '0')
     render(<UsageCard />)
-    await waitFor(() => expect(screen.getByText('Codex')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Sessão atual')).toBeTruthy())
+    // O Codex daqui só tem tokens, que são detalhe: com a chave desligada não sobra um título sem nada embaixo.
+    expect(blocos()).toEqual([])
+    fireEvent.click(screen.getByLabelText('Avançado'))
     expect(blocos()).toEqual(['Codex'])
+    fireEvent.click(screen.getByLabelText('Avançado'))
     expect(screen.queryByText('Kimi Code')).toBeNull()
     // só a barra da sessão do Claude; o Kimi (plano em 0%) não ganha barra
     expect(document.querySelectorAll('.usage-bar')).toHaveLength(1)

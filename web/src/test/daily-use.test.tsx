@@ -322,14 +322,22 @@ describe('abas do mesmo motor', () => {
       sess('executor', 1, 'working', { tabId: 'x', extraTab: true, pendingPermissions: [licence(NOW + 1e5)] }), sess('rev', 1, 'idle', { engine: 'claude', tabId: 'r' })) })
     render(<EngineTabs projectId={1} activeLocalId="gestor" />)
   }
-  it('a aba que espera fica marcada, e a lista diz quantas são', () => {
+  it('a aba que espera fica marcada, e a lista só tem botão com abas fora da faixa', async () => {
+    abrir()
+    // Com todas à vista, criar é o único botão: ☰ e + abriam caminho para a mesma coisa.
+    expect([...document.querySelectorAll('.engine-bar > button')].map(b => b.getAttribute('aria-label'))).toEqual(['Criar aba'])
+    cleanup()
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(500)
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
     abrir()
     const marked = [...document.querySelectorAll('.engine-tab--waiting')]
     expect(marked.map(x => x.querySelector('.engine-tab__label')!.textContent)).toEqual(['Executor'])
-    const list = screen.getByRole('button', { name: 'Todas as abas · 1 esperando você' })
-    expect(list.querySelector('.engine-tabs__waiting')!.textContent).toBe('1')
+    const list = screen.getByRole('button', { name: 'Todas as abas · Mostrar mais 3 · 1 esperando você' })
+    expect(list.className).toContain('engine-tabs__edge--waiting')
+    fireEvent.click(list)
+    expect(within(await screen.findByRole('dialog')).getAllByText(/Codex|Claude/).length).toBeGreaterThan(2)
     act(() => useStore.setState({ sessions: byId(sess('gestor', 1, 'working', { tabId: 'g' }), sess('executor', 1, 'idle', { tabId: 'x', extraTab: true })) }))
-    expect(screen.getByRole('button', { name: 'Todas as abas' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Todas as abas · Mostrar mais 3' })).toBeTruthy()
   })
   it('as setas trocam o foco entre as abas sem abrir outra conversa', () => {
     abrir()

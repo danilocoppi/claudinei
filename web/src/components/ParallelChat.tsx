@@ -1,6 +1,13 @@
 import { useTemporaryText } from '../temporaryText'
 import { isBackgroundOnly } from '../../../shared/background-tasks'
-import { PrivateCards, RawButton, useVisibleItems, LIST_COMPONENTS, useChatRenderer, useVisibleRead, type ListContext } from './ChatView'
+import { InTerminal, PrivateCards, TerminalView, useVisibleItems, LIST_COMPONENTS, useChatRenderer, useVisibleRead, type ListContext } from './ChatView'
+import { ChatHeader, SplitTools } from './ChatHeader'
+import { PaneContext } from '../pane'
+import { RightColumn } from '../browser/RightColumn'
+import { ChatLogin } from '../browser/BrowserButton'
+import { useChatLayoutClass } from '../browser/columnStore'
+import { useSideRead } from '../branch/sideStore'
+import { useMarksSync } from '../marks/useMarks'
 import { useChatRows } from '../chat/useChatRows'
 import { PermissionCard } from './PermissionCard'
 import { QuestionPanel } from './QuestionPanel'
@@ -15,9 +22,8 @@ import { SLACK } from '../scrollFollow'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { useTranslation } from 'react-i18next'
-import { closeSplit, conversationTitle, useStore } from '../store'
+import { closeSplit, conversationTitle, selectSide, splitBar, useStore } from '../store'
 import { matchShortcut } from '../shortcuts/active'
-import { displayStatusKey } from '../engineSession'
 import type { ChatItem, SearchHit } from '../types'
 import { reviveSession, fetchHistoryWindow, searchHistory } from '../api'
 import { loadHistoryTail } from '../chat/loadTail'
@@ -177,51 +183,45 @@ function Resume({id,detail}:{id:string;detail?:string}){
   </div>
 }
 
+/** A moldura da tela dividida: o que fica em cima, a divisória e a segunda conversa. */
 export default function ParallelChat({id}:{id:string}) {
   const {t} = useTranslation()
-  const executor=useStore(s=>s.executorPanel)
   const primaryId = useStore(s=>s.activeLocalId)
-  const primary = useStore(s=>s.activeLocalId ? conversationTitle(s,s.activeLocalId) : '')
-  const secondary = useStore(s=>conversationTitle(s,id))
-  const session = useStore(s=>s.sessions[id])
-  const from = useTabLine(id)
-  const [searching,setSearch] = useState(false)
-  const [swapped,swap] = useState(false)
-  const [right,select] = useState(true)
-  const panel = useRef<HTMLElement>(null)
-  const jump=useRef(()=>{})
-  useVisibleRead(session,panel)
-  useEffect(()=>{
-    if(searching)return
-    const frame=requestAnimationFrame(()=>panel.current?.querySelector<HTMLElement>('.chat-compose__area:not(:disabled),.notice-info button')?.focus({preventScroll:true}))
-    return ()=>cancelAnimationFrame(frame)
-  },[searching,id,executor?.attempt])
-  useLayoutEffect(()=>{
-    const parent=panel.current?.parentElement
-    if (!parent) return
-    const focus = (e:FocusEvent) => {
-      if (!(e.target instanceof Element)) return
-      if (e.target.closest('.parallel-chat')) select(true)
-      else if (e.target.closest('.chat-layout')) select(false)
-    }
-    parent.addEventListener('focusin',focus)
-    return ()=>parent.removeEventListener('focusin',focus)
-  },[])
-  const bar = useRef<HTMLDivElement>(null)
+  const title = useStore(s=>conversationTitle(s,id))
+  // Com o mesmo terminal dos dois lados, só a aba diz qual é qual, e o nome dele ocuparia o lugar dela.
+  const same = useStore(s=>!!s.activeLocalId && s.sessions[s.activeLocalId]?.projectId===s.sessions[id]?.projectId)
+  const names = [useTabLine(primaryId), useTabLine(id)], full = useStore(s=>s.activeLocalId ? conversationTitle(s,s.activeLocalId) : '')
+  const primary = same ? names[0] : full, secondary = same ? names[1] : title
+  const mode = useStore(s=>splitBar(s) ?? 'names')
+  const swapped = useStore(s=>!!s.splitSwapped)
+  const right = useStore(s=>!!s.besideFocused)
+  const handle = useRef<HTMLDivElement>(null)
   const [width,setWidth] = useState(()=>{
     try { return clamp(Number(localStorage.getItem(ratioKey)) || 50) } catch { return 50 }
   })
+  // O lado em que se clica ou digita é o selecionado, também ao clicar num texto, que não recebe foco.
   useLayoutEffect(()=>{
-    const main = bar.current!.parentElement!
+    const main=handle.current!.parentElement!
+    const pick = (e:Event) => {
+      // Trocar os lados e fechar são da divisão inteira, e não do lado em que os botões estão.
+      if (!(e.target instanceof Element) || e.target.closest('.split-tool')) return
+      const second = !!e.target.closest('.parallel-chat')
+      if ((second || e.target.closest('.chat-layout')) && !!useStore.getState().besideFocused!==second) useStore.setState({besideFocused:second})
+    }
+    main.addEventListener('focusin',pick)
+    main.addEventListener('pointerdown',pick)
     main.classList.add('main--split')
+    useStore.setState({splitReady:true})
     return () => {
-      if(useStore.getState().hiddenChatId)useStore.setState({hiddenChatId:undefined})
+      main.removeEventListener('focusin',pick)
+      main.removeEventListener('pointerdown',pick)
+      useStore.setState({splitReady:false,hiddenChatId:undefined})
       main.classList.remove('main--split','split-swapped','split-secondary')
       main.style.removeProperty('--split-ratio')
     }
   },[])
   useLayoutEffect(()=>{
-    const main = bar.current!.parentElement!
+    const main = handle.current!.parentElement!
     main.style.setProperty('--split-ratio',width+'%')
     main.classList.toggle('split-swapped',swapped)
     main.classList.toggle('split-secondary',right)
@@ -229,7 +229,7 @@ export default function ParallelChat({id}:{id:string}) {
   // O mesmo limite da container query. As duas conversas continuam recebendo
   // dados. Só a lista que está à vista acompanha os fragmentos.
   useLayoutEffect(()=>{
-    const main=bar.current!.parentElement!
+    const main=handle.current!.parentElement!
     function sync(){
       const width=main.clientWidth
       const hiddenChatId=width>0&&width<860?(right?primaryId:id):undefined
@@ -246,18 +246,16 @@ export default function ParallelChat({id}:{id:string}) {
     try { localStorage.setItem(ratioKey,String(pct)) } catch { /* só nesta janela */ }
   }
   const button = (second:boolean) => <button type="button" className="ghost split-name" key={String(second)}
-    data-secondary={second} aria-pressed={right===second} onClick={()=>{
-      select(second)
-      const selector=second ? '.parallel-chat' : '.chat-layout'
-      requestAnimationFrame(()=>bar.current?.parentElement?.querySelector<HTMLElement>(selector+' .chat-compose__area')?.focus({preventScroll:true}))
-    }}>{second ? secondary : primary}</button>
+    data-secondary={second} aria-pressed={right===second} onClick={()=>selectSide(second)}>{second ? secondary : primary}</button>
   return <>
-    <div ref={bar} className="split-bar" onKeyDown={e=>e.stopPropagation()}>
-      {button(swapped)}{button(!swapped)}
-      <button className="ghost" title={t('split.swap')} aria-label={t('split.swap')} onClick={()=>swap(!swapped)}>⇄</button>
-      <button className="ghost" title={t('split.close')} aria-label={t('split.close')} onClick={closeSplit}>×</button>
-    </div>
-    <div className="split-handle" role="separator" aria-orientation="vertical" aria-label={t('split.width')} tabIndex={0}
+    {mode==='shared' && <div className="split-bar chat-header" key="shared" onKeyDown={e=>e.stopPropagation()}>
+      {/* Quem preenche é a conversa principal (ChatView), que tem o menu e a última entrega. */}
+      <div id="split-shared"/><SplitTools/>
+    </div>}
+    {mode==='names' && <div className="split-bar split-bar--names" key="names" onKeyDown={e=>e.stopPropagation()}>
+      {button(swapped)}{button(!swapped)}<SplitTools/>
+    </div>}
+    <div ref={handle} className="split-handle" role="separator" aria-orientation="vertical" aria-label={t('split.width')} tabIndex={0}
       aria-valuemin={30} aria-valuemax={70} aria-valuenow={width}
       onKeyDown={e=>{e.stopPropagation(); if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();resize(width+(e.key==='ArrowRight'?2:-2))}}}
       onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)}
@@ -266,10 +264,41 @@ export default function ParallelChat({id}:{id:string}) {
         const r=e.currentTarget.parentElement!.getBoundingClientRect()
         resize(100*(e.clientX-r.left)/r.width)
       }}/>
-    {session && <section ref={panel} className="parallel-chat chat-main" aria-label={secondary} onKeyDown={e=>{
+    <PaneContext.Provider value={id}><Second id={id} title={title}/></PaneContext.Provider>
+  </>
+}
+
+/** A segunda conversa, com cabeçalho, coluna da direita e Terminal Raw próprios. */
+function Second({id,title}:{id:string;title:string}) {
+  const executor=useStore(s=>s.executorPanel)
+  const session = useStore(s=>s.sessions[id])
+  const project = useStore(s=>s.projects.find(p=>p.id===session?.projectId))
+  const raw = useStore(s=>!!s.rawIds?.includes(id))
+  const admin = useStore(s=>s.me?.isAdmin)
+  const from = useTabLine(id)
+  const [searching,setSearch] = useState('')
+  const panel = useRef<HTMLDivElement>(null)
+  const jump=useRef(()=>{})
+  const projectId=session?.projectId ?? 0, engine=session?.engine ?? ''
+  const layout=useChatLayoutClass(projectId,engine)
+  useVisibleRead(session,panel)
+  useSideRead(projectId,engine)
+  useMarksSync(projectId,engine)
+  const find=searching===id
+  useEffect(()=>{
+    if(find||raw)return
+    const frame=requestAnimationFrame(()=>panel.current?.querySelector<HTMLElement>('.chat-compose__area:not(:disabled),.notice-info button')?.focus({preventScroll:true}))
+    return ()=>cancelAnimationFrame(frame)
+  },[find,id,raw,executor?.attempt])
+  if(!session||!project)return null
+  return <div ref={panel} className={'parallel-chat '+layout}>
+    <section className="chat-main" aria-label={title} onKeyDown={e=>{
       if (matchShortcut(e.nativeEvent,'chat.voice') && (e.target as Element).matches('textarea')) return
+      // Os do app inteiro (Zen, Navegador) valem também daqui.
+      if (matchShortcut(e.nativeEvent,'view.browser')||matchShortcut(e.nativeEvent,'view.zen')) return
       e.stopPropagation()
-      if (executor && !searching && e.key==='Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing &&
+      if (raw) return
+      if (executor && !find && e.key==='Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing &&
         !(e.target as HTMLElement).closest('.qpanel,.pcard,.queue-panel,.paste-review,[role="dialog"]')){
         e.preventDefault()
         closeSplit()
@@ -278,33 +307,33 @@ export default function ParallelChat({id}:{id:string}) {
       if (matchShortcut(e.nativeEvent,'chat.find')&&!e.defaultPrevented&&panel.current?.contains(e.target as Node)&&
         !(e.target as Element).closest('.qpanel,.pcard,.paste-review,.queue-panel,.split-search')){
         e.preventDefault()
-        setSearch(true)
+        setSearch(id)
       }
     }}>
-      <div className="split-status">
-        <span>{secondary} · {t(('status.'+displayStatusKey(session)) as 'status.idle')}</span>
-        {!executor&&<RawButton key={JSON.stringify([id,session.generation,session.engineSessionId])} session={session} parallel/>}
-        <button className="ghost" aria-label={t('find.placeholder')} onClick={()=>setSearch(!searching)}>⌕</button>
-      </div>
-      {searching && <Search key={JSON.stringify([session.generation,session.engineSessionId])} id={id} close={()=>setSearch(false)}/>}
-      <Feed id={id} jump={jump}/>
+      <ChatHeader project={project} session={session} onFind={raw?undefined:()=>setSearch(find?'':id)}/>
+      {raw ? <TerminalView key={id} localId={id}/> : <>
+      {find && <Search key={JSON.stringify([session.generation,session.engineSessionId])} id={id} close={()=>setSearch('')}/>}
+      <Feed key={'lista:'+id} id={id} jump={jump}/>
       <ChatDock>
         {session.pendingQuestion && <QuestionPanel localId={id} pending={session.pendingQuestion} from={from}/>}
         {[...session.pendingPermissions??[]].sort((a,b)=>a.createdAt-b.createdAt).map(p=>
           <PermissionCard key={p.requestId} localId={id} pending={p} from={from}/>)}
         <PanelCard id={id}/>
+        {admin&&<ChatLogin projectId={projectId} engine={engine} tabId={session.extraTab?session.tabId:undefined}/>}
         <ReauthBanner localId={id} expired={session.authExpired}/>
-        <UsageLimitNotice projectId={session.projectId} engine={session.engine} localId={id}/>
+        <UsageLimitNotice projectId={projectId} engine={engine} localId={id}/>
         {/* Quem respondeu não é o modelo escolhido. */}
         <ModelNotice session={session} />
-        <GoalNotice projectId={session.projectId} engine={session.engine} localId={id} sessionStatus={session.status}/>
-        <QueuePanel projectId={session.projectId} engine={session.engine} tabId={session.tabId} extraTab={session.extraTab}/>
-        {['dead','stopped'].includes(session.status)&&<Resume id={id} detail={session.detail}/>}
+        <GoalNotice projectId={projectId} engine={engine} localId={id} sessionStatus={session.status}/>
+        <QueuePanel projectId={projectId} engine={engine} tabId={session.tabId} extraTab={session.extraTab}/>
+        {['dead','stopped'].includes(session.status)&&<Resume key={id} id={id} detail={session.detail}/>}
       </ChatDock>
-      {executor?<ExecutorCompose key={executor.attempt} session={session} panel={executor}/>:
-        <ChatInput parallel onSent={()=>jump.current()} localId={id} disabled={chatInputDisabled(session.status)}/>}
-    </section>}
-  </>
+      {session.status==='in_terminal' ? <InTerminal localId={id}/> : executor?<ExecutorCompose key={executor.attempt} session={session} panel={executor}/>:
+        <ChatInput key={'campo:'+id} parallel onSent={()=>jump.current()} localId={id} disabled={chatInputDisabled(session.status)}/>}
+      </>}
+    </section>
+    <RightColumn projectId={projectId} engine={engine} localId={id} sessionStatus={session.status}/>
+  </div>
 }
 
 function PanelCard({id}:{id:string}){

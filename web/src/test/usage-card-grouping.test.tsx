@@ -69,6 +69,20 @@ describe('UsageCard — barras agrupadas por engine', () => {
     expect(block.textContent).toContain('19%')
     expect(block.textContent).toContain('semanal')
   })
+  it('o total de tokens só aparece com os detalhes do cartão abertos', async () => {
+    const { fetchUsage } = await import('../api')
+    vi.mocked(fetchUsage).mockResolvedValueOnce({ limits: codexLimits.map((l) => ({ ...l, severity: 'normal' })), tokens: TOKENS as any, codexCredits: { balance: 9703.09, unlimited: false, blocked: false } })
+    localStorage.setItem('claudinei.usageAdvanced', '0')
+    render(<UsageCard />)
+    const block = (await screen.findByText('Codex')).closest('.usage-engine')!
+    expect(block.querySelectorAll('.usage-bar')).toHaveLength(1)
+    expect(block.textContent).toContain('9.703,09')
+    expect(document.querySelector('.usage-tokens')).toBeNull()
+    fireEvent.click(screen.getByLabelText('Avançado'))
+    expect(block.querySelector('.usage-tokens')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('Avançado'))
+    expect(document.querySelector('.usage-tokens')).toBeNull()
+  })
   it('modo simples sem Claude não duplica a barra do Codex', async () => {
     const { fetchUsage } = await import('../api')
     vi.mocked(fetchUsage).mockResolvedValueOnce({ limits: codexLimits.map((l) => ({ ...l, severity: 'normal' })), tokens: {} })

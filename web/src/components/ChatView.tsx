@@ -6,17 +6,16 @@ import { Fragment, forwardRef, useCallback, useContext, useEffect, useLayoutEffe
 import { useTranslation } from 'react-i18next'
 import { Virtuoso, type Components, type ContextProp, type ListProps } from 'react-virtuoso'
 import { isBackgroundOnly } from '../../../shared/background-tasks'
-import { useStore } from '../store'
+import { focusedId, splitBar, useStore } from '../store'
 import { stopSubagentTask } from '../api'
 import { loadHistoryTail } from '../chat/loadTail'
-import { EngineTabs } from './EngineTabs'
+import { ChatHeader, MoreButton, TerminalTitle, ViewButtons } from './ChatHeader'
 import { MessageBlock } from './MessageBlock'
 import { DayLine, MessageTime } from './MessageTime'
 import { ChatInput } from './ChatInput'
 import { SelectionMenu, chatInputDisabled } from './SelectionMenu'
 import { SelectionBar } from './SelectionBar'
 import { useSelectionMenu } from '../chat/useSelectionMenu'
-import { ConfirmDialog } from './ConfirmDialog'
 import type { ChatItem, SessionInfo, SessionStatus } from '../types'
 import { WsContext } from '../wsContext'
 import { isEditableUserText } from '../chat/history'
@@ -59,16 +58,11 @@ import { FindBar } from './FindBar'
 import { ActionGroup } from './ActionGroup'
 import { InlineFileView } from './InlineFileView'
 import { HeadsUpBand } from './HeadsUpBand'
-import { Icon } from './Icon'
 import { isAtBottom, SLACK } from '../scrollFollow'
 import { prenderFimNaLargura, type FimNaLargura } from '../chat/widthPin'
-import { MoreIcon } from './MenuIcons'
-import { TerminalMenu } from './TerminalMenu'
-import { ProgressButton } from './ProgressColumn'
-import { hhmm } from './SideColumn'
 import { useSideRead } from '../branch/sideStore'
 import { RightColumn } from '../browser/RightColumn'
-import { BrowserButton, ChatLogin, SideButton } from '../browser/BrowserButton'
+import { ChatLogin } from '../browser/BrowserButton'
 import { useChatLayoutClass } from '../browser/columnStore'
 import { useUndoStore } from '../undo/undoStore'
 import { followupPreview } from '../chat/fileCitations'
@@ -81,6 +75,7 @@ import { PageFullscreenHost } from './PageFullscreen'
 import type { RewindTarget, TurnDto } from '../../../shared/undo'
 
 export const PrivateCards = deferred(() => import('./PrivateCards').then(m=>m.PrivateCards))
+export const TerminalView = deferred<{ localId: string }>(() => import('./TerminalView').then(m => m.TerminalView))
 const UndoDialog = deferred(() => import('./undo/UndoDialog').then(m => m.UndoDialog))
 const ChangesPanel = deferred(() => import('./undo/ChangesPanel').then(m => m.ChangesPanel))
 const EditFromHereDialog = deferred(() => import('./undo/EditFromHereDialog').then(m => m.EditFromHereDialog))
@@ -232,70 +227,18 @@ const firstItemOf = (node: ChatNode) => (node.kind !== 'item' ? node.items[0].it
 
 const tabPositions=new Map<string,NonNullable<ReturnType<typeof anchor>>>()
 
-export function RawButton({session,parallel=false}:{session:SessionInfo;parallel?:boolean}){
+export { RawButton } from './ChatHeader'
+
+/** A conversa está no Terminal Raw: no lugar do campo, a volta para ele. */
+export function InTerminal({ localId }: { localId: string }) {
   const { t } = useTranslation()
-  const ws = useContext(WsContext)
-  const acp=useStore(s=>s.engines.find(e=>e.id===session.engine)?.acp)
-  const openTerminal=useStore(s=>s.openTerminal)
-  function current(){
-    const s=useStore.getState()
-    return s.view==='chat'&&(parallel?s.beside:s.activeLocalId)===session.localId&&
-      !!s.sessions[session.localId]&&s.sessions[session.localId].generation===session.generation&&
-      s.sessions[session.localId].engineSessionId===session.engineSessionId
-  }
-  const [handoffDialog, setHandoffDialog] = useState(false)
-  const [pending, setPending] = useState(false)
-  // A chave do botão muda junto com sessão e geração. Um interrupt
-  // atrasado não pode abrir o Raw de outra execução.
-  useEffect(() => {
-    if (!pending) return
-    if (!current()) {setPending(false);return}
-    if (session.status==='working') {
-      const timer=setTimeout(()=>setPending(false),5000)
-      return ()=>clearTimeout(timer)
-    }
-    setPending(false)
-    if (session.status==='idle'||session.status==='needs_attention'||session.status==='starting')
-      openTerminal(session.localId)
-  }, [pending,session.status,session.localId])
-
-  if (acp) return null
-  // A aba pode estar aguardando a primeira mensagem, ainda sem conversa nativa.
-  const canOpenTerminal =
-    session?.status === 'idle' || session?.status === 'needs_attention' ||
-    session?.status === 'working' || session?.status === 'starting'
-
-  const handleOpenTerminal = () => {
-    if (!current()) return
-    if (session.status === 'working') { setHandoffDialog(true); return }
-    openTerminal(session.localId)
-  }
-
-  return <>
-        <button className="ghost hdr-btn"
-                aria-label={t('chat.openInTerminal')} disabled={!canOpenTerminal||pending}
-                title={!canOpenTerminal ? t('chat.handoffUnavailable') : t('chat.openInTerminal')}
-                onClick={handleOpenTerminal}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 10 3 2-3 2" /><path d="M13 15h4" />
-          </svg>
-          <span className="btn-label">{t('chat.openInTerminal')}</span>
-        </button>
-      {handoffDialog && (
-        <ConfirmDialog
-          title={t('chat.handoffTitle')}
-          message={t('chat.handoffWorking')}
-          onConfirm={() => {
-            setHandoffDialog(false)
-            if (!current()) return
-            ws?.send({ type: 'interrupt', localId: session.localId })
-            setPending(true)
-          }}
-          onClose={() => setHandoffDialog(false)}
-        />
-      )}
-  </>
+  return (
+    <div className="notice-info">
+      <span aria-hidden="true">🖥️</span>
+      <span style={{ flex: 1 }}>{t('chat.inTerminalNotice')}</span>
+      <button className="ghost" onClick={() => useStore.getState().openTerminal(localId)}>{t('chat.backToTerminal')}</button>
+    </div>
+  )
 }
 
 export function useVisibleItems(id?:string){
@@ -312,25 +255,18 @@ export function ChatView() {
   const activeLocalId = useStore((s) => s.activeLocalId)
   const session = useStore((s) => activeLocalId ? s.sessions[activeLocalId] : undefined)
   const project = useStore((s) => s.projects.find((p) => p.id === session?.projectId))
-  // Contagem, não `filter`: um selector que devolve array novo re-renderiza o
-  // chat a cada atualização do store.
-  const pastaCompartilhada = useStore((s) => s.projects.filter((p) => p.path === project?.path).length > 1)
-  // Ramo (`/fork`): o nome do original, só enquanto ele está na lista (apagado, o servidor zera o `forkedFrom`).
-  const ramoDe = useStore((s) => (project?.forkedFrom != null ? s.projects.find((p) => p.id === project.forkedFrom)?.name : undefined))
   const items = useVisibleItems(activeLocalId)
   const hasStreaming = useStore((s) => !!(activeLocalId && activeLocalId!==s.hiddenChatId && s.streaming[activeLocalId]))
   const loadedEngineSessionId = useStore((s) => activeLocalId ? s.historyLoadedFor[activeLocalId] : undefined)
   const turnReload = useStore(s => s.turnReload === activeLocalId)
   const setHistoryTail = useStore((s) => s.setHistoryTail)
   const markHistoryLoaded = useStore((s) => s.markHistoryLoaded)
-  const openTerminal = useStore((s) => s.openTerminal)
   // A conversa lateral do terminal da aba: lida aqui; quem a mostra é a coluna da
   // direita (RightColumn), que a assina. Os eventos redesenham a coluna, não o chat.
   useSideRead(session?.projectId ?? 0, session?.engine ?? '')
   // Com a coluna da direita em tela cheia, o chat sai (só uma string: o chat não redesenha à toa).
   const layoutClass = useChatLayoutClass(session?.projectId ?? 0, session?.engine ?? '')
   const [editing, setEditing] = useState<{ localId: string; target: RewindTarget; text: string; key?: string; index: number } | null>(null)
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const [following, setFollowing] = useState(true)
   const historyCursor = useStore((s) => activeLocalId ? s.historyCursor[activeLocalId] : undefined)
   const olderLoading = useLoadingOlder(activeLocalId)
@@ -757,14 +693,16 @@ export function ChatView() {
     <TurnLine key={p.turn.id} turn={p.turn} onOpen={setUndoPanel} onUndo={openUndo} onRedo={openRedo}
               items={p.turn.state === 'no_git' && p.itemIndex !== null ? items.slice(p.itemIndex, p.afterIndex + 1) : EMPTY_ITEMS} />
   )), [turnLines, items, openUndo, openRedo])
-  const lastDelivery = useMemo(() => {
-    if (!menuAt) return
+  // O que o menu ⋮ oferece como última entrega; só é procurada com ele aberto.
+  const latestDelivery = () => {
+    if (visiting) return
     let last: TurnPlacement | undefined
     for (const lines of turnLines.values()) for (const p of lines) {
       if (p.itemIndex !== null && p.turn.state !== 'running' && (!last || p.turn.id > last.turn.id)) last = p
     }
-    return last?.turn
-  }, [menuAt, turnLines])
+    const turn = last?.turn
+    return turn && (() => setUndoPanel(turn.state === 'no_git' ? { declared: [], deliveryId: turn.id } : { turnId: turn.id }))
+  }
   const renderNode = useChatRenderer(nodes,items,session,fromStart,undefined,pagesAt,turnLinesAt,visiting,editableIdx,handleEdit)
   const edge: ListContext['edge'] = nodes.length === 0 ? null
     : historyCursor?.atStart ? 'start'
@@ -790,66 +728,28 @@ export function ChatView() {
   const from = useTabLine(activeLocalId)
   const [topbar, setTopbar] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => { setTopbar(narrow && !split ? document.getElementById('topbar-actions') : null) }, [narrow, split])
+  // Duas abas deste terminal: o nome e as abas vão para cima das duas conversas, e agem na do lado selecionado.
+  const shared = useStore(s => splitBar(s) === 'shared')
+  const [above, setAbove] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => { setAbove(shared ? document.getElementById('split-shared') : null) }, [shared])
+  const focused = useStore(focusedId)
+  const raw = useStore(s => !!s.beside && !!activeLocalId && !!s.rawIds?.includes(activeLocalId))
 
   if (!session || !project || !listContext) return <div style={{ padding: 24 }}>{t('chat.select')}</div>
 
   // O acompanhamento de tarefas longas é do terminal: projeto + motor da aba.
   const engine = session.engine
-  const moreButton = (
-    <button className="ghost chat-header__more" title={t('sidebar.options')} aria-label={t('sidebar.options')}
-            onClick={(e) => {
-              const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-              setMenuAt({ x: r.left, y: r.bottom + 6 })
-            }}>
-      <MoreIcon size={14} />
-    </button>
-  )
-  const viewButtons = <>
-    <ProgressButton projectId={session.projectId} engine={engine} sessionStatus={session.status} />
-    <SideButton projectId={session.projectId} engine={engine} />
-    <BrowserButton projectId={session.projectId} engine={engine} tabId={session.extraTab ? session.tabId : undefined} />
-    <RawButton key={JSON.stringify([session.localId,session.generation,session.engineSessionId])} session={session}/>
-  </>
-
   return (
     <div className={layoutClass}>
     <div className="chat-main" ref={mainRef}>
-      {/* O `display` mora no CSS (.chat-header), não aqui: o modo Zen esconde o
-          cabeçalho por `.app.zen .chat-header`. */}
-      <div className="chat-header" style={{ alignItems: 'center', gap: 10, padding: '12px 20px', borderBottom: '1px solid var(--glass-border)' }}>
-        {/* O mesmo menu do cartão da lista, aqui no título: quem está lendo a
-            conversa não devia ter que voltar à barra lateral para renomear o
-            terminal ou abrir a pasta dele. */}
-        {!topbar && moreButton}
-        {/* Ícone + nome num só bloco para o celular poder escondê-los: lá a topbar
-            já mostra o nome do projeto, e repeti-lo custava uma linha inteira
-            de um cabeçalho que precisa caber em uma. */}
-        <span className="chat-header__project">
-          <Icon value={project.icon} size={20} />
-          <strong>{project.name}</strong>
-          {pastaCompartilhada && (
-            <span className="chat-header__shared" data-testid="shared-path" title={t('chat.sharedPathTitle')}>
-              ⫽ {t('chat.sharedPath')}
-            </span>
-          )}
-          {ramoDe != null && (
-            <span className="chat-header__fork">
-              {project.forkedCutAt && hhmm(project.forkedCutAt)
-                ? `${t('branch.fork.of', { name: ramoDe })} · ${t('branch.side.copyUntil', { time: hhmm(project.forkedCutAt) })}`
-                : t('branch.fork.of', { name: ramoDe })}
-            </span>
-          )}
-        </span>
-        <EngineTabs key={session.projectId} projectId={session.projectId} activeLocalId={session.localId} />
-        {session.status === 'dead' && session.detail && (
-          <span style={{ color: 'var(--err)' }}>{session.detail.slice(0, 140)}</span>
-        )}
-        {!topbar && viewButtons}
-      </div>
-      {topbar && createPortal(<>{viewButtons}{moreButton}</>, topbar)}
-      {menuAt && <TerminalMenu project={project} localId={session.localId} x={menuAt.x} y={menuAt.y} onDone={() => setMenuAt(null)}
-        onDelivery={!visiting && lastDelivery ? () => setUndoPanel(lastDelivery.state === 'no_git'
-          ? { declared: [], deliveryId: lastDelivery.id } : { turnId: lastDelivery.id }) : undefined} />}
+      <ChatHeader project={project} session={session} bare={!!topbar} delivery={latestDelivery}
+                  onFind={raw ? undefined : () => findOpen ? closeFind() : useStore.getState().openFind(session.localId)} />
+      {topbar && createPortal(<><ViewButtons session={session} /><MoreButton project={project} localId={session.localId} delivery={latestDelivery} /></>, topbar)}
+      {above && focused && createPortal(<>
+        <MoreButton project={project} localId={focused} delivery={focused === session.localId ? latestDelivery : undefined} />
+        <TerminalTitle project={project} localId={focused} />
+      </>, above)}
+      {raw ? <TerminalView key={session.localId} localId={session.localId} /> : <>
       {selMenu.menu && <SelectionMenu state={selMenu.menu} localId={session.localId} onClose={selMenu.close} />}
       {selMenu.bar && <SelectionBar state={selMenu.bar} localId={session.localId} onClose={selMenu.closeBar} onMore={selMenu.open} />}
       {findOpen && <FindBar key={`find:${session.localId}`} localId={session.localId} />}
@@ -944,11 +844,7 @@ export function ChatView() {
         <QueuePanel projectId={session.projectId} engine={engine} tabId={session.tabId} extraTab={session.extraTab} />
       </ChatDock>
       {session.status === 'in_terminal' ? (
-        <div className="notice-info">
-          <span aria-hidden="true">🖥️</span>
-          <span style={{ flex: 1 }}>{t('chat.inTerminalNotice')}</span>
-          <button className="ghost" onClick={() => openTerminal(session.localId)}>{t('chat.backToTerminal')}</button>
-        </div>
+        <InTerminal localId={session.localId} />
       ) : (
         // key: remonta o input ao trocar de sessão — rascunho e anexos são estado
         // local do ChatInput e vazariam (e seriam enviados) para a sessão errada.
@@ -966,6 +862,7 @@ export function ChatView() {
           useUndoStore.getState().load(session.localId).catch((e) => console.warn('[undo] turnos não carregaram', e))
         }} />
       )}
+      </>}
     </div>
     <RightColumn projectId={session.projectId} engine={engine} localId={session.localId} sessionStatus={session.status} />
     </div>

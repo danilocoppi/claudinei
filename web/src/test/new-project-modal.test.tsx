@@ -521,3 +521,21 @@ describe('NewProjectModal — perfil (Claude)', () => {
     expect(screen.queryByText('Perfil (Claude)')).toBeNull()
   })
 })
+
+describe('lista dos outros motores', () => {
+  const engine = (id: string, label: string, more: Partial<EngineMeta> = {}) =>
+    ({ id, label, icon: '◇', models: [''], efforts: [], permissions: [], slashSource: 'none', slashCommands: [], ...more }) as unknown as EngineMeta
+  it('diz uma vez só o que vale para todos os ACP e põe a frase do Pi embaixo do nome, e não ao lado', () => {
+    const off = { available: false, acp: true } as Partial<EngineMeta>
+    useStore.setState({ engines: [engine('claude', 'Claude Code'), engine('kimi', 'Kimi Code', { available: false }), engine('grok', 'Grok Build', off), engine('pi', 'Pi', off), engine('vibe', 'Mistral Vibe', off)] })
+    render(<NewProjectModal onClose={() => {}} />)
+    const others = document.querySelector('.project-engines details')!
+    expect(others.textContent!.match(/Não testado com conta real/g)).toHaveLength(1)
+    const rows = [...others.querySelectorAll('.engine-row')].map((r) => [r.querySelector('.engine-row__name')!.firstChild!.textContent, r.querySelector('small')?.textContent ?? '', r.querySelector('.engine-row__state')?.textContent ?? ''])
+    expect(rows).toEqual([['Kimi Code', '', 'não instalada'], ['Grok Build', '', 'não instalada'],
+      ['Pi', 'Pi indisponível. O agente executa ferramentas sem pedir licença.', ''], ['Mistral Vibe', '', 'não instalada']])
+    // Marcado, ele sobe para a lista de cima e leva o aviso com ele.
+    fireEvent.click(screen.getByRole('checkbox', { name: /Grok Build/ }))
+    expect(document.querySelector('.project-engines > .engine-row small')?.textContent).toBe('ACP · Não testado com conta real')
+  })
+})

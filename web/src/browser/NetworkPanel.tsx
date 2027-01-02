@@ -1,3 +1,4 @@
+import {usePane} from '../pane'
 import {CopyButton} from '../components/CopyButton'
 import {useEffect,useState,useRef} from 'react'
 import {useTranslation} from 'react-i18next'
@@ -28,6 +29,7 @@ function Section({name,headers,body}:{name:string;headers:Record<string,string>;
 }
 export function NetworkPanel({projectId,engine}:{projectId:number;engine:string}){
   const {t}=useTranslation()
+  const pane=usePane()
   const [open,toggle]=useState(false)
   const [query,search]=useState('')
   const [consoleTab,switchTo]=useState(false)
@@ -49,7 +51,7 @@ export function NetworkPanel({projectId,engine}:{projectId:number;engine:string}
       if(!window.matchMedia?.('(pointer: coarse)').matches)field.current?.focus({preventScroll:true})
     }else if(restore.current)opener.current?.focus({preventScroll:true})
   },[open])
-  const url='/api/projects/'+projectId+'/terminals/'+engine+'/browser/network'+tabQuery(projectId,engine)
+  const url='/api/projects/'+projectId+'/terminals/'+engine+'/browser/network'+tabQuery(projectId,engine,'?',pane)
   useEffect(()=>{
     if(!open)return
 

@@ -1,3 +1,4 @@
+import { paneArg, usePane } from '../pane'
 import {hasOriginal,originalText} from '../chat/original'
 import { extraId } from '../tabScope'
 import { useEffect, useRef, useState } from 'react'
@@ -67,6 +68,7 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
   const status = useStore((s) => s.sessions[localId]?.status)
   const projectId = useStore((s) => s.sessions[localId]?.projectId)
   const engine = useStore((s) => s.sessions[localId]?.engine)
+  const at = paneArg(usePane())
   const extra = useStore(s => extraId(s.sessions[localId]))
   const aside = useSideStore((s) =>
     projectId != null && engine ? asideState(s.sides[progressKey(projectId, engine, extra)]) : 'none')
@@ -101,7 +103,7 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
     if (asidePending || projectId == null || !engine) return
     setAsidePending(true)
     setError(null)
-    sendAside(projectId, engine, actionMessage(id, text, t))
+    sendAside(projectId, engine, actionMessage(id, text, t), ...at)
       .then(() => { if (vivo.current) onDone() })
       .catch((err: Error & { code?: string }) => {
         if (!vivo.current) return
@@ -146,15 +148,15 @@ export function useSelectionActions(selection: ChatSelection, localId: string, o
       ]
     }
     const remove = { key: 'markRemove', label: t('selection.menu.markRemove'), off: null,
-      run: markAction((pid) => deleteMark(pid, mark.id)) }
+      run: markAction((pid) => deleteMark(pid, mark.id, ...at)) }
     if (mark.state === 'done') {
       return [
         { key: 'markReopen', label: t('selection.menu.markReopen'), off: null,
-          run: markAction((pid) => patchMark(pid, mark.id, { reopen: true })) },
+          run: markAction((pid) => patchMark(pid, mark.id, { reopen: true }, ...at)) },
         remove,
       ]
     }
-    const done = (pid: number) => patchMark(pid, mark.id, { state: 'done' })
+    const done = (pid: number) => patchMark(pid, mark.id, { state: 'done' }, ...at)
     return [
       { key: 'markDone', label: t('selection.menu.markDone'), off: null, run: markAction(done) },
       { key: 'markDoneNotify', label: t('selection.menu.markDoneNotify'), off: tooLong(mark.quote) ?? inputOffReason,

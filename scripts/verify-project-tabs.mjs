@@ -84,9 +84,13 @@ try{
   await p.goto('http://127.0.0.1:9198')
   const field=p.locator('.chat-compose__area')
   const button=name=>p.getByRole('button',{name,exact:true})
-  const menu=button('Todas as abas')
+  const edge=p.locator('.engine-tabs__edge')
   const active=()=>p.locator('.engine-tab.active .engine-tab__label').innerText()
-  const pick=async i=>{await menu.click();await p.locator('.tab-choice').nth(i).click()}
+  // Com abas fora da faixa, pela lista que o aviso abre; com todas à vista, pela própria aba.
+  const pick=async i=>{
+    if(!await edge.isVisible())return p.locator('.engine-tab__main').nth(i).click()
+    await edge.click();await p.locator('.tab-choice').nth(i).click()
+  }
   const name='Executor '+ 'a'.repeat(51)
   const chat=p.getByTestId('chat-scroll')
   await field.fill('rascunho do gestor')
@@ -126,7 +130,7 @@ try{
       assert.equal(await field.inputValue(),'outro texto')
       // Criar fica à vista em qualquer largura, e a faixa diz quantas abas ficaram de fora.
       assert.match(await p.locator('.engine-tabs__edge').innerText(),/^‹[1-5]$/)
-      for (const el of [menu,button('Criar aba'),button('Opções · '+name)]) {
+      for (const el of [edge,button('Criar aba'),button('Opções · '+name)]) {
         const box=await el.boundingBox()
         assert(box.x>=0 && box.x+box.width<=width)
       }

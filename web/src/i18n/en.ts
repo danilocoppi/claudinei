@@ -1787,6 +1787,7 @@ export const en = {
     deleteSessionsChanged: 'A session was opened while this window was open. Check the list and confirm again.',
   },
   modal: {
+    color: 'Color',
     newProject: 'New project', editTerminal: 'Edit terminal',
     namePlaceholder: 'Project name', choosePath: 'Choose folder…', previewTag: 'preview',
     sharedPathWarning: 'This folder already has a terminal. The new one starts a fresh conversation, with separate context.',

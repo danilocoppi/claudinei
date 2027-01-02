@@ -20,8 +20,8 @@ Uma única faixa no alto da página avisa se o Claudinei mudou de versão. Você
 
 ## Trabalhar com mais de um agente
 
-- **Outra aba.** No alto do chat, abra **☰ → Criar aba**. Pode escolher o mesmo motor. Cada aba tem conversa, fila e rascunho próprios.
-- **Lado a lado.** No **⋮** da outra aba, escolha **Abrir ao lado**. Escreva no campo da conversa desejada.
+- **Outra aba.** No alto do chat, clique em **+** ao lado das abas. Pode escolher o mesmo motor. Cada aba tem conversa, fila e rascunho próprios.
+- **Lado a lado.** No **⋮** da outra aba, escolha **Abrir ao lado**. O lado em que você clicou por último fica selecionado, e o menu da esquerda troca a conversa dele. Cada lado tem Progresso, navegador e Terminal Raw próprios.
 - **Envio.** Por padrão, **Enter** envia ou põe na fila se o agente estiver trabalhando. **Ctrl+Enter** envia no turno atual quando o motor permite. **Alt+Enter** põe na fila.
 - **Destinatário.** No chat, digite `@#` para citar outra aba do projeto ou `@@` para escolher outro projeto.
 - **Troca de agente.** Em **⋮ → Continuar noutro motor**, confira o destino e edite o resumo. Iniciar conversa nova encerra a sessão anterior do destino.

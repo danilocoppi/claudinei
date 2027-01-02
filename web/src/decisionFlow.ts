@@ -1,7 +1,7 @@
 import {create} from 'zustand'
 import {useStore} from './store'
 import {beginDecision,decisionRows,successor,type Decision,type Outcome,type Plan} from './decisionQueue'
-import {useColumnStore} from './browser/columnStore'
+import {columnOf} from './browser/columnStore'
 
 export type Finish=((result:Outcome)=>void)&{active?:()=>boolean}
 export type Begin=(advance:boolean)=>Finish|undefined
@@ -42,7 +42,7 @@ export function visitWaiting(row:Decision) {
 }
 export function backToDecisions(notice?:Notice,id?:string){
   const previous=useJourney.getState()
-  if (previous.visit) useColumnStore.getState().closeColumn()
+  if (previous.visit) columnOf(previous.visit.localId).store.getState().closeColumn()
   useStore.getState().openDashboard()
   useJourney.setState({after:false,notice,current:id,focus:{id}},true)
 }

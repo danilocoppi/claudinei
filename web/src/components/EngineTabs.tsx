@@ -9,7 +9,7 @@ import { canOpenBeside, openBeside, progressKey, useStore } from '../store'
 import { isLive, isWaitingForYou, sessionForEngine, startOrReviveEngine, displayStatusKey, dotClassOf } from '../engineSession'
 import { arrowNav } from '../press'
 import { hiddenEngines, listedOf, tabEngines } from '../terminalEngines'
-import { TabDialog, type TabDialogAction } from './TabDialog'
+import type { TabDialogAction } from './TabDialog'
 import { multi, tabName, tabsUrl, refreshChoices, type TabLabel } from '../tabDirectory'
 import { req, setProjectEngines, stopSession } from '../api'
 import type { SessionInfo, SessionStatus } from '../types'
@@ -22,9 +22,10 @@ import { HandoffMenu } from './HandoffMenu'
 import { StopServersDialog } from '../browser/StopServersDialog'
 import { serversOf, stopAll, type EngineServer } from '../browser/serversOnStop'
 
-// Lugar do aviso de abas fora da faixa: 30 px e o vão (ver .engine-tabs__edge no CSS).
+// Lugar do botão das abas fora da faixa: 30 px e o vão (ver .engine-tabs__edge no CSS).
 const EDGE = 34
 
+const TabDialog = deferred(() => import('./TabDialog').then(m => m.TabDialog))
 const TransferDialog = deferred(() => import('./TransferDialog').then(m => m.TransferDialog))
 const NewProjectModal = deferred(() => import('./NewProjectModal').then(m => m.NewProjectModal))
 
@@ -102,6 +103,9 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   const sessions = useStore((s) => s.sessions)
   const openSession = useStore((s) => s.openSession)
   const openTerminal = useStore((s) => s.openTerminal)
+  // Na tela dividida, estas abas trocam a conversa do lado que mostra `activeLocalId`. A do outro lado ganha só o contorno.
+  const side = () => { const s = useStore.getState(); return s.beside ? s.beside === activeLocalId : undefined }
+  const alongside = useStore((s) => s.beside && (s.beside === activeLocalId ? s.activeLocalId : s.beside))
   const project = useStore((s) => s.projects.find((p) => p.id === projectId))
   const terminalStates = useStore((s) => s.terminalStates)
   const setProjects = useStore((s) => s.setProjects)
@@ -194,11 +198,13 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
   const handleStartEngine = async (engineId: string, tabId?:string) => {
     if (startingEngine) return
     setStartingEngine(tabId ?? engineId)
-    const before=useStore.getState()
+    const before=useStore.getState(), at=side()
     try {
       const localId = await startOrReviveEngine(projectId, engineId, sessions,tabId)
       const now=useStore.getState()
-      if (mounted.current && now.activeLocalId===before.activeLocalId && sameAccess(now.me,before.me) && now.view===before.view) openSession(localId)
+      if (mounted.current && now.activeLocalId===before.activeLocalId && sameAccess(now.me,before.me) && now.view===before.view)
+        // A divisão pode ter mudado na espera (o executor retomado sai do acompanhamento): o lado do clique já não vale.
+        openSession(localId, now.beside===before.beside ? at : undefined)
     } catch (err:any) {
       if (!mounted.current || before.activeLocalId!==useStore.getState().activeLocalId || !sameAccess(before.me,useStore.getState().me)) return
       if (err.code==='tab_ambiguous') {
@@ -240,7 +246,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
     }))
   }).sort((a,b)=>managed ? (directory?.indexOf(a.tab!)??0)-(directory?.indexOf(b.tab!)??0) : 0)
   const waiting = rows.filter(r => r.session && r.session.localId !== activeLocalId && isWaitingForYou(r.session)).length
-  const listLabel = waiting ? t('tabs.list')+' · '+t('tabs.waiting',{count:waiting}) : t('tabs.list')
+  const archived = directory?.some(tab => tab.archived)
   const order = rows.map(e => (e.tab?.tabId ?? e.id)+e.label).join(',')
   const activity=rows.map(e=>isLive(e.session)?e.session?.localId:'').join(',')
   useEffect(()=>{
@@ -323,8 +329,8 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
     // Sessão aberta no terminal → reabre a VISÃO do terminal (reconecta ao PTY
     // vivo); as demais → o chat. Assim dá pra alternar engines sem encerrar o
     // terminal da outra.
-    if (s.status === 'in_terminal') openTerminal(s.localId)
-    else openSession(s.localId)
+    if (s.status === 'in_terminal') openTerminal(s.localId, side())
+    else openSession(s.localId, side())
   }
 
   return (
@@ -333,8 +339,8 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
         transfer.button?.focus({preventScroll:true})
         setTransfer(undefined)
       }}/>}
-      {managed && <button className="engine-tabs__add" title={listLabel} aria-label={listLabel} onClick={()=>show({kind:'list'})}>☰{
-        waiting>0 && <span className="engine-tabs__waiting" aria-hidden="true">{waiting}</span>}</button>}
+      {/* A lista abre pelo aviso das abas fora da faixa e, com abas removidas, por dentro do +. Quem não cria abas chega a elas por aqui. */}
+      {archived && !create && <button className="engine-tabs__add" title={t('tabs.list')} aria-label={t('tabs.list')} onClick={()=>show({kind:'list'})}>☰</button>}
       <div className="engine-strip">
       <div className="engine-tabs" ref={strip} role="tablist" aria-label={t('session.engine')} onScroll={measure} onWheel={wander} onTouchMove={wander} onKeyDown={e=>{wander();arrowNav(e,['ArrowLeft','ArrowRight'])}}>
         {rows.map((e,index) => {
@@ -359,7 +365,7 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
             }
           }
           return (
-            <div key={tab?.tabId ?? e.id} ref={active ? selected : undefined} className={`engine-tab${active ? ' active' : ''}${tabSession && isWaitingForYou(tabSession) ? ' engine-tab--waiting' : ''}`}>
+            <div key={tab?.tabId ?? e.id} ref={active ? selected : undefined} className={`engine-tab${active ? ' active' : tabSession && tabSession.localId === alongside ? ' engine-tab--alongside' : ''}${tabSession && isWaitingForYou(tabSession) ? ' engine-tab--waiting' : ''}`}>
               <button type="button" className="engine-tab__main" role="tab" data-nav="" aria-selected={active}
                       title={missing ? undefined : hint} disabled={!live && (!managed || missing)}
                       onClick={() => { if (active) reveal(); if (live && tabSession) switchTo(tabSession); else void handleStartEngine(e.id,tab?.tabId) }}>
@@ -411,16 +417,15 @@ export function EngineTabs({ projectId, activeLocalId }: { projectId: number; ac
       </div>
       {hiddenTabs && (() => {
         const [before, after, calls] = hiddenTabs.split(',').map(Number)
-        const title = t('sidebar.showMore', { count: before + after })
-        // Anda para a frente; no fim, volta ao começo. Fora do Tab: pelo teclado, as setas já andam por todas.
-        return <button type="button" tabIndex={-1} title={title} aria-label={title}
-          className={`engine-tabs__edge${calls ? ' engine-tabs__edge--waiting' : ''}`}
-          onClick={() => { wander(); const row = strip.current!; row.scrollLeft = after ? row.scrollLeft + row.clientWidth * .8 : 0 }}>
+        const title = [t('tabs.list'), t('sidebar.showMore', { count: before + after }), calls && waiting > 0 && t('tabs.waiting', { count: waiting })].filter(Boolean).join(' · ')
+        return <button type="button" title={title} aria-label={title} aria-haspopup="dialog"
+          className={`engine-tabs__edge${calls ? ' engine-tabs__edge--waiting' : ''}`} onClick={() => show({ kind: 'list' })}>
           {before > 0 && '‹'}{before + after}{after > 0 && '›'}</button>
       })()}
       </div>
       {resumeModel.dialog}
-      {dialog && <TabDialog key={dialog.kind} action={dialog} close={()=>show(undefined)} projectId={projectId} start={handleStartEngine}>
+      {dialog && <TabDialog key={dialog.kind} action={dialog} close={()=>show(undefined)} projectId={projectId} start={handleStartEngine}
+        onList={archived ? ()=>show({kind:'list'}) : undefined}>
         {create && engines.some(e=>e.available!==false) && <button onClick={()=>show({kind:'create'})}>+ {t('tabs.create')}</button>}
         {shared && <small>{t('tabs.shared')}</small>}
         {rows.map(e=>{

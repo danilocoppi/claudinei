@@ -1,4 +1,5 @@
 import { chatKey, useChatKey } from '../tabScope'
+import { paneArg, usePane } from '../pane'
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { applyEvent, liveKey } from '../chat/applyEvent'
@@ -63,8 +64,8 @@ function removeSide(key: string): void {
  * Tira a lateral do terminal se ainda for a de `id` (o × fechou; o `side_state`
  * null pode não vir, se o WebSocket caiu). Outra lateral no lugar fica.
  */
-export function dropSide(projectId: number, engine: string, id: string): void {
-  const key = chatKey(projectId, engine)
+export function dropSide(projectId: number, engine: string, id: string, localId?: string): void {
+  const key = chatKey(projectId, engine, undefined, localId)
   if (useSideStore.getState().sides[key]?.info.id === id) removeSide(key)
 }
 
@@ -170,7 +171,7 @@ export function applySideMessage(msg: any): boolean {
 export function useSideRead(projectId: number, engine: string): void {
   const ready = useStore((s) => s.authStatus === 'ready')
   const epoch = useStore((s) => s.progressEpoch)
-  const key = useChatKey(projectId, engine)
+  const key = useChatKey(projectId, engine), pane = usePane()
   useEffect(() => {
     if (!ready || !engine) return
     let alive = true
@@ -183,7 +184,7 @@ export function useSideRead(projectId: number, engine: string): void {
       logs.delete(log)
       if (logs.size === 0 && reading.get(key) === logs) reading.delete(key)
     }
-    getSide(projectId, engine)
+    getSide(projectId, engine, ...paneArg(pane))
       .then((snap) => {
         if (!alive) return
         // A marca de lida vai no mesmo setState da lateral: quem olha as duas vê a troca de uma vez.
@@ -211,7 +212,7 @@ export function useSideRead(projectId: number, engine: string): void {
       .catch(() => { /* fica o que já havia: o WebSocket continua atualizando */ })
       .finally(done)
     return () => { alive = false; done() }
-  }, [ready, epoch, projectId, engine, key])
+  }, [ready, epoch, projectId, engine, key, pane])
 }
 
 /** `useSideRead` e a lateral do terminal, assinada (redesenha a cada evento dela). */

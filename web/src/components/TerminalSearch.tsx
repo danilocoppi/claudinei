@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { req } from '../api'
-import { useStore } from '../store'
+import { selectSide, useStore } from '../store'
 import {readResult,SearchWindow,type Preview} from './SearchWindow'
 import {sessionForEngine} from '../engineSession'
 import {useDialogKeys} from './undo/useDialogKeys'
@@ -108,7 +108,7 @@ export function TerminalSearch({close}:{close:()=>void}){
         if(!destination(h,p)||![state.activeLocalId,state.beside].includes(id))return
         const el=Array.from(document.querySelectorAll<HTMLElement>('[data-window-for]')).find(x=>x.dataset.windowFor===id)
         if(el){
-          document.querySelector<HTMLButtonElement>('.split-name[data-secondary="'+(state.beside===id)+'"]')?.click()
+          if(state.beside)selectSide(state.beside===id)
           if(end){
             el.dispatchEvent(new Event('claudinei:result-end'))
             close()

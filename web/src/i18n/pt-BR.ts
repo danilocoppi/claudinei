@@ -1789,6 +1789,7 @@ export const ptBR: typeof en = {
     deleteSessionsChanged: 'Uma sessão foi aberta enquanto esta janela estava aberta. Confira a lista e confirme de novo.',
   },
   modal: {
+    color: 'Cor',
     newProject: 'Novo projeto', editTerminal: 'Editar terminal',
     namePlaceholder: 'Nome do projeto', choosePath: 'Escolher pasta…', previewTag: 'pré-visualização',
     sharedPathWarning: 'Esta pasta já tem um terminal. O novo começa em uma conversa nova, com contexto separado.',

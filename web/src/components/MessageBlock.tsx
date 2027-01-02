@@ -33,7 +33,7 @@ import { fmtK } from './ContextMeter'
 import { collapseMarkdown, engineInstruction, formatEngineMessage, isAbortedTurn } from '../chat/engineMessage'
 import { keyPos } from '../chat/reconcile'
 import { useMarksForPos } from '../marks/useMarks'
-import { useColumnStore } from '../browser/columnStore'
+import { useColumn } from '../browser/columnStore'
 
 /** Bastidor do turno: a hora não aparece escrita, só ao passar o mouse. */
 const TIME_ON_HOVER: ReadonlySet<ChatItem['kind']> = new Set(['tool_call', 'thinking', 'system_note', 'local_command', 'command_output'])
@@ -864,14 +864,14 @@ function MarkCount({ itemKey, currentLocalId }: { itemKey?: string; currentLocal
   const projectId = useStore((s) => (currentLocalId ? s.sessions[currentLocalId]?.projectId : undefined))
   const engine = useStore((s) => (currentLocalId ? s.sessions[currentLocalId]?.engine : undefined))
   const conv = useStore((s) => (currentLocalId ? s.sessions[currentLocalId]?.engineSessionId : undefined))
-  const marks = useMarksForPos(projectId ?? 0, engine ?? '', conv, keyPos(itemKey))
+  const marks = useMarksForPos(projectId ?? 0, engine ?? '', conv, keyPos(itemKey)), { store } = useColumn()
   if (marks.length === 0) return null
   const done = marks.filter((m) => m.state === 'done').length
   const open = marks.length - done
   const label = t('chat.marks', { open, done })
   return (
     <button type="button" className="ghost msg-marks" aria-label={label} title={label}
-            onClick={() => useColumnStore.getState().selectView('progress')}>
+            onClick={() => store.getState().selectView('progress')}>
       {[open > 0 && `○ ${open}`, done > 0 && `✓ ${done}`].filter(Boolean).join(' · ')}
     </button>
   )

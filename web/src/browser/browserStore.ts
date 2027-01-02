@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { progressKey, useStore } from '../store'
 import { fetchBrowserTabs } from './api'
-import { activeTerminal, availFor, columnState, useColumnStore } from './columnStore'
+import { availFor, columnShowing, useColumnStore } from './columnStore'
 import { effectiveView } from './columnModel'
 
 /**
@@ -68,11 +68,10 @@ export const TAB_CLOSED = 'tab_closed'
 export const isClosedFailure = (f: BrowserFailure | undefined): boolean =>
   f?.code === BROWSER_CLOSED || f?.code === TAB_CLOSED
 
-/** A vista Navegador do terminal `key` está à mostra (ele é o do chat à vista, com a coluna nela). */
+/** A vista Navegador do terminal `key` está à mostra (ele é o de um chat à vista, com a coluna dele nela). */
 function showingBrowser(key: string): boolean {
-  const t = activeTerminal()
-  if (!t || progressKey(t.projectId, t.engine, t.tabId) !== key) return false
-  return effectiveView(columnState(key), availFor(key)) === 'browser'
+  const column = columnShowing(key)
+  return !!column && effectiveView(column.state(key), availFor(key)) === 'browser'
 }
 
 /**
@@ -96,10 +95,7 @@ export function applyBrowserMessage(msg: any): boolean {
   setBrowserTab(key, open)
   // A aba fechou: a marca dela, naquele terminal, vai junto.
   if (!open) useColumnStore.getState().unmark(key, 'browser')
-  if (open && msg.by === 'agent') {
-    const t = activeTerminal()
-    if (t && t.projectId === msg.projectId && t.engine === msg.engine && t.tabId === msg.tabId) useColumnStore.getState().agentOpened()
-  }
+  if (open && msg.by === 'agent') columnShowing(key)?.store.getState().agentOpened()
   return true
 }
 

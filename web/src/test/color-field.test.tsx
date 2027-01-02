@@ -7,7 +7,7 @@ describe('ColorField', () => {
     const onChange = vi.fn()
     render(<ColorField value="#ff0000" onChange={onChange} />)
     expect(screen.getByText('#ff0000')).toBeTruthy()
-    const input = screen.getByLabelText('cor') as HTMLInputElement
+    const input = screen.getByLabelText('Cor') as HTMLInputElement
     fireEvent.input(input, { target: { value: '#00ff00' } })
     expect(onChange).toHaveBeenCalledWith('#00ff00')
   })

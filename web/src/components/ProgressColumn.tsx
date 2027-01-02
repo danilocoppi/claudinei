@@ -11,7 +11,8 @@ import { fetchProgress, clearProgress } from '../api'
 import type { GoalStatus, Progress, ProgressStatus, SessionStatus } from '../types'
 import { CopyButton } from './CopyButton'
 import { ConfirmDialog } from './ConfirmDialog'
-import { useColumnStore, useEffectiveView } from '../browser/columnStore'
+import { useColumn, useEffectiveView } from '../browser/columnStore'
+import { paneArg, usePane } from '../pane'
 import { ViewIcon } from '../browser/ViewIcon'
 import { useMarks } from '../marks/useMarks'
 import { WaitingCard, hasWaitingItems } from './WaitingCard'
@@ -37,7 +38,8 @@ type Props = { projectId: number; engine: string; sessionStatus?: SessionStatus 
 const NADA: string[] = []
 
 function useProgress(projectId: number, engine: string) {
-  return useStore((s) => s.progress[chatKey(projectId, engine, s)])
+  const key = useChatKey(projectId, engine)
+  return useStore((s) => s.progress[key])
 }
 
 /**
@@ -48,15 +50,16 @@ function useProgress(projectId: number, engine: string) {
  * arquivo (vazio enquanto não chega, inclusive ao trocar de terminal).
  */
 function useProgressSync(projectId: number, engine: string): string {
-  const extra = useStore(s => extraId(s.activeLocalId ? s.sessions[s.activeLocalId] : undefined))
+  const pane = usePane()
+  const extra = useStore(s => extraId(s.sessions[pane ?? s.activeLocalId ?? '']))
   const epoch = useStore((s) => s.progressEpoch)
   const [path, setPath] = useState('')
   useEffect(() => {
     let alive = true
     setPath('')
-    const key = chatKey(projectId, engine)
+    const key = chatKey(projectId, engine, undefined, pane)
     const before = useStore.getState().progress[key]
-    fetchProgress(projectId, engine)
+    fetchProgress(projectId, engine, ...paneArg(pane))
       .then((r) => {
         if (!alive) return
         const atual = useStore.getState().progress[key]
@@ -67,20 +70,20 @@ function useProgressSync(projectId: number, engine: string): string {
       })
       .catch(() => { /* sem acompanhamento legível: fica o que já havia (ou o vazio) */ })
     return () => { alive = false }
-  }, [projectId, engine, epoch, extra])
+  }, [projectId, engine, epoch, extra, pane])
   return path
 }
 
 export function ProgressButton({ projectId, engine, sessionStatus }: Props) {
   const { t } = useTranslation()
-  const progress = useProgress(projectId, engine)
+  const progress = useProgress(projectId, engine), { store } = useColumn()
   // Aceso com o Acompanhamento à mostra na coluna da direita (não só aberta noutra vista).
   const open = useEffectiveView(projectId, engine) === 'progress'
   useProgressSync(projectId, engine)
   const running = hasOpenTask(progress) && !isHalted(sessionStatus)
   return (
     <button className="ghost hdr-btn progress-btn" aria-label={t('progress.open')} aria-pressed={open}
-            title={t('progress.open')} onClick={() => useColumnStore.getState().toggleView('progress')}>
+            title={t('progress.open')} onClick={() => store.getState().toggleView('progress')}>
       <ViewIcon view="progress" />
       <span className="btn-label">{t('progress.open')}</span>
       {running && <span className="progress-btn__dot" aria-hidden="true" />}
@@ -153,7 +156,7 @@ export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Pr
   const setProgress = useStore((s) => s.setProgress)
   const path = useProgressSync(projectId, engine)
   const [confirm, setConfirm] = useState(false)
-  const marks = useMarks(projectId, engine)
+  const marks = useMarks(projectId, engine), pane = usePane(), { store } = useColumn()
   const agentItems = progress?.waiting ?? NADA
   // As pendências do operador não dependem do acompanhamento: sem ele, o cartão fica sozinho.
   const waiting = useHasPrivate(localId) || hasWaitingItems(marks, agentItems)
@@ -161,7 +164,7 @@ export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Pr
 
   const discard = () => {
     setConfirm(false)
-    clearProgress(projectId, engine).then(() => setProgress(projectId, engine, null, extra)).catch(() => {})
+    clearProgress(projectId, engine, ...paneArg(pane)).then(() => setProgress(projectId, engine, null, extra)).catch(() => {})
   }
 
   const halted = isHalted(sessionStatus) && hasOpenTask(progress)
@@ -173,7 +176,7 @@ export function ProgressColumn({ projectId, engine, sessionStatus, localId }: Pr
   return (
     <aside className="progress" aria-label={t('progress.title')}>
       <header className="progress__head">
-        <button className="ghost progress__back" aria-label={t('progress.close')} title={t('progress.close')} onClick={() => useColumnStore.getState().closeColumn()}>×</button>
+        <button className="ghost progress__back" aria-label={t('progress.close')} title={t('progress.close')} onClick={() => store.getState().closeColumn()}>×</button>
         <strong>{t('progress.title')}</strong>
       </header>
       <WaitingReturn localId={localId}/>

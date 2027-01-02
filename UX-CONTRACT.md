@@ -534,6 +534,8 @@ O servidor refaz e confere a prévia por cinco minutos. Mudanças exigem outra c
 
 No relatório administrativo, abrir **Consumo por aba** mostra a parcela de cada aba no período, inclusive as removidas. O nome pode mudar. O identificador acompanha a aba e distingue homônimas. As linhas por tarefa e cadeia detalham os mesmos tokens. Leituras do cache aparecem à parte e entram na cobertura de preço. A cota e o saldo continuam no cartão da conta, uma única vez.
 
+Em **Consumo por motor**, o detalhe de um motor traz a linha do projeto e só acrescenta a da aba quando ela diz algo a mais: o projeto tem outra aba daquele motor (inclusive removida, se gastou no período), dois projetos têm o mesmo nome ou dividem a pasta. Com uma aba só, as duas linhas seriam a mesma.
+
 **Sem atribuição** reúne as medições sem dono inequívoco e o Race, identificado separadamente quando há vínculo de participante. O detalhamento de tentativa só aparece quando o executor, a geração e a âncora nativa conferem.
 
 ### Orientação ao executor (F2b)

@@ -7,6 +7,7 @@ import {openDb} from '../src/db.js'
 import {createUsageIndexStore} from '../src/usage-index/store.js'
 import {createUsageIndexer} from '../src/usage-index/indexer.js'
 import {buildUsageReport} from '../src/usage-index/report.js'
+import {engineLedger} from '../src/usage-index/engines.js'
 import {recordReported,recordActivity} from '../src/usage-index/reported.js'
 import {createFinance} from '../src/finance.js'
 import {createProjectsService} from '../src/projects.js'
@@ -31,6 +32,8 @@ function fixture(){
  const read=()=>buildUsageReport(db,{projects:ps.list(),now,period:'7d',timeZone:'America/Sao_Paulo',tzOffsetMin:180})
  return {db,dir,store,opts,read,id,files,op}
 }
+const extra=(db:ReturnType<typeof openDb>,project:number,engine:string,name:string)=>
+ db.prepare('INSERT INTO terminal_tabs(project_id,engine,name,sort_order,is_default) VALUES(?,?,?,9,0) RETURNING tab_id').pluck().get(project,engine,name) as string
 it('Kimi conta usage.record ou step.end, nunca ambos, retoma e não soma uma cópia',async()=>{
  const {db,read,files,opts}=fixture()
  const file=files('first')
@@ -160,9 +163,49 @@ it('a cobrança sem tokens identifica dia, motor, projeto e aba e não vira tari
  const engine=read().engines!.rows[0]
  expect(engine.tokens).toBeNull()
  expect(engine.days).toMatchObject([{date:'2026-12-19',tokens:null,charges:[{unit:'credits',value:3}]}])
- expect(engine.groups).toEqual(expect.arrayContaining(['project','tab'].map(kind=>expect.objectContaining({
-   kind,spent:null,charges:[{source:'provider',unit:'credits',value:3}]}))))
+ // Com uma aba só do motor, a linha da aba repetiria a do projeto.
+ const charged=(kind:string)=>expect.objectContaining({kind,spent:null,charges:[{source:'provider',unit:'credits',value:3}]})
+ expect(engine.groups).toEqual([charged('project')])
  expect(read().cost.total).toBe(0)
+ // Com uma segunda aba do motor, ainda que parada, ela volta a dizer qual das duas gastou.
+ extra(db,id,'kimi','Revisor')
+ expect(read().engines!.rows[0].groups).toEqual([charged('project'),charged('tab')])
+})
+it('a aba só aparece ao lado do projeto quando diz algo a mais',()=>{
+ const {db,id,dir,store,read}=fixture()
+ const ps=createProjectsService(db),hour=now.toISOString().slice(0,13)
+ const tabOf=(project:number)=>db.prepare("SELECT tab_id FROM terminal_tabs WHERE project_id=? AND engine='kimi' AND state!='removed'").pluck().get(project) as string
+ const spend=(project:number,tab:string,cwd:string,input:number)=>{
+   recordActivity(db,'kimi',project,tab,now)
+   store.commitSlice({path:tab+input,size:1,mtimeMs:1,offset:1,parser:null,engine:'kimi'},[{row:{engine:'kimi',hour,cwd,model:'k',input,output:0,cacheRead:0,cacheWrite:0,reasoning:0}}])
+ }
+ const lines=()=>read().engines!.rows[0].groups.map(g=>g.kind+' '+g.id.replace(/[0-9a-f]{8}$/,'#'))
+ spend(id,tabOf(id),dir,10)
+ expect(lines()).toEqual(['project Demo'])
+ // Uma aba removida que gastou no período ainda é outra aba.
+ const old=extra(db,id,'kimi','Antiga')
+ spend(id,old,dir,5)
+ db.prepare("UPDATE terminal_tabs SET state='removed' WHERE tab_id=?").run(old)
+ expect(lines()).toEqual(expect.arrayContaining(['project Demo','tab Demo / kimi / #','tab Demo / Antiga / #']))
+ db.prepare('DELETE FROM usage_activity WHERE tab=?').run(old)
+ expect(lines()).toEqual(['project Demo'])
+ // Dois projetos com o mesmo nome somam numa linha só: sem as abas, não dá para saber qual é qual.
+ const other=ps.create({name:'Demo',path:mkdtempSync(join(tmpdir(),'usage-f2-')),engines:['kimi']})
+ clean.push(()=>rmSync(other.path,{recursive:true,force:true}))
+ spend(other.id,tabOf(other.id),other.path,7)
+ expect(lines().filter(l=>l.startsWith('tab'))).toHaveLength(2)
+})
+it('uma pasta de dois projetos mantém a aba de cada um, porque o projeto soma os dois',()=>{
+ const {db,id,dir,store,read}=fixture()
+ const other=createProjectsService(db).create({name:'Vizinho',path:dir,engines:['kimi']}).id
+ const hour=now.toISOString().slice(0,13)
+ store.commitSlice({path:'p',size:1,mtimeMs:1,offset:1,parser:null,engine:'kimi'},[{row:{engine:'kimi',hour,cwd:dir,model:'k',input:10,output:0,cacheRead:0,cacheWrite:0,reasoning:0}}])
+ const tab=(project:number,name:string,spent:number)=>({tabId:db.prepare("SELECT tab_id FROM terminal_tabs WHERE project_id=? AND engine='kimi'").pluck().get(project) as string,
+   engine:'kimi',project:name,name:'kimi',totals:{input:spent,output:0,cacheRead:0,cacheWrite:0,reasoning:0,spent},coverage:{} as never,usd:0,parts:[]})
+ const ledger=engineLedger(db,hour,hour,h=>h.slice(0,10))
+ const groups=(rows:{names:string[];byEngine:Record<string,{spent:number}>}[])=>ledger.finish([tab(id,'Demo',4),tab(other,'Vizinho',6)],rows).rows[0].groups.map(g=>[g.kind,g.spent])
+ expect(read().terminals[0].names).toEqual(['Demo','Vizinho'])
+ expect(groups([{names:['Demo','Vizinho'],byEngine:{kimi:{spent:10}}}])).toEqual([['project',10],['tab',4],['tab',6]])
 })
 it('o leitor que abrir a base antes de existir o detalhamento de cobrança conserva os totais',()=>{
  const {db,read}=fixture()
